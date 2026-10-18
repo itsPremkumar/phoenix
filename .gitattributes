@@ -1,0 +1,8 @@
+# Keep the repository deterministic: text files are stored and checked out as LF.
+* text=auto eol=lf
+
+# Binary formats must never be normalized.
+*.exe binary
+*.png binary
+*.jpg binary
+*.ico binary
