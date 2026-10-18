@@ -1,0 +1,847 @@
+//! Evidence-based task acceptance, ported from Alpha's mission acceptance contract.
+//!
+//! Natural-language criteria are never interpreted as successful by default. A task
+//! passes only when every unique criterion has exactly one bounded, provenance-bearing
+//! measurement and every measurement is positive.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use phoenix_core::{ContentPart, PhoenixError, Result};
+use phoenix_storage::{MessageRow, TaskClaim};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
+
+use crate::{TaskExecutionOutcome, TaskVerifier, VerifiedTaskResult};
+
+pub const MAX_EVIDENCE_FILE_BYTES: u64 = 1 << 20;
+pub const MAX_CRITERION_BYTES: usize = 16 * 1024;
+pub const MAX_SOURCE_CHARS: usize = 200;
+pub const MAX_SCOPE_CHARS: usize = 200;
+pub const MAX_DETAIL_CHARS: usize = 500;
+const MAX_FUTURE_SKEW_SECS: i64 = 300;
+
+/// A trusted host adapter that gathers evidence from real, scoped sources.
+/// It must not use the model's narrative as a measurement.
+#[async_trait]
+pub trait TaskEvidenceCollector: Send + Sync + 'static {
+    async fn collect(
+        &self,
+        claim: &TaskClaim,
+        agent_output: &MessageRow,
+        cancellation: CancellationToken,
+    ) -> Result<Vec<EvidenceRecord>>;
+}
+
+/// Safe default when the host has not configured trusted evidence sources.
+/// Every executed task remains `verifying`; model prose cannot certify itself.
+pub struct NoEvidenceCollector;
+
+#[async_trait]
+impl TaskEvidenceCollector for NoEvidenceCollector {
+    async fn collect(
+        &self,
+        _claim: &TaskClaim,
+        _agent_output: &MessageRow,
+        cancellation: CancellationToken,
+    ) -> Result<Vec<EvidenceRecord>> {
+        if cancellation.is_cancelled() {
+            return Err(PhoenixError::Cancelled);
+        }
+        Ok(Vec::new())
+    }
+}
+
+/// Alpha-style fail-closed verifier around application-owned evidence collectors.
+pub struct AcceptanceTaskVerifier {
+    collector: std::sync::Arc<dyn TaskEvidenceCollector>,
+    evaluator_id: String,
+}
+
+impl AcceptanceTaskVerifier {
+    pub fn new(
+        collector: std::sync::Arc<dyn TaskEvidenceCollector>,
+        evaluator_id: impl Into<String>,
+    ) -> Result<Self> {
+        let evaluator_id = evaluator_id.into();
+        if evaluator_id.trim().is_empty() || evaluator_id.len() > MAX_SOURCE_CHARS {
+            return Err(PhoenixError::Config(
+                "acceptance evaluator ID must contain 1 to 200 bytes".into(),
+            ));
+        }
+        Ok(Self {
+            collector,
+            evaluator_id,
+        })
+    }
+}
+
+#[async_trait]
+impl TaskVerifier for AcceptanceTaskVerifier {
+    async fn verify(
+        &self,
+        claim: &TaskClaim,
+        agent_output: &MessageRow,
+        cancellation: CancellationToken,
+    ) -> Result<TaskExecutionOutcome> {
+        let output = message_text(agent_output);
+        let criteria = match parse_criteria(claim.task.acceptance.as_deref()) {
+            Ok(criteria) => criteria,
+            Err(reason) => {
+                return Ok(TaskExecutionOutcome::AwaitingVerification {
+                    result: output_or_pending_text(&output),
+                    report: serde_json::json!({
+                        "criteria": [],
+                        "evaluator": &self.evaluator_id,
+                        "passed": false,
+                        "refusal_reason": reason,
+                    }),
+                });
+            }
+        };
+        let records = self
+            .collector
+            .collect(claim, agent_output, cancellation)
+            .await?;
+        let mut report = evaluate_trusted_acceptance(&criteria, &records, &self.evaluator_id);
+        if !report.passed() || output.trim().is_empty() {
+            if output.trim().is_empty() && report.passed() {
+                report
+                    .notes
+                    .push("agent produced no textual result to persist".into());
+            }
+            let report_value = report.to_value();
+            let refusal_reason = report.refusal_reason();
+            return Ok(TaskExecutionOutcome::AwaitingVerification {
+                result: output_or_pending_text(&output),
+                report: if refusal_reason.is_none() {
+                    serde_json::json!({
+                        "acceptance_report": report_value,
+                        "passed": false,
+                        "refusal_reason": "agent produced no textual result to persist"
+                    })
+                } else {
+                    report_value
+                },
+            });
+        }
+        Ok(TaskExecutionOutcome::Verified(VerifiedTaskResult {
+            result: output,
+            evidence: report.to_value(),
+        }))
+    }
+}
+
+fn message_text(message: &MessageRow) -> String {
+    let Ok(parts) = serde_json::from_str::<Vec<ContentPart>>(&message.parts) else {
+        return String::new();
+    };
+    parts
+        .iter()
+        .filter_map(ContentPart::as_text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn output_or_pending_text(output: &str) -> String {
+    if output.trim().is_empty() {
+        "Task output is awaiting acceptance evidence.".into()
+    } else {
+        output.to_owned()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CriterionVerdict {
+    Unverified,
+    Met,
+    NotMet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    TestExitReport,
+    ArtifactDigest,
+    OwnerApproval,
+    ObservedFact,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceRecord {
+    pub criterion: String,
+    pub kind: EvidenceKind,
+    pub measured: bool,
+    pub source: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub detail: String,
+    /// Unix time in seconds, recorded by the collector.
+    pub recorded_at: i64,
+}
+
+impl EvidenceRecord {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.criterion.trim().is_empty() || self.criterion.len() > MAX_CRITERION_BYTES {
+            return Err("evidence criterion is empty or exceeds the configured bound".into());
+        }
+        if self.source.trim().is_empty() || self.source.len() > MAX_SOURCE_CHARS {
+            return Err("evidence source is empty or exceeds 200 characters".into());
+        }
+        if self.scope.len() > MAX_SCOPE_CHARS || self.detail.len() > MAX_DETAIL_CHARS {
+            return Err("evidence scope or detail exceeds its configured bound".into());
+        }
+        let now = unix_now();
+        if self.recorded_at > now.saturating_add(MAX_FUTURE_SKEW_SECS) || self.recorded_at <= 0 {
+            return Err("evidence timestamp is invalid or too far in the future".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CriterionResult {
+    pub criterion: String,
+    pub verdict: CriterionVerdict,
+    #[serde(default)]
+    pub evidence: String,
+    pub evaluated_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptanceReport {
+    pub criteria: Vec<CriterionResult>,
+    pub evaluator: String,
+    pub generated_at: i64,
+    pub notes: Vec<String>,
+}
+
+impl AcceptanceReport {
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "criteria": self.criteria,
+            "evaluator": self.evaluator,
+            "generated_at": self.generated_at,
+            "notes": self.notes,
+            "all_evaluated": self.all_evaluated(),
+            "all_hold": self.all_hold(),
+            "passed": self.passed(),
+            "unevaluated": self.unevaluated(),
+            "not_met": self.not_met(),
+            "refusal_reason": self.refusal_reason(),
+        })
+    }
+
+    pub fn all_evaluated(&self) -> bool {
+        !self.criteria.is_empty()
+            && self
+                .criteria
+                .iter()
+                .all(|criterion| criterion.verdict != CriterionVerdict::Unverified)
+    }
+
+    pub fn all_hold(&self) -> bool {
+        !self.criteria.is_empty()
+            && self
+                .criteria
+                .iter()
+                .all(|criterion| criterion.verdict == CriterionVerdict::Met)
+    }
+
+    pub fn passed(&self) -> bool {
+        self.refusal_reason().is_none()
+    }
+
+    pub fn unevaluated(&self) -> Vec<&str> {
+        self.criteria
+            .iter()
+            .filter(|criterion| criterion.verdict == CriterionVerdict::Unverified)
+            .map(|criterion| criterion.criterion.as_str())
+            .collect()
+    }
+
+    pub fn not_met(&self) -> Vec<&str> {
+        self.criteria
+            .iter()
+            .filter(|criterion| criterion.verdict == CriterionVerdict::NotMet)
+            .map(|criterion| criterion.criterion.as_str())
+            .collect()
+    }
+
+    pub fn refusal_reason(&self) -> Option<String> {
+        if self.evaluator.trim().is_empty() || self.evaluator.len() > MAX_SOURCE_CHARS {
+            return Some("acceptance evaluator identity is invalid".into());
+        }
+        if self.criteria.is_empty() {
+            return Some("task has no acceptance criteria to evaluate".into());
+        }
+        let mut seen = BTreeSet::new();
+        let duplicate = self
+            .criteria
+            .iter()
+            .map(|criterion| criterion.criterion.trim())
+            .find(|criterion| !seen.insert(*criterion));
+        if let Some(criterion) = duplicate {
+            return Some(format!(
+                "acceptance report covers a criterion more than once: {criterion}"
+            ));
+        }
+        if !self.all_evaluated() {
+            return Some(format!(
+                "acceptance criteria were not all evaluated: {} of {} unevaluated",
+                self.unevaluated().len(),
+                self.criteria.len()
+            ));
+        }
+        if !self.all_hold() {
+            return Some(format!(
+                "one or more acceptance criteria were evaluated and did not hold: {} of {} failed",
+                self.not_met().len(),
+                self.criteria.len()
+            ));
+        }
+        None
+    }
+}
+
+/// Parse the legacy single-text acceptance field or a versioned criteria object.
+/// Supported object shape: `{"version":1,"criteria":["..."]}`. It does not
+/// parse the prose into measurement rules.
+pub fn parse_criteria(acceptance: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(raw) = acceptance.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    if raw.len() > MAX_CRITERION_BYTES {
+        return Err("acceptance criteria exceed 16 KiB".into());
+    }
+    if raw.starts_with('{') {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct VersionedCriteria {
+            version: u8,
+            criteria: Vec<String>,
+        }
+        let parsed: VersionedCriteria = serde_json::from_str(raw)
+            .map_err(|error| format!("invalid versioned acceptance criteria: {error}"))?;
+        if parsed.version != 1 || parsed.criteria.len() > 64 {
+            return Err("acceptance criteria version or criterion count is unsupported".into());
+        }
+        if parsed
+            .criteria
+            .iter()
+            .any(|criterion| criterion.trim().is_empty() || criterion.len() > 4096)
+        {
+            return Err("each acceptance criterion must contain 1 to 4096 bytes".into());
+        }
+        Ok(parsed.criteria)
+    } else {
+        Ok(vec![raw.to_owned()])
+    }
+}
+
+/// Assemble trusted collector records into a fail-closed report.
+/// No record means `unverified`; duplicate evidence means `unverified`; a failed
+/// measurement is `not_met`; unknown evidence for a criterion is disclosed in notes.
+pub fn evaluate_trusted_acceptance(
+    criteria: &[String],
+    records: &[EvidenceRecord],
+    evaluator: &str,
+) -> AcceptanceReport {
+    let mut notes = Vec::new();
+    if evaluator.trim().is_empty() || evaluator.len() > MAX_SOURCE_CHARS {
+        notes.push("evaluator identity is missing or exceeds its bound".into());
+    }
+    let mut normalized_criteria = BTreeSet::new();
+    let mut grouped: BTreeMap<String, Vec<&EvidenceRecord>> = BTreeMap::new();
+    let declared = criteria
+        .iter()
+        .map(|criterion| criterion.trim().to_owned())
+        .collect::<BTreeSet<_>>();
+
+    for criterion in criteria {
+        if criterion.trim().is_empty() || criterion.len() > 4096 {
+            notes.push("invalid acceptance criterion was retained as unverified".into());
+        }
+        if !normalized_criteria.insert(criterion.trim().to_owned()) {
+            notes.push(format!(
+                "duplicate criterion coverage for {:?}; report will be refused",
+                criterion.trim()
+            ));
+        }
+    }
+
+    let mut invalid_records = 0usize;
+    for record in records {
+        if record.validate().is_err() {
+            invalid_records += 1;
+            continue;
+        }
+        let key = record.criterion.trim().to_owned();
+        if declared.contains(&key) {
+            grouped.entry(key).or_default().push(record);
+        } else {
+            notes.push(format!(
+                "evidence for undeclared criterion {key:?} was ignored"
+            ));
+        }
+    }
+    if invalid_records > 0 {
+        notes.push(format!(
+            "{invalid_records} invalid evidence record(s) were ignored"
+        ));
+    }
+
+    let mut results = Vec::with_capacity(criteria.len());
+    for criterion in criteria {
+        let key = criterion.trim();
+        match grouped.get(key).map(Vec::as_slice).unwrap_or_default() {
+            [record] => {
+                let provenance = format!(
+                    "[{}] {}{}{}",
+                    serde_json::to_value(record.kind)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_else(|| "unknown".into()),
+                    record.source,
+                    if record.scope.is_empty() {
+                        ""
+                    } else {
+                        " scope="
+                    },
+                    record.scope
+                );
+                let detail = if record.detail.is_empty() {
+                    format!("source: {provenance}")
+                } else {
+                    format!("{} (source: {provenance})", record.detail)
+                };
+                results.push(CriterionResult {
+                    criterion: criterion.clone(),
+                    verdict: if record.measured {
+                        CriterionVerdict::Met
+                    } else {
+                        CriterionVerdict::NotMet
+                    },
+                    evidence: truncate_chars(&detail, MAX_DETAIL_CHARS),
+                    evaluated_at: Some(record.recorded_at),
+                });
+            }
+            [] => results.push(CriterionResult {
+                criterion: criterion.clone(),
+                verdict: CriterionVerdict::Unverified,
+                evidence: String::new(),
+                evaluated_at: None,
+            }),
+            matching => {
+                notes.push(format!(
+                    "{} evidence records conflict or duplicate coverage for criterion {:?}; it stays unverified",
+                    matching.len(),
+                    criterion.trim()
+                ));
+                results.push(CriterionResult {
+                    criterion: criterion.clone(),
+                    verdict: CriterionVerdict::Unverified,
+                    evidence: String::new(),
+                    evaluated_at: None,
+                });
+            }
+        }
+    }
+
+    AcceptanceReport {
+        criteria: results,
+        evaluator: evaluator.to_owned(),
+        generated_at: unix_now(),
+        notes,
+    }
+}
+
+/// Measure a JSON test receipt rooted inside an approved workspace.
+/// The collector reads a report but does not run an arbitrary command.
+pub fn collect_test_exit_report(
+    root: impl AsRef<Path>,
+    relative_path: &str,
+    criterion: &str,
+    scope: &str,
+) -> Result<Option<EvidenceRecord>, String> {
+    let Some((path, source)) = resolve_bounded_file(root.as_ref(), relative_path)? else {
+        return Ok(None);
+    };
+    let payload = read_bounded(&path)?;
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&payload) else {
+        return Ok(None);
+    };
+    let Some(exit_code) = value.get("exit_code").and_then(serde_json::Value::as_i64) else {
+        return Ok(None);
+    };
+    // JSON booleans are not integer exit codes; as_i64 already excludes them.
+    let counts = ["passed", "failed", "skipped", "error"]
+        .into_iter()
+        .filter_map(|key| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_i64)
+                .map(|count| format!("{key}={count}"))
+        })
+        .collect::<Vec<_>>();
+    let detail = format!("exit_code={exit_code} {}", counts.join(" "));
+    Ok(Some(EvidenceRecord {
+        criterion: criterion.to_owned(),
+        kind: EvidenceKind::TestExitReport,
+        measured: exit_code == 0,
+        source,
+        scope: scope.to_owned(),
+        detail: truncate_chars(&detail, MAX_DETAIL_CHARS),
+        recorded_at: unix_now(),
+    }))
+}
+
+/// Measure a non-empty artifact and include its SHA-256 digest in provenance.
+pub fn collect_artifact_digest(
+    root: impl AsRef<Path>,
+    relative_path: &str,
+    criterion: &str,
+    scope: &str,
+) -> Result<Option<EvidenceRecord>, String> {
+    let Some((path, source)) = resolve_bounded_file(root.as_ref(), relative_path)? else {
+        return Ok(None);
+    };
+    let Some(payload) = read_bounded(&path)? else {
+        return Ok(None);
+    };
+    let digest = hex::encode(Sha256::digest(&payload));
+    Ok(Some(EvidenceRecord {
+        criterion: criterion.to_owned(),
+        kind: EvidenceKind::ArtifactDigest,
+        measured: !payload.is_empty(),
+        source,
+        scope: if scope.is_empty() {
+            relative_path.to_owned()
+        } else {
+            scope.to_owned()
+        },
+        detail: format!("bytes={} sha256={digest}", payload.len()),
+        recorded_at: unix_now(),
+    }))
+}
+
+fn resolve_bounded_file(
+    root: &Path,
+    relative_path: &str,
+) -> Result<Option<(PathBuf, String)>, String> {
+    if relative_path.trim().is_empty() || relative_path.len() > 1024 {
+        return Err("evidence path is empty or exceeds 1024 bytes".into());
+    }
+    let base =
+        fs::canonicalize(root).map_err(|error| format!("cannot resolve evidence root: {error}"))?;
+    let requested = Path::new(relative_path);
+    if requested.is_absolute() {
+        return Err("absolute evidence paths are not allowed".into());
+    }
+    if requested.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
+        return Err("evidence path may not contain traversal or root components".into());
+    }
+    let candidate = fs::canonicalize(base.join(requested)).ok();
+    let Some(candidate) = candidate else {
+        return Ok(None);
+    };
+    if candidate != base && !candidate.starts_with(&base) {
+        return Err("evidence path resolves outside the approved root".into());
+    }
+    if !candidate.is_file() {
+        return Ok(None);
+    }
+    let metadata = fs::metadata(&candidate)
+        .map_err(|error| format!("cannot inspect evidence file: {error}"))?;
+    if metadata.len() > MAX_EVIDENCE_FILE_BYTES {
+        return Ok(None);
+    }
+    let source = candidate.to_string_lossy().into_owned();
+    if source.len() > MAX_SOURCE_CHARS {
+        return Err("resolved evidence path exceeds provenance bound".into());
+    }
+    Ok(Some((candidate, source)))
+}
+
+fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let metadata =
+        fs::metadata(path).map_err(|error| format!("cannot inspect evidence file: {error}"))?;
+    if !metadata.is_file() || metadata.len() > MAX_EVIDENCE_FILE_BYTES {
+        return Ok(None);
+    }
+    let file = File::open(path).map_err(|error| format!("cannot open evidence file: {error}"))?;
+    let mut bounded = file.take(MAX_EVIDENCE_FILE_BYTES + 1);
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    bounded
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read evidence file: {error}"))?;
+    if bytes.len() as u64 > MAX_EVIDENCE_FILE_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
+fn truncate_chars(value: &str, limit: usize) -> String {
+    value.chars().take(limit).collect()
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs().min(i64::MAX as u64) as i64)
+        .unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TaskExecutionOutcome;
+    use async_trait::async_trait;
+    use phoenix_core::TaskState;
+    use phoenix_storage::TaskRow;
+    use tempfile::tempdir;
+
+    fn evidence(criterion: &str, measured: bool, source: &str) -> EvidenceRecord {
+        EvidenceRecord {
+            criterion: criterion.into(),
+            kind: EvidenceKind::ObservedFact,
+            measured,
+            source: source.into(),
+            scope: "test".into(),
+            detail: "measured by test fixture".into(),
+            recorded_at: unix_now(),
+        }
+    }
+
+    #[test]
+    fn empty_missing_duplicate_and_failed_criteria_never_pass() {
+        assert!(!evaluate_trusted_acceptance(&[], &[], "test").passed());
+        assert!(!evaluate_trusted_acceptance(&["criterion".into()], &[], "test").passed());
+        assert!(!evaluate_trusted_acceptance(
+            &["criterion".into(), " criterion ".into()],
+            &[evidence("criterion", true, "fixture")],
+            "test"
+        )
+        .passed());
+        assert!(!evaluate_trusted_acceptance(
+            &["criterion".into()],
+            &[evidence("criterion", false, "fixture")],
+            "test"
+        )
+        .passed());
+    }
+
+    #[test]
+    fn duplicate_or_unmatched_evidence_cannot_decide_a_criterion() {
+        let criterion = "the artifact is correct".to_owned();
+        let duplicate = evaluate_trusted_acceptance(
+            std::slice::from_ref(&criterion),
+            &[
+                evidence(&criterion, true, "first probe"),
+                evidence(&criterion, true, "second probe"),
+            ],
+            "test",
+        );
+        assert!(!duplicate.passed());
+        assert_eq!(duplicate.criteria[0].verdict, CriterionVerdict::Unverified);
+
+        let unmatched = evaluate_trusted_acceptance(
+            std::slice::from_ref(&criterion),
+            &[evidence("typo criterion", true, "probe")],
+            "test",
+        );
+        assert!(!unmatched.passed());
+        assert_eq!(unmatched.criteria[0].verdict, CriterionVerdict::Unverified);
+        assert!(unmatched
+            .notes
+            .iter()
+            .any(|note| note.contains("undeclared")));
+    }
+
+    #[test]
+    fn versioned_criteria_parse_without_interpreting_their_prose() {
+        assert_eq!(
+            parse_criteria(Some(r#"{"version":1,"criteria":["tests pass"]}"#)).unwrap(),
+            vec!["tests pass"]
+        );
+        assert_eq!(
+            parse_criteria(Some("tests pass")).unwrap(),
+            vec!["tests pass"]
+        );
+        assert!(parse_criteria(Some(r#"{"version":2,"criteria":[]}"#)).is_err());
+        assert!(parse_criteria(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn artifact_collector_is_rooted_bounded_and_hashes_bytes() {
+        let root = tempdir().unwrap();
+        fs::create_dir(root.path().join("out")).unwrap();
+        fs::write(root.path().join("out/result.txt"), b"real result").unwrap();
+        let collected =
+            collect_artifact_digest(root.path(), "out/result.txt", "artifact exists", "result")
+                .unwrap()
+                .unwrap();
+        assert!(collected.measured);
+        assert!(collected.detail.contains("sha256="));
+        assert!(collect_artifact_digest(root.path(), "../outside", "c", "s").is_err());
+        assert!(collect_artifact_digest(root.path(), "missing", "c", "s")
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn test_exit_report_collector_requires_integer_exit_code() {
+        let root = tempdir().unwrap();
+        fs::write(
+            root.path().join("passed.json"),
+            br#"{"exit_code":0,"failed":0}"#,
+        )
+        .unwrap();
+        fs::write(root.path().join("invalid.json"), br#"{"exit_code":true}"#).unwrap();
+        let passed = collect_test_exit_report(root.path(), "passed.json", "tests pass", "ci")
+            .unwrap()
+            .unwrap();
+        assert!(passed.measured);
+        assert!(passed.detail.contains("exit_code=0"));
+        assert!(
+            collect_test_exit_report(root.path(), "invalid.json", "tests pass", "ci")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    struct CriterionEvidenceCollector {
+        provide_evidence: bool,
+    }
+
+    #[async_trait]
+    impl TaskEvidenceCollector for CriterionEvidenceCollector {
+        async fn collect(
+            &self,
+            claim: &TaskClaim,
+            _agent_output: &MessageRow,
+            _cancellation: CancellationToken,
+        ) -> Result<Vec<EvidenceRecord>> {
+            Ok(if self.provide_evidence {
+                vec![evidence(
+                    claim.task.acceptance.as_deref().unwrap_or_default(),
+                    true,
+                    "controlled test probe",
+                )]
+            } else {
+                Vec::new()
+            })
+        }
+    }
+
+    fn test_claim(acceptance: &str) -> TaskClaim {
+        TaskClaim {
+            task: TaskRow {
+                id: "task_00000000-0000-7000-8000-000000000001".into(),
+                goal_id: "goal_00000000-0000-7000-8000-000000000001".into(),
+                parent_id: None,
+                title: "Verifier adapter test".into(),
+                description: None,
+                role: None,
+                state: TaskState::Running.as_str().into(),
+                priority: 0,
+                acceptance: Some(acceptance.into()),
+                result: None,
+                error: None,
+                attempts: 1,
+                max_attempts: 2,
+                model: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: Some("worker".into()),
+            },
+            lease_expires_at: "2099-01-01T00:00:00Z".into(),
+        }
+    }
+
+    fn test_message() -> MessageRow {
+        MessageRow {
+            id: "msg_00000000-0000-7000-8000-000000000001".into(),
+            thread_id: "thread_00000000-0000-7000-8000-000000000001".into(),
+            role: "assistant".into(),
+            parts: serde_json::to_string(&vec![ContentPart::text("Task output")]).unwrap(),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            run_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn acceptance_verifier_completes_only_when_criterion_has_measured_evidence() {
+        let verifier = AcceptanceTaskVerifier::new(
+            std::sync::Arc::new(CriterionEvidenceCollector {
+                provide_evidence: true,
+            }),
+            "acceptance-test",
+        )
+        .unwrap();
+        let outcome = verifier
+            .verify(
+                &test_claim("artifact exists"),
+                &test_message(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let TaskExecutionOutcome::Verified(verified) = outcome else {
+            panic!("measured passing evidence should satisfy the acceptance gate");
+        };
+        assert_eq!(verified.result, "Task output");
+        assert_eq!(verified.evidence["passed"], true);
+        assert_eq!(verified.evidence["criteria"][0]["verdict"], "met");
+    }
+
+    #[tokio::test]
+    async fn acceptance_verifier_parks_unsupported_or_unmeasured_criteria() {
+        let verifier = AcceptanceTaskVerifier::new(
+            std::sync::Arc::new(CriterionEvidenceCollector {
+                provide_evidence: false,
+            }),
+            "acceptance-test",
+        )
+        .unwrap();
+        let outcome = verifier
+            .verify(
+                &test_claim("general natural language request"),
+                &test_message(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let TaskExecutionOutcome::AwaitingVerification { report, .. } = outcome else {
+            panic!("criteria without measurements must remain unverified");
+        };
+        assert_eq!(report["passed"], false);
+        assert_eq!(report["criteria"][0]["verdict"], "unverified");
+        assert!(report["refusal_reason"].as_str().is_some());
+    }
+}

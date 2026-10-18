@@ -1,0 +1,1408 @@
+//! Provider adapters.
+//!
+//! Each adapter translates Phoenix's normalized [`ChatRequest`]/[`ChatResponse`] to and from a
+//! concrete provider wire format. The agent loop only ever sees the normalized types, so adding
+//! a new provider family never touches the orchestration code.
+//!
+//! Streaming is real end-to-end for OpenAI-compatible, Anthropic and Ollama. Gemini supports
+//! non-streaming completion, embeddings and model listing; its streaming returns an explicit
+//! (non-fabricated) error so callers fall back to completion rather than getting fake chunks.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use uuid::Uuid;
+
+use async_stream::stream;
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use phoenix_core::{
+    FinishReason, Message, ProviderKind, Result as PResult, Role, ToolCall, ToolSpec, Usage,
+};
+use phoenix_security::Secret as SecretType;
+use serde_json::{json, Value};
+
+use crate::provider::ChatProvider;
+use crate::types::{
+    ChatChunk, ChatRequest, ChatResponse, ChatStream, ResponseFormat, ToolChoice, UpstreamModel,
+};
+
+/// Configuration needed to construct an adapter.
+#[derive(Debug, Clone)]
+pub struct AdapterConfig {
+    pub id: String,
+    pub kind: ProviderKind,
+    pub base_url: String,
+    pub api_key: SecretType,
+    pub timeout_ms: u64,
+    pub max_retries: u32,
+    pub headers: HashMap<String, String>,
+}
+
+impl AdapterConfig {
+    /// Build from a resolved provider configuration (api_key already resolved).
+    pub fn from_parts(
+        id: impl Into<String>,
+        kind: ProviderKind,
+        base_url: impl Into<String>,
+        api_key: SecretType,
+        timeout_ms: u64,
+        max_retries: u32,
+        headers: HashMap<String, String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            base_url: base_url.into(),
+            api_key,
+            timeout_ms,
+            max_retries,
+            headers,
+        }
+    }
+}
+
+struct AdapterInner {
+    id: String,
+    kind: ProviderKind,
+    base_url: String,
+    api_key: SecretType,
+    client: reqwest::Client,
+    headers: HashMap<String, String>,
+}
+
+/// A concrete provider adapter implementing [`ChatProvider`].
+#[derive(Clone)]
+pub struct ProviderAdapter {
+    inner: Arc<AdapterInner>,
+}
+
+impl ProviderAdapter {
+    pub fn new(cfg: AdapterConfig) -> PResult<Self> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(cfg.timeout_ms.max(1)))
+            .build()
+            .map_err(|e| phoenix_core::PhoenixError::provider(cfg.id.clone(), e.to_string()))?;
+        Ok(Self {
+            inner: Arc::new(AdapterInner {
+                id: cfg.id,
+                kind: cfg.kind,
+                base_url: cfg.base_url,
+                api_key: cfg.api_key,
+                client,
+                headers: cfg.headers,
+            }),
+        })
+    }
+
+    fn endpoint(&self, path: &str) -> String {
+        let base = self.inner.base_url.trim_end_matches('/');
+        match self.inner.kind {
+            ProviderKind::Gemini => format!("{}{}?key={}", base, path, self.inner.api_key.expose()),
+            _ => format!("{}{}", base, path),
+        }
+    }
+
+    fn request_builder(&self, path: &str) -> reqwest::RequestBuilder {
+        let url = self.endpoint(path);
+        let mut rb = self.inner.client.request(reqwest::Method::POST, &url);
+        match self.inner.kind {
+            ProviderKind::Anthropic => {
+                rb = rb
+                    .header("x-api-key", self.inner.api_key.expose())
+                    .header("anthropic-version", "2023-06-01")
+                    .header("anthropic-dangerous-direct-browser-access", "true");
+            }
+            ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
+                if !self.inner.api_key.is_empty() {
+                    rb = rb.header(
+                        "Authorization",
+                        format!("Bearer {}", self.inner.api_key.expose()),
+                    );
+                }
+            }
+            ProviderKind::Gemini => { /* key is in the URL */ }
+        }
+        for (k, v) in &self.inner.headers {
+            rb = rb.header(k, v);
+        }
+        rb
+    }
+
+    fn get_builder(&self, path: &str) -> reqwest::RequestBuilder {
+        let url = self.endpoint(path);
+        let mut rb = self.inner.client.request(reqwest::Method::GET, &url);
+        for (k, v) in &self.inner.headers {
+            rb = rb.header(k, v);
+        }
+        rb
+    }
+}
+
+#[async_trait]
+impl ChatProvider for ProviderAdapter {
+    fn id(&self) -> &str {
+        &self.inner.id
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind
+    }
+
+    async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
+        match self.inner.kind {
+            ProviderKind::OpenAiCompatible => {
+                let body = self.to_openai_request(req, false)?;
+                let resp = self
+                    .request_builder("/chat/completions")
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                self.from_openai_response(v)
+            }
+            ProviderKind::Anthropic => {
+                let (system, messages) = to_anthropic_messages(&req.messages);
+                let body = self.to_anthropic_request(req, &system, &messages, false)?;
+                let resp = self
+                    .request_builder("/v1/messages")
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                self.from_anthropic_response(v)
+            }
+            ProviderKind::Gemini => {
+                let body = self.to_gemini_request(req)?;
+                // model name is embedded in the request body; endpoint uses a fixed path.
+                let resp = self
+                    .request_builder(&format!("/v1beta/models/{}:generateContent", req.model))
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                self.from_gemini_response(v)
+            }
+            ProviderKind::Ollama => {
+                let body = self.to_ollama_request(req)?;
+                let resp = self
+                    .request_builder("/api/chat")
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                self.from_ollama_response(v)
+            }
+        }
+    }
+
+    async fn stream(&self, req: ChatRequest) -> PResult<ChatStream> {
+        match self.inner.kind {
+            ProviderKind::OpenAiCompatible => self.stream_openai(req).await,
+            ProviderKind::Anthropic => self.stream_anthropic(req).await,
+            ProviderKind::Ollama => self.stream_ollama(req).await,
+            ProviderKind::Gemini => Err(phoenix_core::PhoenixError::provider(
+                self.inner.id.clone(),
+                "gemini streaming is not implemented; use complete()",
+            )),
+        }
+    }
+
+    async fn list_models(&self) -> PResult<Vec<UpstreamModel>> {
+        match self.inner.kind {
+            ProviderKind::OpenAiCompatible => {
+                let resp = self.get_builder("/models").send().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let mut out = Vec::new();
+                if let Some(arr) = v["data"].as_array() {
+                    for m in arr {
+                        out.push(UpstreamModel {
+                            id: m["id"].as_str().unwrap_or_default().to_string(),
+                            owned_by: m["owned_by"].as_str().map(|s| s.to_string()),
+                            context_window: None,
+                            capabilities: Vec::new(),
+                        });
+                    }
+                }
+                Ok(out)
+            }
+            ProviderKind::Ollama => {
+                let resp = self.get_builder("/api/tags").send().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let mut out = Vec::new();
+                if let Some(arr) = v["models"].as_array() {
+                    for m in arr {
+                        out.push(UpstreamModel {
+                            id: m["name"].as_str().unwrap_or_default().to_string(),
+                            owned_by: Some("ollama".into()),
+                            context_window: m["details"]["parameter_size"]
+                                .as_str()
+                                .and_then(|s| s.parse::<u32>().ok()),
+                            capabilities: Vec::new(),
+                        });
+                    }
+                }
+                Ok(out)
+            }
+            ProviderKind::Gemini => {
+                let resp = self
+                    .get_builder("/v1beta/models")
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let mut out = Vec::new();
+                if let Some(arr) = v["models"].as_array() {
+                    for m in arr {
+                        let name = m["name"].as_str().unwrap_or_default();
+                        let short = name.rsplit('/').next().unwrap_or(name).to_string();
+                        if short.contains("gemini") {
+                            out.push(UpstreamModel {
+                                id: short,
+                                owned_by: m["ownedBy"].as_str().map(|s| s.to_string()),
+                                context_window: m["inputTokenLimit"].as_u64().map(|v| v as u32),
+                                capabilities: Vec::new(),
+                            });
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ProviderKind::Anthropic => Ok(Vec::new()),
+        }
+    }
+
+    async fn embeddings(&self, model: &str, texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+        match self.inner.kind {
+            ProviderKind::OpenAiCompatible => {
+                let body = json!({ "model": model, "input": texts });
+                let resp = self
+                    .request_builder("/embeddings")
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let mut out = Vec::with_capacity(texts.len());
+                if let Some(arr) = v["data"].as_array() {
+                    for item in arr {
+                        if let Some(vec) = item["embedding"].as_array() {
+                            out.push(
+                                vec.iter()
+                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
+                                    .collect(),
+                            );
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ProviderKind::Ollama => {
+                let body = json!({ "model": model, "input": texts });
+                let resp = self
+                    .request_builder("/api/embed")
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let mut out = Vec::with_capacity(texts.len());
+                if let Some(arr) = v["embeddings"].as_array() {
+                    for item in arr {
+                        if let Some(vec) = item.as_array() {
+                            out.push(
+                                vec.iter()
+                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
+                                    .collect(),
+                            );
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ProviderKind::Gemini => {
+                let requests: Vec<Value> = texts
+                    .iter()
+                    .map(|t| {
+                        json!({
+                            "model": format!("models/{}", model),
+                            "content": { "parts": [{ "text": t }] }
+                        })
+                    })
+                    .collect();
+                let body = json!({ "requests": requests });
+                let resp = self
+                    .request_builder(&format!("/v1beta/models/{}:batchEmbedContents", model))
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let v: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                let mut out = Vec::with_capacity(texts.len());
+                if let Some(arr) = v["embeddings"].as_array() {
+                    for item in arr {
+                        if let Some(vec) = item["values"].as_array() {
+                            out.push(
+                                vec.iter()
+                                    .filter_map(|x| x.as_f64().map(|f| f as f32))
+                                    .collect(),
+                            );
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ProviderKind::Anthropic => Err(phoenix_core::PhoenixError::provider(
+                self.inner.id.clone(),
+                "anthropic does not expose a public embeddings endpoint",
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Request translation
+// ---------------------------------------------------------------------------
+
+impl ProviderAdapter {
+    fn to_openai_request(&self, req: &ChatRequest, stream: bool) -> PResult<Value> {
+        let messages = req
+            .messages
+            .iter()
+            .map(openai_message)
+            .collect::<PResult<Vec<Value>>>()?;
+        let mut body = json!({
+            "model": req.model,
+            "messages": messages,
+        });
+        if !req.tools.is_empty() {
+            body["tools"] = json!(req.tools.iter().map(openai_tool).collect::<Vec<Value>>());
+        }
+        if let Some(tc) = &req.tool_choice {
+            body["tool_choice"] = openai_tool_choice(tc);
+        }
+        if let Some(mt) = req.max_tokens {
+            body["max_tokens"] = json!(mt);
+        }
+        if let Some(t) = req.temperature {
+            body["temperature"] = json!(t);
+        }
+        if let Some(tp) = req.top_p {
+            body["top_p"] = json!(tp);
+        }
+        if !req.stop.is_empty() {
+            body["stop"] = json!(req.stop);
+        }
+        if let Some(re) = req.reasoning_effort {
+            body["reasoning_effort"] = json!(re.as_str());
+        }
+        if let Some(rf) = &req.response_format {
+            body["response_format"] = openai_response_format(rf);
+        }
+        if stream {
+            body["stream"] = json!(true);
+            body["stream_options"] = json!({ "include_usage": true });
+        }
+        for (k, v) in &req.extra {
+            body[k] = v.clone();
+        }
+        Ok(body)
+    }
+
+    fn to_anthropic_request(
+        &self,
+        req: &ChatRequest,
+        system: &Option<String>,
+        messages: &[Value],
+        stream: bool,
+    ) -> PResult<Value> {
+        let mut body = json!({ "model": req.model, "messages": messages });
+        if let Some(sys) = system {
+            body["system"] = json!(sys);
+        }
+        if !req.tools.is_empty() {
+            body["tools"] = json!(req.tools.iter().map(anthropic_tool).collect::<Vec<Value>>());
+        }
+        if let Some(tc) = &req.tool_choice {
+            body["tool_choice"] = anthropic_tool_choice(tc);
+        }
+        body["max_tokens"] = json!(req.max_tokens.unwrap_or(4096));
+        if let Some(t) = req.temperature {
+            body["temperature"] = json!(t);
+        }
+        if let Some(tp) = req.top_p {
+            body["top_p"] = json!(tp);
+        }
+        if let Some(rf) = &req.response_format {
+            if let ResponseFormat::JsonSchema { schema, name } = rf {
+                body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": name, "schema": schema } });
+            } else if matches!(rf, ResponseFormat::JsonObject) {
+                body["response_format"] = json!({ "type": "json_object" });
+            }
+        }
+        if stream {
+            body["stream"] = json!(true);
+        }
+        for (k, v) in &req.extra {
+            body[k] = v.clone();
+        }
+        Ok(body)
+    }
+
+    fn to_gemini_request(&self, req: &ChatRequest) -> PResult<Value> {
+        let mut contents: Vec<Value> = Vec::with_capacity(req.messages.len());
+        let mut system_instruction: Option<String> = None;
+        for m in &req.messages {
+            match m.role {
+                Role::System => {
+                    system_instruction = Some(m.text());
+                }
+                Role::User | Role::Assistant => {
+                    let role = if m.role == Role::User {
+                        "user"
+                    } else {
+                        "model"
+                    };
+                    let parts = message_parts_to_gemini(m);
+                    contents.push(json!({ "role": role, "parts": parts }));
+                }
+                Role::Tool => {
+                    // Gemini expects functionResponse inside a user turn.
+                    let parts: Vec<Value> = m
+                        .tool_call_id
+                        .iter()
+                        .map(|_id| {
+                            json!({
+                                "functionResponse": {
+                                    "name": m.name.clone().unwrap_or_default(),
+                                    "response": { "content": m.text() }
+                                }
+                            })
+                        })
+                        .collect();
+                    contents.push(json!({ "role": "user", "parts": parts }));
+                }
+            }
+        }
+        let mut body = json!({ "contents": contents });
+        if let Some(sys) = system_instruction {
+            body["systemInstruction"] = json!({ "parts": [{ "text": sys }] });
+        }
+        if !req.tools.is_empty() {
+            body["tools"] = json!([{
+                "functionDeclarations": req.tools.iter().map(gemini_tool).collect::<Vec<Value>>()
+            }]);
+        }
+        let mut gen = json!({});
+        if let Some(mt) = req.max_tokens {
+            gen["maxOutputTokens"] = json!(mt);
+        }
+        if let Some(t) = req.temperature {
+            gen["temperature"] = json!(t);
+        }
+        if let Some(tp) = req.top_p {
+            gen["topP"] = json!(tp);
+        }
+        if let Some(rf) = &req.response_format {
+            if let ResponseFormat::JsonSchema { schema, .. } = rf {
+                gen["responseSchema"] = schema.clone();
+                gen["responseMimeType"] = json!("application/json");
+            } else if matches!(rf, ResponseFormat::JsonObject) {
+                gen["responseMimeType"] = json!("application/json");
+            }
+        }
+        body["generationConfig"] = gen;
+        Ok(body)
+    }
+
+    fn to_ollama_request(&self, req: &ChatRequest) -> PResult<Value> {
+        let messages = req
+            .messages
+            .iter()
+            .map(openai_message)
+            .collect::<PResult<Vec<Value>>>()?;
+        let mut body = json!({
+            "model": req.model,
+            "messages": messages,
+            "stream": false,
+        });
+        if !req.tools.is_empty() {
+            body["tools"] = json!(req.tools.iter().map(openai_tool).collect::<Vec<Value>>());
+        }
+        if let Some(mt) = req.max_tokens {
+            body["options"]["num_predict"] = json!(mt);
+        }
+        if let Some(t) = req.temperature {
+            body["options"]["temperature"] = json!(t);
+        }
+        if let Some(tp) = req.top_p {
+            body["options"]["top_p"] = json!(tp);
+        }
+        Ok(body)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Response translation
+// ---------------------------------------------------------------------------
+
+impl ProviderAdapter {
+    fn from_openai_response(&self, v: Value) -> PResult<ChatResponse> {
+        let mut content = String::new();
+        let mut reasoning = None;
+        let mut tool_calls: Vec<ToolCall> = Vec::new();
+        if let Some(choices) = v["choices"].as_array() {
+            if let Some(ch) = choices.first() {
+                if let Some(c) = ch["message"]["content"].as_str() {
+                    content.push_str(c);
+                }
+                if let Some(rc) = ch["message"]["reasoning_content"].as_str() {
+                    reasoning = Some(rc.to_string());
+                }
+                if let Some(tcs) = ch["message"]["tool_calls"].as_array() {
+                    for tc in tcs {
+                        let name = tc["function"]["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string();
+                        let args = tc["function"]["arguments"]
+                            .as_str()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                            .unwrap_or(Value::Null);
+                        let id = tc["id"]
+                            .as_str()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| format!("call_{}", Uuid::now_v7().simple()));
+                        tool_calls.push(ToolCall {
+                            id,
+                            name,
+                            arguments: args,
+                        });
+                    }
+                }
+                let fr = map_finish_reason(ch["finish_reason"].as_str());
+                return Ok(ChatResponse {
+                    content,
+                    tool_calls,
+                    reasoning_content: reasoning,
+                    finish_reason: fr.0,
+                    usage: parse_openai_usage(&v["usage"]),
+                    model: v["model"].as_str().unwrap_or_default().to_string(),
+                    latency_ms: 0,
+                    raw_finish: fr.1,
+                });
+            }
+        }
+        Err(phoenix_core::PhoenixError::provider(
+            self.inner.id.clone(),
+            "response contained no choices",
+        ))
+    }
+
+    fn from_anthropic_response(&self, v: Value) -> PResult<ChatResponse> {
+        let mut content = String::new();
+        let mut tool_calls: Vec<ToolCall> = Vec::new();
+        if let Some(blocks) = v["content"].as_array() {
+            for b in blocks {
+                match b["type"].as_str() {
+                    Some("text") => {
+                        if let Some(t) = b["text"].as_str() {
+                            content.push_str(t);
+                        }
+                    }
+                    Some("tool_use") => {
+                        let name = b["name"].as_str().unwrap_or_default().to_string();
+                        let id = b["id"].as_str().unwrap_or_default().to_string();
+                        let input = b["input"].clone();
+                        tool_calls.push(ToolCall {
+                            id,
+                            name,
+                            arguments: if input.is_null() {
+                                Value::Object(serde_json::Map::new())
+                            } else {
+                                input
+                            },
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let fr = match v["stop_reason"].as_str() {
+            Some("tool_use") => (FinishReason::ToolCalls, Some("tool_use".to_string())),
+            Some("max_tokens") => (FinishReason::Length, Some("max_tokens".to_string())),
+            Some("stop_sequence") => (FinishReason::Stop, Some("stop_sequence".to_string())),
+            _ => (FinishReason::Stop, None),
+        };
+        Ok(ChatResponse {
+            content,
+            tool_calls,
+            reasoning_content: None,
+            finish_reason: fr.0,
+            usage: parse_anthropic_usage(&v["usage"]),
+            model: self.inner.id.clone(),
+            latency_ms: 0,
+            raw_finish: fr.1,
+        })
+    }
+
+    fn from_gemini_response(&self, v: Value) -> PResult<ChatResponse> {
+        let mut content = String::new();
+        let mut tool_calls: Vec<ToolCall> = Vec::new();
+        if let Some(cands) = v["candidates"].as_array() {
+            if let Some(c) = cands.first() {
+                if let Some(parts) = c["content"]["parts"].as_array() {
+                    for p in parts {
+                        if let Some(t) = p["text"].as_str() {
+                            content.push_str(t);
+                        }
+                        if let Some(fncall) = p["functionCall"].as_object() {
+                            let name = fncall
+                                .get("name")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            let args = fncall
+                                .get("args")
+                                .cloned()
+                                .unwrap_or(Value::Object(serde_json::Map::new()));
+                            tool_calls.push(ToolCall {
+                                id: format!("call_{}", Uuid::now_v7().simple()),
+                                name,
+                                arguments: args,
+                            });
+                        }
+                    }
+                }
+                let fr = match c["finishReason"].as_str() {
+                    Some("STOP") => (FinishReason::Stop, Some("STOP".to_string())),
+                    Some("MAX_TOKENS") => (FinishReason::Length, Some("MAX_TOKENS".to_string())),
+                    Some("SAFETY") => (FinishReason::ContentFilter, Some("SAFETY".to_string())),
+                    _ => (
+                        FinishReason::Unknown(c["finishReason"].as_str().unwrap_or("").to_string()),
+                        None,
+                    ),
+                };
+                return Ok(ChatResponse {
+                    content,
+                    tool_calls,
+                    reasoning_content: None,
+                    finish_reason: fr.0,
+                    usage: parse_gemini_usage(&v["usageMetadata"]),
+                    model: self.inner.id.clone(),
+                    latency_ms: 0,
+                    raw_finish: fr.1,
+                });
+            }
+        }
+        Err(phoenix_core::PhoenixError::provider(
+            self.inner.id.clone(),
+            "gemini response contained no candidates",
+        ))
+    }
+
+    fn from_ollama_response(&self, v: Value) -> PResult<ChatResponse> {
+        let mut content = String::new();
+        let mut tool_calls: Vec<ToolCall> = Vec::new();
+        if let Some(msg) = v["message"].as_object() {
+            if let Some(t) = msg.get("content").and_then(|x| x.as_str()) {
+                content.push_str(t);
+            }
+            if let Some(tcs) = msg.get("tool_calls").and_then(|x| x.as_array()) {
+                for tc in tcs {
+                    let name = tc["function"]["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                    let raw_args = &tc["function"]["arguments"];
+                    let args = if raw_args.is_null() {
+                        Value::Object(serde_json::Map::new())
+                    } else {
+                        raw_args.clone()
+                    };
+                    tool_calls.push(ToolCall {
+                        id: format!("call_{}", Uuid::now_v7().simple()),
+                        name,
+                        arguments: args,
+                    });
+                }
+            }
+        }
+        let fr = if v["done"].as_bool().unwrap_or(true) {
+            (FinishReason::Stop, Some("stop".to_string()))
+        } else {
+            (FinishReason::Unknown("incomplete".into()), None)
+        };
+        Ok(ChatResponse {
+            content,
+            tool_calls,
+            reasoning_content: None,
+            finish_reason: fr.0,
+            usage: Usage {
+                input_tokens: v["prompt_eval_count"].as_u64().unwrap_or(0),
+                output_tokens: v["eval_count"].as_u64().unwrap_or(0),
+                ..Default::default()
+            },
+            model: self.inner.id.clone(),
+            latency_ms: 0,
+            raw_finish: fr.1,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Streaming
+// ---------------------------------------------------------------------------
+
+impl ProviderAdapter {
+    async fn stream_openai(&self, req: ChatRequest) -> PResult<ChatStream> {
+        let body = self.to_openai_request(&req, true)?;
+        let resp = self
+            .request_builder("/chat/completions")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+            })?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(map_http_error(&self.inner.id, resp).await);
+        }
+        let provider = self.inner.id.clone();
+        let s = sse_data_lines(resp, &provider);
+        let st = stream! {
+            let mut buf = Box::pin(s);
+            while let Some(item) = buf.next().await {
+                let data = match item {
+                    Ok(d) => d,
+                    Err(e) => { yield Err(e); return; }
+                };
+                let v: Value = match serde_json::from_str(&data) {
+                    Ok(v) => v,
+                    Err(_) => continue, // ignore keepalive/parse noise
+                };
+                if let Some(choices) = v["choices"].as_array() {
+                    for ch in choices {
+                        let mut chunk = ChatChunk::default();
+                        if let Some(text) = ch["delta"]["content"].as_str() {
+                            chunk.delta_text = text.to_string();
+                        }
+                        if let Some(rc) = ch["delta"]["reasoning_content"].as_str() {
+                            chunk.delta_reasoning = rc.to_string();
+                        }
+                        if let Some(tcs) = ch["delta"]["tool_calls"].as_array() {
+                            for tc in tcs {
+                                let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                                chunk.tool_call_index = Some(idx);
+                                if let Some(id) = tc["id"].as_str() {
+                                    chunk.tool_call_id = Some(id.to_string());
+                                }
+                                if let Some(name) = tc["function"]["name"].as_str() {
+                                    chunk.tool_call_name = Some(name.to_string());
+                                }
+                                if let Some(args) = tc["function"]["arguments"].as_str() {
+                                    chunk.tool_call_arguments_delta = Some(args.to_string());
+                                }
+                            }
+                        }
+                        if let Some(fr) = ch["finish_reason"].as_str() {
+                            let m = map_finish_reason(Some(fr));
+                            chunk.finish_reason = Some(m.0);
+                            chunk.raw_finish = m.1;
+                        }
+                        if !chunk.delta_text.is_empty()
+                            || !chunk.delta_reasoning.is_empty()
+                            || chunk.tool_call_id.is_some()
+                            || chunk.tool_call_name.is_some()
+                            || chunk.tool_call_arguments_delta.is_some()
+                            || chunk.finish_reason.is_some()
+                        {
+                            yield Ok(chunk);
+                        }
+                    }
+                }
+                if let Some(usage) = v["usage"].as_object() {
+                    let u = parse_openai_usage(&Value::Object(usage.clone()));
+                    if u.input_tokens > 0 || u.output_tokens > 0 {
+                        let mut chunk = ChatChunk::default();
+                        chunk.usage = Some(u);
+                        yield Ok(chunk);
+                    }
+                }
+            }
+        };
+        Ok(Box::pin(st))
+    }
+
+    async fn stream_anthropic(&self, req: ChatRequest) -> PResult<ChatStream> {
+        let (system, messages) = to_anthropic_messages(&req.messages);
+        let body = self.to_anthropic_request(&req, &system, &messages, true)?;
+        let resp = self
+            .request_builder("/v1/messages")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+            })?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(map_http_error(&self.inner.id, resp).await);
+        }
+        let provider = self.inner.id.clone();
+        let s = sse_event_lines(resp, &provider);
+        let st = stream! {
+            // Accumulate partial JSON tool-call arguments across input_json_delta events.
+            let mut buf = Box::pin(s);
+            let mut partial_args: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+            while let Some(item) = buf.next().await {
+                let (event, data) = match item {
+                    Ok(d) => d,
+                    Err(e) => { yield Err(e); return; }
+                };
+                let v: Value = match serde_json::from_str(&data) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                match event.as_str() {
+                    "content_block_delta" => {
+                        if let Some(delta) = v["delta"].as_object() {
+                            let mut chunk = ChatChunk::default();
+                            if delta.get("type").and_then(|x| x.as_str()) == Some("text_delta") {
+                                if let Some(t) = delta.get("text").and_then(|x| x.as_str()) {
+                                    chunk.delta_text = t.to_string();
+                                }
+                            } else if delta.get("type").and_then(|x| x.as_str()) == Some("input_json_delta") {
+                                if let Some(pj) = delta.get("partial_json").and_then(|x| x.as_str()) {
+                                    let idx = v["index"].as_u64().unwrap_or(0) as usize;
+                                    partial_args.entry(idx).or_default().push_str(pj);
+                                    chunk.tool_call_index = Some(idx);
+                                    chunk.tool_call_arguments_delta = Some(pj.to_string());
+                                }
+                            }
+                            if !chunk.delta_text.is_empty() || chunk.tool_call_arguments_delta.is_some() {
+                                yield Ok(chunk);
+                            }
+                        }
+                    }
+                    "content_block_start" => {
+                        // Announce a new tool_use block by name.
+                        if v["content_block"]["type"].as_str() == Some("tool_use") {
+                            let mut chunk = ChatChunk::default();
+                            chunk.tool_call_index = v["index"].as_u64().map(|i| i as usize);
+                            chunk.tool_call_id = v["content_block"]["id"].as_str().map(|s| s.to_string());
+                            chunk.tool_call_name = v["content_block"]["name"].as_str().map(|s| s.to_string());
+                            yield Ok(chunk);
+                        }
+                    }
+                    "message_delta" => {
+                        if let Some(fr) = v["delta"]["stop_reason"].as_str() {
+                            let m = match fr {
+                                "tool_use" => (FinishReason::ToolCalls, Some("tool_use".to_string())),
+                                "max_tokens" => (FinishReason::Length, Some("max_tokens".to_string())),
+                                _ => (FinishReason::Stop, Some(fr.to_string())),
+                            };
+                            let mut chunk = ChatChunk::default();
+                            chunk.finish_reason = Some(m.0);
+                            chunk.raw_finish = m.1;
+                            yield Ok(chunk);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        };
+        Ok(Box::pin(st))
+    }
+
+    async fn stream_ollama(&self, req: ChatRequest) -> PResult<ChatStream> {
+        let mut body = self.to_ollama_request(&req)?;
+        body["stream"] = json!(true);
+        let resp = self
+            .request_builder("/api/chat")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+            })?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(map_http_error(&self.inner.id, resp).await);
+        }
+        let provider = self.inner.id.clone();
+        let s = ndjson_lines(resp, &provider);
+        let st = stream! {
+            let mut buf = Box::pin(s);
+            while let Some(item) = buf.next().await {
+                let data = match item {
+                    Ok(d) => d,
+                    Err(e) => { yield Err(e); return; }
+                };
+                let v: Value = match serde_json::from_str(&data) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                let mut chunk = ChatChunk::default();
+                if let Some(t) = v["message"]["content"].as_str() {
+                    chunk.delta_text = t.to_string();
+                }
+                if let Some(tcs) = v["message"]["tool_calls"].as_array() {
+                    for tc in tcs {
+                        let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                        chunk.tool_call_index = Some(idx);
+                        if let Some(name) = tc["function"]["name"].as_str() {
+                            chunk.tool_call_name = Some(name.to_string());
+                        }
+                        if let Some(args) = tc["function"]["arguments"].as_str() {
+                            chunk.tool_call_arguments_delta = Some(args.to_string());
+                        }
+                    }
+                }
+                if !chunk.delta_text.is_empty() || chunk.tool_call_arguments_delta.is_some() {
+                    yield Ok(chunk);
+                }
+            }
+        };
+        Ok(Box::pin(st))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core::PhoenixError {
+    let status = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default();
+    let retryable = status == 408 || status == 409 || status == 429 || status >= 500;
+    if status == 429 {
+        phoenix_core::PhoenixError::RateLimited {
+            provider: provider.to_string(),
+            retry_after_ms: 1000,
+        }
+    } else {
+        phoenix_core::PhoenixError::Provider {
+            provider: provider.to_string(),
+            message: text.chars().take(500).collect(),
+            status: Some(status),
+            retryable,
+        }
+    }
+}
+
+fn map_finish_reason(reason: Option<&str>) -> (FinishReason, Option<String>) {
+    match reason {
+        Some("stop") => (FinishReason::Stop, Some("stop".into())),
+        Some("tool_calls") | Some("tool_use") => {
+            (FinishReason::ToolCalls, Some("tool_calls".into()))
+        }
+        Some("length") => (FinishReason::Length, Some("length".into())),
+        Some("content_filter") => (FinishReason::ContentFilter, Some("content_filter".into())),
+        Some(other) => (
+            FinishReason::Unknown(other.to_string()),
+            Some(other.to_string()),
+        ),
+        None => (FinishReason::Stop, None),
+    }
+}
+
+fn parse_openai_usage(v: &Value) -> Usage {
+    Usage {
+        input_tokens: v["prompt_tokens"].as_u64().unwrap_or(0),
+        output_tokens: v["completion_tokens"].as_u64().unwrap_or(0),
+        cached_input_tokens: v["prompt_tokens_details"]["cached_tokens"].as_u64(),
+        reasoning_tokens: v["completion_tokens_details"]["reasoning_tokens"].as_u64(),
+        ..Default::default()
+    }
+}
+
+fn parse_anthropic_usage(v: &Value) -> Usage {
+    Usage {
+        input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
+        output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
+        ..Default::default()
+    }
+}
+
+fn parse_gemini_usage(v: &Value) -> Usage {
+    Usage {
+        input_tokens: v["promptTokenCount"].as_u64().unwrap_or(0),
+        output_tokens: v["candidatesTokenCount"].as_u64().unwrap_or(0),
+        ..Default::default()
+    }
+}
+
+fn openai_message(m: &Message) -> PResult<Value> {
+    let mut parts = Vec::new();
+    let mut has_image = false;
+    for p in &m.parts {
+        match p {
+            phoenix_core::ContentPart::Text { text } => {
+                parts.push(json!({ "type": "text", "text": text }))
+            }
+            phoenix_core::ContentPart::Image {
+                media_type,
+                url,
+                data_base64,
+            } => {
+                has_image = true;
+                if let Some(d) = data_base64 {
+                    parts.push(json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", media_type, d) } }));
+                } else if let Some(u) = url {
+                    parts.push(json!({ "type": "image_url", "image_url": { "url": u } }));
+                }
+            }
+            phoenix_core::ContentPart::File { .. } => {
+                parts.push(json!({ "type": "text", "text": "[file attachment]" }))
+            }
+        }
+    }
+    let content = if has_image {
+        Value::Array(parts)
+    } else {
+        json!(m.text())
+    };
+
+    let mut msg = json!({ "role": m.role.as_str(), "content": content });
+    if m.role == Role::Assistant && !m.tool_calls.is_empty() {
+        msg["tool_calls"] = json!(m
+            .tool_calls
+            .iter()
+            .map(|tc| json!({
+                "id": tc.id,
+                "type": "function",
+                "function": { "name": tc.name, "arguments": tc.arguments.to_string() }
+            }))
+            .collect::<Vec<Value>>());
+    }
+    if m.role == Role::Tool {
+        if let Some(id) = &m.tool_call_id {
+            msg["tool_call_id"] = json!(id);
+        }
+        if let Some(name) = &m.name {
+            msg["name"] = json!(name);
+        }
+        msg["role"] = json!("tool");
+    }
+    Ok(msg)
+}
+
+fn openai_tool(t: &ToolSpec) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": t.name,
+            "description": t.description,
+            "parameters": t.input_schema,
+        }
+    })
+}
+
+fn openai_tool_choice(tc: &ToolChoice) -> Value {
+    match tc {
+        ToolChoice::Auto => json!("auto"),
+        ToolChoice::None => json!("none"),
+        ToolChoice::Required => json!("required"),
+        ToolChoice::Tool(name) => json!({ "type": "function", "function": { "name": name } }),
+    }
+}
+
+fn openai_response_format(rf: &ResponseFormat) -> Value {
+    match rf {
+        ResponseFormat::Text => json!("text"),
+        ResponseFormat::JsonObject => json!({ "type": "json_object" }),
+        ResponseFormat::JsonSchema { schema, name } => json!({
+            "type": "json_schema",
+            "json_schema": { "name": name, "schema": schema }
+        }),
+    }
+}
+
+fn anthropic_tool(t: &ToolSpec) -> Value {
+    json!({
+        "name": t.name,
+        "description": t.description,
+        "input_schema": t.input_schema,
+    })
+}
+
+fn anthropic_tool_choice(tc: &ToolChoice) -> Value {
+    match tc {
+        ToolChoice::Auto => json!({ "type": "auto" }),
+        ToolChoice::None => json!({ "type": "none" }),
+        ToolChoice::Required => json!({ "type": "any" }),
+        ToolChoice::Tool(name) => json!({ "type": "tool", "name": name }),
+    }
+}
+
+fn gemini_tool(t: &ToolSpec) -> Value {
+    json!({
+        "name": t.name,
+        "description": t.description,
+        "parameters": t.input_schema,
+    })
+}
+
+fn message_parts_to_gemini(m: &Message) -> Vec<Value> {
+    let mut parts = Vec::new();
+    for p in &m.parts {
+        match p {
+            phoenix_core::ContentPart::Text { text } => parts.push(json!({ "text": text })),
+            phoenix_core::ContentPart::Image {
+                media_type,
+                url,
+                data_base64,
+            } => {
+                if let Some(d) = data_base64 {
+                    parts.push(json!({ "inline_data": { "mime_type": media_type, "data": d } }));
+                } else if let Some(u) = url {
+                    parts.push(json!({ "file_data": { "mime_type": media_type, "file_uri": u } }));
+                }
+            }
+            phoenix_core::ContentPart::File {
+                media_type,
+                name,
+                data_base64,
+            } => {
+                if let Some(d) = data_base64 {
+                    parts.push(json!({ "inline_data": { "mime_type": media_type, "data": d } }));
+                } else {
+                    parts.push(json!({ "text": format!("[file: {}]", name) }));
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        parts.push(json!({ "text": "" }));
+    }
+    parts
+}
+
+/// Convert Phoenix message roles into Anthropic's shape, extracting a system prompt and
+/// grouping consecutive tool results into a single user turn.
+fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
+    let mut system: Option<String> = None;
+    let mut out: Vec<Value> = Vec::new();
+    for m in messages {
+        match m.role {
+            Role::System => {
+                system = Some(m.text());
+            }
+            Role::Assistant => {
+                let mut content = Vec::new();
+                let text = m.text();
+                if !text.is_empty() {
+                    content.push(json!({ "type": "text", "text": text }));
+                }
+                for tc in &m.tool_calls {
+                    content.push(json!({
+                        "type": "tool_use",
+                        "id": tc.id,
+                        "name": tc.name,
+                        "input": tc.arguments
+                    }));
+                }
+                out.push(json!({ "role": "assistant", "content": content }));
+            }
+            Role::User => {
+                out.push(json!({ "role": "user", "content": m.text() }));
+            }
+            Role::Tool => {
+                let result_block = json!({
+                    "type": "tool_result",
+                    "tool_use_id": m.tool_call_id.clone().unwrap_or_default(),
+                    "content": m.text(),
+                });
+                // Merge into a preceding tool_result user turn when possible.
+                if let Some(last) = out.last_mut() {
+                    if last["role"].as_str() == Some("user") && last["content"].is_array() {
+                        let arr = last["content"].as_array_mut().unwrap();
+                        if !arr.is_empty() && arr[0]["type"].as_str() == Some("tool_result") {
+                            arr.push(result_block);
+                            continue;
+                        }
+                    }
+                }
+                out.push(json!({ "role": "user", "content": vec![result_block] }));
+            }
+        }
+    }
+    (system, out)
+}
+
+/// Stream SSE `data:` payloads from an HTTP byte stream.
+fn sse_data_lines(
+    resp: reqwest::Response,
+    provider: &str,
+) -> impl futures_util::Stream<Item = PResult<String>> + Send {
+    let provider = provider.to_string();
+    let mut buf = String::new();
+    let mut bytes = Box::pin(resp.bytes_stream());
+    stream! {
+        while let Some(chunk) = bytes.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), e.to_string())); return; }
+            };
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(nl) = buf.find('\n') {
+                let line: String = buf.drain(..=nl).collect();
+                let line = line.trim_end_matches(['\r', '\n']).to_string();
+                if line.starts_with("data:") {
+                    let data = line["data:".len()..].trim_start().to_string();
+                    if data == "[DONE]" {
+                        return;
+                    }
+                    yield Ok(data);
+                }
+            }
+        }
+    }
+}
+
+/// Stream Anthropic SSE `event:`/`data:` pairs.
+fn sse_event_lines(
+    resp: reqwest::Response,
+    provider: &str,
+) -> impl futures_util::Stream<Item = PResult<(String, String)>> + Send {
+    let provider = provider.to_string();
+    let mut buf = String::new();
+    let mut bytes = Box::pin(resp.bytes_stream());
+    stream! {
+        let mut pending_event = String::new();
+        while let Some(chunk) = bytes.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), e.to_string())); return; }
+            };
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(nl) = buf.find('\n') {
+                let line: String = buf.drain(..=nl).collect();
+                let line = line.trim_end_matches(['\r', '\n']).to_string();
+                if line.starts_with("event:") {
+                    pending_event = line["event:".len()..].trim_start().to_string();
+                } else if line.starts_with("data:") {
+                    let data = line["data:".len()..].trim_start().to_string();
+                    if data == "[DONE]" {
+                        return;
+                    }
+                    let event = std::mem::take(&mut pending_event);
+                    yield Ok((event, data));
+                }
+            }
+        }
+    }
+}
+
+/// Stream newline-delimited JSON (Ollama) payloads.
+fn ndjson_lines(
+    resp: reqwest::Response,
+    provider: &str,
+) -> impl futures_util::Stream<Item = PResult<String>> + Send {
+    let provider = provider.to_string();
+    let mut buf = String::new();
+    let mut bytes = Box::pin(resp.bytes_stream());
+    stream! {
+        while let Some(chunk) = bytes.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), e.to_string())); return; }
+            };
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(nl) = buf.find('\n') {
+                let line: String = buf.drain(..=nl).collect();
+                let line = line.trim().to_string();
+                if !line.is_empty() {
+                    yield Ok(line);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,467 @@
+//! Model router: resolves model ids to providers, applies circuit breakers, retries with
+//! backoff, and falls back to configured alternates. All accounting flows through an optional
+//! [`UsageSink`] so the runtime stays the single owner of persistence and metrics.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_stream::stream;
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use phoenix_core::{PhoenixError, ProviderKind, Result as PResult, Usage};
+use phoenix_observability::Metrics;
+
+use crate::adapters::ProviderAdapter;
+use crate::circuit::CircuitBreaker;
+use crate::provider::{ChatProvider, UsageRecord, UsageSink};
+use crate::registry::{adapter_configs, ModelRegistry};
+use crate::types::{ChatRequest, ChatResponse, ChatStream, UpstreamModel};
+
+struct ProviderEntry {
+    adapter: Arc<dyn ChatProvider>,
+    max_retries: u32,
+}
+
+/// Routes normalized requests to the correct provider with resilience and fallback.
+#[derive(Clone)]
+pub struct ModelRouter {
+    providers: Arc<HashMap<String, ProviderEntry>>,
+    registry: Arc<ModelRegistry>,
+    breakers: Arc<HashMap<String, CircuitBreaker>>,
+    usage_sink: Option<Arc<dyn UsageSink>>,
+    metrics: Option<Arc<Metrics>>,
+    default_model: Option<String>,
+}
+
+impl ModelRouter {
+    /// Construct from configuration. `usage_sink`/`metrics` may be supplied by the runtime.
+    pub fn build(
+        config: &phoenix_config::Config,
+        usage_sink: Option<Arc<dyn UsageSink>>,
+        metrics: Option<Arc<Metrics>>,
+    ) -> PResult<Self> {
+        let mut providers = HashMap::new();
+        let mut breakers = HashMap::new();
+        for cfg in adapter_configs(&config.providers) {
+            let adapter = Arc::new(ProviderAdapter::new(cfg.clone())?);
+            let id = cfg.id.clone();
+            providers.insert(
+                id.clone(),
+                ProviderEntry {
+                    adapter,
+                    max_retries: cfg.max_retries,
+                },
+            );
+            breakers.insert(id, CircuitBreaker::new(3, Duration::from_secs(30)));
+        }
+        let registry = Arc::new(ModelRegistry::build(&config.models, &config.providers));
+        Ok(Self {
+            providers: Arc::new(providers),
+            registry,
+            breakers: Arc::new(breakers),
+            usage_sink,
+            metrics,
+            default_model: config.default_model.clone(),
+        })
+    }
+
+    /// Construct directly from components (used by tests and the runtime builder).
+    pub fn new(
+        providers: Vec<Arc<dyn ChatProvider>>,
+        registry: ModelRegistry,
+        usage_sink: Option<Arc<dyn UsageSink>>,
+        metrics: Option<Arc<Metrics>>,
+    ) -> Self {
+        let mut pmap = HashMap::new();
+        let mut bmap = HashMap::new();
+        for p in providers {
+            let id = p.id().to_string();
+            let max_retries = match p.kind() {
+                ProviderKind::Ollama => 0,
+                _ => 2,
+            };
+            bmap.insert(id.clone(), CircuitBreaker::new(3, Duration::from_secs(30)));
+            pmap.insert(
+                id,
+                ProviderEntry {
+                    adapter: p,
+                    max_retries,
+                },
+            );
+        }
+        Self {
+            providers: Arc::new(pmap),
+            registry: Arc::new(registry),
+            breakers: Arc::new(bmap),
+            usage_sink,
+            metrics,
+            default_model: None,
+        }
+    }
+
+    pub fn registry(&self) -> &ModelRegistry {
+        &self.registry
+    }
+
+    pub fn default_model(&self) -> Option<&str> {
+        self.default_model.as_deref()
+    }
+
+    pub fn provider_count(&self) -> usize {
+        self.providers.len()
+    }
+
+    /// One non-streaming completion, with retry, backoff, breaker and fallback.
+    pub async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
+        self.complete_with(req, None).await
+    }
+
+    pub async fn complete_with(
+        &self,
+        req: &ChatRequest,
+        run_id: Option<String>,
+    ) -> PResult<ChatResponse> {
+        let model_id = if req.model.is_empty() {
+            self.default_model.clone().ok_or_else(|| {
+                PhoenixError::Invalid("no model specified and no default configured".into())
+            })?
+        } else {
+            req.model.clone()
+        };
+        match self.try_model(&model_id, req, run_id.clone(), true).await {
+            Ok(resp) => Ok(resp),
+            Err(first_err) => {
+                // Try configured fallbacks (single hop, no recursive fan-out).
+                if let Some(desc) = self.registry.get(&model_id) {
+                    for fb in &desc.fallbacks {
+                        if let Ok(resp) = self.try_model(fb, req, run_id.clone(), false).await {
+                            return Ok(resp);
+                        }
+                    }
+                }
+                Err(first_err)
+            }
+        }
+    }
+
+    async fn try_model(
+        &self,
+        model_id: &str,
+        req: &ChatRequest,
+        run_id: Option<String>,
+        allow_retry: bool,
+    ) -> PResult<ChatResponse> {
+        let desc = self
+            .registry
+            .get(model_id)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown model id `{model_id}`")))?
+            .clone();
+        let entry = self.providers.get(&desc.provider).ok_or_else(|| {
+            PhoenixError::Unavailable(format!("provider `{}` is not configured", desc.provider))
+        })?;
+        let breaker = self.breakers.get(&desc.provider);
+        if let Some(b) = breaker {
+            if !b.allow() {
+                return Err(PhoenixError::Unavailable(format!(
+                    "provider `{}` circuit breaker is open",
+                    desc.provider
+                )));
+            }
+        }
+        // Translate request to upstream model name.
+        let mut upstream = req.clone();
+        upstream.model = desc.upstream_model.clone();
+
+        let max_retries = if allow_retry { entry.max_retries } else { 0 };
+        let mut attempt = 0u32;
+        loop {
+            match entry.adapter.complete(&upstream).await {
+                Ok(mut resp) => {
+                    resp.model = desc.display_name.clone();
+                    if let Some(est) = self.registry.estimate_cost(model_id, &resp.usage) {
+                        resp.usage.estimated_cost_usd = Some(est);
+                    }
+                    self.record_usage(
+                        &desc.provider,
+                        &desc.upstream_model,
+                        run_id.clone(),
+                        &resp.usage,
+                        true,
+                        None,
+                    );
+                    if let Some(b) = breaker {
+                        b.record_success();
+                    }
+                    if let Some(m) = &self.metrics {
+                        m.incr(phoenix_observability::names::MODEL_REQUESTS, 1);
+                    }
+                    return Ok(resp);
+                }
+                Err(e) => {
+                    let retryable = e.is_retryable();
+                    if let Some(b) = breaker {
+                        if !retryable {
+                            b.trip();
+                        } else {
+                            b.record_failure();
+                        }
+                    }
+                    if let Some(m) = &self.metrics {
+                        m.incr(phoenix_observability::names::MODEL_FAILURES, 1);
+                    }
+                    if !retryable || attempt >= max_retries {
+                        let kind = e.class().as_str().to_string();
+                        self.record_usage(
+                            &desc.provider,
+                            &desc.upstream_model,
+                            run_id,
+                            &Usage::default(),
+                            false,
+                            Some(kind),
+                        );
+                        return Err(e);
+                    }
+                    attempt += 1;
+                    let backoff = Duration::from_millis(250 * 2u64.pow(attempt.saturating_sub(1)));
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+        }
+    }
+
+    /// Streaming completion. Returns a stream whose items are deltas; final usage is recorded at
+    /// stream end when the provider emits it.
+    pub async fn stream(&self, req: ChatRequest) -> PResult<ChatStream> {
+        self.stream_with(req, None).await
+    }
+
+    pub async fn stream_with(
+        &self,
+        req: ChatRequest,
+        run_id: Option<String>,
+    ) -> PResult<ChatStream> {
+        let model_id = if req.model.is_empty() {
+            self.default_model.clone().ok_or_else(|| {
+                PhoenixError::Invalid("no model specified and no default configured".into())
+            })?
+        } else {
+            req.model.clone()
+        };
+        let desc = self
+            .registry
+            .get(&model_id)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown model id `{model_id}`")))?
+            .clone();
+        let entry = self.providers.get(&desc.provider).ok_or_else(|| {
+            PhoenixError::Unavailable(format!("provider `{}` is not configured", desc.provider))
+        })?;
+        if let Some(b) = self.breakers.get(&desc.provider) {
+            if !b.allow() {
+                return Err(PhoenixError::Unavailable(format!(
+                    "provider `{}` circuit breaker is open",
+                    desc.provider
+                )));
+            }
+        }
+        let mut upstream = req;
+        upstream.model = desc.upstream_model.clone();
+        let base = entry.adapter.stream(upstream).await?;
+
+        // Wrap to record usage from the final chunk.
+        let sink = self.usage_sink.clone();
+        let provider = desc.provider.clone();
+        let upstream_model = desc.upstream_model.clone();
+        let self_metrics = self.metrics.clone();
+        let rid = run_id.clone();
+        let registry = self.registry.clone();
+        let requested_model = model_id.clone();
+        let s = stream! {
+            let mut b = base;
+            let mut last_usage: Option<Usage> = None;
+            while let Some(item) = b.next().await {
+                if let Ok(ref c) = item {
+                    if c.usage.is_some() {
+                        last_usage = c.usage;
+                    }
+                }
+                yield item;
+            }
+            if let Some(mut u) = last_usage {
+                // Mirror the non-streaming path: attach the pricing-table estimate when the
+                // provider did not report its own cost.
+                if u.estimated_cost_usd.is_none() {
+                    if let Some(est) = registry.estimate_cost(&requested_model, &u) {
+                        u.estimated_cost_usd = Some(est);
+                    }
+                }
+                if let Some(sink) = sink.as_ref() {
+                    sink.record(UsageRecord {
+                        provider: provider.clone(),
+                        model: upstream_model.clone(),
+                        run_id: rid.clone(),
+                        latency_ms: 0,
+                        ok: true,
+                        error_kind: None,
+                        usage: u,
+                    }).await;
+                }
+                if let Some(m) = self_metrics.as_ref() {
+                    m.incr(phoenix_observability::names::MODEL_REQUESTS, 1);
+                }
+            }
+        };
+        Ok(Box::pin(s))
+    }
+
+    fn record_usage(
+        &self,
+        provider: &str,
+        model: &str,
+        run_id: Option<String>,
+        usage: &Usage,
+        ok: bool,
+        error_kind: Option<String>,
+    ) {
+        if let Some(sink) = self.usage_sink.as_ref() {
+            let sink = sink.clone();
+            let rec = UsageRecord {
+                provider: provider.to_string(),
+                model: model.to_string(),
+                run_id,
+                latency_ms: 0,
+                ok,
+                error_kind,
+                usage: *usage,
+            };
+            // Fire-and-forget; the sink is expected to be cheap and non-blocking.
+            tokio::spawn(async move { sink.record(rec).await });
+        }
+    }
+
+    /// Discover models across all configured providers.
+    pub async fn list_models(&self) -> Vec<UpstreamModel> {
+        let mut out = Vec::new();
+        for entry in self.providers.values() {
+            if let Ok(mut models) = entry.adapter.list_models().await {
+                out.append(&mut models);
+            }
+        }
+        out
+    }
+
+    /// Embedding vectors for the given texts using the named model id.
+    pub async fn embeddings(&self, model_id: &str, texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+        let desc = self
+            .registry
+            .get(model_id)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown model id `{model_id}`")))?;
+        let entry = self.providers.get(&desc.provider).ok_or_else(|| {
+            PhoenixError::Unavailable(format!("provider `{}` is not configured", desc.provider))
+        })?;
+        entry.adapter.embeddings(&desc.upstream_model, texts).await
+    }
+
+    /// Whether the given model id supports tool calling (per the registry, not inference).
+    pub fn supports_tools(&self, model_id: &str) -> bool {
+        self.registry.supports_tools(model_id)
+    }
+}
+
+// Allow tests to construct a router against a mock provider implementing ChatProvider.
+#[async_trait]
+pub trait RouterProvider: ChatProvider + 'static {}
+#[async_trait]
+impl<T: ChatProvider + 'static> RouterProvider for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::ModelRegistry;
+    use async_trait::async_trait;
+    use phoenix_config::{ModelConfig, ProviderConfig};
+    use phoenix_core::{FinishReason, ProviderKind};
+
+    struct EchoProvider {
+        id: String,
+        should_fail: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl ChatProvider for EchoProvider {
+        fn id(&self) -> &str {
+            &self.id
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
+            if self.should_fail.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(PhoenixError::provider("echo", "forced failure"));
+            }
+            Ok(ChatResponse {
+                content: format!("echo:{}", req.model),
+                tool_calls: Vec::new(),
+                reasoning_content: None,
+                finish_reason: FinishReason::Stop,
+                usage: Usage::default(),
+                model: req.model.clone(),
+                latency_ms: 0,
+                raw_finish: None,
+            })
+        }
+        async fn stream(&self, _req: ChatRequest) -> PResult<ChatStream> {
+            Err(PhoenixError::provider(self.id(), "no streaming in test"))
+        }
+        async fn list_models(&self) -> PResult<Vec<UpstreamModel>> {
+            Ok(vec![])
+        }
+        async fn embeddings(&self, _model: &str, _texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+            Ok(vec![])
+        }
+    }
+
+    fn test_config() -> phoenix_config::Config {
+        let mut cfg = phoenix_config::Config::default();
+        cfg.providers.push(ProviderConfig {
+            id: "echo".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        cfg.models.push(ModelConfig {
+            id: "m1".into(),
+            provider: "echo".into(),
+            model: "upstream-m1".into(),
+            ..Default::default()
+        });
+        cfg.default_model = Some("m1".into());
+        cfg
+    }
+
+    #[tokio::test]
+    async fn router_resolves_and_calls_provider() {
+        let cfg = test_config();
+        let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let provider = Arc::new(EchoProvider {
+            id: "echo".into(),
+            should_fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        let router = ModelRouter::new(vec![provider], reg, None, None);
+        let req = ChatRequest::new("m1", vec![]);
+        let resp = router.complete(&req).await.unwrap();
+        assert_eq!(resp.content, "echo:upstream-m1");
+    }
+
+    #[tokio::test]
+    async fn router_records_failure_on_error() {
+        let cfg = test_config();
+        let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let provider = Arc::new(EchoProvider {
+            id: "echo".into(),
+            should_fail: std::sync::atomic::AtomicBool::new(true),
+        });
+        let router = ModelRouter::new(vec![provider], reg, None, None);
+        let req = ChatRequest::new("m1", vec![]);
+        assert!(router.complete(&req).await.is_err());
+    }
+}

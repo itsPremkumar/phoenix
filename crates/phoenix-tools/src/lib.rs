@@ -1,0 +1,1613 @@
+//! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
+
+pub mod sandbox;
+pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
+
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
+use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest};
+use phoenix_security::{PathJail, PermissionPolicy, PolicyAction, Rule};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const MAX_READ_BYTES: usize = 256 * 1024;
+const MAX_WRITE_BYTES: usize = 256 * 1024;
+const MAX_LIST_ENTRIES: usize = 200;
+const MAX_SHELL_ARGS: usize = 100;
+const MAX_SHELL_ARG_BYTES: usize = 4096;
+const SHELL_TIMEOUT_MS: u64 = 120_000;
+const SHELL_OUTPUT_BYTES: usize = 128 * 1024;
+// Large enough for the filesystem write tool's documented 256 KiB content
+// limit even when JSON escaping expands the serialized argument.
+const MAX_TOOL_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TOOL_SCHEMA_DEPTH: usize = 32;
+
+/// Environment variables a child process may inherit. Everything else is cleared so provider
+/// credentials and other secrets in the service environment never reach model-requested commands.
+const SHELL_ENV_ALLOWLIST: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "LANG",
+];
+
+/// Operator policy for built-in tool discovery and authorization.
+///
+/// Discovery is deliberately closed by default: filesystem tools appear only when a workspace
+/// root is configured, and the shell tool appears only when `allow_shell`, the explicit
+/// `TrustedLocal` process mode, and a non-empty executable allowlist are all present.
+#[derive(Debug, Clone, Default)]
+pub struct ToolPolicyConfig {
+    pub roots: Vec<PathBuf>,
+    pub read_only: bool,
+    pub denied_tools: Vec<String>,
+    pub allow_shell: bool,
+    /// Process isolation choice. OS-enforced mode stays unavailable until a verified backend is installed.
+    pub process_sandbox: ProcessSandboxMode,
+    pub shell_allowlist: Vec<String>,
+    pub default_timeout_ms: u64,
+    pub default_max_output_bytes: usize,
+    /// Optional override for the maximum risk level that is auto-approved.
+    pub max_auto_risk: Option<RiskLevel>,
+}
+
+impl ToolPolicyConfig {
+    fn shell_enabled(&self) -> bool {
+        self.allow_shell
+            && !self.shell_allowlist.is_empty()
+            && self.process_sandbox == ProcessSandboxMode::TrustedLocal
+    }
+}
+
+/// Translate operator configuration into an execution policy. Shell execution requires explicit
+/// operator opt-in, a non-empty executable allowlist, and an explicit process mode. Phoenix does
+/// not currently ship an OS sandbox backend; `os_enforced` requests therefore fail closed.
+fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
+    let mut policy = PermissionPolicy::local_default();
+    policy.read_only_mode = config.read_only;
+    policy.allow_network = false;
+    policy.denied.extend(config.denied_tools.iter().cloned());
+    if let Some(max_auto_risk) = config.max_auto_risk {
+        policy.max_auto_risk = max_auto_risk;
+    }
+    if config.shell_enabled() {
+        policy.rules.insert(
+            "shell_exec".to_string(),
+            Rule {
+                action: PolicyAction::Allow,
+                reason: Some(
+                    "shell execution was explicitly enabled in [security] allow_shell with a bounded executable allowlist"
+                        .into(),
+                ),
+            },
+        );
+    }
+    policy
+}
+
+#[derive(Clone)]
+pub struct ToolRegistry {
+    jail: Option<PathJail>,
+    policy: PermissionPolicy,
+    shell_allowlist: Vec<String>,
+    shell_enabled: bool,
+    specs: Vec<ToolSpec>,
+    plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
+}
+
+impl ToolRegistry {
+    /// Builds file tools for configured, existing workspace roots. Shell execution stays off.
+    pub fn new(
+        roots: &[PathBuf],
+        read_only: bool,
+        denied_tools: &[String],
+    ) -> Result<Self, String> {
+        Self::with_policy(&ToolPolicyConfig {
+            roots: roots.to_vec(),
+            read_only,
+            denied_tools: denied_tools.to_vec(),
+            ..Default::default()
+        })
+    }
+
+    /// Build a registry that owns no built-in tools and only hosts plugin-provided ones.
+    ///
+    /// The policy is identical to [`ToolRegistry::with_policy`], so a granted capability such as
+    /// `shell_exec` flows through to plugin tools without widening anything else.
+    pub fn plugin_host(config: &ToolPolicyConfig) -> Result<Self, String> {
+        Ok(Self {
+            jail: None,
+            policy: build_policy(config),
+            shell_allowlist: config.shell_allowlist.clone(),
+            shell_enabled: config.shell_enabled(),
+            specs: Vec::new(),
+            plugins: std::collections::HashMap::new(),
+        })
+    }
+
+    /// Build the built-in catalog from operator policy. Every spec is registered together with
+    /// the policy that authorizes it; unapproved capabilities are never advertised.
+    pub fn with_policy(config: &ToolPolicyConfig) -> Result<Self, String> {
+        let jail = if config.roots.is_empty() {
+            None
+        } else {
+            Some(PathJail::new(config.roots.iter().cloned()).map_err(|e| e.to_string())?)
+        };
+        let policy = build_policy(config);
+        let mut specs = Vec::new();
+        if jail.is_some() {
+            specs.push(
+                ToolSpec::new(
+                    "fs_read",
+                    "Read a UTF-8 text file inside a configured workspace root. Paths outside those roots are rejected.",
+                    json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative file path"}},"required":["path"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(10_000).with_max_output_bytes(32 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "fs_list_dir",
+                    "List immediate entries in a directory inside a configured workspace root.",
+                    json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory path"}},"required":["path"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+        }
+        if jail.is_some() && !config.read_only {
+            specs.push(
+                ToolSpec::new(
+                    "fs_write",
+                    "Create or replace a bounded UTF-8 text file inside a configured workspace root. Existing parents must be inside the workspace; paths outside those roots are rejected.",
+                    json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative file path"},"content":{"type":"string","description":"Full replacement text; at most 256 KiB"}},"required":["path","content"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(15_000).with_max_output_bytes(4 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+        }
+        if jail.is_some() && !config.read_only && config.shell_enabled() {
+            specs.push(
+                ToolSpec::new(
+                    "shell_exec",
+                    "Run one allowlisted executable with an explicit argument vector and no implicit shell, from inside a workspace root. Output is bounded and the process is killed on timeout.",
+                    json!({"type":"object","properties":{"program":{"type":"string","description":"Allowlisted executable name"},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"}},"required":["program"],"additionalProperties":false}),
+                    RiskLevel::Destructive,
+                )
+                .with_timeout_ms(SHELL_TIMEOUT_MS)
+                .with_max_output_bytes(SHELL_OUTPUT_BYTES)
+                .with_categories(&["shell", "process"]),
+            );
+        }
+        // `[tools] default_timeout_ms` and `default_max_output_bytes` are hard upper bounds on
+        // every built-in, so operators can tighten budgets without editing tool code.
+        for spec in &mut specs {
+            if config.default_timeout_ms > 0 {
+                spec.timeout_ms = spec.timeout_ms.min(config.default_timeout_ms);
+            }
+            if config.default_max_output_bytes > 0 {
+                spec.max_output_bytes = spec.max_output_bytes.min(config.default_max_output_bytes);
+            }
+        }
+        Ok(Self {
+            jail,
+            policy,
+            shell_allowlist: config.shell_allowlist.clone(),
+            shell_enabled: config.shell_enabled(),
+            specs,
+            plugins: std::collections::HashMap::new(),
+        })
+    }
+
+    /// Add one plugin-provided tool. The same policy, timeout and output bounds used by
+    /// built-ins apply to contributed tools; duplicate names fail during composition.
+    pub fn register_plugin_tool(
+        &mut self,
+        plugin: std::sync::Arc<dyn PhoenixTool>,
+    ) -> Result<(), String> {
+        let mut spec = plugin.spec();
+        if plugin.plugin_id().trim().is_empty() {
+            return Err("plugin tool must declare a non-empty owner ID".into());
+        }
+        if spec.name.is_empty() || spec.name.len() > 128 {
+            return Err("plugin tool name must be 1–128 bytes".into());
+        }
+        if self.specs.iter().any(|current| current.name == spec.name) {
+            return Err(format!("tool `{}` is already registered", spec.name));
+        }
+        if spec.timeout_ms == 0 || spec.timeout_ms > 10 * 60 * 1000 {
+            return Err(format!(
+                "plugin tool `{}` has an invalid timeout",
+                spec.name
+            ));
+        }
+        if spec.max_output_bytes == 0 || spec.max_output_bytes > 4 * 1024 * 1024 {
+            return Err(format!(
+                "plugin tool `{}` has an invalid output bound",
+                spec.name
+            ));
+        }
+        if !spec.input_schema.is_object()
+            || serde_json::to_vec(&spec.input_schema).map_or(true, |json| json.len() > 64 * 1024)
+        {
+            return Err(format!(
+                "plugin tool `{}` has an invalid JSON schema",
+                spec.name
+            ));
+        }
+        spec.source = phoenix_core::ToolSource::Plugin {
+            plugin: plugin.plugin_id().into(),
+        };
+        self.plugins.insert(spec.name.clone(), plugin);
+        self.specs.push(spec);
+        Ok(())
+    }
+
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        self.specs
+            .iter()
+            .filter(|spec| matches!(self.policy.evaluate(spec), ToolDecision::Allow))
+            .cloned()
+            .collect()
+    }
+
+    /// Read the current runtime policy decision for an invocation. Tool discovery is advisory;
+    /// callers that resume deferred work must re-check this immediately before dispatch.
+    pub fn decision(&self, name: &str) -> ToolDecision {
+        let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
+            return ToolDecision::Deny {
+                reason: "tool is not registered".into(),
+            };
+        };
+        self.policy.evaluate(spec)
+    }
+
+    /// Validate bounded arguments before persisting a deferred invocation for human review.
+    pub fn validate_arguments(&self, name: &str, arguments: &Value) -> Result<(), String> {
+        let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
+            return Err("tool is not registered".into());
+        };
+        if serde_json::to_vec(arguments)
+            .map_or(true, |encoded| encoded.len() > MAX_TOOL_ARGUMENT_BYTES)
+        {
+            return Err(format!(
+                "tool arguments exceed the {MAX_TOOL_ARGUMENT_BYTES}-byte limit"
+            ));
+        }
+        validate_tool_arguments(&spec.input_schema, arguments, 0)
+    }
+
+    pub async fn execute(&self, name: &str, arguments: &Value) -> ToolOutput {
+        self.execute_with_approval(name, arguments, false).await
+    }
+
+    /// Execute a single invocation after an external approval decision. A current deny rule still
+    /// wins; the approval only satisfies an `Ask` decision and is never cached or reusable.
+    pub async fn execute_approved(&self, name: &str, arguments: &Value) -> ToolOutput {
+        self.execute_with_approval(name, arguments, true).await
+    }
+
+    async fn execute_with_approval(
+        &self,
+        name: &str,
+        arguments: &Value,
+        approved_once: bool,
+    ) -> ToolOutput {
+        let started = Instant::now();
+        let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
+            return ToolOutput::error(format!("tool `{name}` is not available"));
+        };
+        match self.policy.evaluate(spec) {
+            ToolDecision::Allow => {}
+            ToolDecision::Deny { reason } => {
+                return ToolOutput::error(format!("tool denied: {reason}"))
+            }
+            ToolDecision::Ask { reason } if !approved_once => {
+                return ToolOutput::error(format!(
+                    "approval required but no approval workflow is available: {reason}"
+                ))
+            }
+            ToolDecision::Ask { .. } => {}
+        }
+        if name == "shell_exec" && !self.shell_enabled {
+            return ToolOutput::error("shell execution is disabled because no explicitly selected supported process sandbox mode is available");
+        }
+        if let Err(reason) = self.validate_arguments(name, arguments) {
+            return ToolOutput::error(format!("tool arguments rejected: {reason}"));
+        }
+        let plugin = self.plugins.get(name).cloned();
+        let result =
+            tokio::time::timeout(std::time::Duration::from_millis(spec.timeout_ms), async {
+                if let Some(plugin) = plugin {
+                    plugin.execute(arguments).await
+                } else {
+                    self.execute_inner(name, arguments).await
+                }
+            })
+            .await;
+        let mut output = match result {
+            Ok(output) => output,
+            Err(_) => ToolOutput::error(format!("tool timed out after {} ms", spec.timeout_ms)),
+        };
+        output = output
+            .with_duration(started.elapsed().as_millis().min(u64::MAX as u128) as u64)
+            .truncate_to(spec.max_output_bytes);
+        output
+    }
+
+    async fn execute_inner(&self, name: &str, arguments: &Value) -> ToolOutput {
+        if !arguments.is_object() {
+            return ToolOutput::error("arguments must be a JSON object");
+        }
+        match name {
+            "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
+            "fs_write" => self.execute_fs_write(arguments).await,
+            "shell_exec" => self.execute_shell(arguments).await,
+            _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
+        }
+    }
+
+    async fn execute_fs_read(&self, name: &str, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 1 {
+            return ToolOutput::error("unexpected arguments; only `path` is accepted");
+        }
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `path` is missing");
+        };
+        if path.trim().is_empty() || path.len() > 4096 {
+            return ToolOutput::error("`path` must be non-empty and at most 4096 bytes");
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        match name {
+            "fs_read" => {
+                let jail = jail.clone();
+                let path = path.to_string();
+                match tokio::task::spawn_blocking(move || jail.read_file(path, MAX_READ_BYTES))
+                    .await
+                {
+                    Ok(Ok(bytes)) => match String::from_utf8(bytes) {
+                        Ok(text) => ToolOutput::ok(text),
+                        Err(_) => ToolOutput::error("file is not valid UTF-8 text"),
+                    },
+                    Ok(Err(error)) => ToolOutput::error(format!("could not read file: {error}")),
+                    Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+                }
+            }
+            "fs_list_dir" => {
+                let jail = jail.clone();
+                let path = path.to_string();
+                let (entries, truncated) = match tokio::task::spawn_blocking(move || {
+                    jail.list_dir_bounded(path, MAX_LIST_ENTRIES)
+                })
+                .await
+                {
+                    Ok(Ok(result)) => result,
+                    Ok(Err(error)) => {
+                        return ToolOutput::error(format!("could not list directory: {error}"))
+                    }
+                    Err(error) => {
+                        return ToolOutput::error(format!("filesystem worker failed: {error}"))
+                    }
+                };
+                let rows = entries
+                    .into_iter()
+                    .map(|(name, kind)| json!({"name":name.to_string_lossy(),"type":kind}))
+                    .collect::<Vec<_>>();
+                let rendered = serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into());
+                ToolOutput::ok(rendered)
+                    .with_structured(json!({"entries":rows,"truncated":truncated}))
+            }
+            _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
+        }
+    }
+
+    async fn execute_fs_write(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 2 || !object.contains_key("path") || !object.contains_key("content") {
+            return ToolOutput::error("exactly `path` and `content` are required");
+        }
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `path` is missing");
+        };
+        let Some(content) = arguments.get("content").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `content` is missing");
+        };
+        if path.trim().is_empty() || path.len() > 4096 {
+            return ToolOutput::error("`path` must be non-empty and at most 4096 bytes");
+        }
+        if content.len() > MAX_WRITE_BYTES {
+            return ToolOutput::error(format!(
+                "`content` exceeds the {MAX_WRITE_BYTES}-byte write limit"
+            ));
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let relative = jail.display_relative(Path::new(path));
+        let jail = jail.clone();
+        let path = path.to_string();
+        let content = content.to_string();
+        let content_len = content.len();
+        match tokio::task::spawn_blocking(move || jail.write_file(path, content.as_bytes())).await {
+            Ok(Ok(created)) => ToolOutput::ok(format!(
+                "{} {relative} ({} bytes)",
+                if created { "created" } else { "replaced" },
+                content_len
+            ))
+            .with_structured(json!({
+                "path": relative,
+                "bytes": content_len,
+                "created": created,
+            })),
+            Ok(Err(error)) => ToolOutput::error(format!("could not write file: {error}")),
+            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
+    async fn execute_shell(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "program" | "args" | "cwd"))
+        {
+            return ToolOutput::error("only `program`, `args` and `cwd` are accepted");
+        }
+        let Some(program) = arguments.get("program").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `program` is missing");
+        };
+        let program = program.trim();
+        if program.is_empty() || program.len() > 260 {
+            return ToolOutput::error("`program` must be non-empty and at most 260 bytes");
+        }
+        if !self
+            .shell_allowlist
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(program))
+        {
+            return ToolOutput::error(format!(
+                "`{program}` is not on the configured shell allowlist"
+            ));
+        }
+        let mut args = Vec::new();
+        if let Some(value) = arguments.get("args") {
+            let Some(list) = value.as_array() else {
+                return ToolOutput::error("`args` must be an array of strings");
+            };
+            if list.len() > MAX_SHELL_ARGS {
+                return ToolOutput::error(format!(
+                    "at most {MAX_SHELL_ARGS} arguments are allowed"
+                ));
+            }
+            for item in list {
+                let Some(text) = item.as_str() else {
+                    return ToolOutput::error("`args` must contain only strings");
+                };
+                if text.len() > MAX_SHELL_ARG_BYTES {
+                    return ToolOutput::error(format!(
+                        "each argument must be at most {MAX_SHELL_ARG_BYTES} bytes"
+                    ));
+                }
+                args.push(text.to_string());
+            }
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let cwd = match arguments.get("cwd").and_then(Value::as_str) {
+            Some(raw) if !raw.trim().is_empty() => match jail.resolve_existing(raw.trim()) {
+                Ok(path) if path.is_dir() => path,
+                Ok(_) => return ToolOutput::error("`cwd` is not a directory"),
+                Err(error) => return ToolOutput::error(format!("`cwd` rejected: {error}")),
+            },
+            Some(_) => return ToolOutput::error("`cwd` must be a non-empty path when present"),
+            None => jail.primary_root().to_path_buf(),
+        };
+        run_allowlisted_command(
+            program,
+            &args,
+            &cwd,
+            SHELL_OUTPUT_BYTES,
+            std::time::Duration::from_millis(SHELL_TIMEOUT_MS),
+        )
+        .await
+    }
+}
+
+/// Validate the JSON Schema subset emitted by Phoenix tools before dispatch. Unknown schema
+/// keywords remain annotations/extensions; executable structural constraints (types, required
+/// object members, additionalProperties, items, enums and common size/range limits) are enforced.
+fn validate_tool_arguments(schema: &Value, value: &Value, depth: usize) -> Result<(), String> {
+    if depth == 0 && !value.is_object() {
+        return Err("tool arguments must be a JSON object".into());
+    }
+    if depth > MAX_TOOL_SCHEMA_DEPTH {
+        return Err("schema nesting exceeds the validation limit".into());
+    }
+    let Some(schema) = schema.as_object() else {
+        return Err("tool schema must be an object".into());
+    };
+    if let Some(properties) = schema.get("properties") {
+        if !properties.is_object() {
+            return Err("schema `properties` must be an object".into());
+        }
+    }
+    if let Some(required) = schema.get("required") {
+        if !required
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_string))
+        {
+            return Err("schema `required` must be an array of property names".into());
+        }
+    }
+    if let Some(additional) = schema.get("additionalProperties") {
+        if !additional.is_boolean() && !additional.is_object() {
+            return Err("schema `additionalProperties` must be a boolean or schema object".into());
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        if !items.is_object() {
+            return Err("schema `items` must be an object".into());
+        }
+    }
+    if let Some(variants) = schema.get("enum") {
+        if !variants.is_array() {
+            return Err("schema `enum` must be an array".into());
+        }
+    }
+    if let Some(expected) = schema.get("type") {
+        let matches_type = |kind: &str| match kind {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            "number" => value.is_number(),
+            "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+            "null" => value.is_null(),
+            _ => false,
+        };
+        let valid = expected.as_str().map(matches_type).unwrap_or_else(|| {
+            expected
+                .as_array()
+                .is_some_and(|types| types.iter().filter_map(Value::as_str).any(matches_type))
+        });
+        if !valid {
+            return Err(format!("value does not match schema type `{expected}`"));
+        }
+    }
+    if let Some(variants) = schema.get("enum").and_then(Value::as_array) {
+        if !variants.iter().any(|variant| variant == value) {
+            return Err("value is not one of the allowed enum variants".into());
+        }
+    }
+    if let Some(text) = value.as_str() {
+        if schema
+            .get("minLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| text.chars().count() < min as usize)
+        {
+            return Err("string is shorter than minLength".into());
+        }
+        if schema
+            .get("maxLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| text.chars().count() > max as usize)
+        {
+            return Err("string is longer than maxLength".into());
+        }
+    }
+    if let Some(number) = value.as_f64() {
+        if schema
+            .get("minimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|min| number < min)
+        {
+            return Err("number is below minimum".into());
+        }
+        if schema
+            .get("maximum")
+            .and_then(Value::as_f64)
+            .is_some_and(|max| number > max)
+        {
+            return Err("number is above maximum".into());
+        }
+    }
+    if let Some(object) = value.as_object() {
+        let properties = schema.get("properties").and_then(Value::as_object);
+        if let Some(required) = schema.get("required").and_then(Value::as_array) {
+            for property in required.iter().filter_map(Value::as_str) {
+                if !object.contains_key(property) {
+                    return Err(format!("required property `{property}` is missing"));
+                }
+            }
+        }
+        for (key, child) in object {
+            match properties.and_then(|properties| properties.get(key)) {
+                Some(child_schema) => validate_tool_arguments(child_schema, child, depth + 1)
+                    .map_err(|reason| format!("property `{key}`: {reason}"))?,
+                None => match schema.get("additionalProperties") {
+                    Some(Value::Bool(false)) => return Err(format!("unexpected property `{key}`")),
+                    Some(additional_schema) if additional_schema.is_object() => {
+                        validate_tool_arguments(additional_schema, child, depth + 1)
+                            .map_err(|reason| format!("property `{key}`: {reason}"))?;
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+    if let Some(array) = value.as_array() {
+        if schema
+            .get("minItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| array.len() < min as usize)
+        {
+            return Err("array has fewer elements than minItems".into());
+        }
+        if schema
+            .get("maxItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| array.len() > max as usize)
+        {
+            return Err("array exceeds maxItems".into());
+        }
+        if let Some(items_schema) = schema.get("items") {
+            for (index, item) in array.iter().enumerate() {
+                validate_tool_arguments(items_schema, item, depth + 1)
+                    .map_err(|reason| format!("array item {index}: {reason}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Run one allowlisted program without a shell. The child inherits only an allowlisted
+/// environment, is killed on timeout, and its combined output is bounded.
+async fn run_allowlisted_command(
+    program: &str,
+    args: &[String],
+    cwd: &std::path::Path,
+    output_limit: usize,
+    timeout: std::time::Duration,
+) -> ToolOutput {
+    let started = Instant::now();
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .env_clear();
+    for key in SHELL_ENV_ALLOWLIST {
+        if let Ok(value) = std::env::var(key) {
+            command.env(key, value);
+        }
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return ToolOutput::error(format!("could not start `{program}`: {error}")),
+    };
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let per_stream_limit = output_limit / 2;
+    let stdout_sink = Arc::new(std::sync::Mutex::new((Vec::<u8>::new(), false)));
+    let stderr_sink = Arc::new(std::sync::Mutex::new((Vec::<u8>::new(), false)));
+    // Reading and waiting are one bounded operation: a hung process must not outlive `timeout`.
+    let outcome = {
+        let lifecycle = async {
+            let (_, _, status) = tokio::join!(
+                read_into(stdout.take(), per_stream_limit, Arc::clone(&stdout_sink)),
+                read_into(stderr.take(), per_stream_limit, Arc::clone(&stderr_sink)),
+                child.wait(),
+            );
+            status
+        };
+        tokio::time::timeout(timeout, lifecycle).await
+    };
+    let (stdout_bytes, stdout_truncated) = take_sink(&stdout_sink);
+    let (stderr_bytes, stderr_truncated) = take_sink(&stderr_sink);
+    let status = match outcome {
+        Ok(Ok(status)) => status,
+        Ok(Err(error)) => return ToolOutput::error(format!("`{program}` failed to run: {error}")),
+        Err(_) => {
+            let _ = child.kill().await;
+            let elapsed = started.elapsed().as_millis() as u64;
+            return ToolOutput::error(format!(
+                "`{program}` exceeded the {} ms timeout and was killed",
+                timeout.as_millis()
+            ))
+            .with_structured(json!({
+                "program": program,
+                "args": args,
+                "timed_out": true,
+                "duration_ms": elapsed,
+                "stdout": String::from_utf8_lossy(&stdout_bytes),
+                "stderr": String::from_utf8_lossy(&stderr_bytes),
+            }));
+        }
+    };
+    let truncated = stdout_truncated || stderr_truncated;
+    let exit_code = status.code();
+    let summary = format!(
+        "`{program}` exited with {}",
+        match exit_code {
+            Some(code) => format!("code {code}"),
+            None => "a signal".to_string(),
+        }
+    );
+    let output = ToolOutput::ok(summary).with_structured(json!({
+        "program": program,
+        "args": args,
+        "cwd": cwd.display().to_string(),
+        "exit_code": exit_code,
+        "success": status.success(),
+        "timed_out": false,
+        "stdout": String::from_utf8_lossy(&stdout_bytes),
+        "stderr": String::from_utf8_lossy(&stderr_bytes),
+        "truncated": truncated,
+        "duration_ms": started.elapsed().as_millis() as u64,
+    }));
+    if status.success() {
+        output
+    } else {
+        let mut failed = output;
+        failed.is_error = true;
+        failed
+    }
+}
+
+type OutputSink = Arc<std::sync::Mutex<(Vec<u8>, bool)>>;
+
+fn take_sink(sink: &OutputSink) -> (Vec<u8>, bool) {
+    let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::take(&mut *guard)
+}
+
+/// Read a stream into a bounded shared sink while draining it fully, so a chatty child cannot
+/// deadlock on a full pipe. Only the first `limit` bytes are retained.
+async fn read_into<R>(stream: Option<R>, limit: usize, sink: OutputSink)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    let Some(mut stream) = stream else {
+        return;
+    };
+    let mut buffer = [0u8; 8192];
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let (kept, truncated) = &mut *guard;
+                if kept.len() < limit {
+                    let remaining = limit - kept.len();
+                    kept.extend_from_slice(&buffer[..read.min(remaining)]);
+                } else {
+                    *truncated = true;
+                }
+            }
+        }
+    }
+}
+
+/// Linked, trusted filesystem extension. The tool implementations delegate to the same
+/// path-jailed registry used by legacy callers, while plugin composition controls discovery.
+pub struct FilesystemPlugin {
+    tools: Arc<ToolRegistry>,
+}
+
+impl FilesystemPlugin {
+    pub const ID: &'static str = "phoenix.tools.filesystem";
+
+    pub fn new(
+        roots: &[PathBuf],
+        read_only: bool,
+        denied_tools: &[String],
+    ) -> Result<Self, String> {
+        Self::with_policy(&ToolPolicyConfig {
+            roots: roots.to_vec(),
+            read_only,
+            denied_tools: denied_tools.to_vec(),
+            ..Default::default()
+        })
+    }
+
+    /// Build the plugin around the complete operator policy, including write and shell tools.
+    pub fn with_policy(config: &ToolPolicyConfig) -> Result<Self, String> {
+        Ok(Self {
+            tools: Arc::new(ToolRegistry::with_policy(config)?),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixPlugin for FilesystemPlugin {
+    fn manifest(&self) -> PluginManifest {
+        let mut manifest = PluginManifest::new(Self::ID, env!("CARGO_PKG_VERSION"));
+        let specs = self.tools.specs();
+        manifest.capabilities = vec!["workspace.filesystem.read".into()];
+        if specs.iter().any(|spec| spec.name == "fs_write") {
+            manifest
+                .capabilities
+                .push("workspace.filesystem.write".into());
+        }
+        if specs.iter().any(|spec| spec.name == "shell_exec") {
+            manifest.capabilities.push("process.shell".into());
+        }
+        manifest
+            .requested_permissions
+            .insert("tools.register".into());
+        manifest
+    }
+
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        for spec in self.tools.specs() {
+            context
+                .register_tool(Arc::new(DelegatedFilesystemTool {
+                    registry: self.tools.clone(),
+                    spec,
+                }))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+struct DelegatedFilesystemTool {
+    registry: Arc<ToolRegistry>,
+    spec: ToolSpec,
+}
+
+#[async_trait::async_trait]
+impl PhoenixTool for DelegatedFilesystemTool {
+    fn plugin_id(&self) -> &str {
+        FilesystemPlugin::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        self.spec.clone()
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        self.registry.execute(&self.spec.name, arguments).await
+    }
+}
+
+fn message_agent_spec() -> ToolSpec {
+    ToolSpec::new(
+        "message_agent",
+        "Send a durable message to another bot (direct message) or post to a swarm blackboard. Direct messages name a recipient bot; blackboard posts name a topic and require the sender to be a swarm member. Messages are audit records: they cannot grant tools or permissions.",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": {"type": "string", "description": "Sender bot id or name. When a task executes under a bot profile the runtime injects this value and ignores model input."},
+                "to": {"type": "string", "description": "Recipient bot id or name for a direct message."},
+                "topic": {"type": "string", "description": "Blackboard topic; requires swarm_id."},
+                "swarm_id": {"type": "string", "description": "Swarm to post to or scope the message."},
+                "kind": {"type": "string", "enum": ["note", "observation", "status", "question", "handoff", "report", "decision"]},
+                "message": {"type": "string", "description": "Message body, at most 16000 bytes."},
+                "correlation_id": {"type": "string", "description": "Optional task, run or thread reference."}
+            },
+            "required": ["from", "message"],
+            "additionalProperties": false
+        }),
+        RiskLevel::Mutating,
+    )
+    .with_timeout_ms(10_000)
+    .with_max_output_bytes(8 * 1024)
+    .with_categories(&["workforce", "messaging"])
+}
+
+/// Linked workforce extension: durable agent-to-agent messaging.
+pub struct WorkforceMessagingTool {
+    store: phoenix_storage::Store,
+}
+
+impl WorkforceMessagingTool {
+    pub const ID: &'static str = "phoenix.workforce.messaging";
+
+    pub fn new(store: phoenix_storage::Store) -> Self {
+        Self { store }
+    }
+
+    /// Resolve a bot reference by id first, then by unique name.
+    async fn resolve_bot(&self, reference: &str) -> std::result::Result<String, String> {
+        match self.store.get_bot(reference).await {
+            Ok(Some(bot)) => return Ok(bot.id),
+            Ok(None) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        match self.store.get_bot_by_name(reference).await {
+            Ok(Some(bot)) => Ok(bot.id),
+            Ok(None) => Err(format!("unknown bot `{reference}`")),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixTool for WorkforceMessagingTool {
+    fn plugin_id(&self) -> &str {
+        Self::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        message_agent_spec()
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let Some(sender) = arguments["from"].as_str().map(str::trim) else {
+            return ToolOutput::error("message_agent requires a `from` sender");
+        };
+        let Some(message) = arguments["message"].as_str() else {
+            return ToolOutput::error("message_agent requires a `message` body");
+        };
+        let from_bot = match self.resolve_bot(sender).await {
+            Ok(bot) => bot,
+            Err(error) => return ToolOutput::error(error),
+        };
+        let to_bot = match arguments.get("to").and_then(Value::as_str) {
+            Some(reference) => match self.resolve_bot(reference).await {
+                Ok(bot) => Some(bot),
+                Err(error) => return ToolOutput::error(error),
+            },
+            None => None,
+        };
+        let result = self
+            .store
+            .send_agent_message(
+                arguments.get("swarm_id").and_then(Value::as_str),
+                arguments.get("topic").and_then(Value::as_str),
+                &from_bot,
+                to_bot.as_deref(),
+                arguments.get("kind").and_then(Value::as_str),
+                message,
+                None,
+                arguments.get("correlation_id").and_then(Value::as_str),
+            )
+            .await;
+        match result {
+            Ok(row) => {
+                let destination = row
+                    .to_bot
+                    .clone()
+                    .map(|to| format!("bot `{to}`"))
+                    .or_else(|| row.swarm_id.clone().map(|swarm| format!("swarm `{swarm}`")))
+                    .unwrap_or_else(|| "no destination".into());
+                ToolOutput::ok(format!(
+                    "message `{}` delivered to {destination} (status {})",
+                    row.id, row.status
+                ))
+                .with_structured(json!({
+                    "message_id": row.id,
+                    "to": row.to_bot,
+                    "swarm_id": row.swarm_id,
+                    "topic": row.topic,
+                    "kind": row.kind,
+                    "status": row.status,
+                }))
+            }
+            Err(error) => ToolOutput::error(format!("message_agent failed: {error}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use phoenix_core::{ToolOutput, ToolSpec};
+    use phoenix_plugins::{PluginActivation, PluginHost};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn structured(output: &ToolOutput) -> &Value {
+        output
+            .structured
+            .as_ref()
+            .expect("tool output should carry structured data")
+    }
+
+    struct EchoPlugin;
+    #[async_trait]
+    impl PhoenixTool for EchoPlugin {
+        fn plugin_id(&self) -> &str {
+            "test.echo"
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "plugin_echo",
+                "Returns a bounded local diagnostic string.",
+                json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}),
+                RiskLevel::ReadOnly,
+            ).with_timeout_ms(250).with_max_output_bytes(32)
+        }
+        async fn execute(&self, arguments: &Value) -> ToolOutput {
+            ToolOutput::ok(arguments["text"].as_str().unwrap_or_default())
+        }
+    }
+
+    struct CountingPlugin {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl PhoenixTool for CountingPlugin {
+        fn plugin_id(&self) -> &str {
+            "test.counting"
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "counting_tool",
+                "Counts valid invocations for schema-validation tests.",
+                json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}),
+                RiskLevel::ReadOnly,
+            )
+        }
+        async fn execute(&self, arguments: &Value) -> ToolOutput {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolOutput::ok(arguments["text"].as_str().unwrap_or_default())
+        }
+    }
+
+    #[tokio::test]
+    async fn registry_validates_plugin_arguments_before_dispatch() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry
+            .register_plugin_tool(Arc::new(CountingPlugin {
+                calls: calls.clone(),
+            }))
+            .unwrap();
+
+        for invalid in [
+            json!({}),
+            json!({"text":7}),
+            json!({"text":"ok","extra":true}),
+        ] {
+            let output = registry.execute("counting_tool", &invalid).await;
+            assert!(output.is_error, "unexpectedly accepted {invalid}");
+            assert!(output.content.contains("arguments rejected"));
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let valid = registry
+            .execute("counting_tool", &json!({"text":"valid"}))
+            .await;
+        assert!(!valid.is_error, "{}", valid.content);
+        assert_eq!(valid.content, "valid");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let oversized = registry
+            .execute(
+                "counting_tool",
+                &json!({"text":"x".repeat(MAX_TOOL_ARGUMENT_BYTES)}),
+            )
+            .await;
+        assert!(oversized.is_error);
+        assert!(oversized.content.contains("byte limit"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn read_only_tools_are_discovered_and_read_scoped_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "private workspace note").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        assert_eq!(
+            registry
+                .specs()
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["fs_read", "fs_list_dir", "fs_write"]
+        );
+        let output = registry
+            .execute("fs_read", &json!({"path":"note.txt"}))
+            .await;
+        assert!(!output.is_error);
+        assert_eq!(output.content, "private workspace note");
+    }
+
+    struct ShellPlugin;
+    #[async_trait]
+    impl PhoenixTool for ShellPlugin {
+        fn plugin_id(&self) -> &str {
+            "test.shell"
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "shell_exec",
+                "Contributed destructive capability used to test policy parity.",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+                RiskLevel::Destructive,
+            )
+        }
+        async fn execute(&self, _arguments: &Value) -> ToolOutput {
+            ToolOutput::ok("plugin shell ran")
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_host_shares_the_operator_policy_for_granted_tools() {
+        let mut granted = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        granted.register_plugin_tool(Arc::new(ShellPlugin)).unwrap();
+        assert!(granted.specs().iter().any(|spec| spec.name == "shell_exec"));
+        let output = granted.execute("shell_exec", &json!({})).await;
+        assert!(!output.is_error, "{}", output.content);
+
+        let mut withheld = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        withheld
+            .register_plugin_tool(Arc::new(ShellPlugin))
+            .unwrap();
+        assert!(!withheld
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "shell_exec"));
+        assert!(withheld.execute("shell_exec", &json!({})).await.is_error);
+    }
+
+    #[tokio::test]
+    async fn read_only_mode_hides_write_and_shell_tools_from_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            read_only: true,
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let names = registry
+            .specs()
+            .iter()
+            .map(|spec| spec.name.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["fs_read", "fs_list_dir"]);
+        assert!(
+            registry
+                .execute("fs_write", &json!({"path":"x.txt","content":"x"}))
+                .await
+                .is_error
+        );
+    }
+
+    #[tokio::test]
+    async fn write_tool_stays_inside_the_workspace_and_bounds_content() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let created = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"sub/new.txt","content":"first version"}),
+            )
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        assert_eq!(structured(&created)["created"], true);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sub/new.txt")).unwrap(),
+            "first version"
+        );
+
+        let replaced = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"sub/new.txt","content":"second version"}),
+            )
+            .await;
+        assert!(!replaced.is_error);
+        assert_eq!(structured(&replaced)["created"], false);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sub/new.txt")).unwrap(),
+            "second version"
+        );
+
+        let escape = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"../outside.txt","content":"escape"}),
+            )
+            .await;
+        assert!(escape.is_error);
+        assert!(!dir.path().parent().unwrap().join("outside.txt").exists());
+
+        let oversized = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"sub/big.txt","content":"x".repeat(MAX_WRITE_BYTES + 1)}),
+            )
+            .await;
+        assert!(oversized.is_error);
+        assert!(oversized.content.contains("write limit"));
+
+        let extra = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"sub/new.txt","content":"x","mode":"append"}),
+            )
+            .await;
+        assert!(extra.is_error);
+    }
+
+    #[tokio::test]
+    async fn shell_tool_requires_explicit_enablement_and_an_allowlist() {
+        let dir = tempfile::tempdir().unwrap();
+        let disabled = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!disabled
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "shell_exec"));
+        assert!(
+            disabled
+                .execute("shell_exec", &json!({"program":"cargo"}))
+                .await
+                .is_error
+        );
+
+        let os_backend_missing = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::OsEnforced,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!os_backend_missing
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "shell_exec"));
+        assert!(
+            os_backend_missing
+                .execute("shell_exec", &json!({"program":"cargo"}))
+                .await
+                .is_error
+        );
+
+        let empty_allowlist = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!empty_allowlist
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "shell_exec"));
+
+        let enabled = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let spec = enabled
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == "shell_exec")
+            .unwrap();
+        assert_eq!(spec.risk, RiskLevel::Destructive);
+        let denied = enabled
+            .execute("shell_exec", &json!({"program":"powershell"}))
+            .await;
+        assert!(denied.is_error);
+        assert!(denied.content.contains("allowlist"));
+    }
+
+    #[tokio::test]
+    async fn shell_tool_runs_an_allowlisted_program_without_a_shell_and_bounds_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo bounded".into()])
+        } else {
+            ("echo", vec!["bounded".into()])
+        };
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program.into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute("shell_exec", &json!({"program":program,"args":args}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(structured(&output)["success"], true);
+        assert_eq!(structured(&output)["exit_code"], 0);
+        assert!(structured(&output)["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("bounded"));
+
+        // Non-zero exits are surfaced as tool failures with the captured output.
+        let (fail_program, fail_args): (&str, Vec<String>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "exit 3".into()])
+        } else {
+            ("false", vec![])
+        };
+        let failing = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![fail_program.into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let failed = failing
+            .execute(
+                "shell_exec",
+                &json!({"program":fail_program,"args":fail_args}),
+            )
+            .await;
+        assert!(failed.is_error);
+        assert_eq!(structured(&failed)["success"], false);
+        assert_ne!(structured(&failed)["exit_code"], 0);
+    }
+
+    #[tokio::test]
+    async fn shell_tool_kills_a_timed_out_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("ping", vec!["-n".into(), "30".into(), "127.0.0.1".into()])
+        } else {
+            ("sleep", vec!["30".into()])
+        };
+        let quick_timeout = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            run_allowlisted_command(
+                program,
+                &args,
+                dir.path(),
+                4096,
+                std::time::Duration::from_millis(300),
+            ),
+        )
+        .await
+        .expect("timeout enforcement should return promptly");
+        assert!(quick_timeout.is_error);
+        assert!(quick_timeout.content.contains("timeout"));
+        assert_eq!(structured(&quick_timeout)["timed_out"], true);
+    }
+
+    #[tokio::test]
+    async fn plugin_tools_use_the_same_policy_timeout_and_output_limits() {
+        let mut registry = ToolRegistry::new(&[], false, &[]).unwrap();
+        registry
+            .register_plugin_tool(std::sync::Arc::new(EchoPlugin))
+            .unwrap();
+        let spec = registry
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == "plugin_echo")
+            .unwrap();
+        assert_eq!(
+            spec.source,
+            phoenix_core::ToolSource::Plugin {
+                plugin: "test.echo".into()
+            }
+        );
+        let output = registry
+            .execute(
+                "plugin_echo",
+                &json!({"text":"hello from extension that exceeds the configured output bound"}),
+            )
+            .await;
+        assert!(!output.is_error);
+        assert!(output.truncated);
+        assert!(output.content.len() <= 32);
+
+        let mut denied = ToolRegistry::new(&[], false, &["plugin_echo".into()]).unwrap();
+        denied
+            .register_plugin_tool(std::sync::Arc::new(EchoPlugin))
+            .unwrap();
+        assert!(!denied.specs().iter().any(|spec| spec.name == "plugin_echo"));
+        assert!(
+            denied
+                .execute("plugin_echo", &json!({"text":"blocked"}))
+                .await
+                .is_error
+        );
+    }
+
+    #[tokio::test]
+    async fn linked_filesystem_plugin_mounts_into_the_policy_registry() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("note.txt"), "through plugin host").unwrap();
+        let plugin =
+            Arc::new(FilesystemPlugin::new(&[directory.path().to_path_buf()], false, &[]).unwrap());
+        let config = BTreeMap::from([(
+            FilesystemPlugin::ID.into(),
+            PluginActivation {
+                grants: BTreeSet::from(["tools.register".into()]),
+                ..Default::default()
+            },
+        )]);
+        let mut host = PluginHost::new();
+        host.mount(vec![plugin], &config).await.unwrap();
+        assert_eq!(
+            host.statuses()[0].state,
+            phoenix_plugins::PluginState::Active
+        );
+
+        let mut registry = ToolRegistry::new(&[], false, &[]).unwrap();
+        for tool in host.tools() {
+            registry.register_plugin_tool(tool).unwrap();
+        }
+        let spec = registry
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == "fs_read")
+            .unwrap();
+        assert_eq!(
+            spec.source,
+            phoenix_core::ToolSource::Plugin {
+                plugin: FilesystemPlugin::ID.into()
+            }
+        );
+        let output = registry
+            .execute("fs_read", &json!({"path":"note.txt"}))
+            .await;
+        assert_eq!(output.content, "through plugin host");
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn read_tool_rejects_parent_escape_and_unexpected_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let escape = registry
+            .execute("fs_read", &json!({"path":"../outside.txt"}))
+            .await;
+        assert!(escape.is_error);
+        let extra = registry
+            .execute("fs_read", &json!({"path":"safe.txt","encoding":"utf8"}))
+            .await;
+        assert!(extra.is_error);
+    }
+
+    #[tokio::test]
+    async fn configured_deny_list_wins_over_read_only_risk() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry =
+            ToolRegistry::new(&[dir.path().to_path_buf()], false, &["fs_read".into()]).unwrap();
+        assert!(!registry.specs().iter().any(|s| s.name == "fs_read"));
+        assert!(
+            registry
+                .execute("fs_read", &json!({"path":"x"}))
+                .await
+                .is_error
+        );
+    }
+
+    #[test]
+    fn no_roots_means_no_filesystem_tools() {
+        let registry = ToolRegistry::new(&[], false, &[]).unwrap();
+        assert!(registry.specs().is_empty());
+    }
+
+    #[tokio::test]
+    async fn message_agent_delivers_between_real_bots_and_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("tools.db")).unwrap();
+        let alice = store
+            .create_bot(
+                "alice",
+                None,
+                "coder",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .unwrap();
+        let bob = store
+            .create_bot(
+                "bob",
+                None,
+                "tester",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .unwrap();
+
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry
+            .register_plugin_tool(std::sync::Arc::new(WorkforceMessagingTool::new(
+                store.clone(),
+            )))
+            .unwrap();
+        let spec = registry
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == "message_agent")
+            .unwrap();
+        assert_eq!(spec.risk, RiskLevel::Mutating);
+
+        let output = registry
+            .execute(
+                "message_agent",
+                &json!({"from":"alice","to":bob.id,"message":"please review the patch","correlation_id":"task-1"}),
+            )
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        let structured = structured(&output).clone();
+        let message_id = structured["message_id"].as_str().unwrap().to_string();
+        assert_eq!(structured["status"], "unread");
+
+        let inbox = store.bot_inbox(&bob.id, true, 10).await.unwrap();
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].id, message_id);
+        assert_eq!(inbox[0].from_bot, alice.id);
+        assert_eq!(inbox[0].correlation_id.as_deref(), Some("task-1"));
+
+        // Unknown sender and unknown recipient references are refused.
+        let unknown_sender = registry
+            .execute(
+                "message_agent",
+                &json!({"from":"nobody","to":bob.id,"message":"hi"}),
+            )
+            .await;
+        assert!(unknown_sender.is_error);
+        let unknown_recipient = registry
+            .execute(
+                "message_agent",
+                &json!({"from":"alice","to":"ghost","message":"hi"}),
+            )
+            .await;
+        assert!(unknown_recipient.is_error);
+    }
+}

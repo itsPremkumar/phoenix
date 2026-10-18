@@ -1,0 +1,96 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/phoenix-core",
+    "crates/phoenix-config",
+    "crates/phoenix-security",
+    "crates/phoenix-storage",
+    "crates/phoenix-observability",
+    "crates/phoenix-models",
+    "crates/phoenix-memory",
+    "crates/phoenix-tools",
+    "crates/phoenix-skills",
+    "crates/phoenix-plugins",
+    "crates/phoenix-mcp",
+    "crates/phoenix-python",
+    "crates/phoenix-a2a",
+    "crates/phoenix-runtime",
+    "crates/phoenix-agent",
+    "crates/phoenix-orchestrator",
+    "crates/phoenix-api",
+    "crates/phoenix-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT"
+repository = "https://github.com/itsPremkumar/phoenix"
+authors = ["Phoenix Contributors"]
+
+[workspace.dependencies]
+phoenix-core = { path = "crates/phoenix-core" }
+phoenix-config = { path = "crates/phoenix-config" }
+phoenix-security = { path = "crates/phoenix-security" }
+phoenix-storage = { path = "crates/phoenix-storage" }
+phoenix-observability = { path = "crates/phoenix-observability" }
+phoenix-models = { path = "crates/phoenix-models" }
+phoenix-memory = { path = "crates/phoenix-memory" }
+phoenix-tools = { path = "crates/phoenix-tools" }
+phoenix-skills = { path = "crates/phoenix-skills" }
+phoenix-plugins = { path = "crates/phoenix-plugins" }
+phoenix-mcp = { path = "crates/phoenix-mcp" }
+phoenix-python = { path = "crates/phoenix-python" }
+phoenix-a2a = { path = "crates/phoenix-a2a" }
+phoenix-runtime = { path = "crates/phoenix-runtime" }
+phoenix-agent = { path = "crates/phoenix-agent" }
+phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
+phoenix-api = { path = "crates/phoenix-api" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+bytes = "1"
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+hex = "0.4"
+http = "1"
+parking_lot = "0.12"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "native-tls"] }
+async-stream = "0.3"
+rusqlite = { version = "0.32", features = ["bundled", "chrono", "serde_json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace", "cors", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+walkdir = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+
+[profile.dev]
+opt-level = 0
+debug = 1

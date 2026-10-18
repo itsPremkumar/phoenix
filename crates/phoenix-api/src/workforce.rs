@@ -1,0 +1,999 @@
+//! Workforce HTTP surface: bot profiles, the kill switch, swarms, membership and the
+//! agent-to-agent message plane.
+//!
+//! Every mutation is journaled through the storage layer, which is also where all validation
+//! lives. Handlers only translate HTTP shapes; state machines stay in `phoenix-core` and
+//! `phoenix-storage` so the same rules apply to the API, the worker and the tests.
+
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use phoenix_core::{BotState, Budget, GoalId, SwarmState};
+use phoenix_storage::{AgentMessageRow, BotPatch, BotRow, SwarmBudget, WorkforceEventRow};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{api_error, phoenix_error, AppState};
+
+const ACTOR: &str = "operator";
+
+pub(crate) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/bots", get(list_bots).post(create_bot))
+        .route(
+            "/api/bots/kill-switch",
+            get(get_kill_switch).post(set_kill_switch),
+        )
+        .route("/api/bots/{bot_id}", get(get_bot).patch(patch_bot))
+        .route("/api/bots/{bot_id}/state", post(transition_bot))
+        .route("/api/bots/{bot_id}/pause", post(pause_bot))
+        .route("/api/bots/{bot_id}/resume", post(resume_bot))
+        .route("/api/bots/{bot_id}/heartbeat", post(bot_heartbeat))
+        .route("/api/bots/{bot_id}/events", get(bot_events))
+        .route("/api/bots/{bot_id}/dm", post(send_dm))
+        .route("/api/bots/{bot_id}/inbox", get(bot_inbox))
+        .route(
+            "/api/bots/{bot_id}/inbox/{message_id}/read",
+            post(read_message),
+        )
+        .route(
+            "/api/bots/{bot_id}/inbox/{message_id}/ack",
+            post(ack_message),
+        )
+        .route("/api/swarms", get(list_swarms).post(create_swarm))
+        .route("/api/swarms/{swarm_id}", get(get_swarm))
+        .route("/api/swarms/{swarm_id}/start", post(start_swarm))
+        .route("/api/swarms/{swarm_id}/pause", post(pause_swarm))
+        .route("/api/swarms/{swarm_id}/resume", post(resume_swarm))
+        .route("/api/swarms/{swarm_id}/cancel", post(cancel_swarm))
+        .route("/api/swarms/{swarm_id}/members", post(add_swarm_member))
+        .route(
+            "/api/swarms/{swarm_id}/members/{bot_id}",
+            delete(remove_swarm_member),
+        )
+        .route("/api/swarms/{swarm_id}/events", get(swarm_events))
+        .route(
+            "/api/swarms/{swarm_id}/messages",
+            get(swarm_messages).post(post_swarm_message),
+        )
+        .route("/api/swarms/{swarm_id}/tasks", get(swarm_tasks))
+}
+
+// ------------------------------------------------------------------ json shapes
+
+fn bot_json(row: &BotRow) -> Value {
+    let capabilities: Value = serde_json::from_str(&row.capabilities).unwrap_or_else(|_| json!([]));
+    let toolsets: Value = serde_json::from_str(&row.toolsets).unwrap_or_else(|_| json!([]));
+    let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
+    let metadata: Value = row
+        .metadata
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null);
+    let budget: Value = row
+        .budget
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null);
+    let dispatchable = BotState::parse(&row.state).is_some_and(|state| state.is_dispatchable())
+        && row.paused_reason.is_none();
+    json!({
+        "id": row.id,
+        "name": row.name,
+        "display_name": row.display_name,
+        "role": row.role,
+        "state": row.state,
+        "model": row.model,
+        "soul": row.soul,
+        "department": row.department,
+        "capabilities": capabilities,
+        "toolsets": toolsets,
+        "skills": skills,
+        "budget": budget,
+        "max_concurrency": row.max_concurrency,
+        "paused": row.paused_reason.is_some(),
+        "paused_reason": row.paused_reason,
+        "paused_at": row.paused_at,
+        "dispatchable": dispatchable,
+        "last_heartbeat_at": row.last_heartbeat_at,
+        "heartbeat_task_id": row.heartbeat_task_id,
+        "heartbeat_details": row.heartbeat_details,
+        "version": row.version,
+        "metadata": metadata,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "archived_at": row.archived_at,
+    })
+}
+
+fn swarm_json(row: &phoenix_storage::SwarmRow) -> Value {
+    let budget: Value = row
+        .budget
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(Value::Null);
+    json!({
+        "id": row.id,
+        "goal_id": row.goal_id,
+        "name": row.name,
+        "state": row.state,
+        "strategy": row.strategy,
+        "max_concurrency": row.max_concurrency,
+        "budget": budget,
+        "plan_summary": row.plan_summary,
+        "result": row.result,
+        "error": row.error,
+        "terminal_reason": row.terminal_reason,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+        "started_at": row.started_at,
+        "ended_at": row.ended_at,
+    })
+}
+
+fn message_json(row: &AgentMessageRow) -> Value {
+    let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
+    json!({
+        "id": row.id,
+        "swarm_id": row.swarm_id,
+        "topic": row.topic,
+        "from_bot": row.from_bot,
+        "to_bot": row.to_bot,
+        "kind": row.kind,
+        "content": row.content,
+        "payload": payload,
+        "correlation_id": row.correlation_id,
+        "status": row.status,
+        "read_at": row.read_at,
+        "acked_at": row.acked_at,
+        "created_at": row.created_at,
+    })
+}
+
+fn event_json(row: &WorkforceEventRow) -> Value {
+    let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
+    json!({
+        "id": row.id,
+        "entity_kind": row.entity_kind,
+        "entity_id": row.entity_id,
+        "seq": row.seq,
+        "kind": row.kind,
+        "from_state": row.from_state,
+        "to_state": row.to_state,
+        "actor": row.actor,
+        "message": row.message,
+        "payload": payload,
+        "created_at": row.created_at,
+    })
+}
+
+async fn resolve_bot_id(state: &AppState, reference: &str) -> Result<String, Response> {
+    match state.store.get_bot(reference).await {
+        Ok(Some(bot)) => return Ok(bot.id),
+        Ok(None) => {}
+        Err(error) => return Err(phoenix_error(error)),
+    }
+    match state.store.get_bot_by_name(reference).await {
+        Ok(Some(bot)) => Ok(bot.id),
+        Ok(None) => Err(api_error(
+            StatusCode::NOT_FOUND,
+            format!("unknown bot `{reference}`"),
+        )),
+        Err(error) => Err(phoenix_error(error)),
+    }
+}
+
+async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
+    match state.store.get_bot(bot_id).await {
+        Ok(Some(bot)) => Ok(bot),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
+        Err(error) => Err(phoenix_error(error)),
+    }
+}
+
+async fn swarm_or_404(
+    state: &AppState,
+    swarm_id: &str,
+) -> Result<phoenix_storage::SwarmRow, Response> {
+    match state.store.get_swarm(swarm_id).await {
+        Ok(Some(swarm)) => Ok(swarm),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "swarm not found")),
+        Err(error) => Err(phoenix_error(error)),
+    }
+}
+
+// ------------------------------------------------------------------ bot handlers
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateBotRequest {
+    name: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    soul: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    department: Option<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    toolsets: Vec<String>,
+    #[serde(default)]
+    skills: Vec<String>,
+    #[serde(default)]
+    budget: Option<Budget>,
+    #[serde(default)]
+    max_concurrency: Option<u32>,
+    #[serde(default)]
+    metadata: Option<Value>,
+}
+
+async fn create_bot(
+    State(state): State<AppState>,
+    Json(input): Json<CreateBotRequest>,
+) -> Response {
+    let role = input.role.as_deref().unwrap_or("general");
+    match state
+        .store
+        .create_bot(
+            &input.name,
+            input.display_name.as_deref(),
+            role,
+            input.soul.as_deref(),
+            input.model.as_deref(),
+            input.department.as_deref(),
+            &input.capabilities,
+            &input.toolsets,
+            &input.skills,
+            input.budget,
+            input.max_concurrency.unwrap_or(1),
+            input.metadata.as_ref(),
+            ACTOR,
+        )
+        .await
+    {
+        Ok(bot) => (StatusCode::CREATED, Json(json!({"data": bot_json(&bot)}))).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+struct ListBotsQuery {
+    status: Option<String>,
+    department: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn list_bots(State(state): State<AppState>, Query(query): Query<ListBotsQuery>) -> Response {
+    let rows = match state
+        .store
+        .list_bots(
+            query.status.as_deref(),
+            query.department.as_deref(),
+            query.limit.unwrap_or(200),
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
+    let kill_switch = match state.store.get_kill_switch().await {
+        Ok(switch) => switch,
+        Err(error) => return phoenix_error(error),
+    };
+    Json(json!({
+        "data": rows.iter().map(bot_json).collect::<Vec<_>>(),
+        "kill_switch": {
+            "active": kill_switch.active,
+            "reason": kill_switch.reason,
+            "changed_at": kill_switch.changed_at,
+        }
+    }))
+    .into_response()
+}
+
+async fn get_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    let bot = match bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let usage = match state.store.bot_usage_totals(&bot.id).await {
+        Ok(usage) => usage,
+        Err(error) => return phoenix_error(error),
+    };
+    let unread = match state.store.bot_inbox_unread_count(&bot.id).await {
+        Ok(count) => count,
+        Err(error) => return phoenix_error(error),
+    };
+    Json(json!({
+        "data": bot_json(&bot),
+        "usage": {
+            "runs": usage.runs,
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+            "cost_micros": usage.cost_micros,
+        },
+        "unread_messages": unread,
+    }))
+    .into_response()
+}
+
+async fn patch_bot(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(patch): Json<BotPatch>,
+) -> Response {
+    match state.store.patch_bot(&bot_id, patch, ACTOR).await {
+        Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransitionBotRequest {
+    state: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn transition_bot(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(input): Json<TransitionBotRequest>,
+) -> Response {
+    let Some(next) = BotState::parse(&input.state) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "unknown bot state `{}`; expected active, sleeping, suspended or archived",
+                input.state
+            ),
+        );
+    };
+    match state
+        .store
+        .transition_bot_state(&bot_id, next, ACTOR, input.reason.as_deref())
+        .await
+    {
+        Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReasonRequest {
+    reason: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct OptionalReason {
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl OptionalReason {
+    fn trimmed(self) -> Option<String> {
+        self.reason
+            .map(|reason| reason.trim().to_string())
+            .filter(|reason| !reason.is_empty())
+    }
+}
+
+async fn pause_bot(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(input): Json<ReasonRequest>,
+) -> Response {
+    if input.reason.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "pausing a bot requires a reason");
+    }
+    match state.store.pause_bot(&bot_id, &input.reason, ACTOR).await {
+        Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn resume_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    match state.store.resume_bot(&bot_id, ACTOR).await {
+        Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeartbeatRequest {
+    #[serde(default)]
+    task_id: Option<String>,
+    #[serde(default)]
+    details: Option<String>,
+}
+
+async fn bot_heartbeat(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(input): Json<HeartbeatRequest>,
+) -> Response {
+    match state
+        .store
+        .heartbeat_bot(&bot_id, input.task_id.as_deref(), input.details.as_deref())
+        .await
+    {
+        Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+struct LimitQuery {
+    limit: Option<usize>,
+}
+
+async fn bot_events(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<LimitQuery>,
+) -> Response {
+    if let Err(response) = bot_or_404(&state, &bot_id).await {
+        return response;
+    }
+    match state
+        .store
+        .bot_events(&bot_id, query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(rows) => {
+            Json(json!({"data": rows.iter().map(event_json).collect::<Vec<_>>()})).into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn get_kill_switch(State(state): State<AppState>) -> Response {
+    match state.store.get_kill_switch().await {
+        Ok(switch) => Json(json!({
+            "data": {
+                "active": switch.active,
+                "reason": switch.reason,
+                "changed_at": switch.changed_at,
+            }
+        }))
+        .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KillSwitchRequest {
+    active: bool,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn set_kill_switch(
+    State(state): State<AppState>,
+    Json(input): Json<KillSwitchRequest>,
+) -> Response {
+    match state
+        .store
+        .set_kill_switch(input.active, input.reason.as_deref(), ACTOR)
+        .await
+    {
+        Ok(switch) => Json(json!({
+            "data": {
+                "active": switch.active,
+                "reason": switch.reason,
+                "changed_at": switch.changed_at,
+            }
+        }))
+        .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+// ------------------------------------------------------------------ messaging handlers
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DmRequest {
+    to: String,
+    message: String,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    swarm_id: Option<String>,
+    #[serde(default)]
+    correlation_id: Option<String>,
+    #[serde(default)]
+    payload: Option<Value>,
+}
+
+async fn send_dm(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(input): Json<DmRequest>,
+) -> Response {
+    let sender = match bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let recipient = match resolve_bot_id(&state, &input.to).await {
+        Ok(reference) => reference,
+        Err(response) => return response,
+    };
+    match state
+        .store
+        .send_agent_message(
+            input.swarm_id.as_deref(),
+            None,
+            &sender.id,
+            Some(&recipient),
+            input.kind.as_deref(),
+            &input.message,
+            input.payload.as_ref(),
+            input.correlation_id.as_deref(),
+        )
+        .await
+    {
+        Ok(row) => (
+            StatusCode::CREATED,
+            Json(json!({"data": message_json(&row)})),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+struct InboxQuery {
+    unread_only: Option<bool>,
+    limit: Option<usize>,
+}
+
+async fn bot_inbox(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<InboxQuery>,
+) -> Response {
+    if let Err(response) = bot_or_404(&state, &bot_id).await {
+        return response;
+    }
+    let rows = match state
+        .store
+        .bot_inbox(
+            &bot_id,
+            query.unread_only.unwrap_or(true),
+            query.limit.unwrap_or(100),
+        )
+        .await
+    {
+        Ok(rows) => rows,
+        Err(error) => return phoenix_error(error),
+    };
+    let unread = match state.store.bot_inbox_unread_count(&bot_id).await {
+        Ok(count) => count,
+        Err(error) => return phoenix_error(error),
+    };
+    Json(json!({
+        "data": rows.iter().map(message_json).collect::<Vec<_>>(),
+        "unread_count": unread,
+    }))
+    .into_response()
+}
+
+async fn read_message(
+    State(state): State<AppState>,
+    Path((bot_id, message_id)): Path<(String, String)>,
+) -> Response {
+    match state
+        .store
+        .mark_agent_message_read(&message_id, &bot_id)
+        .await
+    {
+        Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn ack_message(
+    State(state): State<AppState>,
+    Path((bot_id, message_id)): Path<(String, String)>,
+) -> Response {
+    match state.store.ack_agent_message(&message_id, &bot_id).await {
+        Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+// ------------------------------------------------------------------ swarm handlers
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwarmMemberInput {
+    bot_id: String,
+    #[serde(default)]
+    role: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateSwarmRequest {
+    goal_id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    max_concurrency: Option<u32>,
+    #[serde(default)]
+    budget: Option<SwarmBudget>,
+    #[serde(default)]
+    plan_summary: Option<String>,
+    members: Vec<SwarmMemberInput>,
+}
+
+async fn create_swarm(
+    State(state): State<AppState>,
+    Json(input): Json<CreateSwarmRequest>,
+) -> Response {
+    let Ok(goal_id) = input.goal_id.parse::<GoalId>() else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid goal id");
+    };
+    let members: Vec<(String, Option<String>)> = input
+        .members
+        .into_iter()
+        .map(|member| (member.bot_id, member.role))
+        .collect();
+    match state
+        .store
+        .create_swarm(
+            goal_id,
+            input.name.as_deref(),
+            input.max_concurrency.unwrap_or(1),
+            input.budget,
+            input.plan_summary.as_deref(),
+            &members,
+            ACTOR,
+        )
+        .await
+    {
+        Ok(swarm) => (
+            StatusCode::CREATED,
+            Json(json!({"data": swarm_json(&swarm)})),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+struct ListSwarmsQuery {
+    goal_id: Option<String>,
+    state: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn list_swarms(
+    State(state): State<AppState>,
+    Query(query): Query<ListSwarmsQuery>,
+) -> Response {
+    let goal_id = match query.goal_id.as_deref() {
+        Some(raw) => match raw.parse::<GoalId>() {
+            Ok(goal_id) => Some(goal_id),
+            Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+        },
+        None => None,
+    };
+    match state
+        .store
+        .list_swarms(goal_id, query.state.as_deref(), query.limit.unwrap_or(200))
+        .await
+    {
+        Ok(rows) => {
+            Json(json!({"data": rows.iter().map(swarm_json).collect::<Vec<_>>()})).into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+    let swarm = match swarm_or_404(&state, &swarm_id).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
+    };
+    let members = match state.store.list_swarm_members(&swarm.id).await {
+        Ok(members) => members,
+        Err(error) => return phoenix_error(error),
+    };
+    let mut member_json = Vec::new();
+    for member in &members {
+        let bot = state.store.get_bot(&member.bot_id).await.ok().flatten();
+        member_json.push(json!({
+            "bot_id": member.bot_id,
+            "name": bot.as_ref().map(|bot| bot.name.clone()),
+            "role": member.role.clone().or_else(|| bot.as_ref().map(|bot| bot.role.clone())),
+            "state": bot.as_ref().map(|bot| bot.state.clone()),
+            "paused": bot.as_ref().is_some_and(|bot| bot.paused_reason.is_some()),
+            "joined_at": member.joined_at,
+        }));
+    }
+    let Ok(goal_id) = swarm.goal_id.parse::<GoalId>() else {
+        return phoenix_error(phoenix_core::PhoenixError::Internal(
+            "swarm has an invalid goal id".into(),
+        ));
+    };
+    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return phoenix_error(error),
+    };
+    let mut by_state: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for task in &tasks {
+        *by_state.entry(task.state.clone()).or_insert(0) += 1;
+    }
+    let assignments = match state.store.goal_task_assignments(goal_id).await {
+        Ok(assignments) => assignments,
+        Err(error) => return phoenix_error(error),
+    };
+    let mut assigned: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for (_, bot_id) in &assignments {
+        if let Some(bot_id) = bot_id {
+            *assigned.entry(bot_id.clone()).or_insert(0) += 1;
+        }
+    }
+    Json(json!({
+        "data": swarm_json(&swarm),
+        "members": member_json,
+        "tasks": {
+            "total": tasks.len(),
+            "by_state": by_state,
+            "assigned_by_bot": assigned.into_iter().map(|(bot_id, count)| json!({"bot_id": bot_id, "count": count})).collect::<Vec<_>>(),
+        }
+    }))
+    .into_response()
+}
+
+async fn start_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+    match state.store.start_swarm(&swarm_id, ACTOR).await {
+        Ok((swarm, assigned)) => Json(json!({
+            "data": swarm_json(&swarm),
+            "assigned_tasks": assigned,
+        }))
+        .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn pause_swarm(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+    Json(input): Json<OptionalReason>,
+) -> Response {
+    match state
+        .store
+        .transition_swarm_state(
+            &swarm_id,
+            SwarmState::Paused,
+            ACTOR,
+            input.trimmed().as_deref(),
+        )
+        .await
+    {
+        Ok(swarm) => Json(json!({"data": swarm_json(&swarm)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn resume_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+    match state
+        .store
+        .transition_swarm_state(&swarm_id, SwarmState::Running, ACTOR, None)
+        .await
+    {
+        Ok(swarm) => Json(json!({"data": swarm_json(&swarm)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn cancel_swarm(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+    Json(input): Json<OptionalReason>,
+) -> Response {
+    match state
+        .store
+        .transition_swarm_state(
+            &swarm_id,
+            SwarmState::Cancelled,
+            ACTOR,
+            input.trimmed().as_deref(),
+        )
+        .await
+    {
+        Ok(swarm) => Json(json!({"data": swarm_json(&swarm)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn add_swarm_member(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+    Json(input): Json<SwarmMemberInput>,
+) -> Response {
+    match state
+        .store
+        .add_swarm_member(&swarm_id, &input.bot_id, input.role.as_deref(), ACTOR)
+        .await
+    {
+        Ok(member) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "data": {
+                    "swarm_id": member.swarm_id,
+                    "bot_id": member.bot_id,
+                    "role": member.role,
+                    "state": member.state,
+                    "joined_at": member.joined_at,
+                }
+            })),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn remove_swarm_member(
+    State(state): State<AppState>,
+    Path((swarm_id, bot_id)): Path<(String, String)>,
+) -> Response {
+    match state.store.remove_swarm_member(&swarm_id, &bot_id).await {
+        Ok(()) => Json(json!({"data": true})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn swarm_events(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+    Query(query): Query<LimitQuery>,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id).await {
+        return response;
+    }
+    match state
+        .store
+        .swarm_events(&swarm_id, query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(rows) => {
+            Json(json!({"data": rows.iter().map(event_json).collect::<Vec<_>>()})).into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn swarm_messages(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+    Query(query): Query<LimitQuery>,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id).await {
+        return response;
+    }
+    match state
+        .store
+        .list_agent_messages(Some(&swarm_id), None, query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(rows) => {
+            Json(json!({"data": rows.iter().map(message_json).collect::<Vec<_>>()})).into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwarmMessageRequest {
+    from: String,
+    #[serde(default)]
+    to: Option<String>,
+    #[serde(default)]
+    topic: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    message: String,
+    #[serde(default)]
+    correlation_id: Option<String>,
+    #[serde(default)]
+    payload: Option<Value>,
+}
+
+async fn post_swarm_message(
+    State(state): State<AppState>,
+    Path(swarm_id): Path<String>,
+    Json(input): Json<SwarmMessageRequest>,
+) -> Response {
+    if let Err(response) = swarm_or_404(&state, &swarm_id).await {
+        return response;
+    }
+    let sender = match resolve_bot_id(&state, &input.from).await {
+        Ok(sender) => sender,
+        Err(response) => return response,
+    };
+    let recipient = match input.to.as_deref() {
+        Some(reference) => match resolve_bot_id(&state, reference).await {
+            Ok(recipient) => Some(recipient),
+            Err(response) => return response,
+        },
+        None => None,
+    };
+    match state
+        .store
+        .send_agent_message(
+            Some(&swarm_id),
+            input.topic.as_deref(),
+            &sender,
+            recipient.as_deref(),
+            input.kind.as_deref(),
+            &input.message,
+            input.payload.as_ref(),
+            input.correlation_id.as_deref(),
+        )
+        .await
+    {
+        Ok(row) => (
+            StatusCode::CREATED,
+            Json(json!({"data": message_json(&row)})),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+    let swarm = match swarm_or_404(&state, &swarm_id).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
+    };
+    let Ok(goal_id) = swarm.goal_id.parse::<GoalId>() else {
+        return phoenix_error(phoenix_core::PhoenixError::Internal(
+            "swarm has an invalid goal id".into(),
+        ));
+    };
+    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return phoenix_error(error),
+    };
+    let assignments: std::collections::HashMap<String, Option<String>> =
+        match state.store.goal_task_assignments(goal_id).await {
+            Ok(assignments) => assignments.into_iter().collect(),
+            Err(error) => return phoenix_error(error),
+        };
+    let data = tasks
+        .into_iter()
+        .map(|task| {
+            json!({
+                "id": task.id,
+                "title": task.title,
+                "role": task.role,
+                "state": task.state,
+                "attempts": task.attempts,
+                "max_attempts": task.max_attempts,
+                "assigned_bot": assignments.get(&task.id).cloned().flatten(),
+                "owner_agent": task.owner_agent,
+                "updated_at": task.updated_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}

@@ -1,0 +1,32 @@
+[package]
+name = "phoenix-orchestrator"
+description = "Goal decomposition, dependency scheduling, subagents and synthesis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+phoenix-agent.workspace = true
+phoenix-core.workspace = true
+phoenix-models.workspace = true
+phoenix-runtime.workspace = true
+phoenix-storage.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+phoenix-config.workspace = true
+phoenix-tools.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

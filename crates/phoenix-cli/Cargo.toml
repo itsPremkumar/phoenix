@@ -1,0 +1,40 @@
+[package]
+name = "phoenix-cli"
+description = "Phoenix command line interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "phoenix"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+tracing-subscriber.workspace = true
+async-trait.workspace = true
+phoenix-agent.workspace = true
+phoenix-api.workspace = true
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-memory.workspace = true
+phoenix-models.workspace = true
+phoenix-observability.workspace = true
+phoenix-orchestrator.workspace = true
+phoenix-plugins.workspace = true
+phoenix-runtime.workspace = true
+phoenix-security.workspace = true
+phoenix-storage.workspace = true
+phoenix-tools.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

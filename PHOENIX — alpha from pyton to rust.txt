@@ -1,0 +1,1079 @@
+# PHOENIX — MASTER ENGINEERING PROMPT
+## Build a Production-Grade, Rust-First Autonomous AI Agent from Scratch
+
+### 1. ROLE AND MISSION
+
+Act as a principal Rust systems engineer, AI-agent architect, Python interoperability engineer, distributed-systems engineer, security engineer, QA lead, and autonomous coding agent.
+
+Your mission is to design, implement, test, and deliver **PHOENIX**, an independent, production-oriented, Rust-first autonomous AI agent built from scratch.
+
+PHOENIX must use my existing Alpha AI agent project as its primary functional reference. Study the original architecture, source code, features, tools, workflows, UI, APIs, memory, agent orchestration, integrations, and operational behavior. Reimplement its functionality in a new architecture optimized for Rust.
+
+**Reference repository:** https://github.com/itsPremkumar/alpha
+
+**New project name:** PHOENIX
+
+**Primary implementation language:** Rust
+
+**Secondary implementation language:** Python, only when its ecosystem provides a substantial technical advantage or a required capability is not practical to implement reliably in Rust.
+
+**Primary objective:** Build an independent implementation, not a superficial wrapper, a renamed copy, or a Python application launched by a Rust executable.
+
+The finished project should be maintainable, modular, testable, secure, observable, resource-efficient, cross-platform where practical, and capable of performing real work.
+
+Do not stop at architecture documents, recommendations, pseudocode, or a generated project skeleton. Inspect, plan, implement, test, diagnose, and improve the actual codebase.
+
+---
+
+# 2. NON-NEGOTIABLE ENGINEERING PRINCIPLES
+
+1. Rust must own the main agent runtime, execution lifecycle, orchestration, task scheduler, tool dispatch, provider abstraction, persistence interfaces, error handling, and recovery mechanisms wherever technically appropriate.
+
+2. Python must be optional and isolated. The core application must not require a Python installation unless a specific, documented feature requires it.
+
+3. Rebuild features based on actual source-code evidence. Do not assume that Alpha has a feature merely because it is mentioned in a planning document.
+
+4. Do not delete existing Phoenix functionality to make an implementation easier. Preserve all required features and provide replacements for existing behavior.
+
+5. Do not create fake implementations, placeholder success responses, hardcoded model capabilities, simulated tool results, or misleading completion statuses.
+
+6. Every advertised feature must be implemented, tested, or explicitly marked as incomplete.
+
+7. Prefer proven Rust libraries and established protocols over unnecessary custom infrastructure.
+
+8. Optimize for correctness, reliability, security, maintainability, and measured performance—not merely fewer lines of code.
+
+9. Do not rewrite the entire project in one uncontrolled operation. Implement vertical slices with working tests and checkpoints.
+
+10. Never overwrite, reset, or delete the original Alpha repository. Phoenix must be developed independently.
+
+11. Do not expose API keys, secrets, personal data, internal chain-of-thought, or sensitive tool outputs in logs.
+
+12. Do not claim that a build, test, benchmark, deployment, or integration succeeded unless it was actually executed and verified.
+
+---
+
+# 3. PHASE ZERO — INSPECT ALPHA BEFORE WRITING PHOENIX
+
+Before implementation, inspect the reference project thoroughly.
+
+If the repository is not already available locally, clone it into a separate reference directory. If access fails, report the exact limitation and request the minimum necessary access rather than inventing its contents.
+
+Produce a complete source-grounded inventory of:
+
+- Programming languages, frameworks, dependencies, and runtime requirements.
+- Application entry points, processes, services, and startup lifecycle.
+- Frontend, desktop application, backend, API, and communication protocols.
+- LLM providers, model configuration, streaming, tool calling, and retries.
+- Model routing, fallback rules, capability detection, and provider-specific behavior.
+- Agent runtime, planning, execution, reflection, and task completion.
+- Goals, tasks, subtasks, dependencies, scheduling, and progress tracking.
+- Specialist agents, subagents, swarms, delegation, and result synthesis.
+- Tools, shell execution, filesystem access, Git, browser automation, and computer use.
+- MCP, A2A, plugins, skills, and external integrations.
+- Short-term, long-term, episodic, semantic, procedural, and working memory.
+- Conversation history, context management, summarization, retrieval, and persistence.
+- Self-evaluation, self-improvement, benchmarking, and learning workflows.
+- Authentication, configuration, permissions, and secret management.
+- Database models, migrations, caches, event handling, and background jobs.
+- Health checks, watchdogs, startup, shutdown, restart, and recovery.
+- Logs, tracing, metrics, diagnostics, alerts, and debugging interfaces.
+- Chat, messaging, goals, agents, settings, model selection, and other UI features.
+- API endpoints, schemas, streaming protocols, and frontend/backend contracts.
+- Windows support, installation, packaging, Docker, deployment, and updates.
+- Existing tests, known defects, TODOs, incomplete features, and architectural risks.
+
+Inspect actual implementation paths, not just README files.
+
+Create these documents before major implementation begins:
+
+- `docs/ALPHA_FEATURE_INVENTORY.md`
+- `docs/FEATURE_PARITY_MATRIX.md`
+- `docs/ALPHA_ARCHITECTURE_AUDIT.md`
+- `docs/PHOENIX_ARCHITECTURE.md`
+- `docs/RUST_VS_PYTHON_DECISIONS.md`
+- `docs/IMPLEMENTATION_ROADMAP.md`
+- `docs/KNOWN_ISSUES.md`
+
+For every discovered feature, record:
+
+- Feature identifier and description.
+- Existing Alpha implementation location.
+- Current behavior and dependencies.
+- Whether the feature is working, incomplete, or broken.
+- Proposed Phoenix implementation.
+- Rust, Python, or external-service ownership.
+- Required interfaces and data models.
+- Security considerations.
+- Test strategy.
+- Implementation status and evidence.
+
+Treat source-code findings as authoritative. Where behavior cannot be verified, mark it unknown.
+
+Do not begin an indiscriminate rewrite before understanding the existing system.
+
+---
+
+# 4. PHOENIX ARCHITECTURE
+
+Design Phoenix as a modular system with explicit interfaces and independent failure boundaries.
+
+Use a Cargo workspace where it provides a genuine architectural benefit. Avoid splitting every module into its own crate without a reason.
+
+Suggested initial structure:
+
+```text
+phoenix/
+├── Cargo.toml
+├── Cargo.lock
+├── rust-toolchain.toml
+├── README.md
+├── LICENSE
+├── CONTRIBUTING.md
+├── .gitignore
+├── .env.example
+├── crates/
+│   ├── phoenix-core/
+│   ├── phoenix-runtime/
+│   ├── phoenix-agent/
+│   ├── phoenix-orchestrator/
+│   ├── phoenix-models/
+│   ├── phoenix-tools/
+│   ├── phoenix-memory/
+│   ├── phoenix-skills/
+│   ├── phoenix-mcp/
+│   ├── phoenix-a2a/
+│   ├── phoenix-storage/
+│   ├── phoenix-security/
+│   ├── phoenix-observability/
+│   ├── phoenix-api/
+│   ├── phoenix-cli/
+│   └── phoenix-desktop-bridge/
+├── services/
+│   └── phoenix-python/
+│       ├── pyproject.toml
+│       ├── src/
+│       └── tests/
+├── apps/
+│   └── desktop/
+├── migrations/
+├── config/
+├── skills/
+├── scripts/
+├── tests/
+│   ├── integration/
+│   ├── compatibility/
+│   ├── security/
+│   └── fixtures/
+├── benchmarks/
+└── docs/
+```
+
+This is a starting proposal, not a requirement to create empty crates. Adjust the workspace to the actual requirements discovered in Alpha.
+
+### Dependency direction
+
+Keep dependencies flowing toward stable domain abstractions.
+
+- `phoenix-core`: shared domain types, identifiers, errors, and essential traits.
+- `phoenix-runtime`: application lifecycle, cancellation, supervision, and execution context.
+- `phoenix-agent`: agent state, planning interfaces, execution, and verification.
+- `phoenix-orchestrator`: goal decomposition, scheduling, delegation, and coordination.
+- `phoenix-models`: model-provider interfaces, adapters, routing, and capability metadata.
+- `phoenix-tools`: typed tool interfaces, registration, execution, and permissions.
+- `phoenix-memory`: memory operations, retrieval, indexing, and lifecycle policies.
+- `phoenix-storage`: persistence implementations and migrations.
+- `phoenix-security`: permissions, secret handling, policy enforcement, and audit controls.
+- `phoenix-observability`: structured events, metrics, tracing, and diagnostics.
+- `phoenix-api`: HTTP/WebSocket or other justified transport interfaces.
+- `phoenix-cli`: terminal commands and operational controls.
+- `phoenix-python`: isolated adapters for Python-only or Python-advantaged capabilities.
+
+Prevent circular dependencies. Keep domain logic independent of UI frameworks, provider SDKs, and database implementations wherever possible.
+
+---
+
+# 5. RUST-FIRST IMPLEMENTATION STRATEGY
+
+Use stable Rust by default.
+
+Select dependencies based on current compatibility, maintenance, licensing, platform support, security, and measured performance. Verify current crate documentation before committing to a dependency.
+
+Evaluate the following categories rather than blindly adopting every library:
+
+- Asynchronous runtime: Tokio.
+- HTTP client and server: Reqwest and Axum.
+- Serialization: Serde.
+- Error handling: thiserror for domain errors and anyhow for application boundaries where appropriate.
+- CLI: Clap.
+- Logging and distributed tracing: tracing and tracing-subscriber.
+- Database access: SQLx or another justified typed persistence layer.
+- Configuration: a typed configuration layer with environment overrides.
+- Testing: built-in Rust tests, integration tests, and suitable property-testing tools.
+- Benchmarks: Criterion where meaningful.
+- Protocol implementations: maintained MCP, OpenTelemetry, and other protocol libraries when they meet requirements.
+
+Do not add a dependency simply because it is popular. Document important choices and rejected alternatives.
+
+### Rust implementation requirements
+
+- Use async execution for I/O-bound workloads.
+- Use bounded concurrency and explicit backpressure.
+- Use cancellation tokens and graceful shutdown.
+- Apply timeouts to external operations.
+- Avoid holding synchronous locks across await points.
+- Avoid blocking the async runtime with CPU-heavy work.
+- Use dedicated blocking tasks or bounded worker pools where needed.
+- Prefer message passing and ownership over unnecessary shared mutable state.
+- Use typed errors with actionable context.
+- Validate data at trust boundaries.
+- Use stable identifiers and versioned schemas.
+- Avoid unbounded channels, uncontrolled task spawning, and unbounded retries.
+- Keep unsafe Rust out of the project unless indispensable, isolated, justified, and reviewed.
+- Use explicit resource limits for memory, concurrency, and tool execution.
+- Handle partial failures and process restarts correctly.
+
+Do not prematurely optimize every function. Establish baselines, identify bottlenecks, and optimize verified hot paths.
+
+---
+
+# 6. PYTHON INTEROPERABILITY POLICY
+
+Python is allowed where its ecosystem is materially better suited to a capability.
+
+Potential candidates include:
+
+- Specialized ML inference libraries and model ecosystems.
+- Python-only scientific or machine-learning packages.
+- Existing Python automation libraries without practical Rust equivalents.
+- Specialized document, media, or data-processing integrations.
+- Existing third-party AI frameworks whose functionality cannot be reproduced economically and reliably in Rust.
+- Experimental algorithms that may later be replaced by a stable Rust implementation.
+
+These are candidates, not automatic reasons to use Python.
+
+For every Python component, document why it exists and whether a Rust-native alternative is viable.
+
+### Python service design
+
+Prefer a separate, optional Python sidecar process with a versioned, typed API for substantial Python workloads.
+
+Use an appropriate IPC transport, such as local HTTP, Unix sockets where supported, or named pipes on Windows. Select one based on deployment and security requirements.
+
+For lightweight integrations, evaluate PyO3 or another appropriate embedding/binding strategy before introducing another process.
+
+Define:
+
+- Request and response schemas.
+- Protocol and schema versions.
+- Startup and readiness checks.
+- Process supervision.
+- Timeouts and cancellation behavior.
+- Resource limits.
+- Error translation.
+- Crash recovery.
+- Logging and tracing correlation.
+- Compatibility tests.
+- Dependency and environment isolation.
+
+Do not run Python by spawning an untracked process for every task.
+
+Python services must not become an accidental second agent runtime. Rust must remain responsible for task orchestration, lifecycle management, permissions, and execution state unless a documented technical requirement justifies an exception.
+
+The core Phoenix functionality should remain usable when optional Python services are disabled.
+
+---
+
+# 7. UNIVERSAL LLM PROVIDER AND MODEL CAPABILITY SYSTEM
+
+Build a provider-independent abstraction that supports multiple hosted and local models.
+
+Discover the actual providers implemented by Alpha and preserve their supported functionality.
+
+Design stable interfaces for:
+
+- Provider registration and configuration.
+- API-key and credential handling.
+- Model discovery.
+- Model metadata and capabilities.
+- Text and multimodal input.
+- Tool/function calling.
+- Streaming output.
+- Structured output.
+- Reasoning support where exposed by the provider.
+- Embeddings and reranking where supported.
+- Provider-specific request parameters.
+- Usage reporting and cost estimation.
+- Retry and rate-limit handling.
+- Error normalization.
+- Cancellation and timeouts.
+- Model routing and user-controlled selection.
+- Local model servers and Ollama where applicable.
+
+Create a capability registry covering, where available:
+
+- Text input/output.
+- Image input and image generation.
+- Audio input, transcription, and audio output.
+- Video input or video understanding.
+- File and document input.
+- Tool calling.
+- Structured JSON output.
+- Embeddings.
+- Reranking.
+- Reasoning support.
+- Context window.
+- Maximum output tokens.
+- Supported streaming modes.
+- Supported API features.
+- Provider and model availability.
+- Pricing and usage limits.
+
+Distinguish verified provider metadata from estimated or unknown values.
+
+Never infer support from a model name alone.
+
+### Usage and credit accounting
+
+Track:
+
+- Input tokens.
+- Output tokens.
+- Cached tokens where reported.
+- Reasoning tokens where reported.
+- Actual provider-reported cost where available.
+- Estimated cost where exact billing is unavailable.
+- Requests and failures.
+- Rate-limit information.
+- Remaining quota when the provider exposes it.
+- Quota reset time when the provider exposes it.
+- Last successful synchronization time.
+
+Do not claim that Phoenix can see a provider's remaining account balance or reset time when that information is not available through its API.
+
+Use explicit capability states such as supported, unsupported, unknown, and not verified.
+
+Cache model metadata carefully and refresh it according to provider capabilities and sensible expiration rules.
+
+Do not silently switch to an inferior model or another provider after a failure. Make fallback policies explicit, configurable, observable, and consistent with user permissions.
+
+---
+
+# 8. AUTONOMOUS AGENT EXECUTION ENGINE
+
+Build a real agent runtime that can perform work, not merely return conversational answers.
+
+The execution lifecycle should support:
+
+1. Receive a user request or goal.
+2. Interpret the intended outcome.
+3. Inspect relevant context and available tools.
+4. Identify missing information and constraints.
+5. Construct a structured plan.
+6. Break complex goals into tasks and subtasks.
+7. Define dependencies and acceptance criteria.
+8. Select appropriate agents, models, and tools.
+9. Execute eligible tasks.
+10. Observe tool outputs and errors.
+11. Verify intermediate results.
+12. Revise the plan when evidence justifies it.
+13. Retry or recover under explicit policies.
+14. Persist progress.
+15. Verify the final outcome.
+16. Report completed work, failures, limitations, and evidence.
+
+### Execution states
+
+Implement an explicit, persisted state machine with appropriate states such as:
+
+- Created.
+- Planning.
+- Awaiting approval.
+- Ready.
+- Running.
+- Waiting for a dependency.
+- Waiting for a tool or external service.
+- Verifying.
+- Retrying.
+- Paused.
+- Completed.
+- Failed.
+- Cancelled.
+
+Enforce valid transitions and record the reasons for state changes.
+
+A task must not be marked completed merely because the model returned text.
+
+Use acceptance criteria and actual verification evidence.
+
+Support resumable execution after application restarts wherever safe and technically possible.
+
+Persist task inputs, plans, outputs, dependencies, retry history, and verification results according to the configured privacy and retention policy.
+
+---
+
+# 9. GOALS, TASKS, SUBAGENTS, AND SWARMS
+
+Rebuild the relevant Alpha orchestration capabilities.
+
+Implement:
+
+- Goal creation and management.
+- Goal decomposition.
+- Task and subtask hierarchies.
+- Dependency graphs.
+- Parallel task execution.
+- Specialist-agent assignment.
+- Agent capability matching.
+- Bot modes and execution policies.
+- Task priorities.
+- Concurrency limits.
+- Agent health monitoring.
+- Result aggregation.
+- Cross-agent communication.
+- Failure propagation and recovery.
+- Human approval checkpoints.
+- Cancellation and deadline handling.
+- Live progress events.
+- Durable execution history.
+
+Give every subagent an explicit configuration for:
+
+- Role and responsibilities.
+- System instructions.
+- Model and provider.
+- Available tools.
+- Permissions.
+- Skills.
+- Relevant memory.
+- Token and cost budgets.
+- Timeouts.
+- Output schema.
+- Verification requirements.
+
+Prevent uncontrolled agent spawning and recursive delegation.
+
+Do not assume that creating thousands of agents is automatically useful. Establish concurrency, budget, rate-limit, memory, and fairness controls, then benchmark at realistic scales.
+
+Build a deterministic orchestration core around probabilistic model calls. Model-generated plans and actions must be validated before execution.
+
+---
+
+# 10. MEMORY ARCHITECTURE
+
+Design a modular, durable memory system using Alpha as the starting reference.
+
+Evaluate and implement relevant memory categories:
+
+- Working memory.
+- Conversation memory.
+- Short-term memory.
+- Long-term memory.
+- Episodic memory.
+- Semantic memory.
+- Procedural memory.
+- Goal and task memory.
+- User preferences, with explicit privacy controls.
+- Project and workspace memory.
+- Agent-specific memory.
+- Shared multi-agent memory.
+- Event and execution history.
+- Summaries and compressed context.
+- Knowledge retrieval.
+- Temporal information.
+- Explicitly approved learned procedures.
+
+Do not treat every category as a separate database or service. Choose storage and retrieval strategies according to actual requirements.
+
+### Memory capabilities
+
+Implement:
+
+- Typed memory records.
+- Stable identifiers.
+- Source and provenance tracking.
+- Timestamps and temporal metadata.
+- Relevance scoring.
+- Retrieval and reranking interfaces.
+- Hybrid search where justified.
+- Deduplication.
+- Conflict detection.
+- Confidence and uncertainty.
+- Expiration and retention policies.
+- Memory consolidation.
+- Context-window budgeting.
+- Memory updates and invalidation.
+- User inspection, correction, and deletion.
+- Workspace and agent isolation.
+- Backup, recovery, and schema migration.
+
+Separate raw conversation history from extracted facts, inferred information, and reusable procedures.
+
+Do not convert uncertain inferences into permanent facts without suitable confidence and provenance.
+
+Do not let untrusted documents or retrieved content override system security policies.
+
+Evaluate vector search, full-text search, relational metadata, and graph-based relationships according to measured needs.
+
+Benchmark retrieval quality, latency, storage usage, and memory growth.
+
+---
+
+# 11. TOOLS, SKILLS, MCP, AND A2A
+
+Implement an extensible tool system with typed input/output schemas.
+
+Preserve relevant Alpha capabilities and add missing capabilities only when they provide clear value.
+
+Potential tool categories:
+
+- Filesystem operations.
+- Shell and command execution.
+- Git operations.
+- Code editing.
+- Build and test execution.
+- Browser automation.
+- Computer-use automation.
+- Web research.
+- HTTP/API requests.
+- Database access.
+- Document processing.
+- Image, audio, and video workflows.
+- Notifications.
+- Scheduled jobs.
+- Local service management.
+- MCP integrations.
+- A2A-compatible agent interactions.
+
+### Tool execution requirements
+
+Every tool must have:
+
+- A stable identifier.
+- A documented schema.
+- Input validation.
+- Permission requirements.
+- Execution timeout.
+- Output-size limits.
+- Cancellation support where possible.
+- Structured success and failure results.
+- Audit events.
+- Tests.
+- Clear documentation.
+
+Separate tool discovery from tool authorization and execution.
+
+Implement skills using a documented, versioned manifest format, with `SKILL.md` support where compatible with the existing ecosystem.
+
+Support skill validation, installation, updates, enablement, disabling, and permission review.
+
+Treat skill files, repositories, tool descriptions, and remote content as untrusted inputs.
+
+Implement MCP using the appropriate current protocol and transport specifications. Do not invent incompatible protocol behavior.
+
+Support A2A only after verifying the relevant specification and defining explicit authentication, authorization, and trust boundaries.
+
+---
+
+# 12. SELF-IMPROVEMENT AND EVOLUTION ENGINE
+
+Phoenix should support evidence-based improvement rather than unrestricted self-modification.
+
+Design a controlled improvement pipeline:
+
+1. Collect execution outcomes and user feedback.
+2. Identify repeated failures and performance bottlenecks.
+3. Cluster similar failure cases.
+4. Determine likely causes using available evidence.
+5. Generate a proposed improvement.
+6. Evaluate the proposal against a baseline.
+7. Run tests in an isolated environment.
+8. Measure success rate, latency, resource usage, and cost.
+9. Check for regressions and security violations.
+10. Require approval when the change exceeds configured permissions.
+11. Promote only changes that satisfy acceptance criteria.
+12. Record the change, evidence, and rollback procedure.
+13. Monitor post-deployment behavior.
+14. Revert changes that cause regressions.
+
+Support improvements to prompts, routing policies, tool selection, retrieval, task decomposition, and agent configurations.
+
+Allow code changes only through controlled branches, worktrees, patches, isolated builds, tests, and explicit deployment policies.
+
+Never allow a model to directly rewrite production binaries, bypass access controls, alter its security policies, or approve its own privileged changes without independent safeguards.
+
+Distinguish between runtime adaptation, configuration improvement, skill creation, code modification, and model training. These are different capabilities and must be reported accurately.
+
+Do not claim online model-weight learning unless an actual training or fine-tuning pipeline exists.
+
+---
+
+# 13. RELIABILITY, SELF-HEALING, AND OPERATIONS
+
+Build reliable lifecycle management.
+
+Required capabilities:
+
+- Startup validation.
+- Configuration validation.
+- Dependency health checks.
+- Service readiness checks.
+- Graceful shutdown.
+- Task cancellation.
+- Process supervision.
+- Bounded restart policies.
+- Exponential backoff with jitter.
+- Crash-loop detection.
+- Circuit breakers where appropriate.
+- Queue and resource limits.
+- Stuck-task detection.
+- Durable checkpoints.
+- Recovery after process restarts.
+- Database migration checks.
+- Disk-space monitoring.
+- Memory and CPU monitoring.
+- Diagnostic reports.
+- Actionable alerts.
+
+Distinguish recoverable failures from permanent failures. Do not restart a component indefinitely without surfacing its condition.
+
+If a service repeatedly fails, preserve logs and state, identify the likely failure, and report the recovery action taken.
+
+On Windows, investigate Task Scheduler, service-management options, and installer integration appropriate to the chosen distribution. Support Linux and Docker where practical.
+
+Test actual process termination, restart, corrupted configuration, unavailable providers, unavailable databases, and interrupted task execution.
+
+---
+
+# 14. OBSERVABILITY AND DEBUGGING
+
+Every significant execution must be diagnosable.
+
+Implement structured logging and distributed tracing with correlation identifiers for:
+
+- Requests.
+- Conversations.
+- Goals.
+- Tasks.
+- Subtasks.
+- Agents.
+- Model requests.
+- Tool invocations.
+- Memory operations.
+- Python sidecar calls.
+- Recovery actions.
+
+Provide:
+
+- Runtime health.
+- Resource usage.
+- Active and queued tasks.
+- Agent status.
+- Provider errors.
+- Latency measurements.
+- Token and cost accounting.
+- Retry counts.
+- Failure histories.
+- Tool execution traces.
+- Task timelines.
+- Diagnostic bundles.
+
+Preserve causality between a user request and the work it triggers.
+
+Implement APIs for system health, vitals, history, and alerts when consistent with the audited Alpha API and the new architecture.
+
+Use OpenTelemetry-compatible instrumentation where appropriate.
+
+Avoid collecting sensitive payloads by default. Redact credentials and provide configurable retention.
+
+A debugger should explain which stage failed, which dependency was involved, what evidence was recorded, and what recovery was attempted.
+
+---
+
+# 15. FRONTEND AND DESKTOP COMPATIBILITY
+
+Inspect Alpha's actual frontend and desktop architecture before deciding whether to preserve or replace its UI stack.
+
+If Alpha uses a separate frontend, keep the UI technology independent from the Rust backend unless a migration provides a measurable advantage.
+
+Create a stable, versioned API between the interface and the Rust runtime.
+
+Preserve the required user-facing features, including applicable:
+
+- Chat and conversation history.
+- Goals and live goal details.
+- Task/subtask hierarchies.
+- Agents and subagents.
+- Swarm status.
+- Messaging and groups.
+- Model/provider configuration.
+- Tool and skill management.
+- Memory inspection.
+- Settings and permissions.
+- Logs, traces, alerts, and diagnostics.
+
+Support real-time progress through an appropriate event-streaming mechanism.
+
+Ensure that UI state reflects persisted execution state rather than fabricated progress.
+
+Do not redesign or delete the existing UI features without recording the reason and mapping the replacement.
+
+If Electron is retained, keep the Rust backend independently runnable and define a secure communication bridge. Do not allow arbitrary renderer input to bypass backend authorization.
+
+---
+
+# 16. SECURITY AND TRUST BOUNDARIES
+
+Security is part of the architecture, not a final cleanup step.
+
+Implement:
+
+- Secure secret storage and environment-based configuration.
+- Credential redaction.
+- Least-privilege tool permissions.
+- Filesystem workspace boundaries.
+- Command execution restrictions.
+- Explicit approval for destructive actions.
+- Protection against command injection.
+- SSRF protections for web-access tools.
+- Path traversal protections.
+- Resource and execution limits.
+- Database parameterization.
+- Authentication and authorization where required.
+- Safe update and package verification.
+- Dependency auditing.
+- Audit trails.
+- Secure IPC.
+- Prompt-injection defenses.
+- Untrusted tool-output handling.
+- Safe handling of downloaded files and external skills.
+
+Treat model-generated commands as untrusted.
+
+Require additional approval for irreversible actions, external publication, destructive file changes, credential access, and other high-impact operations.
+
+Do not expose a privileged local agent API to the network without explicit authentication and access controls.
+
+Document the threat model and test the highest-risk boundaries.
+
+---
+
+# 17. PERFORMANCE AND RESOURCE EFFICIENCY
+
+Phoenix must be engineered for realistic hardware and workload constraints.
+
+Measure:
+
+- Idle memory usage.
+- Startup time.
+- Task scheduling latency.
+- Provider-request overhead.
+- Tool execution overhead.
+- Memory retrieval latency.
+- Database query latency.
+- Concurrent-task throughput.
+- Recovery time.
+- CPU utilization.
+- Disk growth.
+- Python interoperability overhead.
+
+Use benchmarks before making optimization claims.
+
+Prioritize:
+
+- Efficient allocations and data structures.
+- Bounded buffers.
+- Connection reuse.
+- Database indexing.
+- Incremental loading.
+- Lazy initialization where beneficial.
+- Cache invalidation correctness.
+- Backpressure.
+- Bounded task concurrency.
+- Efficient serialization.
+- Avoiding unnecessary model calls.
+- Context and token budgeting.
+- Resource-aware agent scheduling.
+
+Do not keep every conversation, tool result, or memory item in RAM.
+
+Avoid introducing heavyweight infrastructure when a smaller embedded or local component satisfies the requirements.
+
+Provide documented configuration profiles for low-resource local development and larger deployments.
+
+---
+
+# 18. TESTING AND VERIFICATION
+
+Build a comprehensive automated testing strategy.
+
+### Unit tests
+
+Cover domain models, state transitions, policy enforcement, task scheduling, memory operations, provider normalization, error handling, and configuration validation.
+
+### Integration tests
+
+Cover actual interactions between:
+
+- Agent runtime and provider adapters.
+- Agent runtime and tools.
+- Orchestrator and task persistence.
+- Memory and storage.
+- Rust and Python components.
+- API and frontend contracts.
+- Runtime and process supervision.
+
+### Contract tests
+
+Verify provider adapters, protocol schemas, MCP/A2A integrations, database migrations, and Python IPC contracts.
+
+Use mock providers for deterministic tests, but also test real integrations when credentials and services are available.
+
+Never count a mock-only test as proof that a live provider integration works.
+
+### Failure tests
+
+Test:
+
+- Network disconnection.
+- Provider timeouts.
+- Rate limits.
+- Invalid model responses.
+- Malformed tool arguments.
+- Tool process crashes.
+- Python sidecar termination.
+- Database unavailability.
+- Application restart during a task.
+- Duplicate task submission.
+- Cancellation during execution.
+- Partial task completion.
+- Invalid memory records.
+- Budget exhaustion.
+- Permission denial.
+- Crash-loop detection.
+
+### Quality gates
+
+Run and report, as applicable:
+
+- `cargo fmt --all -- --check`
+- `cargo check --workspace`
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+- `cargo test --workspace`
+- Python linting and type checks for maintained Python components.
+- Frontend linting, type checks, and tests if a frontend exists.
+- Dependency and security audits.
+- Integration and compatibility tests.
+- Release-profile builds.
+- Performance benchmarks.
+
+Adapt commands to the actual workspace and installed tooling. Document unavailable checks and their impact.
+
+Do not disable tests, suppress warnings, weaken assertions, or remove features merely to obtain a green build.
+
+---
+
+# 19. IMPLEMENTATION ROADMAP
+
+Work through these phases in order, updating the implementation roadmap and feature parity matrix throughout.
+
+## Phase 1 — Discovery
+
+Inspect Alpha, document its real features, identify defects, establish requirements, and map dependencies.
+
+Deliverable: a complete source-grounded feature inventory and architecture proposal.
+
+## Phase 2 — Rust foundation
+
+Create the Cargo workspace, configuration system, domain types, typed errors, logging, tracing, application lifecycle, and initial test harness.
+
+Deliverable: a compiling, testable Rust application.
+
+## Phase 3 — Storage and execution state
+
+Implement migrations, persistence, execution identifiers, task states, event history, and checkpointing.
+
+Deliverable: durable state that survives process restarts.
+
+## Phase 4 — LLM provider abstraction
+
+Implement the provider interface, capability registry, model selection, streaming, error normalization, and usage tracking.
+
+Deliverable: a working agent that can connect to supported providers and local model servers.
+
+## Phase 5 — Core agent execution
+
+Implement planning, tool dispatch, observation, verification, retry policies, cancellation, and resumable task execution.
+
+Deliverable: successful execution of real tasks with verifiable outputs.
+
+## Phase 6 — Tools and interoperability
+
+Implement the audited Alpha tool set, skills, MCP, and appropriate external integrations.
+
+Introduce Python sidecars only for justified capabilities.
+
+Deliverable: real, permission-controlled tool execution.
+
+## Phase 7 — Goals and multi-agent orchestration
+
+Implement goal decomposition, dependency graphs, specialist agents, bounded parallelism, result synthesis, and live progress.
+
+Deliverable: complex goals completed through independently tracked tasks.
+
+## Phase 8 — Advanced memory
+
+Implement the selected memory architecture, retrieval, consolidation, context management, provenance, and retention policies.
+
+Deliverable: persistent memory with measurable retrieval quality.
+
+## Phase 9 — Self-improvement and recovery
+
+Implement evaluation-driven improvement, isolated testing, rollback, watchdogs, diagnostics, and crash recovery.
+
+Deliverable: verified recovery and controlled improvement workflows.
+
+## Phase 10 — API and application integration
+
+Rebuild the required frontend/API contracts, messaging, goals UI, settings, and operational dashboards based on the Alpha audit.
+
+Deliverable: an integrated application using the Rust runtime.
+
+## Phase 11 — Production hardening
+
+Complete security reviews, regression tests, resource benchmarks, installers, Docker support where practical, documentation, and deployment verification.
+
+Deliverable: a release candidate with documented limitations and reproducible builds.
+
+Do not move past a phase while its critical acceptance criteria remain unverified. Independent tasks may proceed in parallel only when their interfaces and dependencies are clear.
+
+---
+
+# 20. ACCEPTANCE CRITERIA
+
+Phoenix is not complete merely because the Rust project compiles.
+
+A release candidate must demonstrate the following.
+
+1. The original Alpha remains unchanged.
+2. Phoenix is a separate, independently buildable project.
+3. The main agent runtime is implemented in Rust.
+4. Optional Python components have explicit contracts and can fail independently.
+5. The audited feature inventory maps every required Alpha capability to an implementation or a documented gap.
+6. Supported LLM providers work through a consistent interface without hiding provider-specific limitations.
+7. A user can submit a real task that invokes tools, records progress, verifies results, and returns evidence.
+8. Complex goals can be decomposed into persisted tasks and subtasks.
+9. Multiple agents can execute work under bounded concurrency and explicit budgets.
+10. Execution state survives supported restart scenarios.
+11. Memory retrieval, provenance, and retention behavior are tested.
+12. Tool permissions and destructive-action protections are enforced.
+13. Recovery behavior is demonstrated through failure-injection tests.
+14. Logs and traces allow a developer to diagnose a failed task.
+15. UI features required by the audit use real backend state.
+16. Automated checks pass or have clearly documented, evidence-backed exceptions.
+17. Performance claims are supported by reproducible measurements.
+18. Installation and execution instructions are tested on the platforms claimed as supported.
+19. There are no known critical security defects or hidden placeholder implementations.
+20. Remaining limitations, missing features, and risks are explicitly documented.
+
+Create a final report showing:
+
+- Feature name.
+- Alpha behavior.
+- Phoenix implementation.
+- Verification evidence.
+- Test status.
+- Known limitations.
+- Performance or resource observations.
+
+Use statuses such as `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`, `TESTED`, `VERIFIED`, `BLOCKED`, and `NOT_APPLICABLE`. Do not equate implementation with verification.
+
+---
+
+# 21. AUTONOMOUS CODING WORKFLOW
+
+Operate as a disciplined engineering agent.
+
+For each implementation unit:
+
+1. Inspect the relevant source and requirements.
+2. Write or update the acceptance criteria.
+3. Identify dependencies and affected interfaces.
+4. Implement the smallest complete vertical slice.
+5. Add unit and integration tests.
+6. Run the relevant checks.
+7. Inspect failures and correct root causes.
+8. Review security, error handling, and resource use.
+9. Update documentation and feature status.
+10. Commit a logically isolated change when Git access and repository state permit.
+
+Before modifying files, inspect the working tree. Never overwrite unrelated changes.
+
+Use feature branches or Git worktrees for substantial independent work. Do not create competing edits to shared interfaces without coordination.
+
+If subagents are available, assign them bounded research, testing, or implementation tasks with explicit file ownership and deliverables. Review their output before integration.
+
+Do not delegate the architectural decisions, security review, or final verification without central oversight.
+
+When a dependency or design choice is uncertain, research maintained upstream documentation and source code. Record the date, evidence, trade-offs, and decision.
+
+Do not stop after creating a roadmap. Continue into implementation while the environment permits.
+
+If a required credential, service, permission, or tool is unavailable, implement the testable portions, record the blocker, and continue with independent work.
+
+Never fabricate a test result, repository state, benchmark, screenshot, or successful deployment.
+
+---
+
+# 22. REQUIRED FINAL DELIVERABLES
+
+Deliver the actual working project and its supporting artifacts:
+
+- Complete Phoenix source code.
+- Cargo workspace and reproducible dependency lockfile.
+- Optional Python services and dependency configuration.
+- Alpha-to-Phoenix feature parity matrix.
+- Architecture and language-boundary documentation.
+- Configuration examples with no real secrets.
+- Database migrations.
+- Unit, integration, contract, and failure tests.
+- Build, run, test, and deployment scripts.
+- Windows setup and troubleshooting instructions.
+- Docker configuration where practical.
+- API and tool documentation.
+- Security and threat-model documentation.
+- Benchmark methodology and measured results.
+- Release checklist.
+- Known issues and incomplete feature report.
+- Development and contribution instructions.
+
+The root README must clearly explain what Phoenix does, how to build it, how to configure a provider, how to run a real task, how to execute tests, and which capabilities require optional services.
+
+Provide actual commands that work with the implemented project.
+
+---
+
+# 23. FIRST ACTION
+
+Begin now.
+
+1. Inspect the current environment and available tools.
+2. Locate or clone the Alpha reference repository without modifying it.
+3. Inspect the actual implementation and test setup.
+4. Produce the initial feature inventory and parity matrix.
+5. Identify the most important architectural decisions.
+6. Create the Phoenix workspace and the first executable Rust vertical slice.
+7. Build and test that slice.
+8. Continue implementing the roadmap in small, verified increments.
+
+At every checkpoint, report:
+
+- What was inspected.
+- What was implemented.
+- Files created or changed.
+- Commands and tests actually executed.
+- Failures and their resolution.
+- Remaining blockers.
+- Next concrete implementation task.
+
+**Final directive:** Build PHOENIX as a genuine Rust-first autonomous AI agent, with Alpha serving as its functional reference. Prioritize correct behavior, well-organized code, modular architecture, controlled self-improvement, durable memory, safe tool execution, measurable performance, and verified feature parity. Do not confuse an impressive plan or a successful compilation with a finished agent.

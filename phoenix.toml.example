@@ -1,0 +1,80 @@
+default_model = "default-chat"
+
+[server]
+bind = "127.0.0.1"
+port = 8181
+# Optional API auth. Set to "env:PHOENIX_API_TOKEN" for non-browser clients.
+# api_token = "env:PHOENIX_API_TOKEN"
+# Use a random high-entropy token (32+ random bytes); do not commit literal secrets.
+
+[database]
+url = "phoenix.db"
+
+[memory]
+retrieval_enabled = true
+retrieval_limit = 4
+context_budget_bytes = 4096
+retention_days = 90
+
+[orchestrator]
+enable_subagents = false
+max_concurrency = 4
+
+[[providers]]
+id = "openai-compatible"
+enabled = true
+kind = "open_ai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
+
+[security]
+workspace_roots = ["."]
+# Read-only mode hides every write tool. Turn it off only for workspaces you intend to edit.
+read_only = false
+# Extra tools that must never be discoverable or executable, even if registered.
+# denied_tools = ["shell_exec"]
+# Maximum risk level that runs without an approval: read_only | mutating | destructive |
+# external | privileged. The default ("mutating") auto-approves workspace writes and asks for
+# anything more dangerous.
+# max_auto_risk = "mutating"
+# Shell requires allow_shell = true, process_sandbox = "trusted_local", and a non-empty
+# executable allowlist. trusted_local is not OS isolation.
+allow_shell = false
+# Shell is disabled unless process_sandbox is explicitly set to "trusted_local".
+# trusted_local is not OS isolation; "os_enforced" fails closed until a backend is installed.
+process_sandbox = "disabled"
+
+[tools]
+# Global upper bounds applied to every built-in tool.
+default_timeout_ms = 60000
+default_max_output_bytes = 262144
+# Bare executable names that `shell_exec` may run when the three explicit shell settings above
+# are satisfied.
+# Paths, whitespace and duplicate entries are rejected at startup.
+shell_allowlist = []
+
+[agent]
+max_steps = 6
+# Resource budget checked before every model and tool call. Unset limits are unlimited.
+# [agent.budget]
+# max_total_tokens = 400000
+# max_cost_micros = 2000000
+# max_steps = 60
+# max_tool_calls = 120
+# max_wall_clock_secs = 900
+
+[plugins."phoenix.tools.filesystem"]
+enabled = true
+order = 0
+grants = ["tools.register"]
+accessible_services = []
+
+[[models]]
+id = "default-chat"
+provider = "openai-compatible"
+model = "gpt-4o-mini"
+display_name = "Default chat model"
+context_window = 128000
+max_output_tokens = 16384
+tags = ["chat"]
+

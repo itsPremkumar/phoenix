@@ -1,0 +1,19 @@
+# Build output
+/target/
+
+# Downloaded installer artifact (re-downloadable, 14 MB)
+rustup-init.exe
+
+# Local runtime state and secrets — never commit
+phoenix.toml
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+.env
+
+# Logs and editor noise
+*.log
+.vscode/
+.idea/

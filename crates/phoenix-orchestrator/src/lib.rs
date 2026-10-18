@@ -1,0 +1,1177 @@
+//! Durable, bounded task scheduling primitives.
+//!
+//! The scheduler arbitrates task claims and leases. Task execution remains owned by
+//! the agent runtime; a claim alone never marks a task complete.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use phoenix_agent::{AgentRunner, TaskIdentity};
+use phoenix_core::{AgentId, Budget, GoalId, PhoenixError, Result, TaskId};
+use phoenix_storage::{MessageRow, Store, TaskClaim};
+use serde_json::Value;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+pub mod acceptance;
+
+pub use phoenix_core::SpecialistRole;
+
+/// Result accepted from a trusted executor/verifier pair. Model text alone is not evidence.
+#[derive(Debug, Clone)]
+pub struct VerifiedTaskResult {
+    pub result: String,
+    pub evidence: Value,
+}
+
+/// Either complete from measured evidence or stop in a durable review state.
+#[derive(Debug, Clone)]
+pub enum TaskExecutionOutcome {
+    Verified(VerifiedTaskResult),
+    AwaitingVerification { result: String, report: Value },
+}
+
+/// Performs task work and independently decides whether its acceptance conditions passed.
+/// Implementations must treat the claim and all agent output as untrusted input.
+#[async_trait]
+pub trait TaskExecutor: Send + Sync + 'static {
+    async fn execute_and_verify(
+        &self,
+        claim: &TaskClaim,
+        cancellation: CancellationToken,
+    ) -> Result<TaskExecutionOutcome>;
+}
+
+/// Independently checks an agent result against the task's acceptance conditions.
+#[async_trait]
+pub trait TaskVerifier: Send + Sync + 'static {
+    async fn verify(
+        &self,
+        claim: &TaskClaim,
+        agent_output: &MessageRow,
+        cancellation: CancellationToken,
+    ) -> Result<TaskExecutionOutcome>;
+}
+
+/// Connects Phoenix's Rust agent lifecycle to an application-owned verifier. When a task is
+/// assigned to a bot profile, the executor re-checks dispatchability and specializes the runner
+/// with the bot's model, budget and identity before executing.
+pub struct AgentTaskExecutor {
+    agent: AgentRunner,
+    verifier: std::sync::Arc<dyn TaskVerifier>,
+    store: Store,
+}
+
+impl AgentTaskExecutor {
+    pub fn new(
+        agent: AgentRunner,
+        verifier: std::sync::Arc<dyn TaskVerifier>,
+        store: Store,
+    ) -> Self {
+        Self {
+            agent,
+            verifier,
+            store,
+        }
+    }
+
+    /// Clone the base runner for the bot assigned to this task, or the base runner unchanged
+    /// when the task is unassigned. Assigned tasks whose bot or swarm is currently blocked fail
+    /// closed instead of executing without the profile's narrowings.
+    async fn specialized_runner(&self, task_id: TaskId) -> Result<AgentRunner> {
+        let Some(bot_id) = self.store.task_assigned_bot(task_id).await? else {
+            return Ok(self.agent.clone());
+        };
+        let blockers = self.store.task_dispatch_blockers(task_id).await?;
+        if !blockers.is_empty() {
+            return Err(PhoenixError::PermissionDenied(format!(
+                "task is assigned to bot `{bot_id}` which is not dispatchable: {}",
+                blockers.join("; ")
+            )));
+        }
+        let bot = self
+            .store
+            .get_bot(&bot_id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: bot_id.clone(),
+            })?;
+        let budget = bot
+            .budget
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Budget>(raw).ok());
+        let identity = TaskIdentity {
+            agent_id: bot.id.parse::<AgentId>().map_err(
+                |error: phoenix_core::ids::IdParseError| PhoenixError::Invalid(error.to_string()),
+            )?,
+            name: bot.name.clone(),
+            display_name: bot.display_name.clone(),
+            soul: bot.soul.clone(),
+        };
+        Ok(self
+            .agent
+            .specialize(Some(identity), bot.model.clone(), budget))
+    }
+}
+
+#[async_trait]
+impl TaskExecutor for AgentTaskExecutor {
+    async fn execute_and_verify(
+        &self,
+        claim: &TaskClaim,
+        cancellation: CancellationToken,
+    ) -> Result<TaskExecutionOutcome> {
+        let worker_id = claim.task.owner_agent.as_deref().ok_or_else(|| {
+            PhoenixError::PermissionDenied("task claim has no worker owner".into())
+        })?;
+        let task_id: TaskId =
+            claim
+                .task
+                .id
+                .parse()
+                .map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Invalid(error.to_string())
+                })?;
+        let runner = self.specialized_runner(task_id).await?;
+        let output = runner
+            .execute_claimed_task_cancellable(claim, worker_id, cancellation.clone())
+            .await?;
+        self.verifier.verify(claim, &output, cancellation).await
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkerSummary {
+    pub claims_started: u64,
+    pub tasks_completed: u64,
+    pub tasks_awaiting_verification: u64,
+    pub tasks_cancelled: u64,
+    pub attempts_failed: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClaimOutcome {
+    Completed,
+    AwaitingVerification,
+    Cancelled,
+}
+
+/// A shared SQLite-backed task scheduler with a global active-lease ceiling.
+#[derive(Clone)]
+pub struct TaskScheduler {
+    store: Store,
+    max_concurrency: usize,
+    lease_duration: Duration,
+}
+
+impl TaskScheduler {
+    pub fn new(store: Store, max_concurrency: usize, lease_duration: Duration) -> Result<Self> {
+        if !(1..=128).contains(&max_concurrency)
+            || !(Duration::from_secs(5)..=Duration::from_secs(3600)).contains(&lease_duration)
+        {
+            return Err(PhoenixError::Config(
+                "task scheduler concurrency must be 1..128 and lease duration 5..3600 seconds"
+                    .into(),
+            ));
+        }
+        Ok(Self {
+            store,
+            max_concurrency,
+            lease_duration,
+        })
+    }
+
+    /// Claim the next eligible task. Calls across workers share the database lease cap.
+    pub async fn claim(&self, worker_id: &str) -> Result<Option<TaskClaim>> {
+        self.store
+            .claim_next_task(
+                worker_id,
+                self.max_concurrency,
+                self.lease_duration.as_secs(),
+            )
+            .await
+    }
+
+    /// Extend a claim only if the worker still owns an unexpired lease.
+    pub async fn heartbeat(&self, task_id: TaskId, worker_id: &str) -> Result<Option<String>> {
+        self.store
+            .renew_task_lease(task_id, worker_id, self.lease_duration.as_secs())
+            .await
+    }
+
+    /// Release a failed attempt, retrying within the task's persisted attempt budget.
+    pub async fn fail(&self, task_id: TaskId, worker_id: &str, reason: &str) -> Result<()> {
+        self.store
+            .fail_task_claim(task_id, worker_id, reason)
+            .await
+            .map(|_| ())
+    }
+
+    /// Persist task output and caller-supplied verification evidence under the live claim.
+    pub async fn complete(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        result: &str,
+        verification_evidence: serde_json::Value,
+    ) -> Result<()> {
+        self.store
+            .complete_task_claim(task_id, worker_id, result, verification_evidence)
+            .await
+    }
+
+    /// Run one task claim through the shared AgentRunner lifecycle. The task remains in
+    /// `running` until a verifier calls `complete` with evidence or reports failure.
+    pub async fn execute_claimed_task(
+        &self,
+        agent: &AgentRunner,
+        claim: &TaskClaim,
+        worker_id: &str,
+    ) -> Result<MessageRow> {
+        let task_id: TaskId =
+            claim
+                .task
+                .id
+                .parse()
+                .map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Invalid(error.to_string())
+                })?;
+        let attempt = claim.task.attempts;
+        if claim.task.owner_agent.as_deref() != Some(worker_id) {
+            return Err(PhoenixError::PermissionDenied(
+                "task claim is not owned by this worker".into(),
+            ));
+        }
+        let cancellation = CancellationToken::new();
+        let mut execution = Box::pin(agent.execute_claimed_task_cancellable(
+            claim,
+            worker_id,
+            cancellation.clone(),
+        ));
+        let heartbeat_every = Duration::from_secs((self.lease_duration.as_secs() / 3).max(1));
+        let mut heartbeat = tokio::time::interval(heartbeat_every);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut cancel_poll = tokio::time::interval(Duration::from_secs(1));
+        cancel_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                result = &mut execution => {
+                    if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        return Err(PhoenixError::Cancelled);
+                    }
+                    return match result {
+                        Ok(message) => Ok(message),
+                        Err(error) => {
+                            // Preserve the run failure while retrying under the same live lease.
+                            let _ = self.fail(task_id, worker_id, &error.to_string()).await;
+                            Err(error)
+                        }
+                    };
+                }
+                _ = cancel_poll.tick() => {
+                    if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                        cancellation.cancel();
+                        let _ = tokio::time::timeout(Duration::from_secs(5), &mut execution).await;
+                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        return Err(PhoenixError::Cancelled);
+                    }
+                }
+                _ = heartbeat.tick() => {
+                    match self.heartbeat(task_id, worker_id).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            let cancel_requested = self.store.task_cancellation_requested(task_id, worker_id, attempt).await?;
+                            cancellation.cancel();
+                            let _ = execution.await;
+                            if cancel_requested {
+                                self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                                return Err(PhoenixError::Cancelled);
+                            }
+                            return Err(PhoenixError::PermissionDenied(
+                                "task lease expired or was reassigned during execution".into(),
+                            ));
+                        }
+                        Err(error) => {
+                            cancellation.cancel();
+                            let _ = execution.await;
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Poll SQLite for tasks until shutdown. Claims execute with bounded local concurrency;
+    /// the database lease cap remains authoritative across multiple worker processes.
+    /// A task only becomes successful after the injected executor returns validated evidence.
+    pub async fn run_worker(
+        &self,
+        worker_id: impl Into<String>,
+        poll_interval: Duration,
+        shutdown: CancellationToken,
+        executor: std::sync::Arc<dyn TaskExecutor>,
+    ) -> Result<WorkerSummary> {
+        let worker_id = worker_id.into();
+        if worker_id.trim().is_empty() || poll_interval.is_zero() {
+            return Err(PhoenixError::Config(
+                "worker ID and poll interval must be non-empty and positive".into(),
+            ));
+        }
+
+        let mut tasks = JoinSet::new();
+        let mut summary = WorkerSummary::default();
+        let mut poll = tokio::time::interval(poll_interval);
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        loop {
+            while !shutdown.is_cancelled() && tasks.len() < self.max_concurrency {
+                match self.claim(&worker_id).await {
+                    Err(error) => {
+                        shutdown.cancel();
+                        while let Some(result) = tasks.join_next().await {
+                            if let Err(join_error) = result {
+                                tracing::error!(worker_id, %join_error, "worker task failed while draining after claim error");
+                            }
+                        }
+                        return Err(error);
+                    }
+                    Ok(Some(claim)) => {
+                        summary.claims_started = summary.claims_started.saturating_add(1);
+                        let scheduler = self.clone();
+                        let worker = worker_id.clone();
+                        let task_shutdown = shutdown.child_token();
+                        let executor = executor.clone();
+                        tasks.spawn(async move {
+                            scheduler
+                                .execute_verified_claim(&claim, &worker, executor, task_shutdown)
+                                .await
+                        });
+                    }
+                    Ok(None) => break,
+                }
+            }
+
+            if shutdown.is_cancelled() {
+                break;
+            }
+            if tasks.is_empty() {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = poll.tick() => {}
+                }
+            } else {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = poll.tick() => {},
+                    result = tasks.join_next() => {
+                        match result {
+                            Some(Ok(Ok(ClaimOutcome::Completed))) => summary.tasks_completed = summary.tasks_completed.saturating_add(1),
+                            Some(Ok(Ok(ClaimOutcome::AwaitingVerification))) => summary.tasks_awaiting_verification = summary.tasks_awaiting_verification.saturating_add(1),
+                            Some(Ok(Ok(ClaimOutcome::Cancelled))) => summary.tasks_cancelled = summary.tasks_cancelled.saturating_add(1),
+                            Some(Ok(Err(error))) => {
+                                summary.attempts_failed = summary.attempts_failed.saturating_add(1);
+                                tracing::warn!(worker_id, %error, "scheduled task attempt failed");
+                            }
+                            Some(Err(error)) => {
+                                summary.attempts_failed = summary.attempts_failed.saturating_add(1);
+                                tracing::error!(worker_id, %error, "scheduled task worker task panicked");
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        // Child cancellation tokens are cancelled with the worker token. Drain cooperatively
+        // so each executor can stop I/O and the scheduler can record retries while fenced.
+        while let Some(result) = tasks.join_next().await {
+            match result {
+                Ok(Ok(ClaimOutcome::Completed)) => {
+                    summary.tasks_completed = summary.tasks_completed.saturating_add(1)
+                }
+                Ok(Ok(ClaimOutcome::AwaitingVerification)) => {
+                    summary.tasks_awaiting_verification =
+                        summary.tasks_awaiting_verification.saturating_add(1)
+                }
+                Ok(Ok(ClaimOutcome::Cancelled)) => {
+                    summary.tasks_cancelled = summary.tasks_cancelled.saturating_add(1)
+                }
+                Ok(Err(error)) => {
+                    summary.attempts_failed = summary.attempts_failed.saturating_add(1);
+                    tracing::debug!(worker_id, %error, "task attempt ended during worker shutdown");
+                }
+                Err(error) => {
+                    summary.attempts_failed = summary.attempts_failed.saturating_add(1);
+                    tracing::error!(worker_id, %error, "scheduled task worker task panicked during shutdown");
+                }
+            }
+        }
+        Ok(summary)
+    }
+
+    async fn execute_verified_claim(
+        &self,
+        claim: &TaskClaim,
+        worker_id: &str,
+        executor: std::sync::Arc<dyn TaskExecutor>,
+        shutdown: CancellationToken,
+    ) -> Result<ClaimOutcome> {
+        let outcome = self
+            .execute_verified_claim_inner(claim, worker_id, executor, shutdown)
+            .await;
+        // A claim attempt can be the last transition of a swarm-bound goal, so every attempt is
+        // followed by an idempotent settlement pass.
+        self.settle_swarms(claim).await;
+        outcome
+    }
+
+    async fn settle_swarms(&self, claim: &TaskClaim) {
+        let Ok(goal_id) = claim.task.goal_id.parse::<GoalId>() else {
+            return;
+        };
+        match self.store.settle_swarms_for_goal(goal_id).await {
+            Ok(settled) => {
+                for (swarm_id, state) in settled {
+                    tracing::info!(swarm_id, state = state.as_str(), "swarm settled");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "failed to settle swarms for a goal"),
+        }
+    }
+
+    async fn execute_verified_claim_inner(
+        &self,
+        claim: &TaskClaim,
+        worker_id: &str,
+        executor: std::sync::Arc<dyn TaskExecutor>,
+        shutdown: CancellationToken,
+    ) -> Result<ClaimOutcome> {
+        let task_id = parse_claim_task_id(claim)?;
+        let attempt = claim.task.attempts;
+        if claim.task.owner_agent.as_deref() != Some(worker_id) {
+            return Err(PhoenixError::PermissionDenied(
+                "task claim is not owned by this worker".into(),
+            ));
+        }
+
+        let cancellation = shutdown.child_token();
+        let work = async {
+            match executor
+                .execute_and_verify(claim, cancellation.clone())
+                .await?
+            {
+                TaskExecutionOutcome::Verified(verified) => {
+                    self.complete(task_id, worker_id, &verified.result, verified.evidence)
+                        .await?;
+                    Ok(ClaimOutcome::Completed)
+                }
+                TaskExecutionOutcome::AwaitingVerification { result, report } => {
+                    self.store
+                        .park_task_claim_for_verification(task_id, worker_id, &result, report)
+                        .await?;
+                    Ok(ClaimOutcome::AwaitingVerification)
+                }
+            }
+        };
+        tokio::pin!(work);
+
+        let heartbeat_every = Duration::from_secs((self.lease_duration.as_secs() / 3).max(1));
+        let mut heartbeat = tokio::time::interval(heartbeat_every);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut cancel_poll = tokio::time::interval(Duration::from_secs(1));
+        cancel_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        let work_result = loop {
+            tokio::select! {
+                result = &mut work => {
+                    if result.is_err() && self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        break Ok(ClaimOutcome::Cancelled);
+                    }
+                    break result;
+                }
+                _ = cancel_poll.tick() => {
+                    if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                        cancellation.cancel();
+                        let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
+                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        break Ok(ClaimOutcome::Cancelled);
+                    }
+                }
+                _ = shutdown.cancelled() => {
+                    cancellation.cancel();
+                    break match tokio::time::timeout(Duration::from_secs(5), &mut work).await {
+                        Ok(result) => result,
+                        Err(_) => Err(PhoenixError::Cancelled),
+                    };
+                }
+                _ = heartbeat.tick() => {
+                    match self.heartbeat(task_id, worker_id).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                                cancellation.cancel();
+                                let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
+                                self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                                break Ok(ClaimOutcome::Cancelled);
+                            }
+                            cancellation.cancel();
+                            if let Some(task) = self.store.get_task(task_id).await? {
+                                match task.state.as_str() {
+                                    "completed" => return Ok(ClaimOutcome::Completed),
+                                    "verifying" if task.owner_agent.is_none() => {
+                                        return Ok(ClaimOutcome::AwaitingVerification)
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
+                            return Err(PhoenixError::PermissionDenied(
+                                "task lease expired or was reassigned during execution".into(),
+                            ));
+                        }
+                        Err(error) => {
+                            cancellation.cancel();
+                            let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+        };
+
+        if let Err(error) = work_result {
+            if self
+                .store
+                .task_cancellation_requested(task_id, worker_id, attempt)
+                .await?
+            {
+                self.store
+                    .finish_task_cancellation(task_id, worker_id, attempt)
+                    .await?;
+                return Ok(ClaimOutcome::Cancelled);
+            }
+            let _ = self.fail(task_id, worker_id, &error.to_string()).await;
+            return Err(error);
+        }
+        work_result
+    }
+
+    pub fn max_concurrency(&self) -> usize {
+        self.max_concurrency
+    }
+}
+
+fn parse_claim_task_id(claim: &TaskClaim) -> Result<TaskId> {
+    claim
+        .task
+        .id
+        .parse()
+        .map_err(|error: phoenix_core::ids::IdParseError| PhoenixError::Invalid(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use phoenix_config::{Config, ModelConfig, ProviderConfig};
+    use phoenix_core::{FinishReason, GoalId, GoalState, ProviderKind, TaskState, Usage};
+    use phoenix_models::{
+        ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry, ModelRouter,
+        UpstreamModel,
+    };
+    use phoenix_storage::{GoalRow, TaskRow};
+    use phoenix_tools::ToolRegistry;
+    use std::sync::Arc;
+
+    struct TestVerifiedExecutor;
+
+    #[async_trait]
+    impl TaskExecutor for TestVerifiedExecutor {
+        async fn execute_and_verify(
+            &self,
+            claim: &TaskClaim,
+            cancellation: CancellationToken,
+        ) -> phoenix_core::Result<TaskExecutionOutcome> {
+            if cancellation.is_cancelled() {
+                return Err(PhoenixError::Cancelled);
+            }
+            if claim.task.acceptance.as_deref() != Some("title matches")
+                || claim.task.title != "Verified task"
+            {
+                return Err(PhoenixError::Invalid(
+                    "task did not satisfy the test verifier".into(),
+                ));
+            }
+            Ok(TaskExecutionOutcome::Verified(VerifiedTaskResult {
+                result: "Verified output".into(),
+                evidence: serde_json::json!({"check": "title matches", "passed": true}),
+            }))
+        }
+    }
+
+    struct AlwaysRejectExecutor;
+
+    #[async_trait]
+    impl TaskExecutor for AlwaysRejectExecutor {
+        async fn execute_and_verify(
+            &self,
+            _claim: &TaskClaim,
+            _cancellation: CancellationToken,
+        ) -> phoenix_core::Result<TaskExecutionOutcome> {
+            Err(PhoenixError::Invalid("acceptance check failed".into()))
+        }
+    }
+
+    struct UnverifiedExecutor;
+
+    #[async_trait]
+    impl TaskExecutor for UnverifiedExecutor {
+        async fn execute_and_verify(
+            &self,
+            _claim: &TaskClaim,
+            _cancellation: CancellationToken,
+        ) -> phoenix_core::Result<TaskExecutionOutcome> {
+            Ok(TaskExecutionOutcome::AwaitingVerification {
+                result: "Task output awaiting a trusted measurement".into(),
+                report: serde_json::json!({
+                    "criteria": [{"criterion": "the result meets the goal", "verdict": "unverified"}],
+                    "passed": false,
+                    "refusal_reason": "acceptance criteria were not all evaluated"
+                }),
+            })
+        }
+    }
+
+    struct CancellationAwareExecutor;
+
+    #[async_trait]
+    impl TaskExecutor for CancellationAwareExecutor {
+        async fn execute_and_verify(
+            &self,
+            _claim: &TaskClaim,
+            cancellation: CancellationToken,
+        ) -> phoenix_core::Result<TaskExecutionOutcome> {
+            tokio::select! {
+                _ = cancellation.cancelled() => Err(PhoenixError::Cancelled),
+                _ = std::future::pending::<()>() => unreachable!("pending branch never resolves"),
+            }
+        }
+    }
+
+    struct DelayedProvider;
+
+    #[async_trait]
+    impl ChatProvider for DelayedProvider {
+        fn id(&self) -> &str {
+            "delayed"
+        }
+
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+
+        async fn complete(&self, _request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            Ok(ChatResponse {
+                content: "The scheduled task ran.".into(),
+                tool_calls: Vec::new(),
+                reasoning_content: None,
+                finish_reason: FinishReason::Stop,
+                usage: Usage::default(),
+                model: "delayed-model".into(),
+                latency_ms: 6000,
+                raw_finish: None,
+            })
+        }
+
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            Err(PhoenixError::Unavailable(
+                "delayed test provider does not stream".into(),
+            ))
+        }
+
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(Vec::new())
+        }
+
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Err(PhoenixError::Unavailable(
+                "delayed test provider has no embedding endpoint".into(),
+            ))
+        }
+    }
+
+    #[test]
+    fn scheduler_rejects_unbounded_or_too_short_lease_configuration() {
+        let store = Store::new(std::path::Path::new(":memory:")).unwrap();
+        assert!(TaskScheduler::new(store.clone(), 0, Duration::from_secs(60)).is_err());
+        assert!(TaskScheduler::new(store, 2, Duration::from_secs(1)).is_err());
+    }
+
+    #[tokio::test]
+    async fn autonomous_worker_polls_executes_verifies_and_completes_sqlite_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix-worker.db")).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Worker loop test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Verified task".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 1,
+                acceptance: Some("title matches".into()),
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 2,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+
+        let scheduler = TaskScheduler::new(store.clone(), 2, Duration::from_secs(6)).unwrap();
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let worker = tokio::spawn(async move {
+            scheduler
+                .run_worker(
+                    "local-worker",
+                    Duration::from_millis(25),
+                    shutdown,
+                    Arc::new(TestVerifiedExecutor),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "completed" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("worker should complete the verified task");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        stop.cancel();
+        let summary = worker.await.unwrap().unwrap();
+
+        assert_eq!(summary.claims_started, 1);
+        assert_eq!(summary.tasks_completed, 1);
+        assert_eq!(summary.attempts_failed, 0);
+        let task = store.get_task(task_id).await.unwrap().unwrap();
+        assert_eq!(task.state, "completed");
+        assert_eq!(task.result.as_deref(), Some("Verified output"));
+        let events = store.list_task_events(task_id, 20).await.unwrap();
+        assert!(events.iter().any(|event| event.kind == "task.completed"));
+    }
+
+    #[tokio::test]
+    async fn task_cancel_request_stops_active_executor_without_retrying() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix-worker-cancel.db")).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Worker cancellation test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Long running task".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 0,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 3,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+
+        let scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let worker = tokio::spawn(async move {
+            scheduler
+                .run_worker(
+                    "cancel-worker",
+                    Duration::from_millis(20),
+                    shutdown,
+                    Arc::new(CancellationAwareExecutor),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "running" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("worker should claim the task");
+
+        assert_eq!(
+            store.request_task_cancellation(task_id).await.unwrap(),
+            phoenix_storage::TaskCancellationStatus::Requested
+        );
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "cancelled" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("worker should observe and finalize cancellation");
+        stop.cancel();
+        let summary = worker.await.unwrap().unwrap();
+        assert_eq!(summary.tasks_cancelled, 1);
+        assert_eq!(summary.attempts_failed, 0);
+        assert_eq!(store.get_task(task_id).await.unwrap().unwrap().attempts, 1);
+    }
+
+    #[tokio::test]
+    async fn autonomous_worker_retries_rejected_task_within_attempt_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix-worker-retry.db")).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Worker retry test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Rejected task".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 1,
+                acceptance: Some("cannot pass".into()),
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 2,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+
+        let scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let worker = tokio::spawn(async move {
+            scheduler
+                .run_worker(
+                    "retry-worker",
+                    Duration::from_millis(20),
+                    shutdown,
+                    Arc::new(AlwaysRejectExecutor),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "failed" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("task should exhaust its configured retry budget");
+        stop.cancel();
+        let summary = worker.await.unwrap().unwrap();
+
+        assert_eq!(summary.claims_started, 2);
+        assert_eq!(summary.tasks_completed, 0);
+        assert_eq!(summary.attempts_failed, 2);
+        let task = store.get_task(task_id).await.unwrap().unwrap();
+        assert_eq!(task.state, "failed");
+        assert_eq!(task.attempts, 2);
+    }
+
+    #[tokio::test]
+    async fn unverified_task_is_parked_without_spending_retries_or_claiming_success() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix-worker-unverified.db")).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Unverified worker test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Requires human evidence".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 1,
+                acceptance: Some("the result meets the goal".into()),
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 3,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+
+        let scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(6)).unwrap();
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        let worker = tokio::spawn(async move {
+            scheduler
+                .run_worker(
+                    "review-worker",
+                    Duration::from_millis(20),
+                    shutdown,
+                    Arc::new(UnverifiedExecutor),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if store.get_task(task_id).await.unwrap().unwrap().state == "verifying" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("unverified task should be parked for review");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        stop.cancel();
+        let summary = worker.await.unwrap().unwrap();
+
+        assert_eq!(summary.claims_started, 1);
+        assert_eq!(summary.tasks_completed, 0);
+        assert_eq!(summary.tasks_awaiting_verification, 1);
+        assert_eq!(summary.attempts_failed, 0);
+        let task = store.get_task(task_id).await.unwrap().unwrap();
+        assert_eq!(task.state, "verifying");
+        assert_eq!(task.attempts, 1);
+        assert!(store
+            .claim_next_task("second-worker", 1, 60)
+            .await
+            .unwrap()
+            .is_none());
+        let events = store.list_task_events(task_id, 20).await.unwrap();
+        let parked = events
+            .iter()
+            .find(|event| event.kind == "task.awaiting_verification")
+            .unwrap();
+        assert!(parked.detail.contains("refusal_reason"));
+    }
+
+    #[tokio::test]
+    async fn agent_execution_renews_task_lease_past_its_initial_expiry() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Heartbeat test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Wait and answer".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 0,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 2,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+        let scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(5)).unwrap();
+        let claim = scheduler.claim("heartbeat-worker").await.unwrap().unwrap();
+
+        let mut config = Config::default();
+        config.default_model = Some("delayed-model-id".into());
+        config.providers.push(ProviderConfig {
+            id: "delayed".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(ModelConfig {
+            id: "delayed-model-id".into(),
+            provider: "delayed".into(),
+            model: "delayed-model".into(),
+            ..Default::default()
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![Arc::new(DelayedProvider)], registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let agent = AgentRunner::new(store.clone(), config, models, tools);
+
+        let result = scheduler
+            .execute_claimed_task(&agent, &claim, "heartbeat-worker")
+            .await
+            .unwrap();
+        assert!(result.parts.contains("The scheduled task ran."));
+        assert!(scheduler
+            .heartbeat(task_id, "heartbeat-worker")
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            store.get_task(task_id).await.unwrap().unwrap().state,
+            "running"
+        );
+        let task_events = store.list_task_events(task_id, 20).await.unwrap();
+        assert!(task_events
+            .iter()
+            .any(|event| event.kind == "task.run_linked"));
+        let run_link = task_events
+            .iter()
+            .find(|event| event.kind == "task.run_linked")
+            .unwrap();
+        let details: serde_json::Value = serde_json::from_str(&run_link.detail).unwrap();
+        let run_id: phoenix_core::RunId = details["run_id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            store.get_run(run_id).await.unwrap().unwrap().state,
+            "completed"
+        );
+    }
+}

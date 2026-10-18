@@ -1,0 +1,36 @@
+[package]
+name = "phoenix-tools"
+description = "Typed tool registry, permission enforcement and builtin tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-mcp.workspace = true
+phoenix-memory.workspace = true
+phoenix-python.workspace = true
+phoenix-security.workspace = true
+phoenix-plugins.workspace = true
+async-trait.workspace = true
+phoenix-skills.workspace = true
+phoenix-storage.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

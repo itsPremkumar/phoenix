@@ -1,0 +1,422 @@
+//! Resource budgets and live accounting.
+//!
+//! Budgets are enforced *before* each model call and each tool call. A budget that is only
+//! checked after the fact is not a budget. Accounting is atomic so concurrent subagents of the
+//! same run cannot overspend a shared limit.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{PhoenixError, Result};
+use crate::model::Usage;
+
+/// Declarative limits. `None` means unlimited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Budget {
+    pub max_input_tokens: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+    pub max_total_tokens: Option<u64>,
+    pub max_cost_micros: Option<u64>,
+    pub max_steps: Option<u64>,
+    pub max_tool_calls: Option<u64>,
+    pub max_wall_clock_secs: Option<u64>,
+}
+
+impl Budget {
+    /// A budget suitable for a single interactive run.
+    pub fn interactive() -> Self {
+        Self {
+            max_total_tokens: Some(400_000),
+            max_cost_micros: Some(2_000_000), // $2.00
+            max_steps: Some(60),
+            max_tool_calls: Some(120),
+            max_wall_clock_secs: Some(900),
+            ..Default::default()
+        }
+    }
+
+    /// A tighter budget for a subagent.
+    pub fn subagent() -> Self {
+        Self {
+            max_total_tokens: Some(120_000),
+            max_cost_micros: Some(500_000),
+            max_steps: Some(24),
+            max_tool_calls: Some(40),
+            max_wall_clock_secs: Some(600),
+            ..Default::default()
+        }
+    }
+
+    pub fn is_unlimited(&self) -> bool {
+        self.max_input_tokens.is_none()
+            && self.max_output_tokens.is_none()
+            && self.max_total_tokens.is_none()
+            && self.max_cost_micros.is_none()
+            && self.max_steps.is_none()
+            && self.max_tool_calls.is_none()
+            && self.max_wall_clock_secs.is_none()
+    }
+
+    /// The effective budget when two limits apply at once: per dimension the tighter limit wins
+    /// and `None` (unlimited) yields to the other side. Used to combine host-wide limits with
+    /// per-bot profile budgets without ever widening either.
+    pub fn most_restrictive(self, other: Self) -> Self {
+        fn min_dim(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+            match (a, b) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }
+        }
+        Self {
+            max_input_tokens: min_dim(self.max_input_tokens, other.max_input_tokens),
+            max_output_tokens: min_dim(self.max_output_tokens, other.max_output_tokens),
+            max_total_tokens: min_dim(self.max_total_tokens, other.max_total_tokens),
+            max_cost_micros: min_dim(self.max_cost_micros, other.max_cost_micros),
+            max_steps: min_dim(self.max_steps, other.max_steps),
+            max_tool_calls: min_dim(self.max_tool_calls, other.max_tool_calls),
+            max_wall_clock_secs: min_dim(self.max_wall_clock_secs, other.max_wall_clock_secs),
+        }
+    }
+}
+
+/// Point-in-time view of consumption, safe to serialise into an API response.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BudgetSnapshot {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_micros: u64,
+    pub steps: u64,
+    pub tool_calls: u64,
+    pub elapsed_ms: u64,
+}
+
+impl BudgetSnapshot {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens
+    }
+
+    pub fn cost_usd(&self) -> f64 {
+        self.cost_micros as f64 / 1_000_000.0
+    }
+}
+
+/// Live budget tracker. Cloneable through `Arc` by callers.
+#[derive(Debug)]
+pub struct BudgetTracker {
+    budget: Budget,
+    input_tokens: AtomicU64,
+    output_tokens: AtomicU64,
+    cost_micros: AtomicU64,
+    steps: AtomicU64,
+    tool_calls: AtomicU64,
+    elapsed_before: Duration,
+    started: Instant,
+}
+
+impl BudgetTracker {
+    pub fn new(budget: Budget) -> Self {
+        Self {
+            budget,
+            input_tokens: AtomicU64::new(0),
+            output_tokens: AtomicU64::new(0),
+            cost_micros: AtomicU64::new(0),
+            steps: AtomicU64::new(0),
+            tool_calls: AtomicU64::new(0),
+            elapsed_before: Duration::ZERO,
+            started: Instant::now(),
+        }
+    }
+
+    /// Restore accounting after a persisted approval pause. Time spent waiting for the operator
+    /// remains part of the same wall-clock budget.
+    pub fn from_snapshot(budget: Budget, snapshot: BudgetSnapshot) -> Self {
+        Self {
+            budget,
+            input_tokens: AtomicU64::new(snapshot.input_tokens),
+            output_tokens: AtomicU64::new(snapshot.output_tokens),
+            cost_micros: AtomicU64::new(snapshot.cost_micros),
+            steps: AtomicU64::new(snapshot.steps),
+            tool_calls: AtomicU64::new(snapshot.tool_calls),
+            elapsed_before: Duration::from_millis(snapshot.elapsed_ms),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn budget(&self) -> &Budget {
+        &self.budget
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.elapsed_before.saturating_add(self.started.elapsed())
+    }
+
+    pub fn snapshot(&self) -> BudgetSnapshot {
+        BudgetSnapshot {
+            input_tokens: self.input_tokens.load(Ordering::Relaxed),
+            output_tokens: self.output_tokens.load(Ordering::Relaxed),
+            cost_micros: self.cost_micros.load(Ordering::Relaxed),
+            steps: self.steps.load(Ordering::Relaxed),
+            tool_calls: self.tool_calls.load(Ordering::Relaxed),
+            elapsed_ms: self.elapsed().as_millis() as u64,
+        }
+    }
+
+    /// Check every limit. Returns the first violated limit with a human-readable reason.
+    pub fn check(&self) -> Result<()> {
+        let snap = self.snapshot();
+        if let Some(limit) = self.budget.max_input_tokens {
+            if snap.input_tokens >= limit {
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "input tokens {} >= limit {}",
+                    snap.input_tokens, limit
+                )));
+            }
+        }
+        if let Some(limit) = self.budget.max_output_tokens {
+            if snap.output_tokens >= limit {
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "output tokens {} >= limit {}",
+                    snap.output_tokens, limit
+                )));
+            }
+        }
+        if let Some(limit) = self.budget.max_total_tokens {
+            if snap.total_tokens() >= limit {
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "total tokens {} >= limit {}",
+                    snap.total_tokens(),
+                    limit
+                )));
+            }
+        }
+        if let Some(limit) = self.budget.max_cost_micros {
+            if snap.cost_micros >= limit {
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "cost ${:.4} >= limit ${:.4}",
+                    snap.cost_usd(),
+                    limit as f64 / 1_000_000.0
+                )));
+            }
+        }
+        if let Some(limit) = self.budget.max_steps {
+            if snap.steps >= limit {
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "steps {} >= limit {}",
+                    snap.steps, limit
+                )));
+            }
+        }
+        if let Some(limit) = self.budget.max_tool_calls {
+            if snap.tool_calls >= limit {
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "tool calls {} >= limit {}",
+                    snap.tool_calls, limit
+                )));
+            }
+        }
+        if let Some(limit) = self.budget.max_wall_clock_secs {
+            self.check_wall_clock_limit(limit)?;
+        }
+        Ok(())
+    }
+
+    /// Enforce only the wall-clock dimension when resuming an already-counted approved call.
+    pub fn check_wall_clock(&self) -> Result<()> {
+        if let Some(limit) = self.budget.max_wall_clock_secs {
+            self.check_wall_clock_limit(limit)?;
+        }
+        Ok(())
+    }
+
+    fn check_wall_clock_limit(&self, limit: u64) -> Result<()> {
+        let elapsed = self.elapsed().as_secs();
+        if elapsed >= limit {
+            return Err(PhoenixError::BudgetExhausted(format!(
+                "wall clock {elapsed}s >= limit {limit}s"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Record a model step (one request/response cycle).
+    pub fn record_step(&self) {
+        self.steps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_tool_call(&self) {
+        self.tool_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Record provider-reported or estimated usage.
+    pub fn record_usage(&self, usage: &Usage) {
+        self.input_tokens
+            .fetch_add(usage.input_tokens, Ordering::Relaxed);
+        self.output_tokens
+            .fetch_add(usage.output_tokens, Ordering::Relaxed);
+        if let Some(cost) = usage.cost_usd() {
+            let micros = (cost * 1_000_000.0).round().max(0.0) as u64;
+            self.cost_micros.fetch_add(micros, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn most_restrictive_takes_the_tighter_limit_per_dimension() {
+        let host = Budget {
+            max_total_tokens: Some(10_000),
+            max_steps: Some(50),
+            ..Default::default()
+        };
+        let bot = Budget {
+            max_total_tokens: Some(2_000),
+            max_steps: Some(80),
+            max_cost_micros: Some(100),
+            ..Default::default()
+        };
+        let merged = host.most_restrictive(bot);
+        assert_eq!(merged.max_total_tokens, Some(2_000));
+        assert_eq!(merged.max_steps, Some(50));
+        assert_eq!(merged.max_cost_micros, Some(100));
+        assert_eq!(merged.max_tool_calls, None);
+    }
+
+    #[test]
+    fn most_restrictive_never_widens_an_unlimited_host() {
+        let merged = Budget::default().most_restrictive(Budget::subagent());
+        assert_eq!(merged, Budget::subagent());
+        let merged = Budget::subagent().most_restrictive(Budget::default());
+        assert_eq!(merged, Budget::subagent());
+    }
+
+    #[test]
+    fn unlimited_budget_never_blocks() {
+        let tracker = BudgetTracker::new(Budget::default());
+        for _ in 0..1_000 {
+            tracker.record_step();
+        }
+        assert!(tracker.check().is_ok());
+    }
+
+    #[test]
+    fn step_limit_is_enforced_before_overflow() {
+        let tracker = BudgetTracker::new(Budget {
+            max_steps: Some(2),
+            ..Default::default()
+        });
+        tracker.record_step();
+        assert!(tracker.check().is_ok());
+        tracker.record_step();
+        let err = tracker.check().unwrap_err();
+        assert!(matches!(err, PhoenixError::BudgetExhausted(_)));
+    }
+
+    #[test]
+    fn token_accounting_accumulates() {
+        let tracker = BudgetTracker::new(Budget {
+            max_total_tokens: Some(100),
+            ..Default::default()
+        });
+        tracker.record_usage(&Usage {
+            input_tokens: 40,
+            output_tokens: 20,
+            ..Default::default()
+        });
+        tracker.record_usage(&Usage {
+            input_tokens: 10,
+            output_tokens: 5,
+            ..Default::default()
+        });
+        assert_eq!(tracker.snapshot().total_tokens(), 75);
+        assert!(tracker.check().is_ok());
+        tracker.record_usage(&Usage {
+            input_tokens: 30,
+            output_tokens: 0,
+            ..Default::default()
+        });
+        assert!(tracker.check().is_err());
+    }
+
+    #[test]
+    fn cost_is_accumulated_in_micros() {
+        let tracker = BudgetTracker::new(Budget {
+            max_cost_micros: Some(1_000_000),
+            ..Default::default()
+        });
+        tracker.record_usage(&Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            reported_cost_usd: Some(0.25),
+            ..Default::default()
+        });
+        assert_eq!(tracker.snapshot().cost_micros, 250_000);
+        assert!(tracker.check().is_ok());
+    }
+
+    #[test]
+    fn wall_clock_limit_uses_elapsed_time() {
+        let tracker = BudgetTracker::new(Budget {
+            max_wall_clock_secs: Some(0),
+            ..Default::default()
+        });
+        assert!(tracker.check().is_err());
+    }
+
+    #[test]
+    fn restoring_snapshot_preserves_accounting_and_elapsed_budget() {
+        let snapshot = BudgetSnapshot {
+            input_tokens: 11,
+            output_tokens: 7,
+            cost_micros: 23,
+            steps: 2,
+            tool_calls: 3,
+            elapsed_ms: 4_000,
+        };
+        let tracker = BudgetTracker::from_snapshot(
+            Budget {
+                max_steps: Some(5),
+                max_tool_calls: Some(5),
+                max_wall_clock_secs: Some(10),
+                ..Default::default()
+            },
+            snapshot,
+        );
+        let restored = tracker.snapshot();
+        assert_eq!(restored.input_tokens, 11);
+        assert_eq!(restored.output_tokens, 7);
+        assert_eq!(restored.cost_micros, 23);
+        assert_eq!(restored.steps, 2);
+        assert_eq!(restored.tool_calls, 3);
+        assert!(restored.elapsed_ms >= 4_000);
+        assert!(tracker.check().is_ok());
+    }
+
+    #[test]
+    fn wall_clock_only_check_allows_an_already_counted_approved_call() {
+        let tracker = BudgetTracker::from_snapshot(
+            Budget {
+                max_tool_calls: Some(1),
+                max_steps: Some(1),
+                max_wall_clock_secs: Some(10),
+                ..Default::default()
+            },
+            BudgetSnapshot {
+                input_tokens: 0,
+                output_tokens: 0,
+                cost_micros: 0,
+                steps: 1,
+                tool_calls: 1,
+                elapsed_ms: 1,
+            },
+        );
+        assert!(tracker.check().is_err());
+        assert!(tracker.check_wall_clock().is_ok());
+    }
+}

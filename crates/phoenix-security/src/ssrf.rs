@@ -1,0 +1,250 @@
+//! Egress control for network-capable tools.
+//!
+//! Server-side request forgery is the dominant risk of any agent that can fetch URLs. The guard
+//! validates scheme, credentials and host, then validates every resolved IP address — including
+//! the ones returned by a redirect target — because a hostname check alone is bypassable via DNS
+//! rebinding or a redirect to `169.254.169.254`.
+
+use std::net::{IpAddr, Ipv4Addr};
+
+use url::Url;
+
+/// Errors raised by the egress guard.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EgressError {
+    #[error("scheme `{0}` is not allowed; only http and https are permitted")]
+    Scheme(String),
+    #[error("URL must not embed credentials")]
+    UserInfo,
+    #[error("host `{0}` is explicitly denied")]
+    DeniedHost(String),
+    #[error("host `{0}` is not in the allow-list")]
+    HostNotAllowed(String),
+    #[error("host `{0}` resolves to a blocked address {1}")]
+    BlockedAddress(String, String),
+    #[error("URL has no host")]
+    NoHost,
+}
+
+/// Policy for outbound HTTP.
+#[derive(Debug, Clone)]
+pub struct EgressPolicy {
+    /// Allow loopback/private/link-local targets. Required for local model servers, dangerous
+    /// for anything reachable from a model-generated URL.
+    pub allow_private_networks: bool,
+    /// Optional allow-list of hostnames (`example.com` or `*.example.com`).
+    pub allowed_hosts: Option<Vec<String>>,
+    pub denied_hosts: Vec<String>,
+    pub allow_http: bool,
+}
+
+impl Default for EgressPolicy {
+    fn default() -> Self {
+        Self {
+            allow_private_networks: false,
+            allowed_hosts: None,
+            denied_hosts: Vec::new(),
+            allow_http: true,
+        }
+    }
+}
+
+impl EgressPolicy {
+    /// Permissive policy for local-only deployments (still blocks link-local metadata IPs unless
+    /// private networks are explicitly allowed).
+    pub fn local() -> Self {
+        Self {
+            allow_private_networks: true,
+            ..Default::default()
+        }
+    }
+
+    /// Validate a URL before the request is issued.
+    pub fn check_url(&self, url: &Url) -> Result<(), EgressError> {
+        match url.scheme() {
+            "https" => {}
+            "http" if self.allow_http => {}
+            other => return Err(EgressError::Scheme(other.to_string())),
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(EgressError::UserInfo);
+        }
+        let host = url.host_str().ok_or(EgressError::NoHost)?;
+        self.check_host(host)
+    }
+
+    /// Validate a hostname without DNS resolution (also used for redirect targets).
+    pub fn check_host(&self, host: &str) -> Result<(), EgressError> {
+        let host_lower = host.to_ascii_lowercase();
+        if self
+            .denied_hosts
+            .iter()
+            .any(|d| host_matches(&host_lower, d))
+        {
+            return Err(EgressError::DeniedHost(host.to_string()));
+        }
+        if let Some(allow) = &self.allowed_hosts {
+            if !allow.iter().any(|a| host_matches(&host_lower, a)) {
+                return Err(EgressError::HostNotAllowed(host.to_string()));
+            }
+        }
+        if !self.allow_private_networks {
+            let bare = host_lower.trim_start_matches('[').trim_end_matches(']');
+            if bare == "localhost"
+                || bare.ends_with(".localhost")
+                || bare.ends_with(".local")
+                || bare.ends_with(".internal")
+            {
+                return Err(EgressError::BlockedAddress(
+                    host.to_string(),
+                    "local hostname".to_string(),
+                ));
+            }
+            if let Ok(ip) = bare.parse::<IpAddr>() {
+                if is_blocked_ip(&ip) {
+                    return Err(EgressError::BlockedAddress(
+                        host.to_string(),
+                        ip.to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate the addresses a host resolved to. Call this after DNS resolution and after every
+    /// redirect.
+    pub fn check_resolved(&self, host: &str, addrs: &[IpAddr]) -> Result<(), EgressError> {
+        if self.allow_private_networks {
+            return Ok(());
+        }
+        for addr in addrs {
+            if is_blocked_ip(addr) {
+                return Err(EgressError::BlockedAddress(
+                    host.to_string(),
+                    addr.to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn host_matches(host: &str, pattern: &str) -> bool {
+    let pattern = pattern.to_ascii_lowercase();
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        host == suffix || host.ends_with(&format!(".{suffix}"))
+    } else {
+        host == pattern
+    }
+}
+
+/// Whether an address must never be reached by a model-initiated request.
+pub fn is_blocked_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_blocked_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_v4(&mapped);
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link local fe80::/10
+        }
+    }
+}
+
+fn is_blocked_v4(ip: &Ipv4Addr) -> bool {
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        // 100.64.0.0/10 carrier-grade NAT
+        || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
+        // 169.254.169.254 cloud metadata (covered by link-local, kept explicit for clarity)
+        || ip.octets() == [169, 254, 169, 254]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_loopback_and_private() {
+        assert!(is_blocked_ip(&"127.0.0.1".parse().unwrap()));
+        assert!(is_blocked_ip(&"10.1.2.3".parse().unwrap()));
+        assert!(is_blocked_ip(&"192.168.0.1".parse().unwrap()));
+        assert!(is_blocked_ip(&"172.16.5.4".parse().unwrap()));
+        assert!(is_blocked_ip(&"169.254.169.254".parse().unwrap()));
+        assert!(is_blocked_ip(&"::1".parse().unwrap()));
+        assert!(is_blocked_ip(&"fd00::1".parse().unwrap()));
+        assert!(is_blocked_ip(&"::ffff:127.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn allows_public_addresses() {
+        assert!(!is_blocked_ip(&"8.8.8.8".parse().unwrap()));
+        assert!(!is_blocked_ip(&"1.1.1.1".parse().unwrap()));
+        assert!(!is_blocked_ip(&"2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn rejects_localhost_url_by_default() {
+        let policy = EgressPolicy::default();
+        let url = Url::parse("http://localhost:8080/x").unwrap();
+        assert!(matches!(
+            policy.check_url(&url),
+            Err(EgressError::BlockedAddress(..))
+        ));
+    }
+
+    #[test]
+    fn local_policy_allows_localhost() {
+        let policy = EgressPolicy::local();
+        let url = Url::parse("http://127.0.0.1:11434/api/chat").unwrap();
+        assert!(policy.check_url(&url).is_ok());
+    }
+
+    #[test]
+    fn rejects_non_http_schemes() {
+        let policy = EgressPolicy::default();
+        let url = Url::parse("file:///etc/passwd").unwrap();
+        assert!(matches!(
+            policy.check_url(&url),
+            Err(EgressError::Scheme(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_embedded_credentials() {
+        let policy = EgressPolicy::default();
+        let url = Url::parse("https://user:pass@example.com/").unwrap();
+        assert_eq!(policy.check_url(&url).unwrap_err(), EgressError::UserInfo);
+    }
+
+    #[test]
+    fn allow_list_is_enforced() {
+        let policy = EgressPolicy {
+            allowed_hosts: Some(vec!["*.example.com".into()]),
+            ..Default::default()
+        };
+        assert!(policy.check_host("api.example.com").is_ok());
+        assert!(policy.check_host("example.com").is_ok());
+        assert!(matches!(
+            policy.check_host("evil.test"),
+            Err(EgressError::HostNotAllowed(_))
+        ));
+    }
+
+    #[test]
+    fn resolved_address_check_catches_rebinding() {
+        let policy = EgressPolicy::default();
+        let addrs = vec!["127.0.0.1".parse::<IpAddr>().unwrap()];
+        assert!(policy.check_resolved("rebind.example", &addrs).is_err());
+    }
+}

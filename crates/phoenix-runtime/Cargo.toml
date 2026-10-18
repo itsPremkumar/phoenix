@@ -1,0 +1,31 @@
+[package]
+name = "phoenix-runtime"
+description = "Application lifecycle, wiring, supervision and recovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-config.workspace = true
+phoenix-core.workspace = true
+phoenix-mcp.workspace = true
+phoenix-memory.workspace = true
+phoenix-models.workspace = true
+phoenix-observability.workspace = true
+phoenix-python.workspace = true
+phoenix-security.workspace = true
+phoenix-skills.workspace = true
+phoenix-storage.workspace = true
+phoenix-tools.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -1,0 +1,28 @@
+//! Provider-independent model layer: normalized request/response types, provider adapters, a
+//! circuit breaker, a capability registry, and a resilient router.
+
+pub mod adapters;
+pub mod circuit;
+pub mod provider;
+pub mod registry;
+pub mod router;
+pub mod types;
+
+pub use adapters::{AdapterConfig, ProviderAdapter};
+pub use circuit::CircuitBreaker;
+pub use provider::{ChatProvider, UsageRecord, UsageSink};
+pub use registry::{adapter_configs, ModelRegistry};
+pub use router::ModelRouter;
+pub use types::{
+    ChatChunk, ChatRequest, ChatResponse, ChatStream, ReasoningEffort, ResponseFormat, ToolChoice,
+    UpstreamModel,
+};
+
+/// Build a [`ModelRouter`] from configuration, wiring an optional usage sink and metrics.
+pub fn build_router(
+    config: &phoenix_config::Config,
+    usage_sink: Option<std::sync::Arc<dyn UsageSink>>,
+    metrics: Option<std::sync::Arc<phoenix_observability::Metrics>>,
+) -> Result<ModelRouter, phoenix_core::PhoenixError> {
+    ModelRouter::build(config, usage_sink, metrics)
+}
