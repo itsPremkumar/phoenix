@@ -49,6 +49,7 @@ These commands do not establish Alpha parity. Optional services and incomplete f
 - [`docs/IMPLEMENTATION_ROADMAP.md`](docs/IMPLEMENTATION_ROADMAP.md) — phased implementation plan.
 - [`docs/PLUGIN_SYSTEM_RESEARCH.md`](docs/PLUGIN_SYSTEM_RESEARCH.md) — Alpha/DeepSeek Harness research, plugin security boundaries, current kernel and follow-on phases.
 - [`docs/CODEX_RUST_RESEARCH.md`](docs/CODEX_RUST_RESEARCH.md) — official Codex Rust workspace and Apache-2.0 license research, plus the bounded-output pattern adapted for Phoenix.
+- [`docs/CODEX_PARITY_PROGRAM.md`](docs/CODEX_PARITY_PROGRAM.md) — locked Codex-parity program: pinned reference, phase map, Phase 1 headless-CLI inventory, and provenance rules.
 
 Python remains optional and is not required by the current runtime. Phoenix will reuse and adapt Alpha's Next.js/React/TypeScript frontend while Rust owns backend and agent behavior. PowerShell may support Windows installation and operations.
 

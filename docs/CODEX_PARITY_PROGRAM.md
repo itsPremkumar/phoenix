@@ -1,0 +1,126 @@
+# Codex → Phoenix parity program
+
+**Started:** 2026-10-18
+**Status:** Phase 0 complete. Phases 1–2 (headless CLI + runtime core) are the near-term scope; Phases 3–9 are planned and gated on review checkpoints.
+
+## 1. Locked decisions (2026-10-18)
+
+| Decision | Choice |
+|---|---|
+| Implementation approach | **Phoenix-native reimplementation** — build each feature fresh in Phoenix's architecture. Keeps Phoenix MIT and independent; no codex-rs dependency; no code copying by default. |
+| Near-term scope | **Headless CLI + runtime core first** (Phases 1–2). TUI, app-server, cloud/auth, voice, code-mode come later or are explicit exclusions. |
+| Version control | **git initialized** in the Phoenix workspace; baseline commit `e3ca36f`, LF line endings pinned via `.gitattributes`. The Codex reference checkout stays outside the repository (Temp). |
+
+## 2. Reference and licensing
+
+- **Source:** `https://github.com/openai/codex`
+- **Pinned commit:** `8c076942cb70fba8e5c4732c23f1faabc4aed484` (2026-10-18, "Allow agent messages to wake idle root sessions behind a feature flag")
+- **Verified latest:** `git ls-remote` on 2026-10-18 returned the same hash for `HEAD` and `refs/heads/main`.
+- **Local reference checkout:** `C:\Users\PREM KUMAR\AppData\Local\Temp\codex-reference-phoenix-20261018` (full history, partial-blob clone).
+- **License:** Codex is Apache-2.0 with root `NOTICE` material (including a Ratatui-derived MIT notice). Phoenix is MIT.
+- **Policy:** default is behavioral reimplementation without copying source. If a Codex snippet is ever copied: retain copyright/NOTICE, mark modified files, and record exact commit/path in the provenance log (§9). Never add a codex-rs crate as a dependency.
+- Reference paths in this document are relative to `codex-rs/` in the pinned checkout.
+
+## 3. Parity ledger convention
+
+Feature rows use these statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED` (feature works, evidence recorded), `VERIFIED` (acceptance criteria demonstrated with tests), `EXCLUDED` (documented rationale). No status without evidence. All rows live in this document's phase sections; broad capability rollups remain in `docs/FEATURE_PARITY_MATRIX.md`.
+
+## 4. Phase map
+
+| # | Phase | Scope | Size | Status |
+|---|---|---|---|---|
+| 0 | Baseline & inventory | Pin clone, git baseline, program doc, Phase 1 inventory | S | **Complete** |
+| 1 | Headless CLI parity | `exec` (JSONL, stdin, output files), `resume`/`fork`/`review`, `completion`, `doctor`, `features`, shared flags, security mapping | M | Next |
+| 2 | Runtime core parity | Unified exec, typed tool router lifecycle, execpolicy rules engine, approval extensions, turn diffs, apply-patch engine, interruption | L | Planned |
+| 3 | Sandbox platform parity | Windows-first OS containment, Linux bwrap/landlock, macOS seatbelt, network proxy, capability detection, `sandbox setup/uninstall` | L, security-critical | Planned |
+| 4 | Config & providers parity | TOML profiles, strict schemas, feature flags, model catalog/manager, Ollama/LM Studio/custom transports, keyring secrets, local login/logout | M | Planned |
+| 5 | Interop parity | MCP client + server, skills loader, plugins/hooks over the Phoenix kernel, app-server protocol + SDK, exec-server design | L | Planned |
+| 6 | TUI parity | ratatui TUI: composer, slash commands, approval/plan UI, diffs, keymap, notifications, pickers, transcript/pager, themes, snapshot tests | XL | Planned |
+| 7 | Memory / history / rollout | Rollout store + compaction, trace/replay, memories read/write, context fragments, fork/resume fidelity | M | Planned |
+| 8 | Orchestration parity | Agent roles/graph, thread manager, message board, guardian review, user verification, collaboration modes, worktrees; extends existing bots/swarms | M-L | Planned |
+| 9 | Product surfaces | Local equivalents or documented exclusions: cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, web search, image gen, IDE context, desktop app, marketplace, analytics/otel | Decision-driven | Planned |
+
+## 5. Phase 0 — baseline (complete)
+
+- [x] Verified the pinned Codex commit is the latest `main` (`git ls-remote`, 2026-10-18).
+- [x] `git init` + baseline commit `e3ca36f` (97 files, no build output, no secrets, no `rustup-init.exe`).
+- [x] `.gitignore` (target, `phoenix.toml`, database files, logs, installer) and `.gitattributes` (LF).
+- [x] This document with the Phase 1 inventory below.
+- [ ] Follow-up: gate scripts wrapping `cargo check --workspace` / `cargo test --workspace` for per-phase evidence.
+
+## 6. Phase 1 — headless CLI parity
+
+**Goal:** `phoenix exec`-style non-interactive operation with Codex-equivalent flags, JSONL event streaming, session resume/fork/review, and diagnostics — mapped onto Phoenix's existing persisted run/thread model. Current state: `crates/phoenix-cli/src/main.rs` (178 lines) only starts the server; the CLI surface is greenfield (add `clap` subcommands).
+
+### 6.1 Feature rows
+
+| # | Codex feature | Codex source | Phoenix plan | Acceptance |
+|---|---|---|---|---|
+| 1 | `exec [PROMPT]` new non-interactive session | `exec/src/cli.rs` (`prompt`, stdin rules L81-85) | New `phoenix exec` subcommand; prompt positional, `-` or piped stdin reads stdin; piped stdin with prompt appends a `<stdin>` block | Prompt from arg, `-`, and pipe all run one persisted thread; stdin echo semantics match |
+| 2 | `--ephemeral` (no session persistence) | `exec/src/cli.rs` L40-42 | Run without writing threads/messages/runs to SQLite | DB file unchanged after ephemeral run |
+| 3 | Thread identity + resume data | `exec_events.rs` (`thread.started`) | Emit persisted Phoenix thread id first; `exec resume` accepts it | `thread.started` id resumes into the same thread |
+| 4 | `--json` JSONL events (alias `--experimental-json`) | `exec/src/exec_events.rs`, `event_processor_with_jsonl_output.rs` | Typed `ExecEvent` enum: `thread.started`, `turn.started`, `turn.completed`(usage), `turn.failed`, `item.started/updated/completed`, `error`; items: agent_message, reasoning, command_execution, file_change, mcp_tool_call, web_search, todo_list, error | Golden tests: schema-valid JSONL, one terminal event, Phoenix usage aggregates in `turn.completed` |
+| 5 | Default human-readable output | `exec/src/event_processor_with_human_output.rs` | Stream assistant text; tool activity using existing report style; `--color` support | Manual + snapshot tests |
+| 6 | `-o/--output-last-message FILE` | `exec/src/cli.rs` L72-79 | Write final assistant message bytes exactly | File equals final agent message |
+| 7 | `--color always\|never\|auto` | `exec/src/cli.rs` L60-61 | Map to output styling; `auto` = TTY detection | Flag accepted; ANSI absent when never/not-TTY |
+| 8 | Exit codes and stdout/stderr split | `exec/src/lib.rs` (verify during implementation) | Success 0; failure nonzero; JSON mode emits `error`/`turn.failed` before exit | Failure-path tests |
+| 9 | `--output-schema FILE` (structured final response) | `exec/src/cli.rs` L52-54 | JSON Schema validated final answer, reusing the bounded validator where safe; response is a JSON string message | Invalid schema fails fast; valid schema returns JSON payload |
+| 10 | `-m/--model` | `utils/cli/shared_options.rs` L21-23 | Select among configured `[[models]]` in `phoenix.toml` | Unknown model fails with listed options |
+| 11 | `-c/--config key=value` overrides, `--strict-config` | `utils/cli/config_override.rs` | Typed overrides for known keys; strict mode rejects unknown fields (matches existing strict security/tools config) | Override + strict tests |
+| 12 | `--ignore-user-config` | `exec/src/cli.rs` L44-46 | Skip `phoenix.toml`; env-based defaults only | Config ignored in run |
+| 13 | `--ignore-rules` | `exec/src/cli.rs` L48-50 | Accept flag; execpolicy rules engine itself is Phase 2 | Documented no-op until Phase 2 |
+| 14 | `-C/--cd DIR`, `--add-dir DIR` | `shared_options.rs` L66-76 | Map to workspace root selection; `--add-dir` extends `[security] workspace_roots` for the invocation only | Path jail honors selection; outside-root access still denied |
+| 15 | `-p/--profile NAME` | `shared_options.rs` L34-36 | Accept and select a `[profiles.NAME]` TOML layer (full layering lands in Phase 4) | Profile selection affects model/security per config |
+| 16 | `--oss`, `--local-provider lmstudio\|ollama` | `shared_options.rs` L25-32 | Map to Ollama/LM Studio provider selection (provider work itself is Phase 4) | Ollama runs end-to-end |
+| 17 | `-s/--sandbox read-only\|workspace-write\|danger-full-access` | `utils/cli/sandbox_mode_cli_arg.rs` | Map onto `[security]`: read-only → `read_only = true`; workspace-write → roots + writes; danger-full-access → explicit loud opt-in equivalent to bypass (still fail-closed for `os_enforced`) | Mode mapping tests; dangerous modes require explicit flag and print warnings |
+| 18 | `--approve-for-me` (auto review, alias `--not-so-yolo`) | `shared_options.rs` L43-50 | Sets approval policy to auto-review on-request; semantics depend on Phase 2 approval extension | Wired in Phase 2; Phase 1 rejects with clear message until then |
+| 19 | `--dangerously-bypass-approvals-and-sandbox` (alias `--yolo`) | `shared_options.rs` L52-59 | Explicit bypass: auto-approve all risk levels + allow shell without approvals; loud warning; never default; incompatible with `os_enforced` claims | Flag requires explicit double opt-in; audit event recorded |
+| 20 | `--skip-git-repo-check` | `exec/src/cli.rs` L36-38 | No-op (Phoenix never requires a git repo); accepted for compatibility | Flag accepted |
+| 21 | `-i/--image FILE` | `shared_options.rs` L11-19 | Deferred: reject with a clear "not yet supported" error unless model/provider vision support is verified | Documented behavior |
+| 22 | `exec resume [SESSION_ID] [--last] [--all] [PROMPT]` | `exec/src/cli.rs` L205-294 | Resume by thread id/name, `--last` most recent, `--all` disables cwd filtering, optional follow-up prompt | Resume continues persisted thread with prior messages |
+| 23 | `exec fork SESSION_ID [PROMPT]` | `exec/src/cli.rs` L184-203 | New thread cloning prior messages up to fork point | Fork leaves original untouched |
+| 24 | `exec review --uncommitted\|--base BRANCH\|--commit SHA --title TITLE [PROMPT]` | `exec/src/cli.rs` L296-329 | Collect diffs via git (new `phoenix-runtime` helper), run review prompt through `AgentRunner`, print structured findings | Works against a real repo fixture; conflicting flags rejected |
+| 25 | `completion SHELL` | `cli/src/main.rs` L247-252 | clap-generated completions | Scripts generate for bash/zsh/fish/powershell |
+| 26 | `doctor` | `cli/src/doctor.rs` | Validate config, DB open/migrations, provider reachability, workspace jail sanity; JSON option | Healthy and broken-environment tests |
+| 27 | `features` | `cli/src/main.rs` L243-245 | List config-gated Phoenix capabilities and statuses | Matches implemented flags |
+
+### 6.2 Phase 1 non-goals (deferred with pointer)
+
+- `apply` — depends on Phase 2 turn-diff capture (git apply of stored patch).
+- Session `archive`/`delete`/`unarchive`/`queue` — after resume/fork land; needs thread lifecycle states.
+- `--worktree`, `--bypass-hook-trust`, `--thread-source`, `--cyber-access-program`, `--oss` full provider matrix — Phases 2/4/5/9.
+- Top-level TUI, `app-server`, `cloud`, `login`/`logout`, `plugin`, `mcp`, `sandbox` command groups — later phases.
+
+### 6.3 Phase 1 acceptance criteria
+
+1. `phoenix exec --json "…"` emits a schema-valid JSONL stream: one `thread.started`, per-turn `turn.started`/terminal event, item lifecycle for tool calls, `turn.completed.usage` filled from persisted usage records.
+2. Prompt intake: argument, `-`, and piped stdin; a `<stdin>` block when both prompt and pipe are present.
+3. `--output-last-message` byte-exactness test.
+4. `exec resume --last` continues the newest thread; `exec fork` clones without mutating the original.
+5. Sandbox-mode mapping is fail-closed: `danger-full-access` and bypass flags require explicit opt-ins, print warnings, emit audit events, and never enable `os_enforced` behavior that is unavailable.
+6. `cargo test -p phoenix-cli` covers flag parsing and error paths; `cargo check --workspace` clean.
+
+## 7. Phase 2 — runtime core parity (summary backlog)
+
+- **Unified exec**: `core/src/unified_exec` — long-lived PTY/interactive session model with output streaming; PowerShell-aware startup and version detection on Windows.
+- **Typed tool router lifecycle**: `core/src/tools/router.rs` — explicit `ToolInvocation`/`ToolOutcome` with call id, policy decision, approval state, bounded output, cancellation (extends the current central validator and call-bound approvals).
+- **Execpolicy rules engine**: `execpolicy/` — `.rules` files, prefix/pattern matching, decision map, CLI (`execpolicy` is hidden in Codex; Phoenix version optional), `--ignore-rules` wiring from Phase 1 row 13.
+- **Approval extensions**: sandbox-escalation requests, remembered approvals with bounds/expiry/revocation, `request_permissions` tool equivalent, task/multi-call continuation (currently fail-closed), auto-review semantics for `--approve-for-me`.
+- **Turn diffs + `apply`**: capture workspace diffs per turn (git-aware, cwd-relative) to power `phoenix apply` and `exec review` attachments.
+- **Apply-patch engine**: `apply-patch/` — `*** Begin Patch` grammar, line-ending preservation, streaming events; powers file edits with deterministic diffs.
+- **Interruption semantics**: cooperative cancel with immediate tool-loop interruption (Phoenix already has cancellation tokens; add item-level UX/event parity).
+
+## 8. Deferred surfaces and decision points
+
+- **TUI (Phase 6)** — largest surface; depends on runtime + protocol maturity.
+- **App-server / editor interop (Phase 5)** — JSON-RPC protocol, daemon, SDK; decide scope when Phase 5 starts.
+- **Cloud / ChatGPT auth / marketplace / analytics (Phase 9)** — coupled to OpenAI services; implement local equivalents or record `EXCLUDED` rationale. None of these may become a hidden runtime dependency.
+- **Voice, realtime WebRTC, code-mode/V8, image generation, web search** — Phase 9 decisions; each needs a provider story before it is scheduled.
+
+## 9. Provenance log
+
+No Codex source has been copied into Phoenix. All work to date is behavioral reimplementation against the pinned commit. If source is ever copied, record here: file, commit, license/NOTICE handling, modifications.
+
+## 10. Change log
+
+- 2026-10-18: Program started. Baseline commit `e3ca36f`; LF pin `0427cf1`; this document added (Phase 0 complete, Phase 1 inventory).
