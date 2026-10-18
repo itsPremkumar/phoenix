@@ -176,7 +176,7 @@ impl PathJail {
     /// Render a path relative to the primary root, for display.
     pub fn display_relative(&self, path: &Path) -> String {
         for root in &self.roots {
-            if let Ok(stripped) = path.strip_prefix(root) {
+            if let Some(stripped) = relative_under_root(path, root) {
                 return stripped.to_string_lossy().replace('\\', "/");
             }
         }
@@ -341,11 +341,9 @@ impl PathJail {
             normalise(&self.primary_root().join(requested))
         };
         for (root, capability) in self.roots.iter().zip(&self.capabilities) {
-            if !path_starts_with(&absolute, root) {
+            let Some(relative) = relative_under_root(&absolute, root) else {
                 continue;
-            }
-            let relative = strip_root_prefix(&absolute, root)
-                .ok_or_else(|| JailError::Escape(absolute.display().to_string()))?;
+            };
             return Ok((
                 capability.clone(),
                 if relative.as_os_str().is_empty() {
@@ -390,20 +388,56 @@ fn ensure_regular_single_link(
     Ok(())
 }
 
-fn strip_root_prefix(candidate: &Path, root: &Path) -> Option<PathBuf> {
-    if let Ok(relative) = candidate.strip_prefix(root) {
-        return Some(relative.to_path_buf());
-    }
+/// Resolve `candidate` relative to `root`.
+///
+/// Returns `None` when `candidate` is outside `root`, otherwise the path beneath the root (empty
+/// when the two name the same location). On Windows the comparison tolerates the verbatim
+/// (`\\?\`) prefix that `std::fs::canonicalize` produces and is case-insensitive, so surface and
+/// canonical forms of the same path agree. Other platforms compare components exactly.
+fn relative_under_root(candidate: &Path, root: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        let candidate = candidate.to_string_lossy();
-        let root = root.to_string_lossy();
+        let candidate = strip_verbatim(candidate);
+        let root = strip_verbatim(root);
         let root = root.trim_end_matches(['\\', '/']);
-        let tail = candidate.get(root.len()..)?;
-        return Some(PathBuf::from(tail.trim_start_matches(['\\', '/'])));
+        let candidate = candidate.trim_end_matches(['\\', '/']);
+        if root.is_empty() {
+            return None;
+        }
+        let lowered = candidate.to_lowercase();
+        let lowered_root = root.to_lowercase();
+        if lowered == lowered_root {
+            return Some(PathBuf::new());
+        }
+        if !(lowered.starts_with(&format!("{lowered_root}\\"))
+            || lowered.starts_with(&format!("{lowered_root}/")))
+        {
+            return None;
+        }
+        let tail: String = candidate
+            .chars()
+            .skip(lowered_root.chars().count())
+            .collect();
+        Some(PathBuf::from(tail.trim_start_matches(['\\', '/'])))
     }
     #[cfg(not(windows))]
-    None
+    {
+        candidate.strip_prefix(root).ok().map(Path::to_path_buf)
+    }
+}
+
+/// Windows `std::fs::canonicalize` returns verbatim (`\\?\`) paths while callers usually hold
+/// surface paths; strip the prefix, mapping `\\?\UNC\server\share` back to `\\server\share`.
+#[cfg(windows)]
+fn strip_verbatim(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(rest) = text.strip_prefix("\\\\?\\UNC\\") {
+        return format!("\\\\{rest}");
+    }
+    if let Some(rest) = text.strip_prefix("\\\\?\\") {
+        return rest.to_string();
+    }
+    text
 }
 
 /// Lexical normalisation: collapses `.` and `..` without resolving symlinks.
@@ -423,19 +457,9 @@ fn normalise(path: &Path) -> PathBuf {
     out
 }
 
-/// Case-insensitive on Windows, exact elsewhere.
+/// Case-insensitive on Windows (where the verbatim prefix is also tolerated), exact elsewhere.
 fn path_starts_with(candidate: &Path, root: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        let c = candidate.to_string_lossy().to_lowercase();
-        let r = root.to_string_lossy().to_lowercase();
-        let r = r.trim_end_matches(['\\', '/']).to_string();
-        c == r || c.starts_with(&format!("{r}\\")) || c.starts_with(&format!("{r}/"))
-    }
-    #[cfg(not(windows))]
-    {
-        candidate.starts_with(root)
-    }
+    relative_under_root(candidate, root).is_some()
 }
 
 #[cfg(test)]
@@ -533,6 +557,34 @@ mod tests {
             jail.read_file("sub/file.txt", 4),
             Err(JailError::TooLarge { limit: 4, .. })
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_and_surface_forms_of_a_root_are_interchangeable() {
+        let (dir, jail) = jail();
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+        for root in [dir.path().to_path_buf(), canonical.clone()] {
+            assert_eq!(
+                jail.read_file(root.join("sub/file.txt"), 5).unwrap(),
+                b"hello"
+            );
+            assert!(jail.list_dir_bounded(&root, 8).is_ok());
+        }
+        assert!(jail
+            .write_file(dir.path().join("sub/new.txt"), b"new")
+            .unwrap());
+        assert!(!jail
+            .write_file(canonical.join("sub/new.txt"), b"newer")
+            .unwrap());
+        assert_eq!(
+            jail.read_file(canonical.join("sub/new.txt"), 5).unwrap(),
+            b"newer"
+        );
+        assert_eq!(
+            jail.display_relative(&dir.path().join("sub/file.txt")),
+            "sub/file.txt"
+        );
     }
 
     #[test]
