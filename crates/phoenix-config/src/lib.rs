@@ -84,9 +84,26 @@ pub struct Config {
     pub plugins: BTreeMap<String, PluginActivation>,
 }
 
+/// Options controlling configuration discovery and loading.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConfigLoadOptions {
+    /// Skip on-disk configuration entirely and return built-in defaults.
+    pub ignore_user_config: bool,
+    /// Reject unrecognized top-level keys instead of silently ignoring them.
+    pub strict: bool,
+}
+
 impl Config {
     /// Search for a configuration file and load it.
     pub fn load() -> Result<Self, ConfigError> {
+        Self::load_with_options(ConfigLoadOptions::default())
+    }
+
+    /// Load configuration with explicit discovery behavior.
+    pub fn load_with_options(options: ConfigLoadOptions) -> Result<Self, ConfigError> {
+        if options.ignore_user_config {
+            return Ok(Config::default());
+        }
         let path = Self::discover_path()?;
         let contents = std::fs::read_to_string(&path).map_err(|e| ConfigError::Io {
             path: path.display().to_string(),
@@ -96,12 +113,68 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
+        if options.strict {
+            Self::reject_unknown_top_level_keys(&path, &contents)?;
+        }
         config.providers.retain(|p| p.enabled);
         let errs = config.validate();
         if !errs.is_empty() {
             return Err(ConfigError::Validation(errs));
         }
         Ok(config)
+    }
+
+    /// Reject top-level keys this version does not recognize. Nested sections keep their own
+    /// strictness ([security] and [tools] already reject unknown fields unconditionally).
+    fn reject_unknown_top_level_keys(
+        path: &std::path::Path,
+        contents: &str,
+    ) -> Result<(), ConfigError> {
+        let value: toml::Value =
+            contents
+                .parse::<toml::Value>()
+                .map_err(|e| ConfigError::Parse {
+                    path: path.display().to_string(),
+                    message: e.to_string(),
+                })?;
+        let toml::Value::Table(table) = value else {
+            return Ok(());
+        };
+        // Serializing a fully populated template makes the recognized key set authoritative
+        // instead of a hand-maintained list that could drift from the struct definitions.
+        let template = Config {
+            default_model: Some(String::new()),
+            ..Config::default()
+        };
+        let known: Vec<String> = serde_json::to_value(&template)
+            .ok()
+            .and_then(|value| {
+                value
+                    .as_object()
+                    .map(|object| object.keys().cloned().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        let mut unknown: Vec<String> = table
+            .keys()
+            .filter(|key| !known.iter().any(|known_key| known_key == *key))
+            .cloned()
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        unknown.sort();
+        Err(ConfigError::Validation(
+            unknown
+                .into_iter()
+                .map(|key| ValidationError {
+                    path: key,
+                    message: format!(
+                        "unrecognized configuration key (strict mode); recognized keys: {}",
+                        known.join(", ")
+                    ),
+                })
+                .collect(),
+        ))
     }
 
     fn discover_path() -> Result<PathBuf, ConfigError> {
@@ -133,7 +206,8 @@ impl Config {
         Err(ConfigError::NotFound(candidates))
     }
 
-    fn validate(&self) -> Vec<ValidationError> {
+    /// Validate cross-section references and security-critical settings.
+    pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
         let mut model_ids = std::collections::HashSet::new();
         for m in &self.models {
@@ -744,5 +818,40 @@ api_token = "a-long-test-token-value"
             .validate()
             .iter()
             .any(|error| error.path == "security.max_auto_risk"));
+    }
+
+    #[test]
+    fn strict_mode_rejects_unknown_top_level_keys_but_accepts_known_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phoenix.toml");
+        std::fs::write(
+            &path,
+            "default_model = \"m\"\nmystery_section = { enabled = true }\n",
+        )
+        .unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let error = Config::reject_unknown_top_level_keys(&path, &raw).unwrap_err();
+        let ConfigError::Validation(errors) = error else {
+            panic!("expected validation error");
+        };
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "mystery_section");
+        assert!(errors[0].message.contains("strict mode"));
+
+        // `default_model` must not be misreported even though a default Config omits it when
+        // serializing (skip_serializing_if).
+        let raw = "default_model = \"m\"\n[security]\nread_only = true\n";
+        Config::reject_unknown_top_level_keys(&path, raw).expect("known keys are accepted");
+    }
+
+    #[test]
+    fn ignore_user_config_returns_defaults_without_touching_disk() {
+        let options = ConfigLoadOptions {
+            ignore_user_config: true,
+            strict: true,
+        };
+        let config = Config::load_with_options(options).unwrap();
+        assert!(config.providers.is_empty());
+        assert!(config.default_model.is_none());
     }
 }

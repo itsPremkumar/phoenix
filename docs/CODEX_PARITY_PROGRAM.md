@@ -52,6 +52,8 @@ Feature rows use these statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED` (fe
 
 **Goal:** `phoenix exec`-style non-interactive operation with Codex-equivalent flags, JSONL event streaming, session resume/fork/review, and diagnostics — mapped onto Phoenix's existing persisted run/thread model. Current state: `crates/phoenix-cli/src/main.rs` (178 lines) only starts the server; the CLI surface is greenfield (add `clap` subcommands).
 
+**Slice 1a status (2026-10-18):** implemented — prompt intake (`PROMPT`, `-`, piped stdin with a `<stdin>` block; UTF-16 BOM decoding for Windows shells), `--json` JSONL stream (`thread.started`, `turn.started`, agent-message item lifecycle, `turn.completed` with real usage including cached/reasoning tokens, `turn.failed`, `error`), `-o/--output-last-message` (final assistant message read back from SQLite, not concatenated deltas), `--color`, `--ephemeral` (temporary SQLite database removed after the run), `--skip-git-repo-check` (no-op), `-m/--model`, `-C/--cd` (changes the working root before configuration load), `--ignore-user-config`, `--strict-config` (rejects unrecognized top-level keys), `--ignore-rules` (documented no-op), `-s/--sandbox` mapping (read-only tightens; workspace-write never widens; danger-full-access warns), `--dangerously-bypass-approvals-and-sandbox` (`max_auto_risk = privileged`, loud warning), plus `phoenix features` and the default `serve` command. `-i/--image`, `-c/--config`, and `--output-schema` fail loudly as unsupported. Deferred to slice 1b: `exec resume`/`fork`/`review`, tool-call item events in the JSONL stream, `--output-schema` via the schema validator, `completion`/`doctor` commands, and per-run audit events for bypass flags.
+
 ### 6.1 Feature rows
 
 | # | Codex feature | Codex source | Phoenix plan | Acceptance |
@@ -93,11 +95,11 @@ Feature rows use these statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED` (fe
 
 ### 6.3 Phase 1 acceptance criteria
 
-1. `phoenix exec --json "…"` emits a schema-valid JSONL stream: one `thread.started`, per-turn `turn.started`/terminal event, item lifecycle for tool calls, `turn.completed.usage` filled from persisted usage records.
+1. `phoenix exec --json "…"` emits a schema-valid JSONL stream: one `thread.started`, per-turn `turn.started`/terminal event, agent-message item lifecycle (tool-call item events are deferred to slice 1b), `turn.completed.usage` filled from persisted usage records including cached/reasoning tokens.
 2. Prompt intake: argument, `-`, and piped stdin; a `<stdin>` block when both prompt and pipe are present.
 3. `--output-last-message` byte-exactness test.
 4. `exec resume --last` continues the newest thread; `exec fork` clones without mutating the original.
-5. Sandbox-mode mapping is fail-closed: `danger-full-access` and bypass flags require explicit opt-ins, print warnings, emit audit events, and never enable `os_enforced` behavior that is unavailable.
+5. Sandbox-mode mapping is fail-closed: `danger-full-access` and bypass flags require explicit opt-ins, print warnings, and never enable `os_enforced` behavior that is unavailable (per-run audit events for bypass flags are deferred to slice 1b).
 6. `cargo test -p phoenix-cli` covers flag parsing and error paths; `cargo check --workspace` clean.
 
 ## 7. Phase 2 — runtime core parity (summary backlog)
@@ -124,3 +126,4 @@ No Codex source has been copied into Phoenix. All work to date is behavioral rei
 ## 10. Change log
 
 - 2026-10-18: Program started. Baseline commit `e3ca36f`; LF pin `0427cf1`; this document added (Phase 0 complete, Phase 1 inventory).
+- 2026-10-18: Phase 1 slice 1a implemented: `phoenix exec` with Codex-compatible prompt intake, JSONL events, `--output-last-message`, ephemeral runs, sandbox/bypass flag mapping, `--strict-config` top-level key rejection, and `phoenix features`. `phoenix-config` gained `load_with_options`; `phoenix-storage`'s `UsageTotals` gained cached/reasoning token aggregates. Tests: `phoenix-config` 12, `phoenix-cli` 13; workspace build and tests re-run.

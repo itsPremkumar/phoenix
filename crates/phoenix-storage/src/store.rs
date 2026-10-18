@@ -2771,10 +2771,12 @@ impl Store {
                         failures: row.get(1)?,
                         input_tokens: row.get(2)?,
                         output_tokens: row.get(3)?,
-                        cost_micros: row.get(4)?,
+                        cached_input_tokens: row.get(4)?,
+                        reasoning_output_tokens: row.get(5)?,
+                        cost_micros: row.get(6)?,
                     })
                 };
-                let sql = "SELECT COUNT(*), COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END), 0), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cost_micros), 0) FROM usage_records";
+                let sql = "SELECT COUNT(*), COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END), 0), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cached), 0), COALESCE(SUM(reasoning), 0), COALESCE(SUM(cost_micros), 0) FROM usage_records";
                 match run_id {
                     Some(run_id) => connection
                         .query_row(&format!("{sql} WHERE run_id = ?1"), params![run_id], map_row)
@@ -3147,6 +3149,8 @@ pub struct UsageTotals {
     pub failures: i64,
     pub input_tokens: i64,
     pub output_tokens: i64,
+    pub cached_input_tokens: i64,
+    pub reasoning_output_tokens: i64,
     pub cost_micros: i64,
 }
 

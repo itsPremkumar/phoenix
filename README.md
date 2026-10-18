@@ -26,6 +26,13 @@ See [`docs/FEATURE_PARITY_MATRIX.md`](docs/FEATURE_PARITY_MATRIX.md), [`docs/ROO
 6. Run `cargo run -p phoenix-cli`.
 7. Open `http://127.0.0.1:8181`.
 
+Non-interactive turns run through the same persisted lifecycle without the server:
+
+- `cargo run -p phoenix-cli -- exec "fix the failing test"` prints one assistant reply; a positional prompt, `-` for stdin, or piped stdin all work (piped stdin is appended as a `<stdin>` block).
+- `--json` streams Codex-style JSONL events (`thread.started`, `turn.started`, agent-message `item.started|updated|completed`, `turn.completed` with usage, `turn.failed`, `error`); `-o FILE` writes the final message; `--ephemeral` runs on a temporary database; `-C DIR` selects the working root; `-m` selects a configured model; `--strict-config` rejects unrecognized top-level configuration keys.
+- `-s/--sandbox` accepts `read-only`, `workspace-write`, and `danger-full-access`; it can only tighten local policy (read-only wins, tool policy and allowlists always apply). `--dangerously-bypass-approvals-and-sandbox` disables approval prompts with a loud warning.
+- Flags Phoenix cannot honor yet (`-i/--image`, `-c/--config`, `--output-schema`) fail loudly instead of being silently ignored. `phoenix features` lists capability status.
+
 The listener defaults to loopback. Do not expose Phoenix to an untrusted network because HTTP authentication and owner isolation are not implemented.
 
 ## Build and checks
