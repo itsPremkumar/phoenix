@@ -1,6 +1,8 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod lifecycle;
 pub mod sandbox;
+pub use lifecycle::{ApprovalState, ToolCallResult, ToolInvocation, ToolOutcome};
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
 
 use std::{
@@ -298,17 +300,30 @@ impl ToolRegistry {
         validate_tool_arguments(&spec.input_schema, arguments, 0)
     }
 
+    /// Execute one unapproved invocation and return just its recorded output.
+    ///
+    /// This is the compatibility path for callers that do not need the full typed outcome
+    /// (plugin delegation, tests); the agent loop uses [`Self::invoke`].
     pub async fn execute(&self, name: &str, arguments: &Value) -> ToolOutput {
-        self.execute_with_approval(name, arguments, false).await.0
+        self.invoke(ToolInvocation::new("local", name, arguments.clone()))
+            .await
+            .into_parts()
+            .0
     }
 
-    /// Execute a single invocation after an external approval decision. A current deny rule still
-    /// wins; the approval only satisfies an `Ask` decision and is never cached or reusable.
+    /// Execute one invocation after an external single-use approval decision.
     pub async fn execute_approved(&self, name: &str, arguments: &Value) -> ToolOutput {
-        self.execute_with_approval(name, arguments, true).await.0
+        self.invoke(
+            ToolInvocation::new("local", name, arguments.clone())
+                .with_approval(ApprovalState::ApprovedOnce),
+        )
+        .await
+        .into_parts()
+        .0
     }
 
-    /// Execute a single invocation, additionally returning the committed `apply_patch` delta.
+    /// Execute one unapproved invocation, additionally returning the committed `apply_patch`
+    /// delta.
     ///
     /// The delta carries the old and new contents of every recorded change, so it is handed
     /// to callers out of band rather than through `ToolOutput` (whose structured payload is
@@ -318,77 +333,154 @@ impl ToolRegistry {
         name: &str,
         arguments: &Value,
     ) -> (ToolOutput, Option<AppliedPatch>) {
-        self.execute_with_approval(name, arguments, false).await
+        self.invoke(ToolInvocation::new("local", name, arguments.clone()))
+            .await
+            .into_parts()
     }
 
-    /// [`Self::execute_approved`] with the committed `apply_patch` delta included.
-    pub async fn execute_approved_with_patch_delta(
-        &self,
-        name: &str,
-        arguments: &Value,
-    ) -> (ToolOutput, Option<AppliedPatch>) {
-        self.execute_with_approval(name, arguments, true).await
-    }
-
-    async fn execute_with_approval(
-        &self,
-        name: &str,
-        arguments: &Value,
-        approved_once: bool,
-    ) -> (ToolOutput, Option<AppliedPatch>) {
+    /// Execute one typed invocation. Policy authorization, approval state, argument validation,
+    /// timeout, output bounds and cancellation are all applied here; the returned
+    /// [`ToolOutcome`] records the call id, the effective decision and the terminal result for
+    /// the caller to persist or act on. A call that is denied or still awaiting approval never
+    /// reaches the tool body.
+    pub async fn invoke(&self, invocation: ToolInvocation) -> ToolOutcome {
         let started = Instant::now();
-        let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
-            return (
-                ToolOutput::error(format!("tool `{name}` is not available")),
-                None,
-            );
+        let ToolInvocation {
+            call_id,
+            tool,
+            arguments,
+            approval,
+            cancellation,
+        } = invocation;
+        let Some(spec) = self.specs.iter().find(|spec| spec.name == tool) else {
+            let reason = "tool is not registered".to_string();
+            return ToolOutcome {
+                call_id,
+                tool,
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
+                approval,
+                result: ToolCallResult::Denied { reason },
+            };
         };
-        match self.policy.evaluate(spec) {
-            ToolDecision::Allow => {}
+        let decision = self.policy.evaluate(spec);
+        // A human denial is terminal: it outranks the policy, current or future.
+        if approval == ApprovalState::Denied {
+            return ToolOutcome {
+                call_id,
+                tool,
+                decision,
+                approval,
+                result: ToolCallResult::ApprovalDenied,
+            };
+        }
+        match &decision {
             ToolDecision::Deny { reason } => {
-                return (ToolOutput::error(format!("tool denied: {reason}")), None)
+                let result = ToolCallResult::Denied {
+                    reason: reason.clone(),
+                };
+                return ToolOutcome {
+                    call_id,
+                    tool,
+                    decision,
+                    approval,
+                    result,
+                };
             }
-            ToolDecision::Ask { reason } if !approved_once => {
-                return (
-                    ToolOutput::error(format!(
-                        "approval required but no approval workflow is available: {reason}"
-                    )),
-                    None,
-                )
+            ToolDecision::Ask { reason } if approval == ApprovalState::NotRequired => {
+                let result = ToolCallResult::ApprovalRequired {
+                    reason: reason.clone(),
+                };
+                return ToolOutcome {
+                    call_id,
+                    tool,
+                    decision,
+                    approval,
+                    result,
+                };
             }
-            ToolDecision::Ask { .. } => {}
+            ToolDecision::Allow | ToolDecision::Ask { .. } => {}
         }
-        if name == "shell_exec" && !self.shell_enabled {
-            return (
-                ToolOutput::error("shell execution is disabled because no explicitly selected supported process sandbox mode is available"),
-                None,
-            );
+        // Deep defense for the shell capability: policy may allow the tool, but execution
+        // still requires the explicit operator opt-in that produced the spec.
+        if tool == "shell_exec" && !self.shell_enabled {
+            let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
+            return ToolOutcome {
+                call_id,
+                tool,
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
+                approval,
+                result: ToolCallResult::Denied { reason },
+            };
         }
-        if let Err(reason) = self.validate_arguments(name, arguments) {
-            return (
-                ToolOutput::error(format!("tool arguments rejected: {reason}")),
-                None,
-            );
+        if let Err(reason) = self.validate_arguments(&tool, &arguments) {
+            return ToolOutcome {
+                call_id,
+                tool,
+                decision,
+                approval,
+                result: ToolCallResult::Output {
+                    output: ToolOutput::error(format!("tool arguments rejected: {reason}")),
+                    patch_delta: None,
+                },
+            };
         }
-        let plugin = self.plugins.get(name).cloned();
+        let plugin = self.plugins.get(&tool).cloned();
         let mut patch_delta = None;
-        let result =
-            tokio::time::timeout(std::time::Duration::from_millis(spec.timeout_ms), async {
+        let raced = {
+            let body = async {
                 if let Some(plugin) = plugin {
-                    plugin.execute(arguments).await
+                    plugin.execute(&arguments).await
                 } else {
-                    self.execute_inner(name, arguments, &mut patch_delta).await
+                    self.execute_inner(&tool, &arguments, &mut patch_delta)
+                        .await
                 }
-            })
-            .await;
-        let mut output = match result {
-            Ok(output) => output,
-            Err(_) => ToolOutput::error(format!("tool timed out after {} ms", spec.timeout_ms)),
+            };
+            // Cancellation before dispatch never starts the body (Codex parity); once it is
+            // running, a cancel drops it, and `kill_on_drop` cleans up any child process.
+            if cancellation.is_cancelled() {
+                None
+            } else {
+                let mut body = std::pin::pin!(body);
+                tokio::select! {
+                    // Prefer a finished body over an abort, matching Codex's terminal-outcome check.
+                    biased;
+                    output = tokio::time::timeout(
+                        std::time::Duration::from_millis(spec.timeout_ms),
+                        &mut body,
+                    ) => Some(output),
+                    _ = cancellation.cancelled() => None,
+                }
+            }
         };
-        output = output
-            .with_duration(started.elapsed().as_millis().min(u64::MAX as u128) as u64)
-            .truncate_to(spec.max_output_bytes);
-        (output, patch_delta)
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let result = match raced {
+            None => ToolCallResult::Aborted {
+                output: lifecycle::aborted_output(started).with_duration(elapsed_ms),
+            },
+            Some(Ok(output)) => ToolCallResult::Output {
+                output: output
+                    .with_duration(elapsed_ms)
+                    .truncate_to(spec.max_output_bytes),
+                patch_delta: patch_delta.take(),
+            },
+            Some(Err(_)) => ToolCallResult::Output {
+                output: ToolOutput::error(format!("tool timed out after {} ms", spec.timeout_ms))
+                    .with_duration(elapsed_ms)
+                    .truncate_to(spec.max_output_bytes),
+                patch_delta: None,
+            },
+        };
+        ToolOutcome {
+            call_id,
+            tool,
+            decision,
+            approval,
+            result,
+        }
     }
 
     async fn execute_inner(
@@ -1263,6 +1355,7 @@ mod tests {
     use phoenix_core::{ToolOutput, ToolSpec};
     use phoenix_plugins::{PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
+    use tokio_util::sync::CancellationToken;
 
     fn structured(output: &ToolOutput) -> &Value {
         output
@@ -1313,6 +1406,53 @@ mod tests {
         }
     }
 
+    struct PrivilegedPlugin {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl PhoenixTool for PrivilegedPlugin {
+        fn plugin_id(&self) -> &str {
+            "test.privileged"
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "privileged_test",
+                "Requires a one-time human approval.",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+                RiskLevel::Privileged,
+            )
+        }
+        async fn execute(&self, _arguments: &Value) -> ToolOutput {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolOutput::ok("ran once")
+        }
+    }
+
+    struct BlockingPlugin {
+        started: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl PhoenixTool for BlockingPlugin {
+        fn plugin_id(&self) -> &str {
+            "test.blocking"
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec::new(
+                "blocking_tool",
+                "Never finishes; used to observe cancellation.",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+                RiskLevel::Mutating,
+            )
+        }
+        async fn execute(&self, _arguments: &Value) -> ToolOutput {
+            self.started.notify_one();
+            std::future::pending::<()>().await;
+            ToolOutput::ok("unreachable")
+        }
+    }
+
     #[tokio::test]
     async fn registry_validates_plugin_arguments_before_dispatch() {
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1350,6 +1490,165 @@ mod tests {
         assert!(oversized.is_error);
         assert!(oversized.content.contains("byte limit"));
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn typed_invocation_allows_and_reports_bounded_output() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry
+            .register_plugin_tool(Arc::new(CountingPlugin {
+                calls: calls.clone(),
+            }))
+            .unwrap();
+
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                "counting_tool",
+                json!({"text":"typed"}),
+            ))
+            .await;
+        assert_eq!(outcome.call_id, "call-1");
+        assert_eq!(outcome.tool, "counting_tool");
+        assert_eq!(outcome.decision, ToolDecision::Allow);
+        assert_eq!(outcome.approval, ApprovalState::NotRequired);
+        assert!(matches!(outcome.result, ToolCallResult::Output { .. }));
+        assert!(!outcome.is_aborted());
+        let output = outcome.output();
+        assert!(!output.is_error);
+        assert_eq!(output.content, "typed");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn typed_invocation_denies_without_running_the_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry =
+            ToolRegistry::new(&[dir.path().to_path_buf()], false, &["fs_write".into()]).unwrap();
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-2",
+                "fs_write",
+                json!({"path":"denied.txt","content":"nope"}),
+            ))
+            .await;
+        assert!(matches!(outcome.decision, ToolDecision::Deny { .. }));
+        assert!(matches!(outcome.result, ToolCallResult::Denied { .. }));
+        let output = outcome.output();
+        assert!(output.is_error);
+        assert!(
+            output.content.starts_with("tool denied: "),
+            "{}",
+            output.content
+        );
+        assert!(!dir.path().join("denied.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn typed_invocation_waits_for_approval_then_runs_once() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            max_auto_risk: Some(RiskLevel::ReadOnly),
+            ..Default::default()
+        })
+        .unwrap();
+        registry
+            .register_plugin_tool(Arc::new(PrivilegedPlugin {
+                calls: calls.clone(),
+            }))
+            .unwrap();
+
+        let outcome = registry
+            .invoke(ToolInvocation::new("call-3", "privileged_test", json!({})))
+            .await;
+        assert!(matches!(outcome.decision, ToolDecision::Ask { .. }));
+        assert!(matches!(
+            outcome.result,
+            ToolCallResult::ApprovalRequired { .. }
+        ));
+        assert!(outcome.output().content.contains("approval required"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new("call-3", "privileged_test", json!({}))
+                    .with_approval(ApprovalState::ApprovedOnce),
+            )
+            .await;
+        assert!(matches!(outcome.result, ToolCallResult::Output { .. }));
+        assert_eq!(outcome.output().content, "ran once");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new("call-4", "privileged_test", json!({}))
+                    .with_approval(ApprovalState::Denied),
+            )
+            .await;
+        assert!(matches!(outcome.result, ToolCallResult::ApprovalDenied));
+        assert_eq!(
+            outcome.output().content,
+            "tool call was denied by the operator"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn cancelled_invocation_before_dispatch_returns_the_aborted_output() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry
+            .register_plugin_tool(Arc::new(CountingPlugin {
+                calls: calls.clone(),
+            }))
+            .unwrap();
+
+        let token = CancellationToken::new();
+        token.cancel();
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new("call-5", "counting_tool", json!({"text":"never"}))
+                    .with_cancellation(token),
+            )
+            .await;
+        assert!(outcome.is_aborted());
+        let output = outcome.output();
+        assert!(output.is_error);
+        assert!(
+            output.content.starts_with("aborted by user after "),
+            "{}",
+            output.content
+        );
+        assert!(output.content.ends_with('s'), "{}", output.content);
+        // Cancellation before dispatch never starts the body.
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_invocation_aborts_a_running_tool() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        registry
+            .register_plugin_tool(Arc::new(BlockingPlugin {
+                started: started.clone(),
+            }))
+            .unwrap();
+
+        let token = CancellationToken::new();
+        let invocation = ToolInvocation::new("call-6", "blocking_tool", json!({}))
+            .with_cancellation(token.clone());
+        let handle = tokio::spawn(async move { registry.invoke(invocation).await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+            .await
+            .expect("the tool body should start");
+        token.cancel();
+        let outcome = handle.await.unwrap();
+        assert!(outcome.is_aborted());
+        assert!(outcome
+            .output()
+            .content
+            .starts_with("aborted by user after "));
     }
 
     #[test]

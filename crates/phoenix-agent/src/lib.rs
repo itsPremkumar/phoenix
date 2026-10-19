@@ -12,7 +12,7 @@ use phoenix_memory::MemoryService;
 use phoenix_models::{ChatChunk, ChatRequest, ModelRouter};
 use phoenix_runtime::turn_diff::TurnDiffTracker;
 use phoenix_storage::{EventRow, MessageRow, Store, TaskClaim};
-use phoenix_tools::ToolRegistry;
+use phoenix_tools::{ApprovalState, ToolCallResult, ToolInvocation, ToolOutcome, ToolRegistry};
 use serde_json::json;
 use sha2::Digest as _;
 use std::collections::HashMap;
@@ -96,10 +96,16 @@ impl AgentRunner {
         self.identity.as_ref()
     }
 
-    /// Dispatch a tool call. When running as a bot, `message_agent` gets its `from` field
-    /// injected from the runner identity so the model cannot spoof another bot's sender id.
-    /// A committed `apply_patch` delta is returned alongside the output for turn-diff tracking.
-    async fn dispatch_tool(&self, call: &ToolCall) -> (ToolOutput, Option<AppliedPatch>) {
+    /// Dispatch a tool call through the typed lifecycle. When running as a bot,
+    /// `message_agent` gets its `from` field injected from the runner identity so the model
+    /// cannot spoof another bot's sender id. The outcome carries the call id, the effective
+    /// policy decision, the approval state, the bounded output and any committed `apply_patch`
+    /// delta; cancelling `cancellation` aborts a running call with the aborted output.
+    async fn dispatch_tool(
+        &self,
+        call: &ToolCall,
+        cancellation: &CancellationToken,
+    ) -> ToolOutcome {
         let mut arguments = call.arguments.clone();
         if call.name == "message_agent" {
             if let Some(identity) = &self.identity {
@@ -112,7 +118,13 @@ impl AgentRunner {
             }
         }
         self.tools
-            .execute_with_patch_delta(&call.name, &arguments)
+            .invoke(ToolInvocation {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                arguments,
+                approval: ApprovalState::NotRequired,
+                cancellation: cancellation.child_token(),
+            })
             .await
     }
 
@@ -359,16 +371,22 @@ impl AgentRunner {
             run_id.to_string(),
             CancellationToken::new(),
         );
-        let (output, patch_delta) = if consumed.state == "denied" {
-            (
-                ToolOutput::error("tool call was denied by the operator"),
-                None,
-            )
+        let approval = if consumed.state == "denied" {
+            ApprovalState::Denied
         } else {
-            self.tools
-                .execute_approved_with_patch_delta(&call.name, &consumed_args)
-                .await
+            ApprovalState::ApprovedOnce
         };
+        let outcome = self
+            .tools
+            .invoke(ToolInvocation {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                arguments: consumed_args,
+                approval,
+                cancellation: CancellationToken::new(),
+            })
+            .await;
+        let (output, patch_delta) = outcome.into_parts();
         record_tool_event(
             &self.store,
             run_id,
@@ -1037,11 +1055,9 @@ impl AgentRunner {
                         return Err(PhoenixError::Cancelled);
                     }
                 }
-                let (output, patch_delta) = tokio::select! {
-                    _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
-                    output = self.dispatch_tool(&call) => output,
-                };
-                let kind = if output.is_error && output.content.starts_with("tool denied:") {
+                let outcome = self.dispatch_tool(&call, &cancellation).await;
+                let output = outcome.output();
+                let kind = if matches!(&outcome.result, ToolCallResult::Denied { .. }) {
                     EventKind::ToolCallDenied
                 } else if output.is_error {
                     EventKind::ToolCallFailed
@@ -1055,7 +1071,7 @@ impl AgentRunner {
                 };
                 record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
                     .await?;
-                if let Some(delta) = patch_delta.as_ref() {
+                if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
                         append_turn_diff_event(&self.store, run_id, &unified).await?;
                         if let Some(event_tx) = events.as_ref() {
@@ -1088,12 +1104,19 @@ impl AgentRunner {
                         return Err(PhoenixError::Cancelled);
                     }
                 }
+                let aborted = outcome.is_aborted();
                 let result_message =
                     Message::tool_result(call.id.clone(), call.name.clone(), output.content);
                 self.store
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
                 history.push(result_message);
+                if aborted {
+                    // The interrupted call keeps its terminal aborted output in the transcript
+                    // and completion event before the run stops; a dedicated aborted item
+                    // status lands with slice 2g.
+                    return Err(PhoenixError::Cancelled);
+                }
             }
         }
         Err(PhoenixError::Internal(
@@ -1792,6 +1815,145 @@ mod tests {
             consumed.args_json.is_none(),
             "arguments should be erased after use"
         );
+    }
+
+    struct BlockingTool {
+        started: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl PhoenixTool for BlockingTool {
+        fn plugin_id(&self) -> &str {
+            "test.blocking"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                "blocking_test",
+                "Never finishes; used to observe cancellation.",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+                phoenix_core::RiskLevel::Mutating,
+            )
+        }
+        async fn execute(&self, _arguments: &serde_json::Value) -> ToolOutput {
+            self.started.notify_one();
+            std::future::pending::<()>().await;
+            ToolOutput::ok("unreachable")
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_tool_call_records_the_aborted_output_and_stops_the_run() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(
+                vec![mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "provider-abort-1".into(),
+                        name: "blocking_test".into(),
+                        arguments: json!({}),
+                    }],
+                )]
+                .into(),
+            ),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let mut tools = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        tools
+            .register_plugin_tool(Arc::new(BlockingTool {
+                started: started.clone(),
+            }))
+            .unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let execution = tokio::spawn({
+            let runner = runner.clone();
+            async move { runner.execute_turn(thread, "start the blocking tool").await }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+            .await
+            .expect("the tool body should start");
+        let active = store
+            .list_active_runs()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|run| run.state == "running")
+            .expect("run should be active");
+        let run_id: RunId = active.id.parse().unwrap();
+        runner.request_run_cancellation(run_id).await.unwrap();
+
+        let error = execution.await.unwrap().unwrap_err();
+        assert!(matches!(error, PhoenixError::Cancelled));
+        assert_eq!(
+            store.get_run(run_id).await.unwrap().unwrap().state,
+            "cancelled"
+        );
+        let messages = store.list_messages(thread, 50).await.unwrap();
+        assert!(
+            messages.iter().any(|message| {
+                message.role == "tool" && message.parts.contains("aborted by user after")
+            }),
+            "expected the aborted tool result in the transcript: {messages:?}"
+        );
+        let events = store.list_events(run_id, 50).await.unwrap();
+        assert!(events.iter().any(|event| {
+            event.kind == "tool.failed" && event.payload.contains("provider-abort-1")
+        }));
+    }
+
+    #[tokio::test]
+    async fn policy_denied_tool_call_is_recorded_as_denied() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(
+                vec![
+                    mock_response(
+                        "",
+                        vec![ToolCall {
+                            id: "provider-denied-1".into(),
+                            name: "fs_read".into(),
+                            arguments: json!({"path":"note.txt"}),
+                        }],
+                    ),
+                    mock_response("done", vec![]),
+                ]
+                .into(),
+            ),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools =
+            ToolRegistry::new(&[dir.path().to_path_buf()], true, &["fs_read".into()]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let result = runner.execute_turn(thread, "read the note").await.unwrap();
+        assert!(result.parts.contains("done"));
+        let messages = store.list_messages(thread, 50).await.unwrap();
+        assert!(
+            messages.iter().any(|message| {
+                message.role == "tool"
+                    && message.tool_call_id.as_deref() == Some("provider-denied-1")
+                    && message.parts.contains("tool denied:")
+            }),
+            "expected the denial in the transcript: {messages:?}"
+        );
+        let run = store.list_runs_for_thread(thread, 5).await.unwrap();
+        let run_id: RunId = run.first().unwrap().id.parse().unwrap();
+        let events = store.list_events(run_id, 50).await.unwrap();
+        assert!(events.iter().any(|event| event.kind == "tool.denied"));
     }
 
     fn budget_config(budget: phoenix_core::Budget) -> Config {
