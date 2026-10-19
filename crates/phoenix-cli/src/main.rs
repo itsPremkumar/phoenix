@@ -133,8 +133,8 @@ fn print_features() {
         ),
         (
             "approvals",
-            "in_progress",
-            "call-bound single-call chat approvals; task approvals fail closed",
+            "implemented",
+            "session-scoped grants, model auto-review (--approve-for-me), escalation requests, request_permissions, multi-call batches",
         ),
         (
             "memory",

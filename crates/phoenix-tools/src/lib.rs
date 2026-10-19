@@ -102,14 +102,30 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
                 ),
             },
         );
+        // Permission requests never auto-approve: they exist to ask the operator (or the
+        // auto-reviewer) for an explicit session grant.
+        policy.rules.insert(
+            REQUEST_PERMISSIONS_TOOL.to_string(),
+            Rule {
+                action: PolicyAction::Ask,
+                reason: Some("permission requests always require an explicit decision".into()),
+            },
+        );
     }
     policy
 }
 
+/// The `sandbox_permissions` value that asks to run outside the sandbox (Codex parity).
+pub const SANDBOX_PERMISSION_REQUIRE_ESCALATED: &str = "require_escalated";
+
+/// The name of the built-in approval-flow tool that asks the operator to widen the session's
+/// permissions.
+pub const REQUEST_PERMISSIONS_TOOL: &str = "request_permissions";
+
 /// The command words a `shell_exec` invocation would run, when the arguments are shaped well
 /// enough to evaluate rules. Malformed arguments fall back to the plain tool policy; argument
 /// validation rejects them before any body runs either way.
-fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
+pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
     let program = arguments.get("program")?.as_str()?;
     let mut command = vec![program.to_string()];
     if let Some(args) = arguments.get("args") {
@@ -118,6 +134,33 @@ fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
         }
     }
     Some(command)
+}
+
+/// Whether a `shell_exec` call asks to run with escalated permissions.
+///
+/// Phoenix has no OS sandbox backend yet, so escalation is a consent marker: the call requires
+/// an explicit operator (or auto-review) decision before it may run.
+pub fn requests_escalation(arguments: &Value) -> bool {
+    arguments.get("sandbox_permissions").and_then(Value::as_str)
+        == Some(SANDBOX_PERMISSION_REQUIRE_ESCALATED)
+}
+
+/// `request_permissions` only ever runs after an explicit approval; the grant itself is
+/// recorded by the approval flow. The output confirms what the session now holds.
+fn execute_request_permissions(arguments: &Value) -> ToolOutput {
+    let permissions: Vec<String> = arguments
+        .get("permissions")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let structured = json!({"granted": permissions, "scope": "session"});
+    ToolOutput::ok(structured.to_string()).with_structured(structured)
 }
 
 #[derive(Clone)]
@@ -213,11 +256,22 @@ impl ToolRegistry {
                 ToolSpec::new(
                     "shell_exec",
                     "Run one allowlisted executable with an explicit argument vector and no implicit shell, from inside a workspace root. Output is bounded and the process is killed on timeout.",
-                    json!({"type":"object","properties":{"program":{"type":"string","description":"Allowlisted executable name"},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"}},"required":["program"],"additionalProperties":false}),
+                    json!({"type":"object","properties":{"program":{"type":"string","description":"Allowlisted executable name"},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"},"sandbox_permissions":{"type":"string","enum":["use_default","require_escalated"],"description":"`require_escalated` asks the operator to run this command with escalated permissions; approval is required. Defaults to `use_default`."}},"required":["program"],"additionalProperties":false}),
                     RiskLevel::Destructive,
                 )
                 .with_timeout_ms(SHELL_TIMEOUT_MS)
                 .with_max_output_bytes(SHELL_OUTPUT_BYTES)
+                .with_categories(&["shell", "process"]),
+            );
+            specs.push(
+                ToolSpec::new(
+                    REQUEST_PERMISSIONS_TOOL,
+                    "Ask the operator to grant additional permissions for the rest of this session. The only supported permission is `escalated_shell` (run shell commands with escalated permissions). Approval is always required; a denied request changes nothing.",
+                    json!({"type":"object","properties":{"reason":{"type":"string","description":"Why the additional permission is needed"},"permissions":{"type":"array","items":{"type":"string","enum":["escalated_shell"]},"minItems":1,"description":"Requested permissions; `escalated_shell` is the only supported value"}},"required":["permissions"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(4 * 1024)
                 .with_categories(&["shell", "process"]),
             );
         }
@@ -289,7 +343,13 @@ impl ToolRegistry {
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.specs
             .iter()
-            .filter(|spec| matches!(self.policy.evaluate(spec), ToolDecision::Allow))
+            .filter(|spec| match self.policy.evaluate(spec) {
+                ToolDecision::Allow => true,
+                // `request_permissions` is advertised *while asking*: calling it is what triggers
+                // the approval, so an `Ask` decision is its normal, visible state.
+                ToolDecision::Ask { .. } => spec.name == REQUEST_PERMISSIONS_TOOL,
+                ToolDecision::Deny { .. } => false,
+            })
             .cloned()
             .collect()
     }
@@ -557,6 +617,7 @@ impl ToolRegistry {
             "fs_write" => self.execute_fs_write(arguments).await,
             "apply_patch" => self.execute_apply_patch(arguments, patch_delta).await,
             "shell_exec" => self.execute_shell(arguments).await,
+            "request_permissions" => execute_request_permissions(arguments),
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
     }
@@ -740,11 +801,15 @@ impl ToolRegistry {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
-        if object
-            .keys()
-            .any(|key| !matches!(key.as_str(), "program" | "args" | "cwd"))
-        {
-            return ToolOutput::error("only `program`, `args` and `cwd` are accepted");
+        if object.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "program" | "args" | "cwd" | "sandbox_permissions"
+            )
+        }) {
+            return ToolOutput::error(
+                "only `program`, `args`, `cwd` and `sandbox_permissions` are accepted",
+            );
         }
         let Some(program) = arguments.get("program").and_then(Value::as_str) else {
             return ToolOutput::error("required string argument `program` is missing");
@@ -2277,6 +2342,98 @@ mod tests {
             .await;
         assert!(denied.is_error);
         assert!(denied.content.contains("allowlist"));
+    }
+
+    #[test]
+    fn escalation_requests_are_read_from_shell_arguments() {
+        assert!(requests_escalation(
+            &json!({"program":"cargo","sandbox_permissions":"require_escalated"})
+        ));
+        assert!(!requests_escalation(&json!({"program":"cargo"})));
+        assert!(!requests_escalation(
+            &json!({"program":"cargo","sandbox_permissions":"use_default"})
+        ));
+    }
+
+    #[tokio::test]
+    async fn request_permissions_requires_approval_and_reports_the_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == REQUEST_PERMISSIONS_TOOL));
+        // Without an approval the body never runs; the call parks for a decision.
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                REQUEST_PERMISSIONS_TOOL,
+                json!({"reason":"unsandboxed build","permissions":["escalated_shell"]}),
+            ))
+            .await;
+        assert!(matches!(
+            outcome.result,
+            ToolCallResult::ApprovalRequired { .. }
+        ));
+        // An approved request runs and reports the session-scoped grant.
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new(
+                    "call-2",
+                    REQUEST_PERMISSIONS_TOOL,
+                    json!({"permissions":["escalated_shell"]}),
+                )
+                .with_approval(ApprovalState::ApprovedOnce),
+            )
+            .await;
+        let output = outcome.output();
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(structured(&output)["granted"][0], "escalated_shell");
+        assert_eq!(structured(&output)["scope"], "session");
+    }
+
+    #[tokio::test]
+    async fn permission_arguments_are_validated_against_the_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        registry
+            .validate_arguments(
+                "shell_exec",
+                &json!({"program":"cargo","sandbox_permissions":"require_escalated"}),
+            )
+            .unwrap();
+        // Codex's `with_additional_permissions` variant is not supported yet and is rejected
+        // instead of being silently ignored.
+        assert!(registry
+            .validate_arguments(
+                "shell_exec",
+                &json!({"program":"cargo","sandbox_permissions":"with_additional_permissions"}),
+            )
+            .is_err());
+        // Permissions are restricted to the one Phoenix can grant.
+        assert!(registry
+            .validate_arguments(
+                REQUEST_PERMISSIONS_TOOL,
+                &json!({"permissions":["everything"]}),
+            )
+            .is_err());
+        assert!(registry
+            .validate_arguments(REQUEST_PERMISSIONS_TOOL, &json!({"permissions":[]}))
+            .is_err());
     }
 
     #[tokio::test]

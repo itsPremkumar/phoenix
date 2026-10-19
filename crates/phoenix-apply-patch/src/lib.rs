@@ -253,6 +253,32 @@ pub fn apply_patch(patch: &str, fs: &dyn PatchFs) -> Result<AppliedPatch, ApplyP
     apply_parsed(&parsed, fs)
 }
 
+/// The workspace paths a patch touches, in first-seen order: every hunk target plus any
+/// `*** Move to:` destination.
+///
+/// Session-scoped patch approvals are keyed per file (Codex parity), so this is the set of
+/// paths one approval for this patch would cover.
+pub fn patch_paths(patch: &str) -> Result<Vec<String>, ParseError> {
+    let parsed = parse_patch(patch)?;
+    let mut paths: Vec<String> = Vec::new();
+    let mut push = |path: &str| {
+        if !paths.iter().any(|seen| seen == path) {
+            paths.push(path.to_string());
+        }
+    };
+    for hunk in &parsed.hunks {
+        push(hunk.path());
+        if let Hunk::UpdateFile {
+            move_path: Some(target),
+            ..
+        } = hunk
+        {
+            push(target);
+        }
+    }
+    Ok(paths)
+}
+
 /// Apply an already-parsed patch. Callers that must inspect metadata (for example the
 /// optional environment marker) parse first and use this entry point.
 pub fn apply_parsed(
@@ -543,6 +569,21 @@ mod tests {
         fn contents(&self, path: &str) -> Option<String> {
             self.files.lock().unwrap().get(path).cloned()
         }
+    }
+
+    #[test]
+    fn patch_paths_lists_hunk_targets_and_move_destinations() {
+        let patch = "*** Begin Patch\n*** Add File: src/new.rs\n+hello\n*** Update File: src/old.rs\n*** Move to: src/moved.rs\n-old\n+new\n*** Delete File: docs/gone.md\n*** End Patch\n";
+        assert_eq!(
+            patch_paths(patch).unwrap(),
+            vec![
+                "src/new.rs".to_string(),
+                "src/old.rs".to_string(),
+                "src/moved.rs".to_string(),
+                "docs/gone.md".to_string()
+            ]
+        );
+        assert!(patch_paths("not a patch").is_err());
     }
 
     impl PatchFs for MemoryFs {

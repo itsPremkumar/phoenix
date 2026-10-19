@@ -52,6 +52,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0008_call_bound_approvals",
         include_str!("../../../migrations/0008_call_bound_approvals.sql"),
     ),
+    (
+        "0009_approval_scope",
+        include_str!("../../../migrations/0009_approval_scope.sql"),
+    ),
 ];
 
 pub struct Pool {
@@ -380,7 +384,7 @@ impl Store {
                     id.to_string()
                 };
                 tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                let row = connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at FROM approvals WHERE id = ?1", params![approval_id], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let row = connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![approval_id], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(row)
             })
         }).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
@@ -389,7 +393,7 @@ impl Store {
     pub async fn get_approval(&self, id: ApprovalId) -> Result<Option<ApprovalRow>> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
-            connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))
+            connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
@@ -415,32 +419,37 @@ impl Store {
                 }
             }
             tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-            let mut statement = connection.prepare("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at FROM approvals WHERE state = 'pending' AND julianday(expires_at) > julianday('now') ORDER BY created_at_rfc3339 LIMIT ?1").map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let mut statement = connection.prepare("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE state = 'pending' AND julianday(expires_at) > julianday('now') ORDER BY created_at_rfc3339 LIMIT ?1").map_err(|error| PhoenixError::Storage(error.to_string()))?;
             let rows = statement.query_map(params![limit.clamp(1, 200) as i64], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             rows.collect::<std::result::Result<Vec<_>, _>>().map_err(|error| PhoenixError::Storage(error.to_string()))
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// Decide once. The immediate transaction fences duplicate decisions and makes stale/expired
-    /// approvals fail closed; an allow never skips the runtime's current-policy recheck.
+    /// approvals fail closed; an allow never skips the runtime's current-policy recheck. A
+    /// `scope` of `Some("session")` additionally records that the approval should become an
+    /// in-memory session grant when it resumes.
     pub async fn decide_tool_approval(
         &self,
         id: ApprovalId,
         allow: bool,
         actor: &str,
         note: Option<&str>,
+        scope: Option<&str>,
     ) -> Result<ApprovalRow> {
         if actor.trim().is_empty()
             || actor.len() > 128
             || note.is_some_and(|value| value.len() > 1024)
+            || scope.is_some_and(|value| value != "session")
         {
             return Err(PhoenixError::Invalid(
-                "approval actor or note is invalid".into(),
+                "approval actor, note, or scope is invalid".into(),
             ));
         }
         let pool = self.pool.clone();
         let actor = actor.trim().to_string();
         let note = note.map(str::to_string);
+        let scope = scope.map(str::to_string);
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             let approval = tx.query_row("SELECT run_id, state, expires_at, thread_id FROM approvals WHERE id = ?1", params![id.to_string()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Option<String>>(3)?))).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "approval", id: id.to_string() })?;
@@ -460,14 +469,14 @@ impl Store {
             }
             let target = if allow { "approved" } else { "denied" };
             let decided_at = chrono::Utc::now().to_rfc3339();
-            tx.execute("UPDATE approvals SET state = ?1, actor = ?2, note = ?3, decided_at_rfc3339 = ?4, decided_at = datetime('now'), args_json = CASE WHEN ?1 = 'approved' THEN args_json ELSE NULL END WHERE id = ?5 AND state = 'pending'", params![target, actor, note, decided_at, id.to_string()]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            tx.execute("UPDATE approvals SET state = ?1, actor = ?2, note = ?3, decided_at_rfc3339 = ?4, decided_at = datetime('now'), args_json = CASE WHEN ?1 = 'approved' THEN args_json ELSE NULL END, decision_scope = CASE WHEN ?1 = 'approved' THEN ?6 ELSE NULL END WHERE id = ?5 AND state = 'pending'", params![target, actor, note, decided_at, id.to_string(), scope]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             let run_id: RunId = approval.0.parse().map_err(|error: phoenix_core::ids::IdParseError| PhoenixError::Storage(error.to_string()))?;
-            append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "approval.decided".into(), severity: if allow { Severity::Info } else { Severity::Warn }.as_str().into(), message: if allow { "Tool call approved" } else { "Tool call denied" }.into(), payload: serde_json::json!({"approval_id":id.to_string(),"decision":target,"actor":actor,"note":note,"argument_digest":tx.query_row("SELECT argument_digest FROM approvals WHERE id = ?1", params![id.to_string()], |row| row.get::<_, String>(0)).map_err(|error| PhoenixError::Storage(error.to_string()))?}).to_string(), created_at: decided_at.clone() })?;
+            append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "approval.decided".into(), severity: if allow { Severity::Info } else { Severity::Warn }.as_str().into(), message: if allow { "Tool call approved" } else { "Tool call denied" }.into(), payload: serde_json::json!({"approval_id":id.to_string(),"decision":target,"actor":actor,"note":note,"scope":scope,"argument_digest":tx.query_row("SELECT argument_digest FROM approvals WHERE id = ?1", params![id.to_string()], |row| row.get::<_, String>(0)).map_err(|error| PhoenixError::Storage(error.to_string()))?}).to_string(), created_at: decided_at.clone() })?;
             if approval.3.is_some() {
                 tx.execute("UPDATE runs SET state = 'ready', updated_at = datetime('now') WHERE id = ?1 AND state = 'awaiting_approval'", params![run_id.to_string()]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "run.state_changed".into(), severity: Severity::Info.as_str().into(), message: "Run is ready to resume after approval decision".into(), payload: serde_json::json!({"from":"awaiting_approval","to":"ready"}).to_string(), created_at: decided_at })?;
             }
-            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?; Ok(row)
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
@@ -477,7 +486,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| PhoenixError::Storage(error.to_string()))?;
-            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "approval", id: id.to_string() })?;
+            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "approval", id: id.to_string() })?;
             if !matches!(row.state.as_str(), "approved" | "denied") || row.consumed_at.is_some() || (row.state == "approved" && row.args_json.is_none()) || row.expires_at.as_deref().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()).map_or(true, |expiry| expiry <= chrono::Utc::now().fixed_offset()) {
                 return Err(PhoenixError::PermissionDenied("approval is not resolved, is expired, or has already been consumed".into()));
             }
@@ -3021,6 +3030,7 @@ pub struct ApprovalRow {
     pub risk: String,
     pub reason: Option<String>,
     pub state: String,
+    pub decision_scope: Option<String>,
     pub created_at: Option<String>,
     pub expires_at: Option<String>,
     pub decided_at: Option<String>,
@@ -3040,6 +3050,7 @@ fn approval_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRo
         risk: row.get(7)?,
         reason: row.get(8)?,
         state: row.get(9)?,
+        decision_scope: row.get(15)?,
         created_at: row.get(10)?,
         expires_at: row.get(11)?,
         decided_at: row.get(12)?,
@@ -3269,10 +3280,11 @@ mod tests {
             .await
             .is_err());
         let decided = store
-            .decide_tool_approval(id, true, "operator", Some("reviewed exact call"))
+            .decide_tool_approval(id, true, "operator", Some("reviewed exact call"), None)
             .await
             .unwrap();
         assert_eq!(decided.state, "approved");
+        assert!(decided.decision_scope.is_none());
         assert_eq!(
             store.get_run(run).await.unwrap().unwrap().state,
             RunState::Ready.as_str()
@@ -3288,6 +3300,53 @@ mod tests {
         let persisted = store.get_approval(id).await.unwrap().unwrap();
         assert_eq!(persisted.state, "consumed");
         assert!(persisted.args_json.is_none());
+    }
+
+    #[tokio::test]
+    async fn session_scoped_decisions_round_trip_and_invalid_scopes_are_rejected() {
+        let store = memory_store().await;
+        let thread = ThreadId::new();
+        let run = RunId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        store.create_run(run, thread, "scope test").await.unwrap();
+        store
+            .transition_run_state(run, RunState::Ready)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(run, RunState::Running)
+            .await
+            .unwrap();
+        let id = ApprovalId::new();
+        let expiry = (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
+        store
+            .create_tool_approval(
+                id,
+                run,
+                thread,
+                "call-scope-1",
+                "privileged_tool",
+                r#"{"path":"safe.txt"}"#,
+                &"b".repeat(64),
+                "privileged",
+                "requires review",
+                &expiry,
+                r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":1,"tool_calls":1,"elapsed_ms":20}"#,
+            )
+            .await
+            .unwrap();
+        assert!(store
+            .decide_tool_approval(id, true, "operator", None, Some("forever"))
+            .await
+            .is_err());
+        let decided = store
+            .decide_tool_approval(id, true, "operator", None, Some("session"))
+            .await
+            .unwrap();
+        assert_eq!(decided.state, "approved");
+        assert_eq!(decided.decision_scope.as_deref(), Some("session"));
+        let consumed = store.consume_tool_approval(id).await.unwrap();
+        assert_eq!(consumed.decision_scope.as_deref(), Some("session"));
     }
 
     #[tokio::test]

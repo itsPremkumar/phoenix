@@ -499,7 +499,8 @@ async fn execute_turn(
         setup::build_tooling(config, store.clone(), args.ignore_rules)
             .await
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
-    let agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
+    let agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
+        .with_auto_review(args.approve_for_me);
 
     let prompt = match &output_schema {
         Some(schema) => prompt_with_output_schema(prompt, schema),
@@ -1677,6 +1678,7 @@ mod tests {
             ignore_rules: false,
             sandbox,
             bypass_approvals_and_sandbox: bypass,
+            approve_for_me: false,
             images: Vec::new(),
             config_overrides: Vec::new(),
             output_schema: None,

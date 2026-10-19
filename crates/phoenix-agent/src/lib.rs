@@ -20,6 +20,11 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+mod approvals;
+pub use approvals::{
+    approval_keys, parse_review_answer, ApprovalKey, ApprovalStore, ReviewAnswer, ReviewDecision,
+};
+
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
 /// budget beyond what the host policy and the profile's validated budget already allow.
@@ -42,6 +47,18 @@ fn bounded_text(limit: usize, text: &str) -> &str {
     &text[..end]
 }
 
+/// The result of resolving one call in a model-issued batch.
+enum CallResolution {
+    /// The call reached a terminal outcome and is recorded as usual.
+    Outcome(ToolOutcome),
+    /// The call needs a decision; the run parks and the rest of the batch is deferred.
+    Parked {
+        approval_id: String,
+        tool: String,
+        reason: String,
+    },
+}
+
 #[derive(Clone)]
 pub struct AgentRunner {
     store: Store,
@@ -51,6 +68,8 @@ pub struct AgentRunner {
     memory: MemoryService,
     active_runs: Arc<Mutex<HashMap<String, CancellationToken>>>,
     identity: Option<TaskIdentity>,
+    approvals: Arc<ApprovalStore>,
+    auto_review: bool,
 }
 
 impl AgentRunner {
@@ -65,7 +84,29 @@ impl AgentRunner {
             memory,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             identity: None,
+            approvals: Arc::new(ApprovalStore::new()),
+            auto_review: false,
         }
+    }
+
+    /// Keep session approval grants in the provided store instead of a fresh one, so several
+    /// runners can share one session's grants.
+    pub fn with_approval_store(mut self, store: Arc<ApprovalStore>) -> Self {
+        self.approvals = store;
+        self
+    }
+
+    /// Route approval-required calls through automatic model review (`--approve-for-me`)
+    /// instead of parking them for a human decision.
+    pub fn with_auto_review(mut self, enabled: bool) -> Self {
+        self.auto_review = enabled;
+        self
+    }
+
+    /// The session approval store this runner consults. Grants recorded here are in-memory and
+    /// scoped per thread; they are never persisted.
+    pub fn approvals(&self) -> &Arc<ApprovalStore> {
+        &self.approvals
     }
 
     /// Clone this runner for one task assigned to a bot profile. The bot's model overrides the
@@ -101,9 +142,13 @@ impl AgentRunner {
     /// cannot spoof another bot's sender id. The outcome carries the call id, the effective
     /// policy decision, the approval state, the bounded output and any committed `apply_patch`
     /// delta; cancelling `cancellation` aborts a running call with the aborted output.
-    async fn dispatch_tool(
+    /// Dispatch one tool call with an explicit approval state. A session grant travels as a
+    /// single-use `ApprovedOnce` state: the registry still applies policy, so an operator denial
+    /// or a forbidden rule stays terminal no matter what the session holds.
+    async fn dispatch_tool_with(
         &self,
         call: &ToolCall,
+        approval: ApprovalState,
         cancellation: &CancellationToken,
     ) -> ToolOutcome {
         let mut arguments = call.arguments.clone();
@@ -122,10 +167,206 @@ impl AgentRunner {
                 call_id: call.id.clone(),
                 tool: call.name.clone(),
                 arguments,
-                approval: ApprovalState::NotRequired,
+                approval,
                 cancellation: cancellation.child_token(),
             })
             .await
+    }
+
+    /// The result of resolving one call in a model-issued batch.
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_tool_call(
+        &self,
+        call: &ToolCall,
+        scope: &str,
+        approval_allowed: bool,
+        run_id: RunId,
+        thread_id: ThreadId,
+        model_id: &str,
+        budget: &phoenix_core::BudgetTracker,
+        cancellation: &CancellationToken,
+    ) -> Result<CallResolution> {
+        let keys = approval_keys(call);
+        let covered = self.approvals.covered(scope, &keys);
+        if phoenix_tools::requests_escalation(&call.arguments)
+            && !self.approvals.is_granted(scope, &ApprovalKey::Escalation)
+        {
+            return self
+                .resolve_approval_needed(
+                    call,
+                    &keys,
+                    "the call requests escalated shell permissions for this session".to_string(),
+                    scope,
+                    approval_allowed,
+                    run_id,
+                    thread_id,
+                    model_id,
+                    budget,
+                    cancellation,
+                )
+                .await;
+        }
+        let approval = if covered {
+            ApprovalState::ApprovedOnce
+        } else {
+            ApprovalState::NotRequired
+        };
+        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;
+        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
+            return self
+                .resolve_approval_needed(
+                    call,
+                    &keys,
+                    reason.clone(),
+                    scope,
+                    approval_allowed,
+                    run_id,
+                    thread_id,
+                    model_id,
+                    budget,
+                    cancellation,
+                )
+                .await;
+        }
+        Ok(CallResolution::Outcome(outcome))
+    }
+
+    /// Decide what to do with a call that needs approval: auto-review it, or persist an exact
+    /// approval request and park the run. Scheduler-owned runs may not park, so they record the
+    /// fail-closed "no approval workflow is available" result instead.
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_approval_needed(
+        &self,
+        call: &ToolCall,
+        keys: &[ApprovalKey],
+        reason: String,
+        scope: &str,
+        approval_allowed: bool,
+        run_id: RunId,
+        thread_id: ThreadId,
+        model_id: &str,
+        budget: &phoenix_core::BudgetTracker,
+        cancellation: &CancellationToken,
+    ) -> Result<CallResolution> {
+        if !approval_allowed {
+            return Ok(CallResolution::Outcome(ToolOutcome {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                decision: phoenix_core::ToolDecision::Ask {
+                    reason: reason.clone(),
+                },
+                approval: ApprovalState::NotRequired,
+                result: ToolCallResult::ApprovalRequired { reason },
+            }));
+        }
+        if self.auto_review {
+            let answer = self
+                .review_call(call, &reason, model_id, run_id, budget, cancellation)
+                .await?;
+            return Ok(match answer.decision {
+                ReviewDecision::Denied => CallResolution::Outcome(ToolOutcome {
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    decision: phoenix_core::ToolDecision::Ask { reason },
+                    approval: ApprovalState::Denied,
+                    result: ToolCallResult::Denied {
+                        reason: format!("auto-review denied the call: {}", answer.reason),
+                    },
+                }),
+                ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
+                    // A permission request is always a session grant: its whole purpose is to
+                    // stop asking for the same permission again.
+                    let grants_session = answer.decision == ReviewDecision::ApprovedForSession
+                        || call.name == phoenix_tools::REQUEST_PERMISSIONS_TOOL;
+                    if grants_session {
+                        self.approvals.record_session_grant(scope, keys);
+                    }
+                    let outcome = self
+                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation)
+                        .await;
+                    CallResolution::Outcome(outcome)
+                }
+            });
+        }
+        // Validate before persisting: a parked approval must describe a call that could run.
+        self.tools
+            .validate_arguments(&call.name, &call.arguments)
+            .map_err(|error| {
+                PhoenixError::Invalid(format!("approval request arguments rejected: {error}"))
+            })?;
+        let encoded = serde_json::to_string(&call.arguments)?;
+        let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
+        let approval_id = ApprovalId::new();
+        let expiry = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
+        let risk = self
+            .tools
+            .specs()
+            .iter()
+            .find(|spec| spec.name == call.name)
+            .map(|spec| spec.risk.as_str())
+            .unwrap_or("unknown");
+        self.store
+            .create_tool_approval(
+                approval_id,
+                run_id,
+                thread_id,
+                &call.id,
+                &call.name,
+                &encoded,
+                &digest,
+                risk,
+                &reason,
+                &expiry,
+                &serde_json::to_string(&budget.snapshot())?,
+            )
+            .await?;
+        Ok(CallResolution::Parked {
+            approval_id: approval_id.to_string(),
+            tool: call.name.clone(),
+            reason,
+        })
+    }
+
+    /// Auto-review one approval-required call with the run's configured model. The reviewer sees
+    /// only the call, the policy note and the workspace, must answer in strict JSON, and fails
+    /// closed to a denial.
+    async fn review_call(
+        &self,
+        call: &ToolCall,
+        reason: &str,
+        model_id: &str,
+        run_id: RunId,
+        budget: &phoenix_core::BudgetTracker,
+        cancellation: &CancellationToken,
+    ) -> Result<ReviewAnswer> {
+        const REVIEW_SYSTEM_PROMPT: &str = "You are the security reviewer for a local coding agent. Review exactly one requested tool call and reply with a single JSON object and nothing else: {\"decision\":\"approve\"|\"approve_for_session\"|\"deny\",\"reason\":\"one sentence\"}. Approve only bounded, routine development actions that stay inside the workspace and have no irreversible, credential-touching, or exfiltrating effects. Deny anything destructive, anything that reaches secrets or the wider machine, and anything you are unsure about. Use approve_for_session only when repeating this exact call for the rest of the session is clearly safe.";
+        let rendered = serde_json::to_string_pretty(&call.arguments)
+            .unwrap_or_else(|_| call.arguments.to_string());
+        let rendered = bounded_text(16 * 1024, &rendered);
+        let workspace = self
+            .config
+            .security
+            .workspace_roots
+            .first()
+            .map(|root| root.display().to_string())
+            .unwrap_or_else(|| "(no workspace root configured)".into());
+        let human = format!(
+            "Tool call awaiting approval:\n- tool: {}\n- arguments:\n{rendered}\n- policy note: {reason}\n- workspace: {workspace}",
+            call.name
+        );
+        let request = ChatRequest::new(
+            model_id.to_string(),
+            vec![Message::system(REVIEW_SYSTEM_PROMPT), Message::user(human)],
+        )
+        .with_max_tokens(256);
+        budget.check()?;
+        let response = tokio::select! {
+            _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
+            response = self.models.complete_with(&request, Some(run_id.to_string())) => response?,
+        };
+        budget.record_step();
+        budget.record_usage(&response.usage);
+        Ok(parse_review_answer(&response.content))
     }
 
     /// Return a runner clone for planning or other model-only work with no tool catalog.
@@ -365,6 +606,18 @@ impl AgentRunner {
             return Err(PhoenixError::PermissionDenied(
                 "approved tool call did not match the requested invocation".into(),
             ));
+        }
+        if approval.state == "approved" {
+            // A session-scoped decision (or any approval of a permission request) becomes an
+            // in-memory grant for this thread; nothing about it is persisted. The grant is only
+            // recorded after every recheck passed, so a revoked approval leaves none behind.
+            let keys = approval_keys(&call);
+            if approval.decision_scope.as_deref() == Some("session")
+                || call.name == phoenix_tools::REQUEST_PERMISSIONS_TOOL
+            {
+                self.approvals
+                    .record_session_grant(&thread_id.to_string(), &keys);
+            }
         }
         let _active_run = ActiveRunGuard::register(
             self.active_runs.clone(),
@@ -970,15 +1223,20 @@ impl AgentRunner {
                 return Err(PhoenixError::BudgetExhausted("agent reached the configured tool-step limit before producing a final response".into()));
             }
             let calls = response.tool_calls;
+            let session_scope = thread_id.to_string();
             let approval_needed = calls.iter().any(|call| {
-                matches!(
+                let keys = approval_keys(call);
+                let covered = self.approvals.covered(&session_scope, &keys);
+                let name_ask = matches!(
                     self.tools.decision(&call.name),
                     phoenix_core::ToolDecision::Ask { .. }
-                )
+                );
+                let escalation_pending = phoenix_tools::requests_escalation(&call.arguments)
+                    && !self
+                        .approvals
+                        .is_granted(&session_scope, &ApprovalKey::Escalation);
+                (name_ask || escalation_pending) && !covered
             });
-            if approval_needed && calls.len() != 1 {
-                return Err(PhoenixError::Invalid("an approval-required tool call must be issued alone; no calls in this batch were executed".into()));
-            }
             if approval_needed && !approval_allowed {
                 return Err(PhoenixError::PermissionDenied("approval-required tools cannot suspend a scheduler-owned task; the task worker must retain and resume its lease".into()));
             }
@@ -987,7 +1245,7 @@ impl AgentRunner {
                 .insert_message(&message_row(thread_id, Some(run_id), &assistant_call)?)
                 .await?;
             history.push(assistant_call);
-            for call in calls {
+            for (index, call) in calls.iter().enumerate() {
                 budget.check()?;
                 budget.record_tool_call();
                 record_tool_event(
@@ -995,52 +1253,10 @@ impl AgentRunner {
                     run_id,
                     EventKind::ToolCallRequested,
                     Severity::Info,
-                    &call,
+                    call,
                     None,
                 )
                 .await?;
-                if let phoenix_core::ToolDecision::Ask { reason } = self.tools.decision(&call.name)
-                {
-                    self.tools
-                        .validate_arguments(&call.name, &call.arguments)
-                        .map_err(|error| {
-                            PhoenixError::Invalid(format!(
-                                "approval request arguments rejected: {error}"
-                            ))
-                        })?;
-                    let encoded = serde_json::to_string(&call.arguments)?;
-                    let digest =
-                        hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
-                    let approval_id = ApprovalId::new();
-                    let expiry = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-                    let risk = self
-                        .tools
-                        .specs()
-                        .iter()
-                        .find(|spec| spec.name == call.name)
-                        .map(|spec| spec.risk.as_str())
-                        .unwrap_or("unknown");
-                    self.store
-                        .create_tool_approval(
-                            approval_id,
-                            run_id,
-                            thread_id,
-                            &call.id,
-                            &call.name,
-                            &encoded,
-                            &digest,
-                            risk,
-                            &reason,
-                            &expiry,
-                            &serde_json::to_string(&budget.snapshot())?,
-                        )
-                        .await?;
-                    return Err(PhoenixError::ApprovalRequired {
-                        tool: call.name,
-                        reason,
-                        approval_id: approval_id.to_string(),
-                    });
-                }
                 if let Some(events) = events.as_ref() {
                     if events
                         .send(AgentStreamEvent::ToolCallStarted {
@@ -1055,7 +1271,60 @@ impl AgentRunner {
                         return Err(PhoenixError::Cancelled);
                     }
                 }
-                let outcome = self.dispatch_tool(&call, &cancellation).await;
+                let outcome = match self
+                    .resolve_tool_call(
+                        call,
+                        &session_scope,
+                        approval_allowed,
+                        run_id,
+                        thread_id,
+                        &model_id,
+                        &budget,
+                        &cancellation,
+                    )
+                    .await?
+                {
+                    CallResolution::Outcome(outcome) => outcome,
+                    CallResolution::Parked {
+                        approval_id,
+                        tool,
+                        reason,
+                    } => {
+                        // The rest of this batch cannot run yet. Every tool call still needs a
+                        // matching result in the transcript, so the pending ones are recorded as
+                        // deferred and the model re-issues them after the decision.
+                        for later in &calls[index + 1..] {
+                            let deferred = deferred_batch_output(&tool);
+                            let result_message = Message::tool_result(
+                                later.id.clone(),
+                                later.name.clone(),
+                                deferred.content.clone(),
+                            );
+                            self.store
+                                .insert_message(&message_row(
+                                    thread_id,
+                                    Some(run_id),
+                                    &result_message,
+                                )?)
+                                .await?;
+                            history.push(result_message);
+                            record_tool_event(
+                                &self.store,
+                                run_id,
+                                EventKind::ToolCallFailed,
+                                Severity::Warn,
+                                later,
+                                Some(&deferred),
+                            )
+                            .await?;
+                        }
+                        return Err(PhoenixError::ApprovalRequired {
+                            tool,
+                            reason,
+                            approval_id,
+                        });
+                    }
+                };
                 let output = outcome.output();
                 let kind = if matches!(&outcome.result, ToolCallResult::Denied { .. }) {
                     EventKind::ToolCallDenied
@@ -1123,6 +1392,14 @@ impl AgentRunner {
             "agent stopped without a final response".into(),
         ))
     }
+}
+
+/// The transcript entry recorded for a batch call that could not run because an earlier call in
+/// the same batch needs approval.
+fn deferred_batch_output(parked_tool: &str) -> ToolOutput {
+    ToolOutput::error(format!(
+        "not executed: an earlier call in this batch (`{parked_tool}`) requires an approval decision first; resume the run, then re-issue this call"
+    ))
 }
 
 fn truncate_text_bytes(value: &str, max_bytes: usize) -> &str {
@@ -1793,7 +2070,7 @@ mod tests {
         );
 
         store
-            .decide_tool_approval(approval_id, true, "test-operator", None)
+            .decide_tool_approval(approval_id, true, "test-operator", None, None)
             .await
             .unwrap();
         assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -1815,6 +2092,421 @@ mod tests {
             consumed.args_json.is_none(),
             "arguments should be erased after use"
         );
+    }
+
+    struct SafeSideEffect(Arc<std::sync::atomic::AtomicUsize>);
+
+    #[async_trait]
+    impl PhoenixTool for SafeSideEffect {
+        fn plugin_id(&self) -> &str {
+            "test.safe"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                "safe_test",
+                "A test-only read-only side effect",
+                json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}),
+                phoenix_core::RiskLevel::ReadOnly,
+            )
+        }
+        async fn execute(&self, arguments: &serde_json::Value) -> ToolOutput {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolOutput::ok(arguments["value"].as_str().unwrap_or_default())
+        }
+    }
+
+    struct SideEffectCounters {
+        dangerous: Arc<std::sync::atomic::AtomicUsize>,
+        safe: Arc<std::sync::atomic::AtomicUsize>,
+        requests: Arc<Mutex<Vec<ChatRequest>>>,
+    }
+
+    fn side_effect_runner(
+        store: Store,
+        config: &Config,
+        responses: Vec<ChatResponse>,
+    ) -> (AgentRunner, SideEffectCounters) {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(responses.into()),
+            requests: Some(requests.clone()),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let mut tools = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            max_auto_risk: Some(phoenix_core::RiskLevel::ReadOnly),
+            ..Default::default()
+        })
+        .unwrap();
+        let dangerous = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let safe = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tools
+            .register_plugin_tool(Arc::new(ApprovalSideEffect(dangerous.clone())))
+            .unwrap();
+        tools
+            .register_plugin_tool(Arc::new(SafeSideEffect(safe.clone())))
+            .unwrap();
+        (
+            AgentRunner::new(store, config.clone(), models, tools),
+            SideEffectCounters {
+                dangerous,
+                safe,
+                requests,
+            },
+        )
+    }
+
+    fn approval_call(id: &str, value: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "dangerous_test".into(),
+            arguments: json!({"value": value}),
+        }
+    }
+
+    fn safe_call(id: &str, value: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "safe_test".into(),
+            arguments: json!({"value": value}),
+        }
+    }
+
+    fn reviewed(request: &ChatRequest) -> bool {
+        request
+            .messages
+            .first()
+            .is_some_and(|message| message.text().contains("security reviewer"))
+    }
+
+    #[tokio::test]
+    async fn session_scoped_decision_covers_the_same_call_for_the_rest_of_the_session() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("", vec![approval_call("provider-call-1", "payload")]),
+                mock_response("", vec![approval_call("provider-call-2", "payload")]),
+                mock_response("finished", vec![]),
+            ],
+        );
+        let error = runner.execute_turn(thread, "do it").await.unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else {
+            panic!("expected approval request, got {error:?}")
+        };
+        let approval_id: ApprovalId = approval_id.parse().unwrap();
+        store
+            .decide_tool_approval(approval_id, true, "test-operator", None, Some("session"))
+            .await
+            .unwrap();
+        let result = runner.resume_approved_call(approval_id).await.unwrap();
+        assert!(result.parts.contains("finished"), "{}", result.parts);
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+        assert!(store.list_pending_approvals(10).await.unwrap().is_empty());
+        // Grants live only in memory: a fresh runner over the same store has none.
+        let (fresh, _) = side_effect_runner(store.clone(), &config, vec![]);
+        assert!(fresh.approvals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn auto_review_approves_bounded_calls_and_denies_with_a_visible_reason() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("", vec![approval_call("auto-1", "reviewed payload")]),
+                mock_response(
+                    r#"{"decision":"approve","reason":"routine test call"}"#,
+                    vec![],
+                ),
+                mock_response("finished", vec![]),
+            ],
+        );
+        let runner = runner.with_auto_review(true);
+        let result = runner.execute_turn(thread, "do it").await.unwrap();
+        assert!(result.parts.contains("finished"));
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert!(counters.requests.lock().unwrap().iter().any(reviewed));
+
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("", vec![approval_call("auto-2", "denied payload")]),
+                mock_response(r#"{"decision":"deny","reason":"touches secrets"}"#, vec![]),
+                mock_response("stopped", vec![]),
+            ],
+        );
+        let runner = runner.with_auto_review(true);
+        let result = runner.execute_turn(thread, "do it again").await.unwrap();
+        assert!(result.parts.contains("stopped"));
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        let transcript = store.list_messages(thread, 50).await.unwrap();
+        assert!(transcript.iter().any(|row| row
+            .parts
+            .contains("auto-review denied the call: touches secrets")));
+    }
+
+    #[tokio::test]
+    async fn auto_review_session_grant_skips_the_next_review() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("", vec![approval_call("grant-1", "session payload")]),
+                mock_response(
+                    r#"{"decision":"approve_for_session","reason":"bounded and repeatable"}"#,
+                    vec![],
+                ),
+                mock_response("", vec![approval_call("grant-2", "session payload")]),
+                mock_response("finished", vec![]),
+            ],
+        );
+        let runner = runner.with_auto_review(true);
+        let result = runner.execute_turn(thread, "do it twice").await.unwrap();
+        assert!(result.parts.contains("finished"));
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            2
+        );
+        let reviews = counters
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| reviewed(request))
+            .count();
+        assert_eq!(reviews, 1, "a session grant must skip the second review");
+        assert!(store.list_pending_approvals(10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn multi_call_batches_run_safe_calls_and_defer_the_rest_when_one_parks() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let (runner, counters) = side_effect_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![
+                        safe_call("safe-1", "ran first"),
+                        approval_call("danger-1", "payload"),
+                        safe_call("safe-2", "deferred"),
+                    ],
+                ),
+                mock_response("finished", vec![]),
+            ],
+        );
+        let error = runner
+            .execute_turn(thread, "run the batch")
+            .await
+            .unwrap_err();
+        let PhoenixError::ApprovalRequired { approval_id, .. } = error else {
+            panic!("expected approval request, got {error:?}")
+        };
+        assert_eq!(counters.safe.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        let transcript = store.list_messages(thread, 50).await.unwrap();
+        let text = transcript
+            .iter()
+            .map(|row| row.parts.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("ran first"));
+        assert!(text.contains("not executed: an earlier call in this batch"));
+        let approval_id: ApprovalId = approval_id.parse().unwrap();
+        store
+            .decide_tool_approval(approval_id, true, "test-operator", None, None)
+            .await
+            .unwrap();
+        let result = runner.resume_approved_call(approval_id).await.unwrap();
+        assert!(result.parts.contains("finished"));
+        assert_eq!(
+            counters.dangerous.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            counters.safe.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "deferred calls must not run behind the decision"
+        );
+    }
+
+    fn shell_echo() -> (String, Vec<String>) {
+        if cfg!(windows) {
+            ("cmd".into(), vec!["/C".into(), "echo hi".into()])
+        } else {
+            ("echo".into(), vec!["hi".into()])
+        }
+    }
+
+    fn shell_runner(
+        store: Store,
+        config: &Config,
+        root: &std::path::Path,
+        responses: Vec<ChatResponse>,
+    ) -> AgentRunner {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(responses.into()),
+            requests: Some(requests),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let (program, _) = shell_echo();
+        let tools = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![root.to_path_buf()],
+            allow_shell: true,
+            process_sandbox: phoenix_core::ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program],
+            ..Default::default()
+        })
+        .unwrap();
+        AgentRunner::new(store, config.clone(), models, tools)
+    }
+
+    #[tokio::test]
+    async fn escalation_requests_park_even_when_policy_allows_the_command() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        let (program, args) = shell_echo();
+        let runner = shell_runner(
+            store.clone(),
+            &config,
+            &root,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "shell-1".into(),
+                        name: "shell_exec".into(),
+                        arguments: json!({"program":program,"args":args,"sandbox_permissions":"require_escalated"}),
+                    }],
+                ),
+                mock_response("finished", vec![]),
+            ],
+        );
+        let error = runner
+            .execute_turn(thread, "run it escalated")
+            .await
+            .unwrap_err();
+        let PhoenixError::ApprovalRequired {
+            tool,
+            reason,
+            approval_id,
+        } = error
+        else {
+            panic!("expected an escalation approval request, got {error:?}")
+        };
+        assert_eq!(tool, "shell_exec");
+        assert!(reason.contains("escalated"), "{reason}");
+        let approval_id: ApprovalId = approval_id.parse().unwrap();
+        store
+            .decide_tool_approval(approval_id, true, "test-operator", None, Some("session"))
+            .await
+            .unwrap();
+        let result = runner.resume_approved_call(approval_id).await.unwrap();
+        assert!(result.parts.contains("finished"), "{}", result.parts);
+    }
+
+    #[tokio::test]
+    async fn approved_permission_request_grants_escalation_for_the_session() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let root = dir.path().join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        let (program, args) = shell_echo();
+        let runner = shell_runner(
+            store.clone(),
+            &config,
+            &root,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "perm-1".into(),
+                        name: "request_permissions".into(),
+                        arguments: json!({"reason":"untrusted build","permissions":["escalated_shell"]}),
+                    }],
+                ),
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "shell-2".into(),
+                        name: "shell_exec".into(),
+                        arguments: json!({"program":program,"args":args,"sandbox_permissions":"require_escalated"}),
+                    }],
+                ),
+                mock_response("finished", vec![]),
+            ],
+        );
+        let error = runner.execute_turn(thread, "ask first").await.unwrap_err();
+        let PhoenixError::ApprovalRequired {
+            tool, approval_id, ..
+        } = error
+        else {
+            panic!("expected a permission request, got {error:?}")
+        };
+        assert_eq!(tool, "request_permissions");
+        let approval_id: ApprovalId = approval_id.parse().unwrap();
+        store
+            .decide_tool_approval(approval_id, true, "test-operator", None, None)
+            .await
+            .unwrap();
+        let result = runner.resume_approved_call(approval_id).await.unwrap();
+        assert!(result.parts.contains("finished"), "{}", result.parts);
+        // The escalated shell call ran without a second approval, and the grant was reported.
+        assert!(store.list_pending_approvals(10).await.unwrap().is_empty());
+        let transcript = store.list_messages(thread, 50).await.unwrap();
+        let text = transcript
+            .iter()
+            .map(|row| row.parts.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("escalated_shell"), "{text}");
+        // The escalated shell call ran without a second approval.
+        assert!(text.contains("exited with code 0"), "{text}");
     }
 
     struct BlockingTool {
@@ -2395,6 +3087,144 @@ mod tests {
             store.get_run(cancelled_run).await.unwrap().unwrap().state,
             "cancelled"
         );
+    }
+
+    #[tokio::test]
+    async fn scheduler_owned_tasks_never_park_approval_required_shell_calls() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+
+        let mut config = Config::default();
+        config.default_model = Some("mock-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "mock-model-id".into(),
+            provider: "mock".into(),
+            model: "mock-model".into(),
+            ..Default::default()
+        });
+
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo".into(), "parked".into()])
+        } else {
+            ("echo", vec!["parked".into()])
+        };
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::from([
+                mock_response(
+                    "",
+                    vec![ToolCall::new(
+                        "shell_exec",
+                        serde_json::json!({"program": program, "args": args}),
+                    )],
+                ),
+                mock_response("Task output recorded.", Vec::new()),
+            ])),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+
+        // A `.rules` prompt decision: the command may only run after an operator decision, and a
+        // scheduler-owned run has nobody to ask.
+        let mut rules = phoenix_execpolicy::Policy::empty();
+        rules
+            .add_prefix_rule(&[program.to_string()], phoenix_execpolicy::Decision::Prompt)
+            .unwrap();
+        let tools = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: phoenix_core::ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program.into()],
+            rules,
+            ..Default::default()
+        })
+        .unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Rule prompts stay fail-closed in tasks".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Run a rule-prompt command".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 0,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 2,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+        let claim = store
+            .claim_next_task("rule-worker", 1, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        let message = runner
+            .execute_claimed_task(&claim, "rule-worker")
+            .await
+            .unwrap();
+        assert!(message.parts.contains("Task output recorded."));
+
+        // The run recorded the fail-closed result and never created an approval request.
+        let events = store.list_task_events(task_id, 10).await.unwrap();
+        let link = events
+            .iter()
+            .find(|event| event.kind == "task.run_linked")
+            .unwrap();
+        let detail: serde_json::Value = serde_json::from_str(&link.detail).unwrap();
+        let run_id: RunId = detail["run_id"].as_str().unwrap().parse().unwrap();
+        let run = store.get_run(run_id).await.unwrap().unwrap();
+        assert_eq!(run.state, "completed");
+        let messages = store
+            .list_messages(run.thread_id.parse().unwrap(), 20)
+            .await
+            .unwrap();
+        let transcript = messages
+            .iter()
+            .map(|message| message.parts.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            transcript.contains("approval required but no approval workflow is available"),
+            "{transcript}"
+        );
+        assert!(store.list_pending_approvals(10).await.unwrap().is_empty());
     }
 
     #[tokio::test]

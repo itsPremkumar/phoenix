@@ -456,7 +456,8 @@ async fn cancel_run(State(state): State<AppState>, Path(raw_id): Path<String>) -
 fn approval_json(row: ApprovalRow) -> Value {
     json!({"id":row.id,"run_id":row.run_id,"thread_id":row.thread_id,"tool":row.tool,
         "call_id":row.call_id,"argument_digest":row.argument_digest,"risk":row.risk,
-        "reason":row.reason,"state":row.state,"created_at":row.created_at,
+        "reason":row.reason,"state":row.state,"decision_scope":row.decision_scope,
+        "created_at":row.created_at,
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
@@ -473,6 +474,9 @@ async fn list_pending_approvals(State(state): State<AppState>) -> Response {
 struct ApprovalDecisionInput {
     allow: bool,
     note: Option<String>,
+    /// `once` (default) decides exactly this call; `session` also records an in-memory
+    /// session grant for the approved keys.
+    scope: Option<String>,
 }
 
 async fn decide_approval(
@@ -484,9 +488,20 @@ async fn decide_approval(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
     };
+    let scope = match input.scope.as_deref() {
+        None | Some("once") => None,
+        Some("session") => Some("session"),
+        Some(_) => return api_error(StatusCode::BAD_REQUEST, "scope must be `once` or `session`"),
+    };
     match state
         .store
-        .decide_tool_approval(id, input.allow, "local-operator", input.note.as_deref())
+        .decide_tool_approval(
+            id,
+            input.allow,
+            "local-operator",
+            input.note.as_deref(),
+            scope,
+        )
         .await
     {
         Ok(row) => (StatusCode::OK, Json(approval_json(row))).into_response(),
@@ -1607,6 +1622,7 @@ mod tests {
         assert!(!body.to_string().contains("args_json"));
 
         let decided = app
+            .clone()
             .oneshot(
                 Request::post(format!("/api/approvals/{approval_id}/decision"))
                     .header("content-type", "application/json")
@@ -1626,6 +1642,39 @@ mod tests {
             store.get_run(run).await.unwrap().unwrap().state,
             phoenix_core::RunState::Ready.as_str()
         );
+
+        // A scoped decision records the session scope; unknown scopes are rejected.
+        store
+            .transition_run_state(run, phoenix_core::RunState::Running)
+            .await
+            .unwrap();
+        let scoped_id = ApprovalId::new();
+        store.create_tool_approval(scoped_id, run, thread, "api-call-2", "private_tool", r#"{"token":"do-not-return"}"#, &"d".repeat(64), "privileged", "requires review", &expiry, r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#).await.unwrap();
+        let app_clone = app.clone();
+        let rejected = app
+            .oneshot(
+                Request::post(format!("/api/approvals/{scoped_id}/decision"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"allow":true,"scope":"forever"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        let scoped = app_clone
+            .oneshot(
+                Request::post(format!("/api/approvals/{scoped_id}/decision"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"allow":true,"scope":"session"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(scoped.status(), StatusCode::OK);
+        let body = to_bytes(scoped.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["state"], "approved");
+        assert_eq!(body["decision_scope"], "session");
     }
 
     #[tokio::test]

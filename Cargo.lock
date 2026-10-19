@@ -1222,6 +1222,7 @@ dependencies = [
  "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-execpolicy",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-plugins",

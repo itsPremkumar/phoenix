@@ -191,6 +191,16 @@ pub struct ExecArgs {
     )]
     pub bypass_approvals_and_sandbox: bool,
 
+    /// Route approval-required tool calls through automatic review by the configured model
+    /// instead of parking them for a human decision. Denied calls fail closed.
+    #[arg(
+        long = "approve-for-me",
+        alias = "not-so-yolo",
+        global = true,
+        conflicts_with_all = ["sandbox", "bypass_approvals_and_sandbox"]
+    )]
+    pub approve_for_me: bool,
+
     /// Image attachment(s) for the prompt (not supported yet).
     #[arg(short = 'i', long = "image", value_name = "FILE", global = true)]
     pub images: Vec<PathBuf>,
@@ -341,6 +351,39 @@ mod tests {
             panic!("expected exec");
         };
         assert!(args.bypass_approvals_and_sandbox);
+    }
+
+    #[test]
+    fn approve_for_me_conflicts_with_sandbox_and_bypass_flags() {
+        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--approve-for-me"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert!(args.approve_for_me);
+
+        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--not-so-yolo"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert!(args.approve_for_me);
+
+        assert!(Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "hi",
+            "--approve-for-me",
+            "-s",
+            "read-only"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "hi",
+            "--approve-for-me",
+            "--dangerously-bypass-approvals-and-sandbox"
+        ])
+        .is_err());
     }
 
     #[test]
