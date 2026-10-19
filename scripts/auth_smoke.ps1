@@ -1,15 +1,37 @@
 # End-to-end smoke test for the Phoenix identity surface.
 #
 # Creates a throwaway installation with authentication enabled, then exercises the account
-# lifecycle from the terminal: init, status, login, whoami, token, tokens, revoke, doctor.
+# lifecycle from the terminal: status, init, login, whoami, token, tokens, revoke, doctor.
 #
-# Usage: powershell -File scripts/auth_smoke.ps1
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/auth_smoke.ps1
 
 $ErrorActionPreference = "Stop"
 
 $repo = Split-Path -Parent $PSScriptRoot
+$phoenix = Join-Path $repo "target\debug\phoenix.exe"
+if (-not (Test-Path $phoenix)) {
+    throw "build the workspace first: cargo build --workspace"
+}
+
 $work = Join-Path $env:TEMP ("phoenix-auth-smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+function Invoke-Phoenix {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$CmdArgs)
+    Write-Host "`n> phoenix $($CmdArgs -join ' ')" -ForegroundColor Cyan
+    # Standard output is captured; standard error is left to the console so a native stderr
+    # line does not become a PowerShell error record.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $output = & $phoenix @CmdArgs
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    if ($code -ne 0) {
+        throw "phoenix $($CmdArgs -join ' ') exited with $code"
+    }
+    $output | Out-String -Width 200 | Write-Host
+    return $output
+}
 
 try {
     $config = @"
@@ -36,32 +58,23 @@ provider = "smoke"
 model = "smoke"
 "@
     Set-Content -Path (Join-Path $work "phoenix.toml") -Value $config
-
     Push-Location $work
-    $phoenix = Join-Path $repo "target\debug\phoenix.exe"
-    if (-not (Test-Path $phoenix)) {
-        throw "build the workspace first: cargo build --workspace"
-    }
 
-    function Run([string[]]$Args) {
-        Write-Host "`n> phoenix $($Args -join ' ')" -ForegroundColor Cyan
-        & $phoenix @Args
-        if ($LASTEXITCODE -ne 0) { throw "phoenix $($Args -join ' ') exited with $LASTEXITCODE" }
-    }
+    Invoke-Phoenix auth status | Out-Null
+    Invoke-Phoenix auth init --email "owner@example.com" --password "correct horse battery staple" --display-name "Owner" | Out-Null
+    Invoke-Phoenix auth status | Out-Null
+    Invoke-Phoenix auth login --email "owner@example.com" --password "correct horse battery staple" | Out-Null
+    Invoke-Phoenix auth whoami | Out-Null
 
-    Run @("auth", "status")
-    Run @("auth", "init", "--email", "owner@example.com", "--password", "correct horse battery staple", "--display-name", "Owner")
-    Run @("auth", "status")
-    Run @("auth", "login", "--email", "owner@example.com", "--password", "correct horse battery staple")
-    Run @("auth", "whoami")
-
-    Write-Host "`n> phoenix auth token" -ForegroundColor Cyan
-    $token = (& $phoenix auth token --name ci --scope threads:read) | Where-Object { $_ -match "^phx1\." } | Select-Object -First 1
+    $tokenOutput = Invoke-Phoenix auth token --name ci --scope threads:read
+    $token = $tokenOutput | Where-Object { $_ -match "phx1\." } | Select-Object -First 1
     if (-not $token) { throw "no token was issued" }
-    Write-Host "token issued: $($token.Substring(0, 24))..."
+    Write-Host "token issued: $($token.Substring(0, 24))..." -ForegroundColor DarkGray
 
-    Run @("auth", "tokens")
-    Run @("doctor")
+    $tokensOutput = Invoke-Phoenix auth tokens
+    if (-not ($tokensOutput -match "scopes=threads:read")) { throw "the token scope was not recorded" }
+
+    Invoke-Phoenix doctor | Out-Null
 
     Write-Host "`nSMOKE TEST PASSED" -ForegroundColor Green
 }

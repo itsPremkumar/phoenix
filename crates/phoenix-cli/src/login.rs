@@ -97,7 +97,10 @@ pub fn store_session(email: &str, token: &str) -> Result<()> {
     let sessions = store
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("credential store is corrupt"))?;
-    sessions.insert("session".to_string(), json!({"email": email, "token": token}));
+    sessions.insert(
+        "session".to_string(),
+        json!({"email": email, "token": token}),
+    );
     write_store(&store)
 }
 
@@ -107,8 +110,14 @@ pub fn load_session() -> Result<Option<(String, String)>> {
     let Some(session) = store.get("session").and_then(Value::as_object) else {
         return Ok(None);
     };
-    let email = session.get("email").and_then(Value::as_str).unwrap_or_default();
-    let token = session.get("token").and_then(Value::as_str).unwrap_or_default();
+    let email = session
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let token = session
+        .get("token")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if email.is_empty() || token.is_empty() {
         return Ok(None);
     }

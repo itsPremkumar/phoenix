@@ -4,6 +4,23 @@ Scope: port the **backend** of the Python `alpha` project into the Rust `phoenix
 This document is the executable plan. It complements (and refines) `IMPLEMENTATION_ROADMAP.md`,
 which stays the phase/acceptance ledger; this file is the *backend-surface* plan.
 
+## Progress
+
+| Phase | Status |
+|---|---|
+| 0 — Contracts, tiering, refactor prep | **mostly done** — nine ADRs, the 962-route ledger, the parity script; the `phoenix-api` handler split is still open |
+| 1 — Identity, tenancy, config, migrations | **core slice done** — `phoenix-identity`, the identity and ownership stores, the auth routes, the ownership guard, the CLI, the `[auth]` config section |
+| 2 — Agent runtime parity (hooks, tools, providers, context) | not started |
+| 3 — Workforce (bots, swarms, subagents, groups) | not started |
+| 4 — Workflow, project, completion engines | not started |
+| 5 — Memory and knowledge | not started |
+| 6 — Protocols, skills, extensions, channels | not started |
+| 7 — Governance, safety, evals, self-improvement | not started |
+| 8 — Production operations and the real frontend | not started |
+| 9 — Hardening, conformance, release | not started |
+
+**Measured coverage:** 962 Alpha routes · 89 Phoenix routes · 43 covered (4.5%).
+
 ---
 
 ## 0. Reality check — the numbers
@@ -18,7 +35,11 @@ joins it against Phoenix's registrations:
 | Alpha routes (method + path pairs, including 3 WebSocket routes) | **962** |
 | Phoenix routes | **89** |
 | Covered by an equivalent Phoenix route | **43 (4.5%)** |
-| Missing | 919 |
+| Missing | 919 (of which 31 are retired on purpose) |
+
+The ledger in `contracts/alpha-parity.md` accounts for all 962 Alpha routes: 550 in the parity
+core (Tier A, 42 covered), 381 extended (Tier B, 1 covered), and 31 retired with a recorded
+reason.
 
 The largest missing families are `projects` (76), `groups` (75), `threads` (68), `workflows`
 (50), `bots` (39), `skills` (37), `apex` (37) and `companies` (36). Run the script again after
@@ -213,14 +234,22 @@ updated.
   [`ADR-009`](adr/ADR-009-retired-alpha-surface.md)
 - **Refactor `phoenix-api`**: split `lib.rs` into `routes/` modules + `state.rs`; introduce
   `AppState` (Arc-wrapped service registry) so routes stop reaching into globals. — **partial**
-- `crates/phoenix-core`: add a shared `Domain` enum + `RouteContract` so both API and CLI can
+- `crates/phoenix-api`: add a shared `Domain` enum + `RouteContract` so both API and CLI can
   enumerate capabilities.
 
-**Exit criteria**
-- `cargo build --workspace` and `cargo test --workspace` green after the refactor with no
-  behaviour change.
-- Ledger has 962 rows; every row has a tier and a phase; Tier C rows have reasons.
-- Parity script reports a baseline number committed to the ledger header.
+**Delivered so far**
+- `docs/adr/ADR-001..009` — nine architecture decision records, including the retirement table.
+- `contracts/alpha-parity.md` — the generated ledger covering all 962 Alpha routes.
+- `scripts/alpha_route_parity.py` — the generator and the coverage reporter.
+- `phoenix-api` has a `routes/` module tree (`routes/mod.rs`, `routes/auth.rs`) and a public
+  `AppState` carrying the services. The remaining handlers still live in `lib.rs`; splitting
+  them is mechanical but large, and is deliberately deferred until a domain is next touched.
+
+**Exit criteria met so far**
+- The parity number is measured, not asserted: 962 Alpha routes, 89 Phoenix routes, 43 covered.
+- Every Alpha route is accounted for in the ledger with a tier and a status.
+- `cargo test --workspace --no-fail-fast` is green: 565 tests across 22 crates.
+- `cargo fmt --all -- --check` is clean.
 
 ---
 

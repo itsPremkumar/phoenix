@@ -27,7 +27,11 @@ async fn app_with_auth() -> (axum::Router, Store, tempfile::TempDir) {
     config.auth.secure_cookies = false;
     let models = build_router(&config, None, None).unwrap();
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-    (phoenix_api::router(store.clone(), config, models, tools), store, directory)
+    (
+        phoenix_api::router(store.clone(), config, models, tools),
+        store,
+        directory,
+    )
 }
 
 async fn body_json(response: axum::response::Response) -> Value {
@@ -56,7 +60,11 @@ async fn login(app: &axum::Router, email: &str) -> String {
         ))
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK, "login for {email} failed");
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "login for {email} failed"
+    );
     response
         .headers()
         .get(header::SET_COOKIE)
@@ -108,11 +116,7 @@ async fn initialize_login_and_me_round_trip() {
     assert_eq!(again.status(), StatusCode::BAD_REQUEST);
 
     // An unauthenticated API call is rejected.
-    let anonymous = app
-        .clone()
-        .oneshot(get("/api/v1/auth/me"))
-        .await
-        .unwrap();
+    let anonymous = app.clone().oneshot(get("/api/v1/auth/me")).await.unwrap();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 
     // Wrong credentials are rejected.

@@ -466,12 +466,7 @@ async fn search_memory(
     axum::extract::Query(query): axum::extract::Query<MemorySearchQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(20).clamp(1, 50);
-    let owned = owned_ids(
-        &state,
-        &principal,
-        phoenix_storage::OwnedResource::Memories,
-    )
-    .await;
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Memories).await;
     let result = match query.q.as_deref().filter(|q| !q.trim().is_empty()) {
         Some(q) => state.memory.search(q, Some("workspace"), limit).await.map(|hits| {
             json!({"data":hits.into_iter().filter(|hit| owned.as_ref().is_none_or(|ids| ids.contains(&hit.item.id.to_string()))).map(|hit| json!({"item":hit.item,"relevance":hit.score})).collect::<Vec<_>>()})
@@ -891,7 +886,8 @@ async fn list_threads(State(state): State<AppState>, principal: Principal) -> Re
     match state.store.list_threads(200).await {
         Ok(rows) => {
             // A principal only sees the threads it owns.
-            let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Threads).await;
+            let owned =
+                owned_ids(&state, &principal, phoenix_storage::OwnedResource::Threads).await;
             let data = rows
                 .into_iter()
                 .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
@@ -1004,11 +1000,7 @@ async fn create_goal(
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
                     .store
-                    .set_resource_owner(
-                        phoenix_storage::OwnedResource::Goals,
-                        &goal.id,
-                        &owner,
-                    )
+                    .set_resource_owner(phoenix_storage::OwnedResource::Goals, &goal.id, &owner)
                     .await
                 {
                     tracing::warn!(%error, "failed to record goal ownership");
