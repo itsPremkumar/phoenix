@@ -6,3 +6,5 @@
 pub mod auth;
 pub mod capability_mesh;
 pub mod groups;
+pub mod projects;
+pub mod workflows;

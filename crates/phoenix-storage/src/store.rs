@@ -80,6 +80,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0015_groups_and_capability_mesh",
         include_str!("../../../migrations/0015_groups_and_capability_mesh.sql"),
     ),
+    (
+        "0016_workflows_and_projects",
+        include_str!("../../../migrations/0016_workflows_and_projects.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

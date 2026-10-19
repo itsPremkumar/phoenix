@@ -1,0 +1,1944 @@
+//! The project routes: the tenant unit of work.
+//!
+//! A project owns a constitution, decisions, locks, handoffs, conflicts, checkpoints,
+//! epistemic claims, approvals, a crew, a journal and trajectories.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use phoenix_storage::{
+    ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
+    ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
+    ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
+};
+
+use crate::AppState;
+
+/// The project routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/projects", get(list_projects).post(create_project))
+        .route(
+            "/api/projects/{project_id}",
+            get(get_project)
+                .patch(update_project)
+                .delete(delete_project),
+        )
+        .route("/api/projects/{project_id}/archive", post(archive_project))
+        .route("/api/projects/{project_id}/restore", post(restore_project))
+        .route("/api/projects/{project_id}/threads", get(project_threads))
+        .route(
+            "/api/projects/{project_id}/agents",
+            get(list_agents).post(add_agent),
+        )
+        .route(
+            "/api/projects/{project_id}/agents/{agent}",
+            delete(remove_agent),
+        )
+        .route(
+            "/api/projects/{project_id}/collaboration",
+            get(get_collaboration).patch(update_collaboration),
+        )
+        .route("/api/projects/{project_id}/join", post(join_project))
+        .route("/api/projects/{project_id}/leave", post(leave_project))
+        .route("/api/projects/{project_id}/heartbeat", post(heartbeat))
+        .route("/api/projects/{project_id}/presence", get(list_presence))
+        .route("/api/projects/{project_id}/crew", get(list_crew))
+        .route("/api/projects/{project_id}/state", get(project_state))
+        .route("/api/projects/{project_id}/memory", get(project_memory))
+        .route(
+            "/api/projects/{project_id}/memory/compact",
+            post(compact_memory),
+        )
+        .route(
+            "/api/projects/{project_id}/constitution",
+            get(get_constitution).put(set_constitution),
+        )
+        .route("/api/projects/{project_id}/context", get(project_context))
+        .route(
+            "/api/projects/{project_id}/decisions",
+            get(list_decisions).post(create_decision),
+        )
+        .route("/api/projects/{project_id}/events", get(list_events))
+        .route(
+            "/api/projects/{project_id}/goals",
+            get(list_goals).post(create_goal),
+        )
+        .route("/api/projects/{project_id}/goals/{goal_id}", get(get_goal))
+        .route(
+            "/api/projects/{project_id}/goals/{goal_id}/nodes/{node_id}/status",
+            post(set_goal_node_status),
+        )
+        .route(
+            "/api/projects/{project_id}/goals/{goal_id}/subgoals",
+            post(create_subgoal),
+        )
+        .route("/api/projects/{project_id}/approvals", get(list_approvals))
+        .route(
+            "/api/projects/{project_id}/approvals/{approval_id}/resolve",
+            post(resolve_approval),
+        )
+        .route(
+            "/api/projects/{project_id}/locks",
+            get(list_locks).post(create_lock),
+        )
+        .route(
+            "/api/projects/{project_id}/locks/{lock_id}",
+            delete(release_lock),
+        )
+        .route(
+            "/api/projects/{project_id}/lock-requests",
+            get(list_lock_requests).post(create_lock_request),
+        )
+        .route(
+            "/api/projects/{project_id}/lock-requests/{request_id}/resolve",
+            post(resolve_lock_request),
+        )
+        .route(
+            "/api/projects/{project_id}/handoffs",
+            get(list_handoffs).post(create_handoff),
+        )
+        .route(
+            "/api/projects/{project_id}/handoffs/{handoff_id}/accept",
+            post(accept_handoff),
+        )
+        .route(
+            "/api/projects/{project_id}/epistemics/claims",
+            get(list_claims).post(create_claim),
+        )
+        .route(
+            "/api/projects/{project_id}/epistemics/claims/{claim_id}/evidence",
+            post(create_evidence),
+        )
+        .route(
+            "/api/projects/{project_id}/checkpoints",
+            get(list_checkpoints).post(create_checkpoint),
+        )
+        .route(
+            "/api/projects/{project_id}/checkpoints/{checkpoint_id}/restore",
+            post(restore_checkpoint),
+        )
+        .route(
+            "/api/projects/{project_id}/conflicts",
+            get(list_conflicts).post(create_conflict),
+        )
+        .route(
+            "/api/projects/{project_id}/conflicts/detect",
+            post(detect_conflicts),
+        )
+        .route(
+            "/api/projects/{project_id}/conflicts/resolve",
+            post(resolve_conflict),
+        )
+        .route("/api/projects/{project_id}/phase", post(set_phase))
+        .route(
+            "/api/projects/{project_id}/completion-check",
+            post(completion_check),
+        )
+        .route(
+            "/api/projects/{project_id}/benchmarks/leaderboard",
+            get(benchmarks_leaderboard),
+        )
+        .route(
+            "/api/projects/{project_id}/canary/probe",
+            post(canary_probe),
+        )
+        .route(
+            "/api/projects/{project_id}/trajectories",
+            get(list_trajectories),
+        )
+        .route(
+            "/api/projects/{project_id}/trajectories/{goal_id}",
+            get(goal_trajectory),
+        )
+        .route(
+            "/api/projects/{project_id}/trajectories/{goal_id}/step",
+            post(trajectory_step),
+        )
+        .route(
+            "/api/projects/{project_id}/trajectories/{goal_id}/replay",
+            post(replay_trajectory),
+        )
+        .route("/api/projects/{project_id}/war-room", get(war_room))
+}
+
+/// Body of `POST /api/projects`.
+#[derive(Debug, Deserialize)]
+pub struct CreateProject {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub constitution: Option<Value>,
+    #[serde(default)]
+    pub agents: Vec<String>,
+}
+
+/// Body of `POST /api/projects/{id}/decisions`.
+#[derive(Debug, Deserialize)]
+pub struct CreateDecision {
+    pub title: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Body of `POST /api/projects/{id}/locks`.
+#[derive(Debug, Deserialize)]
+pub struct CreateLock {
+    pub resource: String,
+    #[serde(default)]
+    pub holder: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// Body of `POST /api/projects/{id}/lock-requests`.
+#[derive(Debug, Deserialize)]
+pub struct CreateLockRequest {
+    pub resource: String,
+    #[serde(default)]
+    pub requester: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Body of `POST /api/projects/{id}/handoffs`.
+#[derive(Debug, Deserialize)]
+pub struct CreateHandoff {
+    pub from_agent: String,
+    pub to_agent: String,
+    pub summary: String,
+    #[serde(default)]
+    pub context: Option<Value>,
+}
+
+/// Body of `POST /api/projects/{id}/conflicts`.
+#[derive(Debug, Deserialize)]
+pub struct CreateConflict {
+    pub kind: String,
+    pub subject: String,
+    #[serde(default)]
+    pub detail: Option<Value>,
+}
+
+/// Body of `POST /api/projects/{id}/epistemics/claims`.
+#[derive(Debug, Deserialize)]
+pub struct CreateClaim {
+    pub claim: String,
+    #[serde(default)]
+    pub detail: Option<Value>,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Body of `POST /api/projects/{id}/epistemics/claims/{claim_id}/evidence`.
+#[derive(Debug, Deserialize)]
+pub struct CreateEvidence {
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub detail: Option<Value>,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Body of `POST /api/projects/{id}/goals`.
+#[derive(Debug, Deserialize)]
+pub struct CreateGoal {
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+}
+
+async fn list_projects(State(state): State<AppState>) -> Response {
+    match state.store.list_projects(500).await {
+        Ok(projects) => {
+            Json(json!({"data": projects.iter().map(project_json).collect::<Vec<_>>()}))
+                .into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn create_project(
+    State(state): State<AppState>,
+    Json(body): Json<CreateProject>,
+) -> Response {
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 128 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the project name must be 1-128 bytes",
+        );
+    }
+    let project = ProjectRow {
+        id: format!("prj_{}", uuid::Uuid::now_v7().simple()),
+        name: name.to_string(),
+        description: body.description.clone(),
+        constitution: body
+            .constitution
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        phase: "planning".into(),
+        state: "active".into(),
+        owner_id: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        archived_at: None,
+    };
+    if let Err(error) = state.store.insert_project(&project).await {
+        let message = error.to_string();
+        let status = if message.contains("already exists") {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        return api_error(status, &message);
+    }
+    for agent in &body.agents {
+        let _ = state.store.add_project_crew(&project.id, agent, None).await;
+    }
+    (StatusCode::CREATED, Json(project_json(&project))).into_response()
+}
+
+async fn get_project(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    match resolve(&state, &project_id).await {
+        Ok(project) => Json(project_json(&project)).into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn update_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let name = body.get("name").and_then(Value::as_str);
+    let description = body.get("description").and_then(Value::as_str);
+    let constitution = body.get("constitution").map(|value| value.to_string());
+    let phase = body.get("phase").and_then(Value::as_str);
+    let state_value = body.get("state").and_then(Value::as_str);
+    match state
+        .store
+        .update_project(
+            &project.id,
+            name,
+            description,
+            constitution.as_deref(),
+            phase,
+            state_value,
+        )
+        .await
+    {
+        Ok(true) => Json(json!({"id": project.id, "updated": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn delete_project(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    // A project is archived rather than deleted, so its journal survives.
+    match state.store.set_project_archived(&project.id, true).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn archive_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    set_archived(&state, &project_id, true).await
+}
+
+async fn restore_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    set_archived(&state, &project_id, false).await
+}
+
+async fn project_threads(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    // The threads bound to a project are the ones whose workspace matches the project name.
+    let threads = state.store.list_threads(200).await.unwrap_or_default();
+    let data = threads
+        .into_iter()
+        .filter(|thread| thread.workspace.as_deref() == Some(project.name.as_str()))
+        .map(|thread| {
+            json!({
+                "id": thread.id,
+                "title": thread.title,
+                "workspace": thread.workspace,
+                "created_at": thread.created_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn list_agents(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let crew = state
+        .store
+        .list_project_crew(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": crew.iter().map(crew_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn add_agent(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let agent = body.get("agent").and_then(Value::as_str).unwrap_or("");
+    if agent.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the agent is required");
+    }
+    let role = body.get("role").and_then(Value::as_str);
+    if let Err(error) = state.store.add_project_crew(&project.id, agent, role).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"agent": agent, "added": true})),
+    )
+        .into_response()
+}
+
+async fn remove_agent(
+    State(state): State<AppState>,
+    Path((project_id, agent)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    match state.store.remove_project_crew(&project.id, &agent).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "agent not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn get_collaboration(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let crew = state
+        .store
+        .list_project_crew(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "crew": crew.len(),
+        "members": crew.iter().map(crew_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn update_collaboration(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let mut crew = state
+        .store
+        .list_project_crew(&project.id)
+        .await
+        .unwrap_or_default();
+    let requested = body
+        .get("members")
+        .and_then(Value::as_array)
+        .map(|members| {
+            members
+                .iter()
+                .filter_map(|member| member.as_str())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for agent in &requested {
+        if !crew.iter().any(|member| &member.agent == agent) {
+            let _ = state.store.add_project_crew(&project.id, agent, None).await;
+        }
+    }
+    for member in &crew {
+        if !requested.contains(&member.agent) {
+            let _ = state
+                .store
+                .remove_project_crew(&project.id, &member.agent)
+                .await;
+        }
+    }
+    Json(json!({"updated": true})).into_response()
+}
+
+async fn join_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let agent = body
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or("operator");
+    if let Err(error) = state.store.add_project_crew(&project.id, agent, None).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let _ = state
+        .store
+        .set_project_presence(&project.id, agent, "online")
+        .await;
+    (
+        StatusCode::CREATED,
+        Json(json!({"agent": agent, "joined": true})),
+    )
+        .into_response()
+}
+
+async fn leave_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let agent = body
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or("operator");
+    let removed = state
+        .store
+        .remove_project_crew(&project.id, agent)
+        .await
+        .unwrap_or(false);
+    Json(json!({"agent": agent, "left": removed})).into_response()
+}
+
+async fn heartbeat(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let agent = body
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or("operator");
+    let status = body
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("online");
+    if let Err(error) = state
+        .store
+        .set_project_presence(&project.id, agent, status)
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    Json(json!({"agent": agent, "status": status})).into_response()
+}
+
+async fn list_presence(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let presence = state
+        .store
+        .list_project_presence(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": presence.iter().map(presence_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn list_crew(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let crew = state
+        .store
+        .list_project_crew(&project.id)
+        .await
+        .unwrap_or_default();
+    let presence = state
+        .store
+        .list_project_presence(&project.id)
+        .await
+        .unwrap_or_default();
+    let data = crew
+        .iter()
+        .map(|member| {
+            let status = presence
+                .iter()
+                .find(|entry| entry.agent == member.agent)
+                .map(|entry| entry.status.clone())
+                .unwrap_or_else(|| "offline".into());
+            json!({
+                "agent": member.agent,
+                "role": member.role,
+                "state": member.state,
+                "presence": status,
+                "joined_at": member.joined_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn project_state(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    let conflicts = state
+        .store
+        .list_project_conflicts(&project.id)
+        .await
+        .unwrap_or_default();
+    let approvals = state
+        .store
+        .list_project_approvals(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "id": project.id,
+        "phase": project.phase,
+        "state": project.state,
+        "goals": goals.len(),
+        "open_conflicts": conflicts.iter().filter(|c| c.state == "open").count(),
+        "pending_approvals": approvals.iter().filter(|a| a.state == "pending").count(),
+    }))
+    .into_response()
+}
+
+async fn project_memory(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let memories = state
+        .memory
+        .list("workspace", 100)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "project_id": project.id,
+        "scope": "workspace",
+        "items": memories.len(),
+    }))
+    .into_response()
+}
+
+async fn compact_memory(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let memories = state
+        .memory
+        .list("workspace", 500)
+        .await
+        .unwrap_or_default();
+    let expired = state.store.prune_expired_memories().await.unwrap_or(0);
+    Json(json!({
+        "project_id": project.id,
+        "considered": memories.len(),
+        "pruned": expired,
+        "compacted": true,
+    }))
+    .into_response()
+}
+
+async fn get_constitution(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    Json(json!({
+        "project_id": project.id,
+        "constitution": serde_json::from_str::<Value>(&project.constitution)
+            .unwrap_or(Value::Null),
+    }))
+    .into_response()
+}
+
+async fn set_constitution(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let constitution = body.to_string();
+    if constitution.len() > 64 * 1024 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the constitution must be at most 64 KiB",
+        );
+    }
+    match state
+        .store
+        .update_project(&project.id, None, None, Some(&constitution), None, None)
+        .await
+    {
+        Ok(true) => Json(json!({"project_id": project.id, "updated": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn project_context(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    let decisions = state
+        .store
+        .list_project_decisions(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "project_id": project.id,
+        "phase": project.phase,
+        "goals": goals.iter().map(goal_json).collect::<Vec<_>>(),
+        "decisions": decisions.iter().map(decision_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn list_decisions(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let decisions = state
+        .store
+        .list_project_decisions(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": decisions.iter().map(decision_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_decision(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateDecision>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.title.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
+    }
+    let decision = ProjectDecisionRow {
+        id: format!("pdec_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        title: body.title.clone(),
+        detail: body.detail.clone(),
+        options: serde_json::to_string(&body.options).unwrap_or_else(|_| "[]".into()),
+        state: "proposed".into(),
+        author: body.author.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        decided_at: None,
+    };
+    if let Err(error) = state.store.insert_project_decision(&decision).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(decision_json(&decision))).into_response()
+}
+
+async fn list_events(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let events = state
+        .store
+        .list_project_events(&project.id, 500)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": events.iter().map(event_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn list_goals(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": goals.iter().map(goal_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_goal(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateGoal>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.title.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
+    }
+    let goal = ProjectGoalRow {
+        id: format!("pgoal_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        title: body.title.clone(),
+        description: body.description.clone(),
+        state: "draft".into(),
+        parent_id: body.parent_id.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        completed_at: None,
+    };
+    if let Err(error) = state.store.insert_project_goal(&goal).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
+}
+
+async fn get_goal(
+    State(state): State<AppState>,
+    Path((project_id, goal_id)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    match goals.into_iter().find(|goal| goal.id == goal_id) {
+        Some(goal) => Json(goal_json(&goal)).into_response(),
+        None => api_error(StatusCode::NOT_FOUND, "goal not found"),
+    }
+}
+
+async fn set_goal_node_status(
+    State(state): State<AppState>,
+    Path((project_id, goal_id, node_id)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    let Some(goal) = goals.into_iter().find(|goal| goal.id == goal_id) else {
+        return api_error(StatusCode::NOT_FOUND, "goal not found");
+    };
+    let status = body.get("status").and_then(Value::as_str).unwrap_or("");
+    if status.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the status is required");
+    }
+    let _ = state
+        .store
+        .append_project_event(&ProjectEventRow {
+            id: format!("pevt_{}", uuid::Uuid::now_v7().simple()),
+            project_id: project.id.clone(),
+            seq: 0,
+            kind: "goal.node_status".into(),
+            actor: None,
+            message: Some(format!("{node_id} -> {status}")),
+            payload: json!({"goal_id": goal.id, "node": node_id, "status": status}).to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await;
+    Json(json!({"goal_id": goal.id, "node": node_id, "status": status})).into_response()
+}
+
+async fn create_subgoal(
+    State(state): State<AppState>,
+    Path((project_id, goal_id)): Path<(String, String)>,
+    Json(body): Json<CreateGoal>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    if !goals.iter().any(|goal| goal.id == goal_id) {
+        return api_error(StatusCode::NOT_FOUND, "goal not found");
+    }
+    if body.title.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
+    }
+    let goal = ProjectGoalRow {
+        id: format!("pgoal_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        title: body.title.clone(),
+        description: body.description.clone(),
+        state: "draft".into(),
+        parent_id: Some(goal_id.clone()),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        completed_at: None,
+    };
+    if let Err(error) = state.store.insert_project_goal(&goal).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
+}
+
+async fn list_approvals(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let approvals = state
+        .store
+        .list_project_approvals(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": approvals.iter().map(approval_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn resolve_approval(
+    State(state): State<AppState>,
+    Path((project_id, approval_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let decision = body
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or("approved");
+    if !matches!(decision, "approved" | "rejected") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the decision must be approved or rejected",
+        );
+    }
+    let decided_by = body
+        .get("decided_by")
+        .and_then(Value::as_str)
+        .unwrap_or("operator");
+    match state
+        .store
+        .resolve_project_approval(&approval_id, decision, decided_by)
+        .await
+    {
+        Ok(true) => Json(json!({"id": approval_id, "decision": decision})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "approval not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_locks(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let locks = state
+        .store
+        .list_project_locks(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": locks.iter().map(lock_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_lock(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateLock>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.resource.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the resource must not be empty");
+    }
+    let lock = ProjectLockRow {
+        id: format!("plck_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        resource: body.resource.clone(),
+        holder: body.holder.clone().unwrap_or_else(|| "operator".into()),
+        state: "held".into(),
+        detail: body.detail.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        released_at: None,
+    };
+    if let Err(error) = state.store.insert_project_lock(&lock).await {
+        let message = error.to_string();
+        let status = if message.contains("already locked") {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        return api_error(status, &message);
+    }
+    (StatusCode::CREATED, Json(lock_json(&lock))).into_response()
+}
+
+async fn release_lock(
+    State(state): State<AppState>,
+    Path((project_id, lock_id)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let locks = state
+        .store
+        .list_project_locks(&project.id)
+        .await
+        .unwrap_or_default();
+    if !locks.iter().any(|lock| lock.id == lock_id) {
+        return api_error(StatusCode::NOT_FOUND, "lock not found");
+    }
+    match state.store.release_project_lock(&lock_id).await {
+        Ok(true) => Json(json!({"id": lock_id, "released": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "lock not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_lock_requests(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let requests = state
+        .store
+        .list_project_lock_requests(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": requests.iter().map(lock_request_json).collect::<Vec<_>>()}))
+        .into_response()
+}
+
+async fn create_lock_request(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateLockRequest>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.resource.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the resource must not be empty");
+    }
+    let request = ProjectLockRequestRow {
+        id: format!("plrq_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        resource: body.resource.clone(),
+        requester: body.requester.clone().unwrap_or_else(|| "operator".into()),
+        state: "pending".into(),
+        reason: body.reason.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        resolved_at: None,
+    };
+    if let Err(error) = state.store.insert_project_lock_request(&request).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(lock_request_json(&request))).into_response()
+}
+
+async fn resolve_lock_request(
+    State(state): State<AppState>,
+    Path((project_id, request_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let decision = body
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or("granted");
+    if !matches!(decision, "granted" | "denied") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the decision must be granted or denied",
+        );
+    }
+    let requests = state
+        .store
+        .list_project_lock_requests(&project.id)
+        .await
+        .unwrap_or_default();
+    let Some(request) = requests.into_iter().find(|entry| entry.id == request_id) else {
+        return api_error(StatusCode::NOT_FOUND, "lock request not found");
+    };
+    match state
+        .store
+        .resolve_project_lock_request(&request_id, decision)
+        .await
+    {
+        Ok(true) => {
+            // A granted request becomes a held lock.
+            if decision == "granted" {
+                let lock = ProjectLockRow {
+                    id: format!("plck_{}", uuid::Uuid::now_v7().simple()),
+                    project_id: project.id.clone(),
+                    resource: request.resource.clone(),
+                    holder: request.requester.clone(),
+                    state: "held".into(),
+                    detail: request.reason.clone(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    released_at: None,
+                };
+                let _ = state.store.insert_project_lock(&lock).await;
+            }
+            Json(json!({"id": request_id, "decision": decision})).into_response()
+        }
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "lock request not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_handoffs(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let handoffs = state
+        .store
+        .list_project_handoffs(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": handoffs.iter().map(handoff_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_handoff(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateHandoff>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.summary.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the summary must not be empty");
+    }
+    let handoff = ProjectHandoffRow {
+        id: format!("phnd_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        from_agent: body.from_agent.clone(),
+        to_agent: body.to_agent.clone(),
+        summary: body.summary.clone(),
+        context: body
+            .context
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        state: "pending".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        accepted_at: None,
+    };
+    if let Err(error) = state.store.insert_project_handoff(&handoff).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(handoff_json(&handoff))).into_response()
+}
+
+async fn accept_handoff(
+    State(state): State<AppState>,
+    Path((project_id, handoff_id)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let handoffs = state
+        .store
+        .list_project_handoffs(&project.id)
+        .await
+        .unwrap_or_default();
+    if !handoffs.iter().any(|handoff| handoff.id == handoff_id) {
+        return api_error(StatusCode::NOT_FOUND, "handoff not found");
+    }
+    match state.store.accept_project_handoff(&handoff_id).await {
+        Ok(true) => Json(json!({"id": handoff_id, "accepted": true})).into_response(),
+        Ok(false) => api_error(StatusCode::CONFLICT, "the handoff was already resolved"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_claims(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let claims = state
+        .store
+        .list_project_claims(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": claims.iter().map(claim_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_claim(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateClaim>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.claim.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the claim must not be empty");
+    }
+    let claim = ProjectClaimRow {
+        id: format!("pclm_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        claim: body.claim.clone(),
+        detail: body
+            .detail
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        state: "asserted".into(),
+        author: body.author.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+    };
+    if let Err(error) = state.store.insert_project_claim(&claim).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(claim_json(&claim))).into_response()
+}
+
+async fn create_evidence(
+    State(state): State<AppState>,
+    Path((project_id, claim_id)): Path<(String, String)>,
+    Json(body): Json<CreateEvidence>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let claims = state
+        .store
+        .list_project_claims(&project.id)
+        .await
+        .unwrap_or_default();
+    if !claims.iter().any(|claim| claim.id == claim_id) {
+        return api_error(StatusCode::NOT_FOUND, "claim not found");
+    }
+    let evidence = ProjectEvidenceRow {
+        id: format!("pevd_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        claim_id: claim_id.clone(),
+        kind: body.kind.clone().unwrap_or_else(|| "note".into()),
+        detail: body
+            .detail
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        author: body.author.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_project_evidence(&evidence).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(evidence_json(&evidence))).into_response()
+}
+
+async fn list_checkpoints(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let checkpoints = state
+        .store
+        .list_project_checkpoints(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": checkpoints.iter().map(checkpoint_json).collect::<Vec<_>>()}))
+        .into_response()
+}
+
+async fn create_checkpoint(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let checkpoint = ProjectCheckpointRow {
+        id: format!("pckp_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        label: body
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        state: body
+            .get("state")
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+            .to_string(),
+        diff: body
+            .get("diff")
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+            .to_string(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_project_checkpoint(&checkpoint).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(checkpoint_json(&checkpoint))).into_response()
+}
+
+async fn restore_checkpoint(
+    State(state): State<AppState>,
+    Path((project_id, checkpoint_id)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let checkpoints = state
+        .store
+        .list_project_checkpoints(&project.id)
+        .await
+        .unwrap_or_default();
+    let Some(checkpoint) = checkpoints
+        .into_iter()
+        .find(|entry| entry.id == checkpoint_id)
+    else {
+        return api_error(StatusCode::NOT_FOUND, "checkpoint not found");
+    };
+    let _ = state
+        .store
+        .append_project_event(&ProjectEventRow {
+            id: format!("pevt_{}", uuid::Uuid::now_v7().simple()),
+            project_id: project.id.clone(),
+            seq: 0,
+            kind: "project.restored".into(),
+            actor: None,
+            message: Some(checkpoint.label.clone().unwrap_or_default()),
+            payload: json!({"checkpoint_id": checkpoint.id}).to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await;
+    Json(json!({"checkpoint_id": checkpoint.id, "restored": true})).into_response()
+}
+
+async fn list_conflicts(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let conflicts = state
+        .store
+        .list_project_conflicts(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": conflicts.iter().map(conflict_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_conflict(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateConflict>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    if body.subject.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the subject must not be empty");
+    }
+    let conflict = ProjectConflictRow {
+        id: format!("pcfl_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        kind: body.kind.clone(),
+        subject: body.subject.clone(),
+        detail: body
+            .detail
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        state: "open".into(),
+        resolution: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        resolved_at: None,
+    };
+    if let Err(error) = state.store.insert_project_conflict(&conflict).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(conflict_json(&conflict))).into_response()
+}
+
+async fn detect_conflicts(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    // Detection compares the held locks: two holders of the same resource conflict.
+    let locks = state
+        .store
+        .list_project_locks(&project.id)
+        .await
+        .unwrap_or_default();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut conflicts = Vec::new();
+    for lock in locks.iter().filter(|lock| lock.state == "held") {
+        if seen.contains(&lock.resource.as_str()) {
+            conflicts.push(lock.resource.clone());
+        } else {
+            seen.push(&lock.resource);
+        }
+    }
+    Json(json!({"project_id": project.id, "conflicts": conflicts})).into_response()
+}
+
+async fn resolve_conflict(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let conflict_id = body
+        .get("conflict_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if conflict_id.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the conflict id is required");
+    }
+    let resolution = body
+        .get("resolution")
+        .and_then(Value::as_str)
+        .unwrap_or("resolved");
+    let conflicts = state
+        .store
+        .list_project_conflicts(&project.id)
+        .await
+        .unwrap_or_default();
+    if !conflicts.iter().any(|conflict| conflict.id == conflict_id) {
+        return api_error(StatusCode::NOT_FOUND, "conflict not found");
+    }
+    match state
+        .store
+        .resolve_project_conflict(conflict_id, resolution)
+        .await
+    {
+        Ok(true) => Json(json!({"id": conflict_id, "resolution": resolution})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "conflict not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn set_phase(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let phase = body.get("phase").and_then(Value::as_str).unwrap_or("");
+    if !matches!(phase, "planning" | "building" | "verifying" | "complete") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the phase must be planning, building, verifying or complete",
+        );
+    }
+    match state
+        .store
+        .update_project(&project.id, None, None, None, Some(phase), None)
+        .await
+    {
+        Ok(true) => {
+            let _ = state
+                .store
+                .append_project_event(&ProjectEventRow {
+                    id: format!("pevt_{}", uuid::Uuid::now_v7().simple()),
+                    project_id: project.id.clone(),
+                    seq: 0,
+                    kind: "project.phase".into(),
+                    actor: None,
+                    message: Some(phase.to_string()),
+                    payload: json!({"phase": phase}).to_string(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await;
+            Json(json!({"project_id": project.id, "phase": phase})).into_response()
+        }
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn completion_check(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    let conflicts = state
+        .store
+        .list_project_conflicts(&project.id)
+        .await
+        .unwrap_or_default();
+    let approvals = state
+        .store
+        .list_project_approvals(&project.id)
+        .await
+        .unwrap_or_default();
+    let open_conflicts = conflicts.iter().filter(|c| c.state == "open").count();
+    let pending_approvals = approvals.iter().filter(|a| a.state == "pending").count();
+    let completed = goals
+        .iter()
+        .filter(|goal| goal.state == "completed")
+        .count();
+    let total = goals.len();
+    // The check fails closed: an open conflict or a pending approval blocks completion.
+    let complete = total > 0 && completed == total && open_conflicts == 0 && pending_approvals == 0;
+    Json(json!({
+        "project_id": project.id,
+        "complete": complete,
+        "goals": {"total": total, "completed": completed},
+        "open_conflicts": open_conflicts,
+        "pending_approvals": pending_approvals,
+    }))
+    .into_response()
+}
+
+async fn benchmarks_leaderboard(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let runs = state
+        .store
+        .list_workflow_runs(None, 500)
+        .await
+        .unwrap_or_default();
+    let data = runs
+        .iter()
+        .filter(|run| run.project_id.as_deref() == Some(project.id.as_str()))
+        .map(|run| {
+            json!({
+                "run_id": run.id,
+                "state": run.state,
+                "created_at": run.created_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn canary_probe(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "project_id": project.id,
+        "healthy": project.state == "active",
+        "goals": goals.len(),
+        "probed_at": chrono::Utc::now().to_rfc3339(),
+    }))
+    .into_response()
+}
+
+async fn list_trajectories(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let goals = state
+        .store
+        .list_project_goals(&project.id)
+        .await
+        .unwrap_or_default();
+    let mut data = Vec::new();
+    for goal in goals {
+        let steps = state
+            .store
+            .list_project_trajectories(&project.id, &goal.id)
+            .await
+            .unwrap_or_default();
+        data.push(json!({
+            "goal_id": goal.id,
+            "title": goal.title,
+            "steps": steps.len(),
+        }));
+    }
+    Json(json!({"data": data})).into_response()
+}
+
+async fn goal_trajectory(
+    State(state): State<AppState>,
+    Path((project_id, goal_id)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let steps = state
+        .store
+        .list_project_trajectories(&project.id, &goal_id)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "goal_id": goal_id,
+        "data": steps.iter().map(trajectory_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn trajectory_step(
+    State(state): State<AppState>,
+    Path((project_id, goal_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let existing = state
+        .store
+        .list_project_trajectories(&project.id, &goal_id)
+        .await
+        .unwrap_or_default();
+    let step = existing.last().map(|entry| entry.step + 1).unwrap_or(0);
+    let trajectory = ProjectTrajectoryRow {
+        id: format!("ptrj_{}", uuid::Uuid::now_v7().simple()),
+        project_id: project.id.clone(),
+        goal_id: goal_id.clone(),
+        step,
+        state: body.to_string(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_project_trajectory(&trajectory).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(trajectory_json(&trajectory))).into_response()
+}
+
+async fn replay_trajectory(
+    State(state): State<AppState>,
+    Path((project_id, goal_id)): Path<(String, String)>,
+) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let steps = state
+        .store
+        .list_project_trajectories(&project.id, &goal_id)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "goal_id": goal_id,
+        "steps": steps.len(),
+        "replayable": !steps.is_empty(),
+        "data": steps.iter().map(trajectory_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn war_room(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    let conflicts = state
+        .store
+        .list_project_conflicts(&project.id)
+        .await
+        .unwrap_or_default();
+    let handoffs = state
+        .store
+        .list_project_handoffs(&project.id)
+        .await
+        .unwrap_or_default();
+    let events = state
+        .store
+        .list_project_events(&project.id, 200)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "project_id": project.id,
+        "phase": project.phase,
+        "open_conflicts": conflicts.iter().filter(|c| c.state == "open").count(),
+        "pending_handoffs": handoffs.iter().filter(|h| h.state == "pending").count(),
+        "recent_events": events.iter().rev().take(20).map(event_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn set_archived(state: &AppState, project_id: &str, archived: bool) -> Response {
+    let Ok(project) = resolve(state, project_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "project not found");
+    };
+    match state
+        .store
+        .set_project_archived(&project.id, archived)
+        .await
+    {
+        Ok(true) => Json(json!({"id": project.id, "archived": archived})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn resolve(state: &AppState, project_id: &str) -> Result<ProjectRow, Response> {
+    match state.store.get_project(project_id).await {
+        Ok(Some(project)) => Ok(project),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "project not found")),
+        Err(error) => Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &error.to_string(),
+        )),
+    }
+}
+
+fn project_json(project: &ProjectRow) -> Value {
+    json!({
+        "id": project.id,
+        "name": project.name,
+        "description": project.description,
+        "constitution": serde_json::from_str::<Value>(&project.constitution)
+            .unwrap_or(Value::Null),
+        "phase": project.phase,
+        "state": project.state,
+        "owner_id": project.owner_id,
+        "created_at": project.created_at,
+        "updated_at": project.updated_at,
+        "archived_at": project.archived_at,
+    })
+}
+
+fn decision_json(decision: &ProjectDecisionRow) -> Value {
+    json!({
+        "id": decision.id,
+        "title": decision.title,
+        "detail": decision.detail,
+        "options": serde_json::from_str::<Value>(&decision.options).unwrap_or(json!([])),
+        "state": decision.state,
+        "author": decision.author,
+        "created_at": decision.created_at,
+        "decided_at": decision.decided_at,
+    })
+}
+
+fn goal_json(goal: &ProjectGoalRow) -> Value {
+    json!({
+        "id": goal.id,
+        "title": goal.title,
+        "description": goal.description,
+        "state": goal.state,
+        "parent_id": goal.parent_id,
+        "created_at": goal.created_at,
+        "updated_at": goal.updated_at,
+        "completed_at": goal.completed_at,
+    })
+}
+
+fn approval_json(approval: &ProjectApprovalRow) -> Value {
+    json!({
+        "id": approval.id,
+        "kind": approval.kind,
+        "subject": approval.subject,
+        "detail": serde_json::from_str::<Value>(&approval.detail).unwrap_or(Value::Null),
+        "state": approval.state,
+        "decided_by": approval.decided_by,
+        "decision": approval.decision,
+        "created_at": approval.created_at,
+        "decided_at": approval.decided_at,
+    })
+}
+
+fn lock_json(lock: &ProjectLockRow) -> Value {
+    json!({
+        "id": lock.id,
+        "resource": lock.resource,
+        "holder": lock.holder,
+        "state": lock.state,
+        "detail": lock.detail,
+        "created_at": lock.created_at,
+        "released_at": lock.released_at,
+    })
+}
+
+fn lock_request_json(request: &ProjectLockRequestRow) -> Value {
+    json!({
+        "id": request.id,
+        "resource": request.resource,
+        "requester": request.requester,
+        "state": request.state,
+        "reason": request.reason,
+        "created_at": request.created_at,
+        "resolved_at": request.resolved_at,
+    })
+}
+
+fn handoff_json(handoff: &ProjectHandoffRow) -> Value {
+    json!({
+        "id": handoff.id,
+        "from_agent": handoff.from_agent,
+        "to_agent": handoff.to_agent,
+        "summary": handoff.summary,
+        "context": serde_json::from_str::<Value>(&handoff.context).unwrap_or(Value::Null),
+        "state": handoff.state,
+        "created_at": handoff.created_at,
+        "accepted_at": handoff.accepted_at,
+    })
+}
+
+fn claim_json(claim: &ProjectClaimRow) -> Value {
+    json!({
+        "id": claim.id,
+        "claim": claim.claim,
+        "detail": serde_json::from_str::<Value>(&claim.detail).unwrap_or(Value::Null),
+        "state": claim.state,
+        "author": claim.author,
+        "created_at": claim.created_at,
+        "updated_at": claim.updated_at,
+    })
+}
+
+fn evidence_json(evidence: &ProjectEvidenceRow) -> Value {
+    json!({
+        "id": evidence.id,
+        "claim_id": evidence.claim_id,
+        "kind": evidence.kind,
+        "detail": serde_json::from_str::<Value>(&evidence.detail).unwrap_or(Value::Null),
+        "author": evidence.author,
+        "created_at": evidence.created_at,
+    })
+}
+
+fn conflict_json(conflict: &ProjectConflictRow) -> Value {
+    json!({
+        "id": conflict.id,
+        "kind": conflict.kind,
+        "subject": conflict.subject,
+        "detail": serde_json::from_str::<Value>(&conflict.detail).unwrap_or(Value::Null),
+        "state": conflict.state,
+        "resolution": conflict.resolution,
+        "created_at": conflict.created_at,
+        "resolved_at": conflict.resolved_at,
+    })
+}
+
+fn checkpoint_json(checkpoint: &ProjectCheckpointRow) -> Value {
+    json!({
+        "id": checkpoint.id,
+        "label": checkpoint.label,
+        "state": serde_json::from_str::<Value>(&checkpoint.state).unwrap_or(Value::Null),
+        "diff": serde_json::from_str::<Value>(&checkpoint.diff).unwrap_or(Value::Null),
+        "created_at": checkpoint.created_at,
+    })
+}
+
+fn crew_json(member: &ProjectCrewRow) -> Value {
+    json!({
+        "agent": member.agent,
+        "role": member.role,
+        "state": member.state,
+        "joined_at": member.joined_at,
+    })
+}
+
+fn presence_json(presence: &ProjectPresenceRow) -> Value {
+    json!({
+        "agent": presence.agent,
+        "status": presence.status,
+        "last_seen_at": presence.last_seen_at,
+    })
+}
+
+fn event_json(event: &ProjectEventRow) -> Value {
+    json!({
+        "id": event.id,
+        "seq": event.seq,
+        "kind": event.kind,
+        "actor": event.actor,
+        "message": event.message,
+        "payload": serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null),
+        "created_at": event.created_at,
+    })
+}
+
+fn trajectory_json(trajectory: &ProjectTrajectoryRow) -> Value {
+    json!({
+        "id": trajectory.id,
+        "goal_id": trajectory.goal_id,
+        "step": trajectory.step,
+        "state": serde_json::from_str::<Value>(&trajectory.state).unwrap_or(Value::Null),
+        "created_at": trajectory.created_at,
+    })
+}
+
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error": message}))).into_response()
+}

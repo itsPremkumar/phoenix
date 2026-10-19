@@ -618,55 +618,55 @@
 - GET | /api/policy/policies | A | pending | 1
 - POST | /api/policy/policies | A | pending | 1
 - DELETE | /api/policy/policies/{policy_id} | A | pending | 1
-- GET | /api/projects | A | pending | 1
-- POST | /api/projects | A | pending | 1
-- DELETE | /api/projects/{project_id} | A | pending | 1
-- GET | /api/projects/{project_id} | A | pending | 1
-- PATCH | /api/projects/{project_id} | A | pending | 1
-- POST | /api/projects/{project_id}/agents | A | pending | 1
-- DELETE | /api/projects/{project_id}/agents/{bot_name} | A | pending | 1
-- GET | /api/projects/{project_id}/approvals | A | pending | 1
-- POST | /api/projects/{project_id}/approvals/{request_id}/resolve | A | pending | 1
-- POST | /api/projects/{project_id}/archive | A | pending | 1
+- GET | /api/projects | A | covered | 
+- POST | /api/projects | A | covered | 
+- DELETE | /api/projects/{project_id} | A | covered | 
+- GET | /api/projects/{project_id} | A | covered | 
+- PATCH | /api/projects/{project_id} | A | covered | 
+- POST | /api/projects/{project_id}/agents | A | covered | 
+- DELETE | /api/projects/{project_id}/agents/{bot_name} | A | covered | 
+- GET | /api/projects/{project_id}/approvals | A | covered | 
+- POST | /api/projects/{project_id}/approvals/{request_id}/resolve | A | covered | 
+- POST | /api/projects/{project_id}/archive | A | covered | 
 - POST | /api/projects/{project_id}/avo/iterate | A | pending | 1
 - GET | /api/projects/{project_id}/avo/lineage | A | pending | 1
-- GET | /api/projects/{project_id}/benchmarks/leaderboard | A | pending | 1
-- POST | /api/projects/{project_id}/canary/probe | A | pending | 1
-- GET | /api/projects/{project_id}/checkpoints | A | pending | 1
-- POST | /api/projects/{project_id}/checkpoints | A | pending | 1
-- POST | /api/projects/{project_id}/checkpoints/{checkpoint_id}/restore | A | pending | 1
-- PATCH | /api/projects/{project_id}/collaboration | A | pending | 1
-- POST | /api/projects/{project_id}/completion-check | A | pending | 1
-- POST | /api/projects/{project_id}/conflicts | A | pending | 1
-- POST | /api/projects/{project_id}/conflicts/detect | A | pending | 1
-- POST | /api/projects/{project_id}/conflicts/resolve | A | pending | 1
-- GET | /api/projects/{project_id}/constitution | A | pending | 1
-- PUT | /api/projects/{project_id}/constitution | A | pending | 1
-- GET | /api/projects/{project_id}/context | A | pending | 1
-- GET | /api/projects/{project_id}/crew | A | pending | 1
-- GET | /api/projects/{project_id}/decisions | A | pending | 1
-- POST | /api/projects/{project_id}/decisions | A | pending | 1
-- GET | /api/projects/{project_id}/epistemics/claims | A | pending | 1
-- POST | /api/projects/{project_id}/epistemics/claims | A | pending | 1
-- POST | /api/projects/{project_id}/epistemics/claims/{claim_id}/evidence | A | pending | 1
-- GET | /api/projects/{project_id}/events | A | pending | 1
-- POST | /api/projects/{project_id}/goals | A | pending | 1
-- GET | /api/projects/{project_id}/goals/{goal_id} | A | pending | 1
-- POST | /api/projects/{project_id}/goals/{goal_id}/nodes/{node_id}/status | A | pending | 1
-- POST | /api/projects/{project_id}/goals/{goal_id}/subgoals | A | pending | 1
-- GET | /api/projects/{project_id}/handoffs | A | pending | 1
-- POST | /api/projects/{project_id}/handoffs | A | pending | 1
-- POST | /api/projects/{project_id}/handoffs/{handoff_id}/accept | A | pending | 1
-- POST | /api/projects/{project_id}/heartbeat | A | pending | 1
-- POST | /api/projects/{project_id}/join | A | pending | 1
-- POST | /api/projects/{project_id}/leave | A | pending | 1
-- POST | /api/projects/{project_id}/lock-requests | A | pending | 1
-- POST | /api/projects/{project_id}/lock-requests/{request_id}/resolve | A | pending | 1
-- GET | /api/projects/{project_id}/locks | A | pending | 1
-- POST | /api/projects/{project_id}/locks | A | pending | 1
-- DELETE | /api/projects/{project_id}/locks/{lock_id} | A | pending | 1
-- GET | /api/projects/{project_id}/memory | A | pending | 1
-- POST | /api/projects/{project_id}/memory/compact | A | pending | 1
+- GET | /api/projects/{project_id}/benchmarks/leaderboard | A | covered | 
+- POST | /api/projects/{project_id}/canary/probe | A | covered | 
+- GET | /api/projects/{project_id}/checkpoints | A | covered | 
+- POST | /api/projects/{project_id}/checkpoints | A | covered | 
+- POST | /api/projects/{project_id}/checkpoints/{checkpoint_id}/restore | A | covered | 
+- PATCH | /api/projects/{project_id}/collaboration | A | covered | 
+- POST | /api/projects/{project_id}/completion-check | A | covered | 
+- POST | /api/projects/{project_id}/conflicts | A | covered | 
+- POST | /api/projects/{project_id}/conflicts/detect | A | covered | 
+- POST | /api/projects/{project_id}/conflicts/resolve | A | covered | 
+- GET | /api/projects/{project_id}/constitution | A | covered | 
+- PUT | /api/projects/{project_id}/constitution | A | covered | 
+- GET | /api/projects/{project_id}/context | A | covered | 
+- GET | /api/projects/{project_id}/crew | A | covered | 
+- GET | /api/projects/{project_id}/decisions | A | covered | 
+- POST | /api/projects/{project_id}/decisions | A | covered | 
+- GET | /api/projects/{project_id}/epistemics/claims | A | covered | 
+- POST | /api/projects/{project_id}/epistemics/claims | A | covered | 
+- POST | /api/projects/{project_id}/epistemics/claims/{claim_id}/evidence | A | covered | 
+- GET | /api/projects/{project_id}/events | A | covered | 
+- POST | /api/projects/{project_id}/goals | A | covered | 
+- GET | /api/projects/{project_id}/goals/{goal_id} | A | covered | 
+- POST | /api/projects/{project_id}/goals/{goal_id}/nodes/{node_id}/status | A | covered | 
+- POST | /api/projects/{project_id}/goals/{goal_id}/subgoals | A | covered | 
+- GET | /api/projects/{project_id}/handoffs | A | covered | 
+- POST | /api/projects/{project_id}/handoffs | A | covered | 
+- POST | /api/projects/{project_id}/handoffs/{handoff_id}/accept | A | covered | 
+- POST | /api/projects/{project_id}/heartbeat | A | covered | 
+- POST | /api/projects/{project_id}/join | A | covered | 
+- POST | /api/projects/{project_id}/leave | A | covered | 
+- POST | /api/projects/{project_id}/lock-requests | A | covered | 
+- POST | /api/projects/{project_id}/lock-requests/{request_id}/resolve | A | covered | 
+- GET | /api/projects/{project_id}/locks | A | covered | 
+- POST | /api/projects/{project_id}/locks | A | covered | 
+- DELETE | /api/projects/{project_id}/locks/{lock_id} | A | covered | 
+- GET | /api/projects/{project_id}/memory | A | covered | 
+- POST | /api/projects/{project_id}/memory/compact | A | covered | 
 - POST | /api/projects/{project_id}/meta-compiler/benchmark | A | pending | 1
 - POST | /api/projects/{project_id}/meta-compiler/compile | A | pending | 1
 - POST | /api/projects/{project_id}/meta-compiler/hotswap | A | pending | 1
@@ -679,21 +679,21 @@
 - POST | /api/projects/{project_id}/perpetual/start | A | pending | 1
 - GET | /api/projects/{project_id}/perpetual/status | A | pending | 1
 - POST | /api/projects/{project_id}/perpetual/stop | A | pending | 1
-- POST | /api/projects/{project_id}/phase | A | pending | 1
-- GET | /api/projects/{project_id}/presence | A | pending | 1
-- POST | /api/projects/{project_id}/restore | A | pending | 1
+- POST | /api/projects/{project_id}/phase | A | covered | 
+- GET | /api/projects/{project_id}/presence | A | covered | 
+- POST | /api/projects/{project_id}/restore | A | covered | 
 - POST | /api/projects/{project_id}/rsi/cycle | A | pending | 1
 - GET | /api/projects/{project_id}/rsi/status | A | pending | 1
 - POST | /api/projects/{project_id}/self-config/infer | A | pending | 1
 - GET | /api/projects/{project_id}/self-config/status | A | pending | 1
 - POST | /api/projects/{project_id}/self-config/tune | A | pending | 1
-- GET | /api/projects/{project_id}/state | A | pending | 1
-- GET | /api/projects/{project_id}/threads | A | pending | 1
-- GET | /api/projects/{project_id}/trajectories | A | pending | 1
-- GET | /api/projects/{project_id}/trajectories/{goal_id} | A | pending | 1
-- POST | /api/projects/{project_id}/trajectories/{goal_id}/replay | A | pending | 1
-- POST | /api/projects/{project_id}/trajectories/{goal_id}/step | A | pending | 1
-- GET | /api/projects/{project_id}/war-room | A | pending | 1
+- GET | /api/projects/{project_id}/state | A | covered | 
+- GET | /api/projects/{project_id}/threads | A | covered | 
+- GET | /api/projects/{project_id}/trajectories | A | covered | 
+- GET | /api/projects/{project_id}/trajectories/{goal_id} | A | covered | 
+- POST | /api/projects/{project_id}/trajectories/{goal_id}/replay | A | covered | 
+- POST | /api/projects/{project_id}/trajectories/{goal_id}/step | A | covered | 
+- GET | /api/projects/{project_id}/war-room | A | covered | 
 - GET | /api/protocols/a2a/cards | B | pending | 
 - POST | /api/protocols/a2a/cards | B | pending | 
 - GET | /api/protocols/a2a/cards/{agent_id} | B | pending | 
@@ -917,60 +917,60 @@
 - GET | /api/war-rooms/trigger-policy | B | pending | 
 - GET | /api/war-rooms/{run_id} | B | pending | 
 - GET | /api/war-rooms/{run_id}/transcript | B | pending | 
-- GET | /api/workflows | A | pending | 1
-- POST | /api/workflows | A | pending | 1
-- POST | /api/workflows/dynamic/execute | A | pending | 1
-- POST | /api/workflows/dynamic/perceive | A | pending | 1
-- POST | /api/workflows/hydrate | A | pending | 1
-- GET | /api/workflows/quarantine | A | pending | 1
-- GET | /api/workflows/quarantine/{record_id} | A | pending | 1
-- POST | /api/workflows/quarantine/{record_id}/discard | A | pending | 1
-- POST | /api/workflows/quarantine/{record_id}/replay | A | pending | 1
-- GET | /api/workflows/runs | A | pending | 1
-- GET | /api/workflows/runs/{run_id} | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/approvals/{node_id} | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/cancel | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/compensate | A | pending | 1
-- GET | /api/workflows/runs/{run_id}/drift | A | pending | 1
-- GET | /api/workflows/runs/{run_id}/events | A | pending | 1
-- GET | /api/workflows/runs/{run_id}/events/durable | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/fork | A | pending | 1
-- GET | /api/workflows/runs/{run_id}/history | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/patch | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/project | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/recover | A | pending | 1
+- GET | /api/workflows | A | covered | 
+- POST | /api/workflows | A | covered | 
+- POST | /api/workflows/dynamic/execute | A | covered | 
+- POST | /api/workflows/dynamic/perceive | A | covered | 
+- POST | /api/workflows/hydrate | A | covered | 
+- GET | /api/workflows/quarantine | A | covered | 
+- GET | /api/workflows/quarantine/{record_id} | A | covered | 
+- POST | /api/workflows/quarantine/{record_id}/discard | A | covered | 
+- POST | /api/workflows/quarantine/{record_id}/replay | A | covered | 
+- GET | /api/workflows/runs | A | covered | 
+- GET | /api/workflows/runs/{run_id} | A | covered | 
+- POST | /api/workflows/runs/{run_id}/approvals/{node_id} | A | covered | 
+- POST | /api/workflows/runs/{run_id}/cancel | A | covered | 
+- POST | /api/workflows/runs/{run_id}/compensate | A | covered | 
+- GET | /api/workflows/runs/{run_id}/drift | A | covered | 
+- GET | /api/workflows/runs/{run_id}/events | A | covered | 
+- GET | /api/workflows/runs/{run_id}/events/durable | A | covered | 
+- POST | /api/workflows/runs/{run_id}/fork | A | covered | 
+- GET | /api/workflows/runs/{run_id}/history | A | covered | 
+- POST | /api/workflows/runs/{run_id}/patch | A | covered | 
+- POST | /api/workflows/runs/{run_id}/project | A | covered | 
+- POST | /api/workflows/runs/{run_id}/recover | A | covered | 
 - POST | /api/workflows/runs/{run_id}/replan | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/replay | A | pending | 1
-- GET | /api/workflows/runs/{run_id}/report | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/resume | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/signals | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/step | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/suspend | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/sweep-waits | A | pending | 1
-- GET | /api/workflows/runs/{run_id}/worktrees | A | pending | 1
-- POST | /api/workflows/runs/{run_id}/worktrees/{node_id}/release | A | pending | 1
-- POST | /api/workflows/simulate | A | pending | 1
-- GET | /api/workflows/system/durability | A | pending | 1
-- GET | /api/workflows/system/executors | A | pending | 1
-- GET | /api/workflows/system/registries | A | pending | 1
-- GET | /api/workflows/triggers | A | pending | 1
-- POST | /api/workflows/triggers | A | pending | 1
-- GET | /api/workflows/triggers/due | A | pending | 1
-- DELETE | /api/workflows/triggers/{trigger_id} | A | pending | 1
-- GET | /api/workflows/triggers/{trigger_id} | A | pending | 1
-- POST | /api/workflows/triggers/{trigger_id}/arm | A | pending | 1
-- POST | /api/workflows/triggers/{trigger_id}/disarm | A | pending | 1
-- POST | /api/workflows/triggers/{trigger_id}/fire | A | pending | 1
-- POST | /api/workflows/turns | A | pending | 1
-- GET | /api/workflows/{workflow_id} | A | pending | 1
-- GET | /api/workflows/{workflow_id}/plans | A | pending | 1
-- POST | /api/workflows/{workflow_id}/plans | A | pending | 1
-- GET | /api/workflows/{workflow_id}/plans/{version}/diff | A | pending | 1
+- POST | /api/workflows/runs/{run_id}/replay | A | covered | 
+- GET | /api/workflows/runs/{run_id}/report | A | covered | 
+- POST | /api/workflows/runs/{run_id}/resume | A | covered | 
+- POST | /api/workflows/runs/{run_id}/signals | A | covered | 
+- POST | /api/workflows/runs/{run_id}/step | A | covered | 
+- POST | /api/workflows/runs/{run_id}/suspend | A | covered | 
+- POST | /api/workflows/runs/{run_id}/sweep-waits | A | covered | 
+- GET | /api/workflows/runs/{run_id}/worktrees | A | covered | 
+- POST | /api/workflows/runs/{run_id}/worktrees/{node_id}/release | A | covered | 
+- POST | /api/workflows/simulate | A | covered | 
+- GET | /api/workflows/system/durability | A | covered | 
+- GET | /api/workflows/system/executors | A | covered | 
+- GET | /api/workflows/system/registries | A | covered | 
+- GET | /api/workflows/triggers | A | covered | 
+- POST | /api/workflows/triggers | A | covered | 
+- GET | /api/workflows/triggers/due | A | covered | 
+- DELETE | /api/workflows/triggers/{trigger_id} | A | covered | 
+- GET | /api/workflows/triggers/{trigger_id} | A | covered | 
+- POST | /api/workflows/triggers/{trigger_id}/arm | A | covered | 
+- POST | /api/workflows/triggers/{trigger_id}/disarm | A | covered | 
+- POST | /api/workflows/triggers/{trigger_id}/fire | A | covered | 
+- POST | /api/workflows/turns | A | covered | 
+- GET | /api/workflows/{workflow_id} | A | covered | 
+- GET | /api/workflows/{workflow_id}/plans | A | covered | 
+- POST | /api/workflows/{workflow_id}/plans | A | covered | 
+- GET | /api/workflows/{workflow_id}/plans/{version}/diff | A | covered | 
 - POST | /api/workflows/{workflow_id}/runs | A | pending | 1
 - GET | /health | B | pending | 
 - GET | /health/ready | B | pending | 
 
 # Totals
-# tier A: 550 routes, 99 covered
+# tier A: 550 routes, 204 covered
 # tier B: 381 routes, 10 covered
 # tier retired: 31 routes, 0 covered
