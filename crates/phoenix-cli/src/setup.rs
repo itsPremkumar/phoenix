@@ -9,6 +9,27 @@ use std::sync::Arc;
 use phoenix_config::Config;
 use phoenix_storage::Store;
 
+/// Load the layered execpolicy `.rules` files that apply to this machine.
+///
+/// `--ignore-rules` skips the user and project layers while the operator (system) layer always
+/// applies. Parse failures degrade to no file rules with a warning, matching Codex; failures to
+/// read a rules file or directory are hard errors.
+pub fn load_exec_policy(
+    ignore_user_and_project: bool,
+) -> Result<(phoenix_execpolicy::Policy, Vec<String>), String> {
+    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let dirs = phoenix_execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
+    if dirs.is_empty() {
+        return Ok((phoenix_execpolicy::Policy::empty(), Vec::new()));
+    }
+    let loaded = phoenix_execpolicy::load_policy_from_dirs(&dirs)
+        .map_err(|error| format!("cannot load execpolicy rules: {error}"))?;
+    for warning in &loaded.warnings {
+        tracing::warn!("{warning}");
+    }
+    Ok((loaded.policy, loaded.warnings))
+}
+
 /// Translate validated configuration into the built-in tool policy.
 pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyConfig, String> {
     let max_auto_risk = match config.security.max_auto_risk.trim() {
@@ -27,13 +48,18 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         default_timeout_ms: config.tools.default_timeout_ms,
         default_max_output_bytes: config.tools.default_max_output_bytes,
         max_auto_risk,
+        rules: phoenix_execpolicy::Policy::empty(),
     })
 }
 
 /// Assemble the linked plugin host and the bounded tool registry for one process.
+///
+/// The execpolicy `.rules` layers are loaded here and travel to every registry built from the
+/// same policy, so `shell_exec` decisions honor them in the server and in `exec`.
 pub async fn build_tooling(
     config: &Config,
     store: Store,
+    ignore_rules: bool,
 ) -> Result<
     (
         phoenix_tools::ToolRegistry,
@@ -42,7 +68,9 @@ pub async fn build_tooling(
     ),
     Box<dyn std::error::Error + Send + Sync>,
 > {
-    let tool_policy = tool_policy_config(config)?;
+    let (rules, _rule_warnings) = load_exec_policy(ignore_rules)?;
+    let mut tool_policy = tool_policy_config(config)?;
+    tool_policy.rules = rules;
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

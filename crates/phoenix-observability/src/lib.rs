@@ -17,7 +17,9 @@ use phoenix_core::{EventSink, PhoenixEvent, RunId};
 pub fn init_tracing(level: &str, format: &str) {
     use tracing_subscriber::EnvFilter;
     let filter = EnvFilter::try_new(level).unwrap_or_else(|_| EnvFilter::new("info"));
-    let builder = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stdout);
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stdout);
     let _ = match format {
         "json" => builder.json().try_init(),
         _ => builder.compact().try_init(),
@@ -34,7 +36,9 @@ pub struct EventBus {
 
 impl std::fmt::Debug for EventBus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EventBus").field("capacity", &self.capacity).finish()
+        f.debug_struct("EventBus")
+            .field("capacity", &self.capacity)
+            .finish()
     }
 }
 
@@ -113,7 +117,11 @@ mod tests {
     fn events_are_buffered_with_a_cap() {
         let bus = bus();
         for i in 0..20 {
-            bus.emit(PhoenixEvent::new(EventKind::Log, Severity::Info, format!("event {i}")));
+            bus.emit(PhoenixEvent::new(
+                EventKind::Log,
+                Severity::Info,
+                format!("event {i}"),
+            ));
         }
         let history = bus.history(None, 100);
         assert_eq!(history.len(), 8);

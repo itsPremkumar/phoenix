@@ -495,9 +495,10 @@ async fn execute_turn(
     let usage_sink = Arc::new(StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
-    let (tools, _plugin_host, _statuses) = setup::build_tooling(config, store.clone())
-        .await
-        .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
+    let (tools, _plugin_host, _statuses) =
+        setup::build_tooling(config, store.clone(), args.ignore_rules)
+            .await
+            .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
     let agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
 
     let prompt = match &output_schema {

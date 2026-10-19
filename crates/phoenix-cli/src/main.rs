@@ -7,6 +7,7 @@ mod apply;
 mod cli;
 mod doctor;
 mod exec;
+mod execpolicy;
 mod serve;
 mod setup;
 mod usage;
@@ -56,6 +57,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             print_completion(&args);
             Ok(())
         }
+        Some(cli::Command::Execpolicy(args)) => match execpolicy::run(&args) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Features) => {
             print_features();
             Ok(())
@@ -117,6 +125,11 @@ fn print_features() {
             "tools",
             "in_progress",
             "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins",
+        ),
+        (
+            "execpolicy",
+            "implemented",
+            "layered .rules per-command decisions for shell_exec; hidden execpolicy check CLI",
         ),
         (
             "approvals",

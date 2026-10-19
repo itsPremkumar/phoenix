@@ -50,9 +50,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // into durable run accounting.
     let usage_sink = Arc::new(usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(&config, Some(usage_sink), None)?;
-    let (tools, mut plugin_host, plugin_statuses) = setup::build_tooling(&config, store.clone())
-        .await
-        .map_err(|error| error.to_string())?;
+    let (tools, mut plugin_host, plugin_statuses) =
+        setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
+            .await
+            .map_err(|error| error.to_string())?;
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     let subagent_worker = if config.orchestrator.enable_subagents {

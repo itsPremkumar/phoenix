@@ -67,6 +67,9 @@ pub struct ToolPolicyConfig {
     pub default_max_output_bytes: usize,
     /// Optional override for the maximum risk level that is auto-approved.
     pub max_auto_risk: Option<RiskLevel>,
+    /// Execpolicy `.rules` loaded for this process. When a rule matches a `shell_exec` command
+    /// its decision replaces the tool-policy heuristic (operator denials stay terminal).
+    pub rules: phoenix_execpolicy::Policy,
 }
 
 impl ToolPolicyConfig {
@@ -103,10 +106,25 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
     policy
 }
 
+/// The command words a `shell_exec` invocation would run, when the arguments are shaped well
+/// enough to evaluate rules. Malformed arguments fall back to the plain tool policy; argument
+/// validation rejects them before any body runs either way.
+fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
+    let program = arguments.get("program")?.as_str()?;
+    let mut command = vec![program.to_string()];
+    if let Some(args) = arguments.get("args") {
+        for arg in args.as_array()? {
+            command.push(arg.as_str()?.to_string());
+        }
+    }
+    Some(command)
+}
+
 #[derive(Clone)]
 pub struct ToolRegistry {
     jail: Option<PathJail>,
     policy: PermissionPolicy,
+    rules: phoenix_execpolicy::Policy,
     shell_allowlist: Vec<String>,
     shell_enabled: bool,
     specs: Vec<ToolSpec>,
@@ -136,6 +154,7 @@ impl ToolRegistry {
         Ok(Self {
             jail: None,
             policy: build_policy(config),
+            rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
             specs: Vec::new(),
@@ -215,6 +234,7 @@ impl ToolRegistry {
         Ok(Self {
             jail,
             policy,
+            rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
             specs,
@@ -272,6 +292,46 @@ impl ToolRegistry {
             .filter(|spec| matches!(self.policy.evaluate(spec), ToolDecision::Allow))
             .cloned()
             .collect()
+    }
+
+    /// Effective authorization for one invocation: the operator policy, focused or tightened by
+    /// matching execpolicy `.rules` when the call is a shell command.
+    ///
+    /// Operator invariants (deny list, read-only mode, missing capability) are terminal: a
+    /// matching `allow` rule can never widen them. Otherwise, when at least one rule matches the
+    /// command the strictest matching decision replaces the risk heuristic; with no match the
+    /// heuristic decision stands.
+    fn decision_for(&self, spec: &ToolSpec, arguments: &Value) -> ToolDecision {
+        let base = self.policy.evaluate(spec);
+        if spec.name != "shell_exec" || self.rules.is_empty() {
+            return base;
+        }
+        if matches!(base, ToolDecision::Deny { .. }) {
+            return base;
+        }
+        let Some(command) = shell_command_words(arguments) else {
+            return base;
+        };
+        let fallback = if matches!(base, ToolDecision::Allow) {
+            phoenix_execpolicy::Decision::Allow
+        } else {
+            phoenix_execpolicy::Decision::Prompt
+        };
+        let evaluation = self.rules.check(&command, &|_: &[String]| fallback);
+        match evaluation.decision {
+            phoenix_execpolicy::Decision::Allow => ToolDecision::Allow,
+            phoenix_execpolicy::Decision::Prompt => ToolDecision::Ask {
+                reason: phoenix_execpolicy::prompt_reason(&command, &evaluation).unwrap_or_else(
+                    || match &base {
+                        ToolDecision::Ask { reason } => reason.clone(),
+                        _ => "command requires approval".to_string(),
+                    },
+                ),
+            },
+            phoenix_execpolicy::Decision::Forbidden => ToolDecision::Deny {
+                reason: phoenix_execpolicy::forbidden_reason(&command, &evaluation),
+            },
+        }
     }
 
     /// Read the current runtime policy decision for an invocation. Tool discovery is advisory;
@@ -364,7 +424,7 @@ impl ToolRegistry {
                 result: ToolCallResult::Denied { reason },
             };
         };
-        let decision = self.policy.evaluate(spec);
+        let decision = self.decision_for(spec, &arguments);
         // A human denial is terminal: it outranks the policy, current or future.
         if approval == ApprovalState::Denied {
             return ToolOutcome {
@@ -2269,6 +2329,130 @@ mod tests {
         assert!(failed.is_error);
         assert_eq!(structured(&failed)["success"], false);
         assert_ne!(structured(&failed)["exit_code"], 0);
+    }
+
+    fn parse_rules(contents: &str) -> phoenix_execpolicy::Policy {
+        let mut parser = phoenix_execpolicy::PolicyParser::new();
+        parser.parse("test.rules", contents).unwrap();
+        parser.build()
+    }
+
+    #[tokio::test]
+    async fn execpolicy_forbidden_rule_denies_a_shell_command_before_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["git".into()],
+            rules: parse_rules(
+                "prefix_rule(pattern = [\"git\", \"reset\"], decision = \"forbidden\", justification = \"Use `git restore` instead\")\n",
+            ),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                "shell_exec",
+                json!({"program": "git", "args": ["reset", "--hard"]}),
+            ))
+            .await;
+        match &outcome.decision {
+            ToolDecision::Deny { reason } => assert_eq!(
+                reason,
+                "`git reset --hard` rejected: Use `git restore` instead"
+            ),
+            other => panic!("expected a deny decision, got {other:?}"),
+        }
+        match &outcome.result {
+            ToolCallResult::Denied { reason } => {
+                assert_eq!(
+                    reason,
+                    "`git reset --hard` rejected: Use `git restore` instead"
+                )
+            }
+            other => panic!("expected a denial result, got {other:?}"),
+        }
+        assert_eq!(
+            outcome.output().content,
+            "tool denied: `git reset --hard` rejected: Use `git restore` instead"
+        );
+
+        // A command that matches no rule keeps the operator decision and still runs.
+        let allowed = registry
+            .invoke(ToolInvocation::new(
+                "call-2",
+                "shell_exec",
+                json!({"program": "git", "args": ["status"]}),
+            ))
+            .await;
+        assert!(matches!(allowed.decision, ToolDecision::Allow));
+        assert!(matches!(allowed.result, ToolCallResult::Output { .. }));
+    }
+
+    #[tokio::test]
+    async fn execpolicy_prompt_rule_parks_and_approved_calls_still_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args, rendered): (&str, Vec<String>, &str) = if cfg!(windows) {
+            (
+                "cmd",
+                vec!["/C".into(), "echo".into(), "execpolicy".into()],
+                "`cmd /C echo execpolicy` requires approval: needs review",
+            )
+        } else {
+            (
+                "echo",
+                vec!["execpolicy".into()],
+                "`echo execpolicy` requires approval: needs review",
+            )
+        };
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program.into()],
+            rules: parse_rules(&format!(
+                "prefix_rule(pattern = [\"{program}\"], decision = \"prompt\", justification = \"needs review\")\n"
+            )),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let arguments = json!({"program": program, "args": args});
+        let pending = registry
+            .invoke(ToolInvocation::new(
+                "call-3",
+                "shell_exec",
+                arguments.clone(),
+            ))
+            .await;
+        match &pending.decision {
+            ToolDecision::Ask { reason } => assert_eq!(reason, rendered),
+            other => panic!("expected an ask decision, got {other:?}"),
+        }
+        match &pending.result {
+            ToolCallResult::ApprovalRequired { reason } => assert_eq!(reason, rendered),
+            other => panic!("expected an approval-required result, got {other:?}"),
+        }
+
+        let approved = registry
+            .invoke(
+                ToolInvocation::new("call-3", "shell_exec", arguments)
+                    .with_approval(ApprovalState::ApprovedOnce),
+            )
+            .await;
+        match &approved.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(!output.is_error, "{}", output.content);
+                assert!(structured(output)["stdout"]
+                    .as_str()
+                    .unwrap()
+                    .contains("execpolicy"));
+            }
+            other => panic!("expected the approved call to run, got {other:?}"),
+        }
     }
 
     #[tokio::test]

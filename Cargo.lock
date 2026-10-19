@@ -1294,6 +1294,7 @@ dependencies = [
  "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-execpolicy",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-observability",
@@ -1336,6 +1337,15 @@ dependencies = [
  "serde_json",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-execpolicy"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1549,6 +1559,7 @@ dependencies = [
  "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-execpolicy",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-plugins",

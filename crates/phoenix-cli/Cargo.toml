@@ -19,6 +19,7 @@ phoenix-api.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
+phoenix-execpolicy.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
 phoenix-observability.workspace = true

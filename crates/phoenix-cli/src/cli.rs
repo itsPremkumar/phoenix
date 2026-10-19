@@ -36,6 +36,9 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Generate a shell completion script.
     Completion(CompletionArgs),
+    /// Execpolicy tooling: check `.rules` files against a command without running a turn.
+    #[command(hide = true)]
+    Execpolicy(ExecpolicyArgs),
 }
 
 #[derive(Debug, Args)]
@@ -50,6 +53,44 @@ pub struct CompletionArgs {
     /// Shell to generate completions for.
     #[arg(value_enum, default_value_t = clap_complete::Shell::Bash)]
     pub shell: clap_complete::Shell,
+}
+
+#[derive(Debug, Args)]
+pub struct ExecpolicyArgs {
+    #[command(subcommand)]
+    pub command: ExecpolicySubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ExecpolicySubcommand {
+    /// Check execpolicy files against a command.
+    #[command(name = "check")]
+    Check(ExecPolicyCheckArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ExecPolicyCheckArgs {
+    /// Paths to execpolicy rule files to evaluate (repeatable).
+    #[arg(short = 'r', long = "rules", value_name = "PATH", required = true)]
+    pub rules: Vec<PathBuf>,
+
+    /// Pretty-print the JSON output.
+    #[arg(long)]
+    pub pretty: bool,
+
+    /// Resolve absolute program paths against basename rules, gated by any `host_executable()`
+    /// definitions in the loaded policy files.
+    #[arg(long)]
+    pub resolve_host_executables: bool,
+
+    /// Command tokens to check against the policy.
+    #[arg(
+        value_name = "COMMAND",
+        required = true,
+        trailing_var_arg = true,
+        allow_hyphen_values = true
+    )]
+    pub command: Vec<String>,
 }
 
 #[derive(Debug, Args, Default)]
@@ -126,7 +167,8 @@ pub struct ExecArgs {
     #[arg(long = "strict-config", global = true)]
     pub strict_config: bool,
 
-    /// Accepted for compatibility; execpolicy rule files are not implemented yet.
+    /// Skip user and project execpolicy `.rules` files for this run; operator (system) rules
+    /// still apply.
     #[arg(long = "ignore-rules", global = true)]
     pub ignore_rules: bool,
 
@@ -466,6 +508,45 @@ mod tests {
         assert!(Cli::try_parse_from(["phoenix", "exec", "review", "--title", "Fix"]).is_err());
         // No mode parses; the runtime rejects it with Codex's guidance message.
         assert!(Cli::try_parse_from(["phoenix", "exec", "review"]).is_ok());
+    }
+
+    #[test]
+    fn execpolicy_check_parses_rules_flags_and_a_trailing_command() {
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "execpolicy",
+            "check",
+            "-r",
+            "project.rules",
+            "--resolve-host-executables",
+            "--pretty",
+            "git",
+            "status",
+            "--short",
+        ])
+        .unwrap();
+        let Some(Command::Execpolicy(args)) = cli.command else {
+            panic!("expected execpolicy");
+        };
+        let ExecpolicySubcommand::Check(check) = args.command;
+        assert_eq!(check.rules, vec![PathBuf::from("project.rules")]);
+        assert!(check.resolve_host_executables);
+        assert!(check.pretty);
+        assert_eq!(check.command, ["git", "status", "--short"]);
+
+        // Rule files and the command are both required.
+        assert!(Cli::try_parse_from(["phoenix", "execpolicy", "check", "git", "status"]).is_err());
+        assert!(Cli::try_parse_from(["phoenix", "execpolicy", "check", "-r", "x.rules"]).is_err());
+    }
+
+    #[test]
+    fn execpolicy_is_a_hidden_command() {
+        use clap::CommandFactory;
+        let mut command = Cli::command();
+        let subcommand = command
+            .find_subcommand_mut("execpolicy")
+            .expect("execpolicy subcommand exists");
+        assert!(subcommand.is_hide_set());
     }
 
     #[test]

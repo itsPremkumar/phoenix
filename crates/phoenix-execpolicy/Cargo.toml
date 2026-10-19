@@ -1,0 +1,14 @@
+[package]
+name = "phoenix-execpolicy"
+description = "Execpolicy `.rules` engine: prefix/network/host-executable rules with strictest-decision evaluation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

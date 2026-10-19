@@ -24,7 +24,10 @@ impl Metrics {
 
     pub fn incr(&self, name: &'static str, by: u64) {
         let mut counters = self.counters.lock().unwrap();
-        counters.entry(name).or_default().fetch_add(by, Ordering::Relaxed);
+        counters
+            .entry(name)
+            .or_default()
+            .fetch_add(by, Ordering::Relaxed);
     }
 
     pub fn incr_by_1(&self, name: &'static str) {
@@ -33,29 +36,53 @@ impl Metrics {
 
     pub fn gauge_set(&self, name: &'static str, value: i64) {
         let mut gauges = self.gauges.lock().unwrap();
-        gauges.entry(name).or_default().store(value, Ordering::Relaxed);
+        gauges
+            .entry(name)
+            .or_default()
+            .store(value, Ordering::Relaxed);
     }
 
     pub fn gauge_add(&self, name: &'static str, delta: i64) {
         let mut gauges = self.gauges.lock().unwrap();
-        gauges.entry(name).or_default().fetch_add(delta, Ordering::Relaxed);
+        gauges
+            .entry(name)
+            .or_default()
+            .fetch_add(delta, Ordering::Relaxed);
     }
 
     pub fn gauge_get(&self, name: &str) -> i64 {
-        self.gauges.lock().unwrap().get(name).map(|g| g.load(Ordering::Relaxed)).unwrap_or(0)
+        self.gauges
+            .lock()
+            .unwrap()
+            .get(name)
+            .map(|g| g.load(Ordering::Relaxed))
+            .unwrap_or(0)
     }
 
     pub fn counter_get(&self, name: &str) -> u64 {
-        self.counters.lock().unwrap().get(name).map(|c| c.load(Ordering::Relaxed)).unwrap_or(0)
+        self.counters
+            .lock()
+            .unwrap()
+            .get(name)
+            .map(|c| c.load(Ordering::Relaxed))
+            .unwrap_or(0)
     }
 
     /// Snapshot suitable for the `/vitals` API.
     pub fn snapshot(&self) -> MetricsSnapshot {
-        let mut counters = self.counters.lock().unwrap().iter()
+        let mut counters = self
+            .counters
+            .lock()
+            .unwrap()
+            .iter()
             .map(|(k, v)| (k.to_string(), v.load(Ordering::Relaxed)))
             .collect::<Vec<_>>();
         counters.sort();
-        let mut gauges = self.gauges.lock().unwrap().iter()
+        let mut gauges = self
+            .gauges
+            .lock()
+            .unwrap()
+            .iter()
             .map(|(k, v)| (k.to_string(), v.load(Ordering::Relaxed)))
             .collect::<Vec<_>>();
         gauges.sort();
