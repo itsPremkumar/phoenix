@@ -57,11 +57,42 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     let subagent_worker = if config.orchestrator.enable_subagents {
-        let scheduler = phoenix_orchestrator::TaskScheduler::new(
+        let mut scheduler = phoenix_orchestrator::TaskScheduler::new(
             store.clone(),
             config.orchestrator.max_concurrency,
             Duration::from_secs(300),
         )?;
+        // The collaboration mode decides how a task is worked on.
+        let collaboration =
+            phoenix_orchestrator::CollaborationMode::parse(&config.orchestrator.collaboration)
+                .map_err(|error| error.to_string())?;
+        scheduler = scheduler.with_collaboration(collaboration);
+        tracing::info!(mode = collaboration.as_str(), "collaboration mode");
+        // A guardian review must approve a task's result before the task completes. The
+        // reviewer is fail-closed: an unreachable or unparseable answer parks the task.
+        if config.orchestrator.guardian {
+            let reviewer_models = models.clone();
+            let reviewer = std::sync::Arc::new(phoenix_orchestrator::guardian::ModelReviewer::new(
+                move |prompt: String| {
+                    let models = reviewer_models.clone();
+                    async move {
+                        let model = models.default_model().ok_or_else(|| {
+                            phoenix_core::PhoenixError::Config(
+                                "the guardian reviewer needs a default model".into(),
+                            )
+                        })?;
+                        let request = phoenix_models::ChatRequest::new(
+                            model,
+                            vec![phoenix_core::Message::user(prompt)],
+                        );
+                        let response = models.complete(&request).await?;
+                        Ok(response.content)
+                    }
+                },
+            ));
+            scheduler = scheduler.with_guardian(reviewer);
+            tracing::info!("guardian review is enabled for scheduled tasks");
+        }
         let agent = phoenix_agent::AgentRunner::new(
             store.clone(),
             config.clone(),

@@ -76,6 +76,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0014_owner_scope",
         include_str!("../../../migrations/0014_owner_scope.sql"),
     ),
+    (
+        "0015_board_messages",
+        include_str!("../../../migrations/0015_board_messages.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

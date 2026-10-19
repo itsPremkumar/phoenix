@@ -35,10 +35,10 @@ Feature rows use these statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED` (fe
 | 3 | Sandbox platform parity | Windows-first OS containment, Linux bwrap/landlock, macOS seatbelt, network proxy, capability detection, `sandbox setup/uninstall` | L, security-critical | **Implemented**: slices 3a (policy/detection/CLI), 3b (Windows containment), 3c (Unix builders), 3d (shell/exec integration), 3e (network proxy); elevated Windows backend, landlock and SOCKS/MITM remain deferred (see §8 notes) |
 | 4 | Config & providers parity | TOML profiles, strict schemas, feature flags, model catalog/manager, Ollama/LM Studio/custom transports, keyring secrets, local login/logout | M | **Implemented** (4a–4c): `-c` overrides, `[profiles.*]` layering, `--add-dir`, `--oss`/`--local-provider`, `wire_api` (chat_completions/responses), model aliases + `phoenix models list`, `phoenix login`/`logout` with `phoenix-auth:` references; the OS keyring and Codex's external-profile layout remain documented divergences (see §9) |
 | 5 | Interop parity | MCP client + server, skills loader, plugins/hooks over the Phoenix kernel, app-server protocol + SDK, exec-server design | L | **Implemented** (5a–5d): MCP client (`mcp.<server>.<tool>`), skills loader + `skill` tool, pre/post hooks, `phoenix app-server` JSON-RPC; an MCP *server*, the exec-server and the app-server SDK remain documented exclusions (see §10) |
-| 6 | TUI parity | ratatui TUI: composer, slash commands, approval/plan UI, diffs, keymap, notifications, pickers, transcript/pager, themes, snapshot tests | XL | Planned — slices defined in §11 |
-| 7 | Memory / history / rollout | Rollout store + compaction, trace/replay, memories read/write, context fragments, fork/resume fidelity | M | Planned — slices defined in §12 |
-| 8 | Orchestration parity | Agent roles/graph, thread manager, message board, guardian review, user verification, collaboration modes, worktrees; extends existing bots/swarms | M-L | Planned — slices defined in §13 |
-| 9 | Product surfaces | Local equivalents or documented exclusions: cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, web search, image gen, IDE context, desktop app, marketplace, analytics/otel | Decision-driven | Planned — slices defined in §14 |
+| 6 | TUI parity | ratatui TUI: composer, slash commands, approval/plan UI, diffs, keymap, notifications, pickers, transcript/pager, themes, snapshot tests | XL | **Implemented** (6a–6c): the TUI runs real turns with streaming output, keyboard approvals and Ctrl-C interruption; snapshot tests and `docs/TUI.md` ship; multi-line editing, inline diffs and themes remain documented limitations (see §11) |
+| 7 | Memory / history / rollout | Rollout store + compaction, trace/replay, memories read/write, context fragments, fork/resume fidelity | M | **Implemented** (7a–7c): `memory_read`/`memory_write`, transcript-derived compaction with a keep-recent window, `phoenix trace`, and per-request context fragments; a model-written compaction summary and a persisted `compaction` event remain documented divergences (see §12) |
+| 8 | Orchestration parity | Agent roles/graph, thread manager, message board, guardian review, user verification, collaboration modes, worktrees; extends existing bots/swarms | M-L | **Implemented** (8a–8c): `phoenix threads`, `phoenix board post|list` over a persisted board, a fail-closed guardian review before completion, `single`/`pair`/`swarm` collaboration modes, and `phoenix worktree` + `exec --worktree`; the guardian's model reviewer and the pair-mode reviewer worker remain documented gaps (see §13) |
+| 9 | Product surfaces | Local equivalents or documented exclusions: cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, web search, image gen, IDE context, desktop app, marketplace, analytics/otel | Decision-driven | **Decided** (9a–9c): web search, image input and OTLP export are implemented; every remaining surface has a recorded `EXCLUDED`/`PARTIAL` decision and rationale in §14.1 |
 
 ## 5. Phase 0 — baseline (complete)
 
@@ -258,6 +258,13 @@ Statuses follow §3. Rows 28–35 are new features of this phase.
 3. Ctrl-C cancels the active run and renders Codex's `turn interrupted` semantics.
 4. Snapshots are stable across platforms; non-TTY invocation fails with a clear message.
 
+**Slice status (2026-10-19):**
+
+- **6a — shell and transcript (implemented).** `phoenix tui` is a ratatui/crossterm interface over the real `AgentRunner`: a transcript pane (user rows, streaming assistant text, tool rows, errors, notices), a composer, and a status line showing the model and the current state. A turn runs through `execute_turn_stream_cancellable`, so the tool policy, the approval flow and the sandbox behave exactly as in `phoenix exec`. The transcript is rendered from typed rows (`Row::User`/`Assistant`/`Tool`/`Error`/`Notice`) rather than raw strings.
+- **6b — interaction (implemented).** Slash commands `/help`, `/clear`, `/model`, `/approvals`, `/diff` and `/quit` never reach the model. A parked approval is surfaced in the status line and answered with `y`/`n`/`Esc`; the decision goes through the same persisted approval flow the HTTP API uses. `Ctrl-C` cancels the active turn through the agent's cancellation token; a second `Ctrl-C` with no turn running quits.
+- **6c — tests and docs (implemented).** `TestBackend` snapshot tests cover the transcript/composer, the slash commands and the approval status line; `docs/TUI.md` documents the layout, the keys, the commands, the approval flow, the interruption path and the limitations.
+- **Documented Phase 6 divergences:** the composer is single-line, the transcript is not keyboard-scrollable (it shows the tail), tool output is shown as its first line only, and the theme/keymap are not configurable yet. The TUI does not render the diff inline; `/diff` points at the persisted `turn.diff` event instead.
+
 ## 12. Phase 7 — memory / history / rollout
 
 **Goal:** durable memory and context management: read/write memory tools, rollout compaction that survives resume/fork, replay of persisted rollout events, and explicit context-fragment assembly with budget accounting.
@@ -274,6 +281,14 @@ Statuses follow §3. Rows 28–35 are new features of this phase.
 2. Compaction triggers at the configured threshold; resume uses the summary and keeps the recent window.
 3. `phoenix trace` replays a thread's events deterministically (human and JSONL).
 4. Fragment assembly is deterministic and budget-recorded.
+
+**Slice status (2026-10-19):**
+
+- **7a — memory tools (implemented).** `memory_read` and `memory_write` are registered whenever a memory service is configured. `memory_write` stores a bounded (16 KiB) note in the requested scope and returns the new id; `memory_read` searches the scope and renders the matching entries with their id, scope and confidence. Writes are `Mutating` risk, so they go through the normal approval flow; reads are `ReadOnly`.
+- **7b — rollout compaction and trace (implemented).** `[agent] compaction_threshold` (default 120 messages) and `compaction_keep_recent` (default 40) bound the history a request carries: older turns are replaced by a deterministic, transcript-derived summary (no model call, 40 entries / 8 KiB bound) that is also injected into the system text, and only the recent window is sent. `phoenix trace THREAD_ID [--json]` replays the persisted rollout events of a thread in order.
+- **7c — context fragments (implemented).** Every model request now reports the fragments that produced it (`system`, `memory`, `skills`, `history`) with their byte and message counts through a new `AgentStreamEvent::ContextFragments`, so a run's context is auditable and its budget visible.
+- **Documented Phase 7 divergences:** the compaction summary is extracted from the transcript rather than written by a model (reproducible and free, but less fluent); the summary is not persisted as its own `compaction` event, and resume re-derives it from the same messages; `phoenix trace` replays the stored events rather than re-running the model.
+
 
 ## 13. Phase 8 — orchestration parity
 
@@ -292,6 +307,14 @@ Statuses follow §3. Rows 28–35 are new features of this phase.
 3. Guardian blocks unapproved completion and records the review.
 4. Worktrees are created/removed idempotently and `exec --worktree` runs isolated from the main checkout.
 
+**Slice status (2026-10-19):**
+
+- **8a — thread manager and collaboration modes (implemented).** `phoenix threads list|show` inspects the persisted threads and their runs. `[orchestrator] collaboration` selects `single`, `pair` or `swarm`; the mode is parsed strictly (an unknown name is a configuration error, never a silent default) and carried on the scheduler. The mode is recorded in the worker's startup log.
+- **8b — message board (implemented).** A new `board_messages` table (migration `0015`) holds thread- or task-scoped messages with a topic, an optional sender, a status and a timestamp. `phoenix board post` and `phoenix board list [--json]` are the operator surface; the store API (`post_board_message`, `list_board_messages`, `mark_board_message_read`) is the agent surface. A message must name a thread or a task and carry content, and the content is bounded at 16 KiB.
+- **8c — guardian review and worktrees (implemented).** `[orchestrator] guardian = true` installs a guardian reviewer on the task scheduler: a task only completes after the reviewer approves its result, and a rejection (or an unreachable/unparseable reviewer) parks the task for an operator instead of completing it. The reviewer's answer is a strict JSON contract (`{"decision": "approve"}` / `{"decision": "reject", "reason": "…"}`); anything else rejects. `phoenix worktree create|list|remove` manages git worktrees, and `phoenix exec --worktree NAME` runs a turn in a throwaway checkout under the temp directory that is removed afterwards.
+- **Documented Phase 8 divergences:** the guardian's reviewer is a model call through the configured default model (it is not a second, independent role with its own credentials), and the `pair` collaboration mode is recorded and validated but does not yet spawn a dedicated second worker — the reviewer pass is the guardian. The board is a plain list; it is not yet injected into a task's prompt.
+
+
 ## 14. Phase 9 — product surfaces (decision-driven)
 
 **Goal:** resolve the remaining Codex product surfaces by local implementation or documented exclusion, so nothing is silently missing: web search, image input, analytics/OTel export, and the decision table for cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, image generation, IDE context, desktop app and marketplace.
@@ -308,12 +331,38 @@ Statuses follow §3. Rows 28–35 are new features of this phase.
 2. OTLP export posts bounded payloads and never blocks a run.
 3. Image attachments are accepted only when the provider/model declares vision support; the decision table covers every remaining Codex surface with rationale.
 
+**Slice status (2026-10-19):**
+
+- **9a — web search (implemented).** A `web_search` built-in is opt-in (`[tools] web_search = true`) and never advertised otherwise, because it reaches the network. The default backend is keyless (DuckDuckGo's HTML endpoint, parsed into title/url/snippet triples); a custom endpoint can be configured with `[tools] web_search_backend = "https://…"`, which must return `{"results": [{"title", "url", "snippet"}]}`. Queries are bounded (512 bytes) and the result count is capped at 10. The tool is `External` risk, so it goes through the normal approval flow, and exec renders it as Codex's `web_search` item (`query`, `results`, `status`).
+- **9b — analytics/OTLP (implemented).** `[observability] otlp_endpoint` turns on a best-effort OTLP/HTTP JSON export of the run's token usage (`phoenix.turn.input_tokens`, `phoenix.turn.output_tokens`, `phoenix.turn.cached_input_tokens`, tagged with the run id). The export is bounded, has a 5 s timeout, and a failure is printed as a warning — it never blocks or fails a run. The endpoint is empty by default, so nothing is exported unless an operator opts in.
+- **9c — image input and the decision table (implemented).** `-i/--image FILE` now attaches the file as an inline base64 image content part (PNG, JPEG, GIF, WebP; 8 MiB per file). A non-image or an unreadable file is an error, never a silent drop. The provider layer already knew how to render image parts, so the OpenAI-compatible transport accepts them unchanged.
+
+### 14.1 Phase 9 decision table
+
+| Codex surface | Decision | Phoenix equivalent / rationale |
+|---|---|---|
+| Web search | **IMPLEMENTED** | `web_search` built-in (9a) with a keyless default backend and Codex's exec item shape. |
+| Image input | **IMPLEMENTED** | `-i/--image` attaches inline image parts (9c). |
+| Analytics / OpenTelemetry | **IMPLEMENTED (local)** | `[observability] otlp_endpoint` exports OTLP/HTTP JSON usage metrics (9b). No Phoenix telemetry is sent anywhere by default. |
+| Cloud tasks | **EXCLUDED** | Codex's cloud tasks are a hosted service. Phoenix keeps everything local: the same task/goal model runs against the local SQLite store, the worker and the API are local, and no Phoenix operation depends on a cloud service. |
+| ChatGPT account auth | **EXCLUDED** | Phoenix authenticates against *providers* with API keys, not against a ChatGPT account. `phoenix login` stores a provider key locally. There is no account-based plan, usage pool or subscription surface to mirror. |
+| Voice / realtime WebRTC | **EXCLUDED** | Requires a realtime media transport and a realtime model contract. Phoenix's model layer is request/response plus streaming text; a realtime transport would need its own provider story (see §15). |
+| Code-mode / V8 sandbox | **EXCLUDED** | Phoenix executes model-authored code through the *tool* layer (bounded, policy-gated, OS-sandboxed) rather than an in-process V8 runtime. A second code execution path would weaken that boundary. |
+| Image generation | **EXCLUDED** | Phoenix has no image-generation contract; the model layer is text/chat. A generated image would need a provider, a storage story and a content-part type that does not exist yet. |
+| IDE context | **PARTIAL (local)** | The editor integration is the local `phoenix app-server` JSON-RPC surface (Phase 5d) plus the browser workspace. There is no VS Code/JetBrains extension in this program. |
+| Desktop app | **EXCLUDED** | Phoenix is a local server, a CLI and a browser workspace. A packaged desktop application is a distribution decision, not a parity gap. |
+| Marketplace | **EXCLUDED** | Phoenix's plugin system loads statically linked, operator-granted plugins (no remote code). A marketplace would require a remote code distribution channel, which the security model deliberately excludes. |
+
+
 ## 15. Deferred surfaces and decision points
 
-- **TUI (Phase 6)** — largest surface; depends on runtime + protocol maturity.
-- **App-server / editor interop (Phase 5)** — JSON-RPC protocol, daemon, SDK; decide scope when Phase 5 starts.
-- **Cloud / ChatGPT auth / marketplace / analytics (Phase 9)** — coupled to OpenAI services; implement local equivalents or record `EXCLUDED` rationale. None of these may become a hidden runtime dependency.
-- **Voice, realtime WebRTC, code-mode/V8, image generation, web search** — Phase 9 decisions; each needs a provider story before it is scheduled.
+- **TUI (Phase 6)** — the interface now runs real turns with streaming output, keyboard approvals and interruption. Multi-line editing, inline diff rendering and themes remain open.
+- **App-server / editor interop (Phase 5)** — the JSON-RPC surface exists (`initialize`, `newConversation`, `sendUserTurn`, `listConversations`, `interrupt`, `shutdown`); the SDK, the daemon mode and the editor extensions remain open.
+- **Cloud / ChatGPT auth / marketplace (Phase 9)** — decided in §14.1: excluded with a recorded rationale. None of these may become a hidden runtime dependency.
+- **Voice, realtime WebRTC, code-mode/V8, image generation** — decided in §14.1: excluded. Each would need a provider story and a security review before it is reconsidered.
+- **MCP server side** — Phase 5 ships the client; a Phoenix-hosted MCP server is not implemented.
+- **Elevated Windows sandbox, landlock, SOCKS/MITM proxying** — Phase 3 divergences (§8): they need elevation, a service, or a network interception surface that the current threat model does not include.
+
 
 ## 16. Provenance log
 

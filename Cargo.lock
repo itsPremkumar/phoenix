@@ -1554,6 +1554,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "clap_complete",
@@ -1720,6 +1721,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "phoenix-core",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

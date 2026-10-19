@@ -7,6 +7,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 pub mod metrics;
+pub mod otlp;
+
+pub use otlp::{ExportRecord, Exporter};
 
 pub use metrics::{names, Metrics, MetricsSnapshot};
 

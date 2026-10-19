@@ -14,8 +14,12 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 pub mod acceptance;
+pub mod collaboration;
 pub mod flow;
+pub mod guardian;
 
+pub use collaboration::{CollaborationError, CollaborationMode};
+pub use guardian::{GuardianDecision, GuardianReviewer};
 pub use phoenix_core::SpecialistRole;
 
 const MAX_PREREQUISITE_CONTEXT_BYTES: usize = 32 * 1024 - 128;
@@ -252,6 +256,10 @@ pub struct TaskScheduler {
     store: Store,
     max_concurrency: usize,
     lease_duration: Duration,
+    /// Optional reviewer that must approve a task before it may complete.
+    guardian: Option<std::sync::Arc<dyn GuardianReviewer>>,
+    /// How a scheduled task is worked on.
+    collaboration: CollaborationMode,
 }
 
 impl TaskScheduler {
@@ -268,7 +276,32 @@ impl TaskScheduler {
             store,
             max_concurrency,
             lease_duration,
+            guardian: None,
+            collaboration: CollaborationMode::default(),
         })
+    }
+
+    /// Select the collaboration mode. `pair` adds a reviewer over the worker's result.
+    pub fn with_collaboration(mut self, mode: CollaborationMode) -> Self {
+        self.collaboration = mode;
+        self
+    }
+
+    /// The configured collaboration mode.
+    pub fn collaboration(&self) -> CollaborationMode {
+        self.collaboration
+    }
+
+    /// Install a guardian reviewer. With one installed, a task only completes after the
+    /// reviewer approves its result; a rejection parks the task for an operator.
+    pub fn with_guardian(mut self, guardian: std::sync::Arc<dyn GuardianReviewer>) -> Self {
+        self.guardian = Some(guardian);
+        self
+    }
+
+    /// Whether a guardian review is installed.
+    pub fn has_guardian(&self) -> bool {
+        self.guardian.is_some()
     }
 
     /// Claim the next eligible task. Calls across workers share the database lease cap.
@@ -554,6 +587,31 @@ impl TaskScheduler {
                 .await?
             {
                 TaskExecutionOutcome::Verified(verified) => {
+                    // A guardian review must approve the result before the task completes.
+                    if let Some(guardian) = &self.guardian {
+                        let decision = guardian
+                            .review(&claim.task, &verified.result)
+                            .await
+                            .unwrap_or_else(|error| {
+                                GuardianDecision::Rejected(format!(
+                                    "the guardian reviewer failed: {error}"
+                                ))
+                            });
+                        if let GuardianDecision::Rejected(reason) = decision {
+                            self.store
+                                .park_task_claim_for_verification(
+                                    task_id,
+                                    worker_id,
+                                    &verified.result,
+                                    serde_json::json!({
+                                        "guardian": "rejected",
+                                        "reason": reason,
+                                    }),
+                                )
+                                .await?;
+                            return Ok(ClaimOutcome::AwaitingVerification);
+                        }
+                    }
                     self.complete(task_id, worker_id, &verified.result, verified.evidence)
                         .await?;
                     Ok(ClaimOutcome::Completed)

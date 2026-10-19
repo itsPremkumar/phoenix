@@ -18,7 +18,7 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Mutex};
 
 #[derive(Debug, Error)]
 pub enum McpError {
@@ -162,8 +162,14 @@ impl McpClient {
             cmd.env(key, value);
         }
         let mut child = cmd.spawn().map_err(|e| McpError::Io(e))?;
-        let stdin = child.stdin.take().ok_or_else(|| McpError::Protocol("no stdin".into()))?;
-        let stdout = child.stdout.take().ok_or_else(|| McpError::Protocol("no stdout".into()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| McpError::Protocol("no stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| McpError::Protocol("no stdout".into()))?;
 
         let pending = Arc::new(Mutex::new(HashMap::<Value, PendingRequest>::new()));
         let next_id = Arc::new(Mutex::new(1u64));
@@ -228,10 +234,13 @@ impl McpClient {
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = self.pending.lock().await;
-            pending.insert(request.id.clone(), PendingRequest {
-                sender: tx,
-                method: request.method.clone(),
-            });
+            pending.insert(
+                request.id.clone(),
+                PendingRequest {
+                    sender: tx,
+                    method: request.method.clone(),
+                },
+            );
         }
         let mut stdin = self.stdin.lock().await;
         if let Some(stdin) = stdin.as_mut() {
@@ -283,7 +292,11 @@ impl McpClient {
         Ok(list.tools)
     }
 
-    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<CallToolResult, McpError> {
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<CallToolResult, McpError> {
         let id = self.next_id().await;
         let request = JsonRpcRequest {
             jsonrpc: "2.0".into(),
@@ -299,7 +312,12 @@ impl McpClient {
     }
 
     pub async fn shutdown(&self) {
-        let _ = self.shutdown_tx.lock().unwrap().take().map(|tx| tx.send(()));
+        let _ = self
+            .shutdown_tx
+            .lock()
+            .unwrap()
+            .take()
+            .map(|tx| tx.send(()));
         self.reader_handle.abort();
     }
 }
@@ -338,7 +356,12 @@ impl McpRegistry {
         Ok(client)
     }
 
-    pub async fn call(&self, server_id: &str, tool_name: &str, arguments: Value) -> Result<CallToolResult, McpError> {
+    pub async fn call(
+        &self,
+        server_id: &str,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<CallToolResult, McpError> {
         let client = self.start(server_id).await?;
         client.call_tool(tool_name, arguments).await
     }
@@ -374,7 +397,12 @@ impl Drop for McpRegistry {
     fn drop(&mut self) {
         if let Ok(clients) = self.clients.try_lock() {
             for client in clients.values() {
-                let _ = client.shutdown_tx.lock().unwrap().take().map(|tx| tx.send(()));
+                let _ = client
+                    .shutdown_tx
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .map(|tx| tx.send(()));
             }
         }
     }

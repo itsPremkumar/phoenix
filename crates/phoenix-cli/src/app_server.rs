@@ -43,9 +43,10 @@ async fn serve(config: Config, store: Store) -> Result<()> {
     let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(&config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
-    let (tools, _plugin_host, _statuses) = crate::setup::build_tooling(&config, store.clone(), false)
-        .await
-        .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
+    let (tools, _plugin_host, _statuses) =
+        crate::setup::build_tooling(&config, store.clone(), false)
+            .await
+            .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
     let agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
     let mut server = AppServer {
         config,
@@ -218,7 +219,9 @@ fn items_from_message(row: &MessageRow) -> Vec<Value> {
                     "type": "image",
                     "mediaType": media_type,
                 })),
-                ContentPart::File { media_type, name, .. } => items.push(json!({
+                ContentPart::File {
+                    media_type, name, ..
+                } => items.push(json!({
                     "type": "file",
                     "mediaType": media_type,
                     "name": name,

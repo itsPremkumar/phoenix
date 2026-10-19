@@ -49,6 +49,8 @@ pub enum Command {
     Models(ModelsArgs),
     /// Inspect and call Model Context Protocol servers.
     Mcp(McpArgs),
+    /// Read and post inter-agent board messages.
+    Board(BoardArgs),
     /// Run the JSON-RPC app server over stdio.
     AppServer,
     /// Replay persisted rollout events for a thread.
@@ -110,6 +112,50 @@ pub struct TraceArgs {
     /// Emit events as JSONL.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardArgs {
+    #[command(subcommand)]
+    pub command: BoardSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardSubcommand {
+    /// List board messages.
+    List(BoardListArgs),
+    /// Post a board message.
+    Post(BoardPostArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BoardListArgs {
+    /// Filter by thread id.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// Filter by task id.
+    #[arg(long)]
+    pub task: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardPostArgs {
+    /// Thread the message belongs to.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// Task the message belongs to.
+    #[arg(long)]
+    pub task: Option<String>,
+    /// Message topic.
+    #[arg(long, default_value = "general")]
+    pub topic: String,
+    /// The agent posting the message.
+    #[arg(long)]
+    pub from: Option<String>,
+    /// The message body.
+    pub content: String,
 }
 
 #[derive(Debug, Args)]
@@ -435,6 +481,10 @@ pub struct ExecArgs {
     #[arg(short = 'c', long = "config", value_name = "KEY=VALUE", global = true)]
     pub config_overrides: Vec<String>,
 
+    /// Run the turn inside a dedicated git worktree (created for this invocation).
+    #[arg(long = "worktree", value_name = "NAME", global = true)]
+    pub worktree: Option<String>,
+
     /// JSON Schema file describing the final response shape. The final message is validated
     /// against the schema before the run is reported as completed.
     #[arg(long = "output-schema", value_name = "FILE", global = true)]
@@ -676,7 +726,8 @@ mod tests {
         assert_eq!(args.profile.as_deref(), Some("fast"));
         assert!(args.oss);
 
-        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
         let Some(Command::Exec(args)) = cli.command else {
             panic!("expected exec");
         };
@@ -692,11 +743,15 @@ mod tests {
         assert!(list.json);
 
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "app-server"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "app-server"])
+                .unwrap()
+                .command,
             Some(Command::AppServer)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"])
+                .unwrap()
+                .command,
             Some(Command::Login(_))
         ));
     }

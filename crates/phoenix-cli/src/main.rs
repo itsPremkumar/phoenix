@@ -5,6 +5,7 @@
 
 mod app_server;
 mod apply;
+mod board;
 mod cli;
 mod doctor;
 mod exec;
@@ -102,7 +103,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Models(args)) => {
             let json = matches!(
                 args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json: true }))
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
+                    json: true
+                }))
             );
             match models::list(json) {
                 Ok(()) => Ok(()),
@@ -119,6 +122,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Board(args)) => {
+            let result = match args.command {
+                cli::BoardSubcommand::List(a) => {
+                    board::list(a.thread.as_deref(), a.task.as_deref(), a.json).await
+                }
+                cli::BoardSubcommand::Post(a) => {
+                    board::post(
+                        a.thread.as_deref(),
+                        a.task.as_deref(),
+                        &a.topic,
+                        a.from.as_deref(),
+                        &a.content,
+                    )
+                    .await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
@@ -140,12 +167,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
         Some(cli::Command::Threads(args)) => {
-            let result = match args.command.unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs { json: false })) {
-                cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
-                cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
-            };
+            let result =
+                match args
+                    .command
+                    .unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs {
+                        json: false,
+                    })) {
+                    cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
+                    cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
+                };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -174,7 +206,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
     }
 }
 

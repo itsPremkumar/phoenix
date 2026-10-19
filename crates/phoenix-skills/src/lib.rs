@@ -106,8 +106,8 @@ fn parse_skill(path: &Path, source: SkillSource) -> Result<Skill, SkillError> {
         }
     }
     let name = name.ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `name`")))?;
-    let description =
-        description.ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `description`")))?;
+    let description = description
+        .ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `description`")))?;
     if name.trim().is_empty() || description.trim().is_empty() {
         return Err(SkillError::Invalid(format!(
             "{path:?}: `name` and `description` are required"
@@ -174,7 +174,12 @@ pub fn default_skill_dirs(workspace_root: Option<&Path>) -> Vec<PathBuf> {
     } else if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         dirs.push(PathBuf::from(xdg).join("phoenix").join("skills"));
     } else if let Ok(home) = std::env::var("HOME") {
-        dirs.push(PathBuf::from(home).join(".config").join("phoenix").join("skills"));
+        dirs.push(
+            PathBuf::from(home)
+                .join(".config")
+                .join("phoenix")
+                .join("skills"),
+        );
     }
     if let Some(root) = workspace_root {
         dirs.push(root.join(".phoenix").join("skills"));

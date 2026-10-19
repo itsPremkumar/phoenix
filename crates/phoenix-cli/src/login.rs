@@ -32,8 +32,17 @@ pub fn login(provider: &str, api_key: Option<String>) -> Result<()> {
     let mut store = read_store();
     let providers = store
         .as_object_mut()
-        .and_then(|root| root.entry("providers").or_insert_with(|| json!({})).as_object_mut())
-        .ok_or_else(|| anyhow::anyhow!("credential store is corrupt; delete {}", auth_store_path().display()))?;
+        .and_then(|root| {
+            root.entry("providers")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "credential store is corrupt; delete {}",
+                auth_store_path().display()
+            )
+        })?;
     providers.insert(provider.to_string(), Value::String(key));
     write_store(&store)?;
     println!(

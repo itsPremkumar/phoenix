@@ -14,6 +14,7 @@ path = "src/main.rs"
 axum.workspace = true
 tracing-subscriber.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 phoenix-agent.workspace = true
 phoenix-api.workspace = true
 phoenix-apply-patch.workspace = true

@@ -21,6 +21,29 @@ pub fn create(name: &str, path: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+/// Create a worktree for a single run and return its path.
+///
+/// The worktree lives under the system temp directory so a failed run never leaves a
+/// checkout behind in the repository.
+pub fn create_for_run(name: &str) -> Result<PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) {
+        bail!("worktree name must be a simple identifier");
+    }
+    let target = std::env::temp_dir().join(format!("phoenix-worktree-{name}"));
+    if target.exists() {
+        let _ = std::fs::remove_dir_all(&target);
+    }
+    let status = Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(&target)
+        .status()
+        .context("cannot invoke git")?;
+    if !status.success() {
+        bail!("git worktree add failed");
+    }
+    Ok(target)
+}
+
 pub fn list() -> Result<()> {
     let output = Command::new("git")
         .args(["worktree", "list", "--porcelain"])

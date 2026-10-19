@@ -33,7 +33,11 @@ pub async fn list(json: bool) -> Result<()> {
             "{:<24} {:<20} {}",
             server.id,
             server.command,
-            if server.enabled { "enabled" } else { "disabled" }
+            if server.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            }
         );
     }
     Ok(())

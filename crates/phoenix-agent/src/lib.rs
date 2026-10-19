@@ -398,6 +398,7 @@ impl AgentRunner {
                         Box::pin(child.execute_turn_inner(
                             child_thread_id,
                             &prompt,
+                            Vec::new(),
                             None,
                             child_cancellation,
                             None,
@@ -456,6 +457,7 @@ impl AgentRunner {
             let result = Box::pin(child.execute_turn_inner(
                 child_thread_id,
                 &prompt,
+                Vec::new(),
                 None,
                 cancellation.child_token(),
                 None,
@@ -869,7 +871,8 @@ impl AgentRunner {
                 },
             }));
         }
-        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
+        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;
+        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
             return self
                 .resolve_approval_needed(
                     call,
@@ -1391,11 +1394,21 @@ impl AgentRunner {
         thread_id: ThreadId,
         content: String,
     ) -> mpsc::Receiver<AgentStreamEvent> {
+        self.execute_turn_stream_cancellable(thread_id, content, CancellationToken::new())
+    }
+
+    /// Execute a streamed turn with cancellation propagated through model and tool calls.
+    pub fn execute_turn_stream_cancellable(
+        &self,
+        thread_id: ThreadId,
+        content: String,
+        cancellation: CancellationToken,
+    ) -> mpsc::Receiver<AgentStreamEvent> {
         let (tx, rx) = mpsc::channel(32);
         let runner = self.clone();
         tokio::spawn(async move {
             let result = runner
-                .execute_turn_with_task_link_stream(thread_id, &content, tx.clone())
+                .execute_turn_with_task_link_stream(thread_id, &content, tx.clone(), cancellation)
                 .await;
             match result {
                 Ok(row) => {
@@ -1425,18 +1438,86 @@ impl AgentRunner {
         thread_id: ThreadId,
         content: &str,
         events: mpsc::Sender<AgentStreamEvent>,
+        cancellation: CancellationToken,
     ) -> Result<MessageRow> {
         self.execute_turn_inner(
             thread_id,
             content,
+            Vec::new(),
             None,
-            CancellationToken::new(),
+            cancellation,
             Some(events),
             None,
             None,
             false,
         )
         .await
+    }
+
+    /// Execute a user turn with attachments (for example image parts) beside the text.
+    pub async fn execute_turn_with_attachments(
+        &self,
+        thread_id: ThreadId,
+        content: &str,
+        attachments: Vec<phoenix_core::ContentPart>,
+    ) -> Result<MessageRow> {
+        self.execute_turn_inner(
+            thread_id,
+            content,
+            attachments,
+            None,
+            CancellationToken::new(),
+            None,
+            None,
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// Stream a user turn with attachments beside the text.
+    pub fn execute_turn_stream_with_attachments(
+        &self,
+        thread_id: ThreadId,
+        content: String,
+        attachments: Vec<phoenix_core::ContentPart>,
+    ) -> mpsc::Receiver<AgentStreamEvent> {
+        let (tx, rx) = mpsc::channel(32);
+        let runner = self.clone();
+        tokio::spawn(async move {
+            let result = runner
+                .execute_turn_inner(
+                    thread_id,
+                    &content,
+                    attachments,
+                    None,
+                    CancellationToken::new(),
+                    Some(tx.clone()),
+                    None,
+                    None,
+                    false,
+                )
+                .await;
+            match result {
+                Ok(row) => {
+                    let _ = tx
+                        .send(AgentStreamEvent::Completed {
+                            message_id: row.id,
+                            run_id: row.run_id.unwrap_or_default(),
+                        })
+                        .await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(AgentStreamEvent::Error {
+                            message: error.public_message(),
+                            cancelled: matches!(error, PhoenixError::Cancelled),
+                        })
+                        .await;
+                }
+            }
+        });
+        rx
     }
 
     /// Execute a scheduler-claimed task through the same persisted Rust run lifecycle as chat.
@@ -1541,6 +1622,7 @@ impl AgentRunner {
         self.execute_turn_inner(
             thread_id,
             content,
+            Vec::new(),
             task_link,
             cancellation,
             None,
@@ -1555,6 +1637,7 @@ impl AgentRunner {
         &self,
         thread_id: ThreadId,
         content: &str,
+        attachments: Vec<phoenix_core::ContentPart>,
         task_link: Option<(TaskId, String)>,
         cancellation: CancellationToken,
         events: Option<mpsc::Sender<AgentStreamEvent>>,
@@ -1580,11 +1663,9 @@ impl AgentRunner {
             .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
         // `default_model` may name a model alias; resolve it to the configured model id.
         // The upstream model name stays the registry's job.
-        let model_id = self
-            .config
-            .resolve_model_id(&model_id)
-            .unwrap_or(model_id);
-        let user_message = Message::user(content);
+        let model_id = self.config.resolve_model_id(&model_id).unwrap_or(model_id);
+        let mut user_message = Message::user(content);
+        user_message.parts.extend(attachments);
         let run_id = run_id_override.unwrap_or_default();
         if !run_precreated {
             self.store
@@ -1765,6 +1846,23 @@ impl AgentRunner {
             .collect::<Vec<_>>();
         if !history.iter().any(|message| message.id == user_message.id) {
             history.push(user_message);
+        }
+        // Compaction: when the thread grows past the configured threshold, the older turns
+        // are replaced by a deterministic summary and only the recent window is sent.
+        let mut compaction_summary: Option<String> = None;
+        let threshold = self.config.agent.compaction_threshold;
+        let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
+        if threshold > 0 && history.len() > threshold && history.len() > keep_recent {
+            let split_at = history.len() - keep_recent;
+            let older = history[..split_at].to_vec();
+            let recent = history[split_at..].to_vec();
+            let summary = summarize_history(&older);
+            compaction_summary = Some(summary.clone());
+            history = vec![Message::system(format!(
+                "Summary of {older_count} earlier messages in this conversation:\n{summary}",
+                older_count = older.len()
+            ))];
+            history.extend(recent);
         }
         let memory_context = if self.config.memory.retrieval_enabled {
             let query = history
@@ -1964,7 +2062,11 @@ impl AgentRunner {
             // Skill index (Codex-style): names + descriptions only; full text loads via the
             // `skill` tool so the prompt stays bounded.
             let skill_dirs = phoenix_skills::default_skill_dirs(
-                self.config.security.workspace_roots.first().map(|p| p.as_path()),
+                self.config
+                    .security
+                    .workspace_roots
+                    .first()
+                    .map(|p| p.as_path()),
             );
             let skills = phoenix_skills::discover_skills(&skill_dirs);
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
@@ -1972,8 +2074,25 @@ impl AgentRunner {
                 system_text.push_str("\n\n");
                 system_text.push_str(&skill_index);
             }
-            request_messages.push(Message::system(system_text));
+            if let Some(summary) = &compaction_summary {
+                system_text.push_str("\n\n");
+                system_text.push_str(&format!(
+                    "Earlier conversation was compacted. Summary:\n{summary}"
+                ));
+            }
+            request_messages.push(Message::system(system_text.clone()));
             request_messages.extend(history.iter().cloned());
+            // Record what actually went into the request so a run can be replayed and
+            // audited fragment by fragment.
+            let fragments =
+                self.context_fragments(&history, &system_text, &memory_context, &skill_index);
+            if let Some(event_tx) = events.as_ref() {
+                let _ = event_tx
+                    .send(AgentStreamEvent::ContextFragments {
+                        fragments: fragments.clone(),
+                    })
+                    .await;
+            }
             let mut request =
                 ChatRequest::new(model_id.clone(), request_messages).with_tools(tool_specs.clone());
             if let Some(max_tokens) = self
@@ -2284,6 +2403,41 @@ fn truncate_text_bytes(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
+/// Build a deterministic summary of the messages that compaction drops.
+///
+/// The summary is derived from the transcript itself (no model call), so compaction is
+/// reproducible and never costs a provider round-trip. Each entry is bounded, and the
+/// whole summary is bounded as well.
+fn summarize_history(messages: &[Message]) -> String {
+    const MAX_ENTRIES: usize = 40;
+    const MAX_ENTRY_BYTES: usize = 240;
+    let mut lines: Vec<String> = Vec::new();
+    for message in messages.iter().take(MAX_ENTRIES) {
+        let raw = message.text();
+        let text = truncate_text_bytes(raw.trim(), MAX_ENTRY_BYTES);
+        if text.is_empty() {
+            continue;
+        }
+        let role = match message.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+            Role::System => "system",
+            Role::Tool => "tool",
+        };
+        lines.push(format!("- {role}: {text}"));
+    }
+    if messages.len() > MAX_ENTRIES {
+        lines.push(format!(
+            "- (… {} more messages)",
+            messages.len() - MAX_ENTRIES
+        ));
+    }
+    if lines.is_empty() {
+        return "(no summarised content)".into();
+    }
+    truncate_text_bytes(&lines.join("\n"), 8 * 1024).to_string()
+}
+
 fn delegation_tool_name(prefix: &str, bot: &BotRow) -> String {
     let mut slug = bot
         .name
@@ -2336,6 +2490,58 @@ pub enum ToolCallStatus {
     Aborted,
 }
 
+/// One assembled piece of a model request's context.
+///
+/// The fragments are what a run actually sent: the system instruction, the memory
+/// context, the skill index and the recent turns. Recording them makes a run
+/// reproducible and its budget visible.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct ContextFragment {
+    /// `system`, `memory`, `skills`, `compaction` or `history`.
+    pub kind: String,
+    /// How many bytes the fragment contributed.
+    pub bytes: usize,
+    /// How many messages the fragment contributed (`history` only).
+    pub messages: usize,
+}
+
+impl AgentRunner {
+    /// Describe the context that went into a model request.
+    fn context_fragments(
+        &self,
+        history: &[Message],
+        system_text: &str,
+        memory_context: &str,
+        skill_index: &str,
+    ) -> Vec<ContextFragment> {
+        let mut fragments = vec![ContextFragment {
+            kind: "system".into(),
+            bytes: system_text.len(),
+            messages: 1,
+        }];
+        if !memory_context.is_empty() {
+            fragments.push(ContextFragment {
+                kind: "memory".into(),
+                bytes: memory_context.len(),
+                messages: 0,
+            });
+        }
+        if !skill_index.is_empty() {
+            fragments.push(ContextFragment {
+                kind: "skills".into(),
+                bytes: skill_index.len(),
+                messages: 0,
+            });
+        }
+        fragments.push(ContextFragment {
+            kind: "history".into(),
+            bytes: history.iter().map(|message| message.text().len()).sum(),
+            messages: history.len(),
+        });
+        fragments
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentStreamEvent {
@@ -2367,6 +2573,10 @@ pub enum AgentStreamEvent {
     TurnDiff {
         run_id: String,
         unified_diff: String,
+    },
+    /// The context fragments that were assembled for a model request.
+    ContextFragments {
+        fragments: Vec<ContextFragment>,
     },
     Completed {
         message_id: String,
@@ -2619,6 +2829,36 @@ mod tests {
     };
     use tempfile::tempdir;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn compaction_summary_is_bounded_and_deterministic() {
+        let messages: Vec<Message> = (0..100)
+            .map(|index| Message::user(format!("message number {index}")))
+            .collect();
+        let summary = summarize_history(&messages);
+        assert!(summary.len() <= 8 * 1024);
+        assert!(summary.contains("message number 0"));
+        assert!(summary.contains("more messages"));
+        // The same input always yields the same summary.
+        assert_eq!(summary, summarize_history(&messages));
+    }
+
+    #[test]
+    fn context_fragments_describe_every_part_of_a_request() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(Vec::new(), registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let runner = AgentRunner::new(store, config, models, tools);
+        let history = vec![Message::user("hello"), Message::assistant("hi")];
+        let fragments = runner.context_fragments(&history, "system text", "memory", "skills");
+        let kinds: Vec<&str> = fragments.iter().map(|f| f.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["system", "memory", "skills", "history"]);
+        assert_eq!(fragments[0].bytes, "system text".len());
+        assert_eq!(fragments[3].messages, 2);
+    }
 
     fn runner(store: Store, config: Config) -> AgentRunner {
         let models = build_router(&config, None, None).unwrap();
@@ -3043,7 +3283,8 @@ mod tests {
                 AgentStreamEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
                 AgentStreamEvent::ToolCallStarted { .. }
                 | AgentStreamEvent::ToolCallCompleted { .. }
-                | AgentStreamEvent::TurnDiff { .. } => {}
+                | AgentStreamEvent::TurnDiff { .. }
+                | AgentStreamEvent::ContextFragments { .. } => {}
                 AgentStreamEvent::Completed { run_id, .. } => completed_run = Some(run_id),
                 AgentStreamEvent::Error { message, .. } => {
                     panic!("unexpected stream failure: {message}")
@@ -3731,7 +3972,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
         let error = runner
-            .execute_turn_with_task_link_stream(thread, "hello", tx)
+            .execute_turn_with_task_link_stream(thread, "hello", tx, CancellationToken::new())
             .await
             .unwrap_err();
         assert!(matches!(error, PhoenixError::Cancelled));
