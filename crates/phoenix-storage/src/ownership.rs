@@ -1,0 +1,199 @@
+//! Ownership scope for user-owned resources.
+//!
+//! Every user-owned table carries an `owner_id` holding a `users.id`. Rows that predate
+//! identity are marked `__legacy__` and are claimed by the first owner account, so an existing
+//! installation is never orphaned.
+//!
+//! Reads are *scoped* by owner: a principal only ever sees the resources it owns. The service
+//! principal (the configured static token) is a machine identity, not a user, so it does not
+//! own rows; it can still read them through an explicit, separately-audited path.
+
+use phoenix_core::{PhoenixError, Result};
+use phoenix_identity::UserId;
+use rusqlite::params;
+
+use crate::store::Store;
+/// Marker used for rows that existed before ownership was introduced.
+pub const LEGACY_OWNER: &str = "__legacy__";
+
+/// The resource families that carry an owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnedResource {
+    Threads,
+    Goals,
+    Tasks,
+    Bots,
+    Swarms,
+    Memories,
+}
+
+impl OwnedResource {
+    /// The table name backing this resource family.
+    pub fn table(&self) -> &'static str {
+        match self {
+            OwnedResource::Threads => "threads",
+            OwnedResource::Goals => "goals",
+            OwnedResource::Tasks => "tasks",
+            OwnedResource::Bots => "bots",
+            OwnedResource::Swarms => "swarms",
+            OwnedResource::Memories => "memory_items",
+        }
+    }
+}
+
+/// The result of an ownership check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ownership {
+    /// The requesting principal owns the resource.
+    Owned,
+    /// The resource exists but belongs to a different principal.
+    Foreign,
+    /// The resource does not exist.
+    Missing,
+}
+
+impl Store {
+    /// Read the owner of a resource row.
+    pub async fn resource_owner(
+        &self,
+        resource: OwnedResource,
+        id: &str,
+    ) -> Result<Option<String>> {
+        let pool = self.pool.clone();
+        let table = resource.table();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let sql = format!("SELECT owner_id FROM {table} WHERE id = ?1");
+                match conn.query_row(&sql, params![id], |row| row.get::<_, Option<String>>(0)) {
+                    // A row with no owner has not been claimed yet, which is the same situation
+                    // as a row explicitly marked as legacy.
+                    Ok(Some(owner)) => Ok(Some(owner)),
+                    Ok(None) => Ok(Some(LEGACY_OWNER.to_string())),
+                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                    Err(error) => Err(PhoenixError::Storage(error.to_string())),
+                }
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Check whether a principal may act on a resource.
+    ///
+    /// A row owned by the requesting principal is `Owned`. A row owned by somebody else is
+    /// `Foreign`. A row that does not exist is `Missing`. A row still marked as legacy is owned
+    /// by whoever claimed the legacy rows, so it behaves like a normal owned row.
+    pub async fn check_ownership(
+        &self,
+        resource: OwnedResource,
+        id: &str,
+        principal: &phoenix_identity::Principal,
+    ) -> Result<Ownership> {
+        match self.resource_owner(resource, id).await? {
+            None => Ok(Ownership::Missing),
+            Some(owner) => {
+                if owner == LEGACY_OWNER {
+                    return Ok(Ownership::Owned);
+                }
+                if principal.can_own_resources() && owner == principal.id.to_string() {
+                    Ok(Ownership::Owned)
+                } else {
+                    Ok(Ownership::Foreign)
+                }
+            }
+        }
+    }
+
+    /// Set the owner of a resource row.
+    pub async fn set_resource_owner(
+        &self,
+        resource: OwnedResource,
+        id: &str,
+        owner: &str,
+    ) -> Result<bool> {
+        let pool = self.pool.clone();
+        let table = resource.table();
+        let id = id.to_string();
+        let owner = owner.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let sql = format!("UPDATE {table} SET owner_id = ?2 WHERE id = ?1");
+                let changed = conn
+                    .execute(&sql, params![id, owner])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Claim every legacy (pre-identity) row for the given owner.
+    ///
+    /// Returns the number of rows claimed per resource family.
+    pub async fn claim_legacy_rows(
+        &self,
+        owner: UserId,
+    ) -> Result<Vec<(OwnedResource, usize)>> {
+        let pool = self.pool.clone();
+        let owner = owner.to_string();
+        let resources = [
+            OwnedResource::Threads,
+            OwnedResource::Goals,
+            OwnedResource::Tasks,
+            OwnedResource::Bots,
+            OwnedResource::Swarms,
+            OwnedResource::Memories,
+        ];
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let mut claimed = Vec::with_capacity(resources.len());
+                for resource in resources {
+                    let sql = format!(
+                        "UPDATE {table} SET owner_id = ?1 WHERE owner_id IS NULL OR owner_id = ?2",
+                        table = resource.table()
+                    );
+                    let changed = conn
+                        .execute(&sql, params![owner, LEGACY_OWNER])
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    claimed.push((resource, changed));
+                }
+                Ok(claimed)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Count the rows still awaiting a legacy claim.
+    pub async fn count_legacy_rows(&self) -> Result<usize> {
+        let pool = self.pool.clone();
+        let resources = [
+            OwnedResource::Threads,
+            OwnedResource::Goals,
+            OwnedResource::Tasks,
+            OwnedResource::Bots,
+            OwnedResource::Swarms,
+            OwnedResource::Memories,
+        ];
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let mut total = 0usize;
+                for resource in resources {
+                    let sql = format!(
+                        "SELECT COUNT(*) FROM {table} WHERE owner_id IS NULL OR owner_id = ?1",
+                        table = resource.table()
+                    );
+                    let count: i64 = conn
+                        .query_row(&sql, params![LEGACY_OWNER], |row| row.get(0))
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    total += count as usize;
+                }
+                Ok(total)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+}

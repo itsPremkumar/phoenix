@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 phoenix-core.workspace = true
+phoenix-identity.workspace = true
 chrono.workspace = true
 parking_lot.workspace = true
 rusqlite.workspace = true

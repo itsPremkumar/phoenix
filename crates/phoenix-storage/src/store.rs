@@ -68,6 +68,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0012_task_swarm_assignments",
         include_str!("../../../migrations/0012_task_swarm_assignments.sql"),
     ),
+    (
+        "0013_identity",
+        include_str!("../../../migrations/0013_identity.sql"),
+    ),
+    (
+        "0014_owner_scope",
+        include_str!("../../../migrations/0014_owner_scope.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
