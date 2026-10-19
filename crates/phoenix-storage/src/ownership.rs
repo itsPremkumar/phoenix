@@ -132,10 +132,7 @@ impl Store {
     /// Claim every legacy (pre-identity) row for the given owner.
     ///
     /// Returns the number of rows claimed per resource family.
-    pub async fn claim_legacy_rows(
-        &self,
-        owner: UserId,
-    ) -> Result<Vec<(OwnedResource, usize)>> {
+    pub async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
         let pool = self.pool.clone();
         let owner = owner.to_string();
         let resources = [
@@ -191,6 +188,42 @@ impl Store {
                     total += count as usize;
                 }
                 Ok(total)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// List the ids of a resource family owned by the given owner.
+    ///
+    /// Unclaimed (legacy) rows are included, so an installation that has not been claimed yet
+    /// still shows its existing resources to the operator who owns the installation.
+    pub async fn list_owned_ids(
+        &self,
+        resource: OwnedResource,
+        owner: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let pool = self.pool.clone();
+        let table = resource.table();
+        let owner = owner.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let sql = format!(
+                    "SELECT id FROM {table}
+                     WHERE owner_id = ?1 OR owner_id IS NULL OR owner_id = ?2
+                     ORDER BY created_at ASC LIMIT ?3"
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = stmt
+                    .query_map(params![owner, LEGACY_OWNER, limit as i64], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
             })
         })
         .await

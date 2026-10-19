@@ -869,7 +869,8 @@ impl AgentRunner {
                 },
             }));
         }
-        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
+        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;
+        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
             return self
                 .resolve_approval_needed(
                     call,
@@ -1391,11 +1392,21 @@ impl AgentRunner {
         thread_id: ThreadId,
         content: String,
     ) -> mpsc::Receiver<AgentStreamEvent> {
+        self.execute_turn_stream_cancellable(thread_id, content, CancellationToken::new())
+    }
+
+    /// Execute a streamed turn with cancellation propagated through model and tool calls.
+    pub fn execute_turn_stream_cancellable(
+        &self,
+        thread_id: ThreadId,
+        content: String,
+        cancellation: CancellationToken,
+    ) -> mpsc::Receiver<AgentStreamEvent> {
         let (tx, rx) = mpsc::channel(32);
         let runner = self.clone();
         tokio::spawn(async move {
             let result = runner
-                .execute_turn_with_task_link_stream(thread_id, &content, tx.clone())
+                .execute_turn_with_task_link_stream(thread_id, &content, tx.clone(), cancellation)
                 .await;
             match result {
                 Ok(row) => {
@@ -1425,12 +1436,13 @@ impl AgentRunner {
         thread_id: ThreadId,
         content: &str,
         events: mpsc::Sender<AgentStreamEvent>,
+        cancellation: CancellationToken,
     ) -> Result<MessageRow> {
         self.execute_turn_inner(
             thread_id,
             content,
             None,
-            CancellationToken::new(),
+            cancellation,
             Some(events),
             None,
             None,
@@ -1580,10 +1592,7 @@ impl AgentRunner {
             .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
         // `default_model` may name a model alias; resolve it to the configured model id.
         // The upstream model name stays the registry's job.
-        let model_id = self
-            .config
-            .resolve_model_id(&model_id)
-            .unwrap_or(model_id);
+        let model_id = self.config.resolve_model_id(&model_id).unwrap_or(model_id);
         let user_message = Message::user(content);
         let run_id = run_id_override.unwrap_or_default();
         if !run_precreated {
@@ -1964,7 +1973,11 @@ impl AgentRunner {
             // Skill index (Codex-style): names + descriptions only; full text loads via the
             // `skill` tool so the prompt stays bounded.
             let skill_dirs = phoenix_skills::default_skill_dirs(
-                self.config.security.workspace_roots.first().map(|p| p.as_path()),
+                self.config
+                    .security
+                    .workspace_roots
+                    .first()
+                    .map(|p| p.as_path()),
             );
             let skills = phoenix_skills::discover_skills(&skill_dirs);
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
@@ -3731,7 +3744,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
         let error = runner
-            .execute_turn_with_task_link_stream(thread, "hello", tx)
+            .execute_turn_with_task_link_stream(thread, "hello", tx, CancellationToken::new())
             .await
             .unwrap_err();
         assert!(matches!(error, PhoenixError::Cancelled));

@@ -176,7 +176,10 @@ impl ChatProvider for ProviderAdapter {
                         .send()
                         .await
                         .map_err(|e| {
-                            phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                            phoenix_core::PhoenixError::provider(
+                                self.inner.id.clone(),
+                                e.to_string(),
+                            )
                         })?;
                     let status = resp.status();
                     if !status.is_success() {

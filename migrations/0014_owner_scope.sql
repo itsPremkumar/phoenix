@@ -8,12 +8,12 @@
 -- it does not own only where the route explicitly allows it, and may never write a resource
 -- owned by another user.
 
-ALTER TABLE threads ADD COLUMN owner_id TEXT;
-ALTER TABLE goals ADD COLUMN owner_id TEXT;
-ALTER TABLE tasks ADD COLUMN owner_id TEXT;
-ALTER TABLE bots ADD COLUMN owner_id TEXT;
-ALTER TABLE swarms ADD COLUMN owner_id TEXT;
-ALTER TABLE memory_items ADD COLUMN owner_id TEXT;
+ALTER TABLE threads ADD COLUMN owner_id TEXT NOT NULL DEFAULT '__legacy__';
+ALTER TABLE goals ADD COLUMN owner_id TEXT NOT NULL DEFAULT '__legacy__';
+ALTER TABLE tasks ADD COLUMN owner_id TEXT NOT NULL DEFAULT '__legacy__';
+ALTER TABLE bots ADD COLUMN owner_id TEXT NOT NULL DEFAULT '__legacy__';
+ALTER TABLE swarms ADD COLUMN owner_id TEXT NOT NULL DEFAULT '__legacy__';
+ALTER TABLE memory_items ADD COLUMN owner_id TEXT NOT NULL DEFAULT '__legacy__';
 
 UPDATE threads SET owner_id = '__legacy__' WHERE owner_id IS NULL;
 UPDATE goals SET owner_id = '__legacy__' WHERE owner_id IS NULL;

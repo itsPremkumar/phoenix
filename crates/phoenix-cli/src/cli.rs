@@ -57,8 +57,67 @@ pub enum Command {
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
+    /// Manage Phoenix accounts, sessions and personal access tokens.
+    Auth(AuthArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix auth`.
+#[derive(Debug, Args)]
+pub struct AuthArgs {
+    #[command(subcommand)]
+    pub command: AuthSubcommand,
+    /// Account email. Read from the terminal when omitted.
+    #[arg(long, global = true)]
+    pub email: Option<String>,
+    /// Account password. Read from the terminal when omitted.
+    #[arg(long, global = true)]
+    pub password: Option<String>,
+    /// Display name for a newly created account.
+    #[arg(long, global = true)]
+    pub display_name: Option<String>,
+}
+
+/// The `phoenix auth` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AuthSubcommand {
+    /// Show the authentication state and the registered accounts.
+    Status,
+    /// Create the first owner account.
+    Init,
+    /// Sign in and store the session locally.
+    Login,
+    /// Issue a personal access token for the signed-in account.
+    Token(AuthTokenArgs),
+    /// List the signed-in account's personal access tokens.
+    Tokens,
+    /// Revoke a personal access token.
+    Revoke(AuthRevokeArgs),
+    /// Show the signed-in account.
+    Whoami,
+}
+
+/// Arguments for `phoenix auth token`.
+#[derive(Debug, Args)]
+pub struct AuthTokenArgs {
+    /// A label for the token.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Restrict the token to a permission scope, e.g. `threads:read`.
+    #[arg(long = "scope")]
+    pub scope: Vec<String>,
+    /// Expire the token after this many days.
+    #[arg(long)]
+    pub expires_in_days: Option<i64>,
+}
+
+/// Arguments for `phoenix auth revoke`.
+#[derive(Debug, Args)]
+pub struct AuthRevokeArgs {
+    /// The token identifier to revoke.
+    #[arg(value_name = "TOKEN_ID")]
+    pub token_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -676,7 +735,8 @@ mod tests {
         assert_eq!(args.profile.as_deref(), Some("fast"));
         assert!(args.oss);
 
-        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
         let Some(Command::Exec(args)) = cli.command else {
             panic!("expected exec");
         };
@@ -692,11 +752,15 @@ mod tests {
         assert!(list.json);
 
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "app-server"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "app-server"])
+                .unwrap()
+                .command,
             Some(Command::AppServer)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"])
+                .unwrap()
+                .command,
             Some(Command::Login(_))
         ));
     }

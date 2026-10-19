@@ -1,9 +1,12 @@
 //! HTTP API and embedded Phoenix workspace.
 
+pub mod auth;
+pub mod ownership;
+pub mod routes;
 mod workforce;
 
 use axum::{
-    extract::{Path, State},
+    extract::{FromRequestParts, Path, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -17,6 +20,7 @@ use futures_util::StreamExt;
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, GoalId, PhoenixError, RunId, TaskId, ThreadId};
+use phoenix_identity::Principal;
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
@@ -30,14 +34,96 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::auth::AuthService;
+
+/// Shared services available to every route.
 #[derive(Clone)]
-struct AppState {
-    store: Store,
-    config: Config,
-    agent: AgentRunner,
-    tools: ToolRegistry,
-    plugin_statuses: Vec<PluginStatus>,
-    memory: MemoryService,
+pub struct AppState {
+    pub(crate) store: Store,
+    pub(crate) config: Config,
+    pub(crate) agent: AgentRunner,
+    pub(crate) tools: ToolRegistry,
+    pub(crate) plugin_statuses: Vec<PluginStatus>,
+    pub(crate) memory: MemoryService,
+    /// Identity and authorization.
+    pub(crate) auth: AuthService,
+}
+
+impl AppState {
+    /// The session token presented by the caller, if any.
+    ///
+    /// A browser sends it in the session cookie; a script sends it in the `Authorization`
+    /// header.
+    pub fn session_token(&self, headers: &HeaderMap) -> Option<String> {
+        if let Some(cookie) = self.cookie_value(headers, self.auth.cookie_name()) {
+            if !cookie.is_empty() {
+                return Some(cookie);
+            }
+        }
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
+    /// Read one cookie from the request headers.
+    fn cookie_value(&self, headers: &HeaderMap, name: &str) -> Option<String> {
+        let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+        for part in raw.split(';') {
+            let part = part.trim();
+            if let Some(value) = part.strip_prefix(name) {
+                if let Some(value) = value.strip_prefix('=') {
+                    return Some(value.trim().to_string());
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The resolved identity of the caller.
+///
+/// This extractor never fails: an unauthenticated request yields the anonymous principal, and
+/// route-level permission checks decide whether that is acceptable. Routes that need an
+/// authenticated caller use [`crate::RequireAuth`] instead.
+impl FromRequestParts<AppState> for Principal {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(parts
+            .extensions
+            .get::<Principal>()
+            .cloned()
+            .unwrap_or_else(Principal::anonymous))
+    }
+}
+
+/// Extractor that rejects a request without an authenticated principal.
+#[derive(Debug, Clone, Copy)]
+pub struct RequireAuth;
+
+impl<S: Send + Sync> FromRequestParts<S> for RequireAuth {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let principal = parts.extensions.get::<Principal>();
+        match principal {
+            Some(principal) if principal.is_authenticated() => Ok(RequireAuth),
+            _ => Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "authentication required"})),
+            )
+                .into_response()),
+        }
+    }
 }
 
 /// Construct the local HTTP transport and delegate turns to the Rust agent runtime.
@@ -72,6 +158,10 @@ pub fn router_with_plugin_status(
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
         .with_retention_days(config.memory.retention_days);
     let api_token = config.server.api_token.clone();
+    let auth_enabled = config.auth.enabled;
+    let auth = AuthService::new(store.clone(), &config)
+        .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
+    let auth_for_middleware = auth.clone();
     let app = Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
@@ -153,7 +243,28 @@ pub fn router_with_plugin_status(
             "/api/threads/{thread_id}/runs/stream",
             axum::routing::post(stream_message),
         )
+        .merge(routes::auth::router())
         .merge(workforce::router())
+        .layer(middleware::from_fn(
+            move |headers: HeaderMap, request, next: Next| {
+                let static_token = api_token
+                    .as_ref()
+                    .map(|token| token.expose().to_string())
+                    .unwrap_or_default();
+                let middleware_auth = auth_for_middleware.clone();
+                async move {
+                    authenticate(
+                        headers,
+                        request,
+                        next,
+                        static_token.as_str(),
+                        middleware_auth,
+                        auth_enabled,
+                    )
+                    .await
+                }
+            },
+        ))
         .layer(cors)
         .with_state(AppState {
             store: store.clone(),
@@ -162,48 +273,113 @@ pub fn router_with_plugin_status(
             tools,
             plugin_statuses,
             memory,
+            auth,
         });
-    if let Some(token) = api_token.filter(|token| !token.is_empty()) {
-        app.layer(middleware::from_fn(
-            move |headers: HeaderMap, request, next: Next| {
-                let token = token.clone();
-                async move { authenticate_bearer(headers, request, next, token.expose()).await }
-            },
-        ))
-    } else {
-        app
-    }
+    app
 }
 
-async fn authenticate_bearer(
+/// Resolve the caller's principal and enforce the configured access policy.
+async fn authenticate(
     headers: HeaderMap,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: Next,
-    expected: &str,
+    static_token: &str,
+    auth: AuthService,
+    auth_enabled: bool,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
-    if !request.uri().path().starts_with("/api/") || request.method() == axum::http::Method::OPTIONS
-    {
-        return next.run(request).await;
+    let is_api = request.uri().path().starts_with("/api/");
+    let is_preflight = request.method() == axum::http::Method::OPTIONS;
+
+    let cookies = parse_cookies(&headers);
+    let principal = match auth.resolve(&headers, &cookies).await {
+        Ok(principal) => principal,
+        Err(error) => {
+            if !is_api || is_preflight {
+                return next.run(request).await;
+            }
+            let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer"),
+            );
+            return response;
+        }
+    };
+
+    if is_api && !is_preflight {
+        // The public authentication endpoints must stay reachable before an account exists.
+        if !is_public_auth_route(request.uri().path()) {
+            let authenticated = principal.is_authenticated();
+            if auth_enabled && !authenticated {
+                let mut response = api_error(StatusCode::UNAUTHORIZED, "authentication required");
+                response.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    axum::http::HeaderValue::from_static("Bearer"),
+                );
+                return response;
+            }
+            if !auth_enabled && !static_token.is_empty() && !authenticated {
+                // Single-operator mode with a configured static token: the token is the only
+                // accepted credential.
+                let mut response =
+                    api_error(StatusCode::UNAUTHORIZED, "valid bearer token required");
+                response.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    axum::http::HeaderValue::from_static("Bearer"),
+                );
+                return response;
+            }
+
+            // Ownership: a resource owned by another account is neither readable nor writable
+            // here. A resource that does not exist is left to the handler, which answers `404`
+            // for a well-formed identifier and `400` for a malformed one.
+            match ownership::check(auth.store(), &principal, request.uri().path()).await {
+                ownership::OwnershipVerdict::Allowed => {}
+                ownership::OwnershipVerdict::Forbidden => {
+                    return api_error(
+                        StatusCode::FORBIDDEN,
+                        "this resource belongs to another account",
+                    );
+                }
+                ownership::OwnershipVerdict::NotFound => {}
+            }
+        }
     }
-    let supplied = headers
-        .get(header::AUTHORIZATION)
+
+    request.extensions_mut().insert(principal);
+    next.run(request).await
+}
+
+/// Routes that must stay reachable without an account.
+fn is_public_auth_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/v1/auth/setup-status"
+            | "/api/v1/auth/initialize"
+            | "/api/v1/auth/register"
+            | "/api/v1/auth/login/local"
+            | "/api/v1/auth/providers"
+            | "/api/v1/auth/roles"
+            | "/api/v1/auth/logout"
+    )
+}
+
+fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
+    let mut cookies = BTreeMap::new();
+    let Some(raw) = headers
+        .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-    let authenticated = supplied.is_some_and(|value| {
-        use subtle::ConstantTimeEq;
-        value.len() == expected.len() && bool::from(value.as_bytes().ct_eq(expected.as_bytes()))
-    });
-    if authenticated {
-        next.run(request).await
-    } else {
-        let mut response = api_error(StatusCode::UNAUTHORIZED, "valid bearer token required");
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            axum::http::HeaderValue::from_static("Bearer"),
-        );
-        response
+    else {
+        return cookies;
+    };
+    for part in raw.split(';') {
+        let part = part.trim();
+        if let Some((name, value)) = part.split_once('=') {
+            cookies.insert(name.trim().to_string(), value.trim().to_string());
+        }
     }
+    cookies
 }
 
 async fn index() -> Html<&'static str> {
@@ -286,18 +462,27 @@ fn default_memory_salience() -> f64 {
 
 async fn search_memory(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<MemorySearchQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(20).clamp(1, 50);
+    let owned = owned_ids(
+        &state,
+        &principal,
+        phoenix_storage::OwnedResource::Memories,
+    )
+    .await;
     let result = match query.q.as_deref().filter(|q| !q.trim().is_empty()) {
         Some(q) => state.memory.search(q, Some("workspace"), limit).await.map(|hits| {
-            json!({"data":hits.into_iter().map(|hit| json!({"item":hit.item,"relevance":hit.score})).collect::<Vec<_>>()})
+            json!({"data":hits.into_iter().filter(|hit| owned.as_ref().is_none_or(|ids| ids.contains(&hit.item.id.to_string()))).map(|hit| json!({"item":hit.item,"relevance":hit.score})).collect::<Vec<_>>()})
         }),
         None => state
             .memory
             .list("workspace", limit)
             .await
-            .map(|items| json!({"data":items})),
+            .map(|items| {
+                json!({"data":items.into_iter().filter(|item| owned.as_ref().is_none_or(|ids| ids.contains(&item.id.to_string()))).collect::<Vec<_>>()})
+            }),
     };
     match result {
         Ok(body) => Json(body).into_response(),
@@ -308,6 +493,7 @@ async fn search_memory(
 
 async fn create_memory(
     State(state): State<AppState>,
+    principal: Principal,
     Json(request): Json<MemoryCreateRequest>,
 ) -> Response {
     if request.tags.len() > 32 {
@@ -335,6 +521,20 @@ async fn create_memory(
         Err(PhoenixError::Invalid(message)) => return api_error(StatusCode::BAD_REQUEST, message),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
+    // The creator owns the memory.
+    if let Some(owner) = resolve_owner(&state, &principal).await {
+        if let Err(error) = state
+            .store
+            .set_resource_owner(
+                phoenix_storage::OwnedResource::Memories,
+                &id.to_string(),
+                &owner,
+            )
+            .await
+        {
+            tracing::warn!(%error, "failed to record memory ownership");
+        }
+    }
     match state.memory.get(&id).await {
         Ok(Some(item)) => (StatusCode::CREATED, Json(json!({"data":item}))).into_response(),
         Ok(None) => api_error(
@@ -687,18 +887,75 @@ async fn stream_run_events(
     );
     response
 }
-async fn list_threads(State(state): State<AppState>) -> Response {
+async fn list_threads(State(state): State<AppState>, principal: Principal) -> Response {
     match state.store.list_threads(200).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(thread_json).collect::<Vec<_>>()}))
-            .into_response(),
+        Ok(rows) => {
+            // A principal only sees the threads it owns.
+            let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Threads).await;
+            let data = rows
+                .into_iter()
+                .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+                .map(thread_json)
+                .collect::<Vec<_>>();
+            Json(json!({"data": data})).into_response()
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }
 
-async fn list_goals(State(state): State<AppState>) -> Response {
+/// The ids of a resource family that the principal owns.
+///
+/// Returns `None` when the principal is not a user and therefore sees every resource. A user
+/// always gets an explicit list: a lookup failure yields an empty list, so a storage error
+/// hides resources rather than exposing them.
+async fn owned_ids(
+    state: &AppState,
+    principal: &Principal,
+    resource: phoenix_storage::OwnedResource,
+) -> Option<Vec<String>> {
+    if !principal.can_own_resources() {
+        return None;
+    }
+    match state
+        .store
+        .list_owned_ids(resource, &principal.id.to_string(), 10_000)
+        .await
+    {
+        Ok(ids) => Some(ids),
+        Err(error) => {
+            tracing::warn!(%error, "failed to list owned resources");
+            Some(Vec::new())
+        }
+    }
+}
+
+/// The owner to stamp on a newly created resource.
+///
+/// A user owns what it creates. The machine identity owns nothing, but in a single-operator
+/// installation the operator's own automation acts on behalf of the sole owner account, so its
+/// resources are attributed there rather than left unclaimed.
+async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<String> {
+    if principal.can_own_resources() {
+        return Some(principal.id.to_string());
+    }
+    match state.store.list_users().await {
+        Ok(users) if users.len() == 1 => Some(users[0].id.to_string()),
+        _ => None,
+    }
+}
+
+async fn list_goals(State(state): State<AppState>, principal: Principal) -> Response {
     match state.store.list_goals(200).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(goal_json).collect::<Vec<_>>()}))
-            .into_response(),
+        Ok(rows) => {
+            // A principal only sees the goals it owns.
+            let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Goals).await;
+            let data = rows
+                .into_iter()
+                .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+                .map(goal_json)
+                .collect::<Vec<_>>();
+            Json(json!({"data": data})).into_response()
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -710,7 +967,11 @@ struct CreateGoal {
     plan: Option<String>,
 }
 
-async fn create_goal(State(state): State<AppState>, Json(input): Json<CreateGoal>) -> Response {
+async fn create_goal(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(input): Json<CreateGoal>,
+) -> Response {
     let title = input.title.trim();
     if title.is_empty()
         || title.len() > 512
@@ -738,7 +999,23 @@ async fn create_goal(State(state): State<AppState>, Json(input): Json<CreateGoal
         result: None,
     };
     match state.store.insert_goal(&goal).await {
-        Ok(()) => (StatusCode::CREATED, Json(goal_json(goal))).into_response(),
+        Ok(()) => {
+            // The creator owns the goal.
+            if let Some(owner) = resolve_owner(&state, &principal).await {
+                if let Err(error) = state
+                    .store
+                    .set_resource_owner(
+                        phoenix_storage::OwnedResource::Goals,
+                        &goal.id,
+                        &owner,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "failed to record goal ownership");
+                }
+            }
+            (StatusCode::CREATED, Json(goal_json(goal))).into_response()
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -1525,21 +1802,41 @@ struct CreateThread {
     workspace: Option<String>,
 }
 
-async fn create_thread(State(state): State<AppState>, Json(input): Json<CreateThread>) -> Response {
+async fn create_thread(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(input): Json<CreateThread>,
+) -> Response {
     let id = ThreadId::new();
     match state
         .store
         .create_thread(id, input.title.as_deref(), input.workspace.as_deref())
         .await
     {
-        Ok(()) => match state.store.get_thread(id).await {
-            Ok(Some(row)) => (StatusCode::CREATED, Json(thread_json(row))).into_response(),
-            Ok(None) => api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "created thread could not be read back",
-            ),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-        },
+        Ok(()) => {
+            // The creator owns the thread.
+            if let Some(owner) = resolve_owner(&state, &principal).await {
+                if let Err(error) = state
+                    .store
+                    .set_resource_owner(
+                        phoenix_storage::OwnedResource::Threads,
+                        &id.to_string(),
+                        &owner,
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "failed to record thread ownership");
+                }
+            }
+            match state.store.get_thread(id).await {
+                Ok(Some(row)) => (StatusCode::CREATED, Json(thread_json(row))).into_response(),
+                Ok(None) => api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "created thread could not be read back",
+                ),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            }
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }

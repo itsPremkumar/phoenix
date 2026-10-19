@@ -7,6 +7,35 @@ port = 8181
 # api_token = "env:PHOENIX_API_TOKEN"
 # Use a random high-entropy token (32+ random bytes); do not commit literal secrets.
 
+# Identity and authorization.
+#
+# With `enabled = true` every `/api/*` route requires an authenticated principal. Create the
+# first account with `phoenix auth init`; it becomes the owner of any resources that already
+# exist. Further accounts are created by an owner, unless `allow_registration` is turned on.
+#
+# `server.api_token` keeps working as a single-operator machine credential: it resolves to a
+# service principal that is not a user and therefore never owns resources.
+[auth]
+enabled = false
+# Open self-service registration. Leave off unless the listener is reachable by untrusted
+# clients: registration grants a new account a read-only role until an owner promotes it.
+allow_registration = false
+# Browser session lifetime, in hours.
+session_ttl_hours = 24
+# Mark the session cookie `Secure`. Turn off only for plain-HTTP local development.
+secure_cookies = true
+# Role granted to the account created by `phoenix auth init`.
+owner_role = "owner"
+# Custom role grants. Each entry maps a role name to "resource:action" permissions, where
+# `*` is the wildcard. Leave empty to use the built-in policy:
+#   owner   — everything, including user administration
+#   admin   — everything operational
+#   operator— run and edit work
+#   viewer  — read only
+# [auth.roles]
+# operator = ["threads:*", "runs:read", "tasks:execute", "goals:write"]
+# viewer = ["threads:read", "runs:read", "goals:read"]
+
 [database]
 url = "phoenix.db"
 

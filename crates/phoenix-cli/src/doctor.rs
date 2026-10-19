@@ -89,10 +89,10 @@ struct DoctorReport {
 }
 
 /// Run the diagnostic set, print it, and return the process exit code (1 when any check fails).
-pub fn run(args: &DoctorArgs) -> anyhow::Result<i32> {
+pub async fn run(args: &DoctorArgs) -> anyhow::Result<i32> {
     let config_result = Config::load_with_options(ConfigLoadOptions::default());
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let report = build_report(&config_result, &cwd);
+    let report = build_report(&config_result, &cwd).await;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -105,7 +105,7 @@ pub fn run(args: &DoctorArgs) -> anyhow::Result<i32> {
     })
 }
 
-fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -> DoctorReport {
+async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -> DoctorReport {
     let config = config_result.as_ref().ok();
     let checks = vec![
         check_config(config_result),
@@ -113,6 +113,7 @@ fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -> Doct
         check_storage(config, cwd),
         check_models(config),
         check_server(config),
+        check_identity(config, cwd).await,
     ];
     DoctorReport {
         schema_version: 1,
@@ -266,6 +267,79 @@ fn check_models(config: Option<&Config>) -> DoctorCheck {
     }
 }
 
+async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
+    let Some(config) = config else {
+        return DoctorCheck::new(
+            "identity.accounts",
+            "identity",
+            CheckStatus::Warning,
+            "skipped: configuration could not be loaded",
+        );
+    };
+    let check = DoctorCheck::new("identity.accounts", "identity", CheckStatus::Ok, "")
+        .detail(format!("authentication enabled: {}", config.auth.enabled));
+    if !config.auth.enabled {
+        return check
+            .with_status(CheckStatus::Warning)
+            .with_summary("authentication is disabled; every API caller is treated as the operator");
+    }
+    let configured = config.database.url.clone();
+    let path = PathBuf::from(&configured);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    };
+    if !path.exists() {
+        return check
+            .with_status(CheckStatus::Warning)
+            .with_summary("database does not exist yet; run `phoenix auth init` after the first start");
+    }
+    let store = match Store::new(&path) {
+        Ok(store) => store,
+        Err(error) => {
+            return DoctorCheck::new(
+                "identity.accounts",
+                "identity",
+                CheckStatus::Fail,
+                "the identity store could not be opened",
+            )
+            .detail(error.to_string())
+        }
+    };
+    let users = match store.list_users().await {
+        Ok(users) => users,
+        Err(error) => {
+            return DoctorCheck::new(
+                "identity.accounts",
+                "identity",
+                CheckStatus::Fail,
+                "the account list could not be read",
+            )
+            .detail(error.to_string())
+        }
+    };
+    if users.is_empty() {
+        return check
+            .with_status(CheckStatus::Fail)
+            .with_summary("authentication is enabled but no account exists; every request will be rejected")
+            .remediation("Run `phoenix auth init` to create the first owner account.");
+    }
+    check
+        .with_summary(format!("{} account(s) registered", users.len()))
+        .detail(format!(
+            "roles: {}",
+            users
+                .iter()
+                .flat_map(|user| user.roles.iter())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+}
+
 fn check_server(config: Option<&Config>) -> DoctorCheck {
     let Some(config) = config else {
         return DoctorCheck::new(
@@ -387,15 +461,14 @@ mod tests {
             .find(|check| check.id == id)
             .unwrap_or_else(|| panic!("missing check {id}"))
     }
-
-    #[test]
-    fn healthy_environment_reports_no_failures() {
+    #[tokio::test]
+    async fn healthy_environment_reports_no_failures() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config(dir.path());
         config.security.workspace_roots = vec![dir.path().to_path_buf()];
         Store::new(&dir.path().join("phoenix.db")).unwrap();
 
-        let report = build_report(&Ok(config), dir.path());
+        let report = build_report(&Ok(config), dir.path()).await;
         assert_ne!(report.overall_status, CheckStatus::Fail);
         for id in [
             "config.load",
@@ -413,12 +486,11 @@ mod tests {
             .summary
             .contains("migrations applied"));
     }
-
-    #[test]
-    fn missing_configuration_fails_the_report() {
+    #[tokio::test]
+    async fn missing_configuration_fails_the_report() {
         let dir = tempfile::tempdir().unwrap();
         let error = ConfigError::NotFound(vec![PathBuf::from("phoenix.toml")]);
-        let report = build_report(&Err(error), dir.path());
+        let report = build_report(&Err(error), dir.path()).await;
 
         assert_eq!(report.overall_status, CheckStatus::Fail);
         assert_eq!(status_of(&report, "config.load").status, CheckStatus::Fail);
@@ -440,24 +512,22 @@ mod tests {
             CheckStatus::Ok
         );
     }
-
-    #[test]
-    fn non_loopback_server_bind_warns() {
+    #[tokio::test]
+    async fn non_loopback_server_bind_warns() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config(dir.path());
         config.server.bind = "0.0.0.0".into();
-        let report = build_report(&Ok(config), dir.path());
+        let report = build_report(&Ok(config), dir.path()).await;
         assert_eq!(
             status_of(&report, "server.bind").status,
             CheckStatus::Warning
         );
         assert_ne!(report.overall_status, CheckStatus::Fail);
     }
-
-    #[test]
-    fn json_report_is_camel_cased_and_schema_versioned() {
+    #[tokio::test]
+    async fn json_report_is_camel_cased_and_schema_versioned() {
         let dir = tempfile::tempdir().unwrap();
-        let report = build_report(&Ok(test_config(dir.path())), dir.path());
+        let report = build_report(&Ok(test_config(dir.path())), dir.path()).await;
         let value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["schemaVersion"], 1);
         assert!(value["generatedAt"].is_string());
@@ -471,11 +541,10 @@ mod tests {
         assert!(first["details"].is_array());
         assert_eq!(first["id"], "config.load");
     }
-
-    #[test]
-    fn human_output_lists_checks_and_overall_counts() {
+    #[tokio::test]
+    async fn human_output_lists_checks_and_overall_counts() {
         let dir = tempfile::tempdir().unwrap();
-        let report = build_report(&Ok(test_config(dir.path())), dir.path());
+        let report = build_report(&Ok(test_config(dir.path())), dir.path()).await;
         let text = render_human(&report);
         assert!(text.starts_with("phoenix doctor (v"));
         for id in [

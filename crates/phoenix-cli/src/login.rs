@@ -32,8 +32,17 @@ pub fn login(provider: &str, api_key: Option<String>) -> Result<()> {
     let mut store = read_store();
     let providers = store
         .as_object_mut()
-        .and_then(|root| root.entry("providers").or_insert_with(|| json!({})).as_object_mut())
-        .ok_or_else(|| anyhow::anyhow!("credential store is corrupt; delete {}", auth_store_path().display()))?;
+        .and_then(|root| {
+            root.entry("providers")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "credential store is corrupt; delete {}",
+                auth_store_path().display()
+            )
+        })?;
     providers.insert(provider.to_string(), Value::String(key));
     write_store(&store)?;
     println!(
@@ -77,4 +86,40 @@ fn write_store(store: &Value) -> Result<()> {
     std::fs::write(&path, serialized)
         .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(())
+}
+
+/// Store the signed-in Phoenix account session.
+///
+/// The session token lives in the same local credential store as provider API keys, so it is
+/// never written into the configuration file or a command line.
+pub fn store_session(email: &str, token: &str) -> Result<()> {
+    let mut store = read_store();
+    let sessions = store
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("credential store is corrupt"))?;
+    sessions.insert("session".to_string(), json!({"email": email, "token": token}));
+    write_store(&store)
+}
+
+/// Read the stored Phoenix account session, if there is one.
+pub fn load_session() -> Result<Option<(String, String)>> {
+    let store = read_store();
+    let Some(session) = store.get("session").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let email = session.get("email").and_then(Value::as_str).unwrap_or_default();
+    let token = session.get("token").and_then(Value::as_str).unwrap_or_default();
+    if email.is_empty() || token.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((email.to_string(), token.to_string())))
+}
+
+/// Remove the stored Phoenix account session.
+pub fn clear_session() -> Result<()> {
+    let mut store = read_store();
+    if let Some(root) = store.as_object_mut() {
+        root.remove("session");
+    }
+    write_store(&store)
 }
