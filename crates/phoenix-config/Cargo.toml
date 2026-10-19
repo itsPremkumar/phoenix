@@ -10,6 +10,7 @@ license.workspace = true
 phoenix-core.workspace = true
 phoenix-plugins.workspace = true
 phoenix-security.workspace = true
+phoenix-sandbox.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

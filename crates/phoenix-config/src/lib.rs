@@ -551,9 +551,32 @@ pub struct SecurityConfig {
     #[serde(default)]
     pub allow_shell: bool,
     /// `trusted_local` permits operator-selected commands without OS isolation.
-    /// `os_enforced` is rejected until Phoenix ships a verified platform backend.
+    /// `os_enforced` requires a detected platform backend and is rejected otherwise.
     #[serde(default)]
     pub process_sandbox: ProcessSandboxMode,
+    /// Containment scope used when `process_sandbox = "os_enforced"` (Codex's `sandbox_mode`).
+    #[serde(default)]
+    pub sandbox_mode: phoenix_sandbox::SandboxScope,
+    /// Whether sandboxed children may reach the network directly. When an allowlist is
+    /// configured the local proxy is started instead and children are pointed at it.
+    #[serde(default = "default_true")]
+    pub sandbox_network_access: bool,
+    /// Extra writable roots on top of `workspace_roots`, the working directory and the temp
+    /// directory.
+    #[serde(default)]
+    pub sandbox_writable_roots: Vec<PathBuf>,
+    /// Paths sandboxed children may not read (enforced on Linux and macOS; refused on Windows).
+    #[serde(default)]
+    pub sandbox_deny_read: Vec<PathBuf>,
+    /// Hosts the sandboxed network proxy allows (default deny when set and non-empty).
+    #[serde(default)]
+    pub sandbox_allowed_hosts: Vec<String>,
+    /// Whether sandboxed children may reach loopback/private destinations through the proxy.
+    #[serde(default)]
+    pub sandbox_allow_local_binding: bool,
+    /// Keep the system temp directory out of the writable roots.
+    #[serde(default)]
+    pub sandbox_exclude_tmpdir: bool,
     #[serde(default)]
     pub allow_network: bool,
     #[serde(default)]

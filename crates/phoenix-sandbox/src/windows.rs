@@ -1,0 +1,866 @@
+//! Windows containment: restricted-token spawns with capability-SID ACL grants.
+//!
+//! Mechanism (unprivileged, no service or accounts required):
+//!
+//! 1. A random capability SID is persisted per writable root in `sandbox.json`.
+//! 2. The root gets an inheritable `GRANT` ACE for that SID (write + delete + read-control);
+//!    Windows propagates inheritable ACEs to existing descendants when the DACL is set, so
+//!    pre-existing files inside the root stay writable.
+//! 3. The child is started with `CreateProcessAsUserW` using a restricted version of the caller
+//!    token (`WRITE_RESTRICTED | LUA_TOKEN | DISABLE_MAX_PRIVILEGE`, restricted SIDs = the
+//!    capability SIDs). Write access checks use only the restricted SIDs, so writes are allowed
+//!    exactly where capability ACEs were granted; reads keep using the normal SIDs.
+//! 4. The child is assigned to a kill-on-close job object, so a killed helper takes its tree
+//!    down with it.
+//!
+//! Deny-read lists cannot participate in access checks under `WRITE_RESTRICTED`; they are
+//! refused by [`crate::wrap_command`] instead of being ignored (Codex's unelevated backend makes
+//! the same refusal). Network filtering needs WFP and is out of scope for this backend.
+
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
+    INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    AclSizeInformation, AddAce, CreateRestrictedToken, GetAce, GetAclInformation, GetLengthSid,
+    ACL, ACL_REVISION, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE,
+    LUA_TOKEN, SID_AND_ATTRIBUTES, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+    WRITE_RESTRICTED,
+};
+use windows_sys::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
+use windows_sys::Win32::System::Memory::{LocalAlloc, LPTR};
+use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::System::Threading::{
+    CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, ResumeThread,
+    WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE,
+    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
+};
+
+use crate::policy::{SandboxPolicy, SandboxScope};
+use crate::{SandboxError, SANDBOX_HELPER_ENV, SANDBOX_POLICY_ENV};
+
+/// Write-ish access granted to a capability SID on a writable root: generic write (which already
+/// carries synchronize and read-control) plus delete and child-delete.
+const CAPABILITY_WRITE_MASK: u32 = 0x120116 | 0x0001_0000 | 0x0000_0040;
+const INHERIT_BOTH: u8 = 0x01 | 0x02; // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+
+/// Persisted sandbox state (`sandbox.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SandboxState {
+    pub version: u32,
+    /// Lowercased canonical root path -> capability SID.
+    pub roots: BTreeMap<String, String>,
+    /// Capability SID used for read-only runs (grants nothing).
+    pub readonly_sid: String,
+}
+
+impl SandboxState {
+    fn new() -> Self {
+        Self {
+            version: 1,
+            roots: BTreeMap::new(),
+            readonly_sid: random_sid_string(),
+        }
+    }
+}
+
+/// Compact status for `phoenix sandbox status`.
+#[derive(Debug, Clone, Serialize)]
+pub struct WindowsSandboxStatus {
+    pub state_path: PathBuf,
+    pub state_present: bool,
+    pub granted_roots: Vec<String>,
+    pub helper: Option<PathBuf>,
+}
+
+/// Resolve the helper binary: explicit override first, then next to the running executable.
+pub fn helper_path() -> Option<PathBuf> {
+    if let Ok(value) = std::env::var(SANDBOX_HELPER_ENV) {
+        if !value.trim().is_empty() {
+            let candidate = PathBuf::from(value);
+            return candidate.is_file().then_some(candidate);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let mut directory = exe.parent()?.to_path_buf();
+    // Integration tests live in `target/<profile>/deps`; the helper sits one level up.
+    if directory
+        .file_name()
+        .map(|name| name == "deps")
+        .unwrap_or(false)
+    {
+        directory = directory.parent()?.to_path_buf();
+    }
+    let candidate = directory.join("phoenix-sandbox-run.exe");
+    candidate.is_file().then_some(candidate)
+}
+
+/// Load persisted state, if present.
+pub fn load_state() -> Result<Option<SandboxState>, SandboxError> {
+    let path = crate::state::state_path();
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(&path).map_err(|error| {
+        SandboxError::Backend(format!("cannot read `{}`: {error}", path.display()))
+    })?;
+    let state = serde_json::from_str(&raw).map_err(|error| {
+        SandboxError::Backend(format!(
+            "`{}` is not valid sandbox state: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(state))
+}
+
+/// Create the state file when missing. This is `phoenix sandbox setup`; it needs no elevation
+/// because it only writes under the Phoenix home directory.
+pub fn ensure_state() -> Result<SandboxState, SandboxError> {
+    if let Some(state) = load_state()? {
+        return Ok(state);
+    }
+    let state = SandboxState::new();
+    save_state(&state)?;
+    Ok(state)
+}
+
+fn save_state(state: &SandboxState) -> Result<(), SandboxError> {
+    let path = crate::state::state_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            SandboxError::Backend(format!("cannot create `{}`: {error}", parent.display()))
+        })?;
+    }
+    let payload = serde_json::to_string_pretty(state)
+        .map_err(|error| SandboxError::Backend(format!("cannot serialize state: {error}")))?;
+    std::fs::write(&path, payload).map_err(|error| {
+        SandboxError::Backend(format!("cannot write `{}`: {error}", path.display()))
+    })
+}
+
+/// Remove the state file (uninstall after revoking grants).
+pub fn remove_state() -> Result<(), SandboxError> {
+    let path = crate::state::state_path();
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|error| {
+            SandboxError::Backend(format!("cannot remove `{}`: {error}", path.display()))
+        })?;
+    }
+    Ok(())
+}
+
+/// Status for the CLI.
+pub fn status() -> WindowsSandboxStatus {
+    let state = load_state().ok().flatten();
+    WindowsSandboxStatus {
+        state_path: crate::state::state_path(),
+        state_present: state.is_some(),
+        granted_roots: state
+            .map(|state| state.roots.keys().cloned().collect())
+            .unwrap_or_default(),
+        helper: helper_path(),
+    }
+}
+
+/// Revoke every capability ACE recorded in the state file, then delete it. Best-effort per root:
+/// the first failure is reported after every root has been attempted.
+pub fn revoke_all_grants() -> Result<usize, SandboxError> {
+    let Some(state) = load_state()? else {
+        return Ok(0);
+    };
+    let mut revoked = 0usize;
+    let mut first_error: Option<SandboxError> = None;
+    for (root, sid) in &state.roots {
+        match revoke_root_writable(sid, Path::new(root)) {
+            Ok(()) => revoked += 1,
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+    }
+    remove_state()?;
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(revoked),
+    }
+}
+
+/// Run a restricted `cmd.exe /c echo ...` and verify both the spawn and the output path.
+pub fn selftest() -> Result<String, SandboxError> {
+    let policy = SandboxPolicy::read_only();
+    let command = vec![
+        "cmd.exe".to_string(),
+        "/c".to_string(),
+        "echo phoenix-sandbox-ok".to_string(),
+    ];
+    let output = run_sandboxed_with_policy(&policy, &command, true)?;
+    if output.exit_code != 0 {
+        return Err(SandboxError::Backend(format!(
+            "the sandbox self-test command exited with code {}",
+            output.exit_code
+        )));
+    }
+    if !output.stdout.contains("phoenix-sandbox-ok") {
+        return Err(SandboxError::Backend(format!(
+            "the sandbox self-test produced unexpected output: {:?}",
+            output.stdout.trim()
+        )));
+    }
+    Ok("restricted-token sandbox self-test passed".into())
+}
+
+/// Helper entry point: run `command` under the policy delivered through the environment.
+pub fn run_sandboxed(command: &[String]) -> Result<i32, SandboxError> {
+    if command.is_empty() {
+        return Err(SandboxError::Backend(
+            "the sandbox helper needs a command after `--`".into(),
+        ));
+    }
+    let raw = std::env::var(SANDBOX_POLICY_ENV).map_err(|_| {
+        SandboxError::Backend(format!(
+            "`{SANDBOX_POLICY_ENV}` is missing from the environment"
+        ))
+    })?;
+    let policy: SandboxPolicy = serde_json::from_str(&raw)
+        .map_err(|error| SandboxError::Backend(format!("invalid sandbox policy: {error}")))?;
+    let outcome = run_sandboxed_with_policy(&policy, command, false)?;
+    Ok(outcome.exit_code)
+}
+
+struct RunOutcome {
+    exit_code: i32,
+    stdout: String,
+}
+
+fn run_sandboxed_with_policy(
+    policy: &SandboxPolicy,
+    command: &[String],
+    capture_stdout: bool,
+) -> Result<RunOutcome, SandboxError> {
+    policy.validate()?;
+    if policy.scope == SandboxScope::DangerFullAccess {
+        return Err(SandboxError::Unenforceable(
+            "the policy grants full access; there is nothing to contain".into(),
+        ));
+    }
+    if !policy.deny_read.is_empty() {
+        return Err(SandboxError::Unenforceable(
+            "windows unelevated restricted-token sandbox cannot enforce deny-read restrictions \
+             directly; refusing to run unsandboxed"
+                .into(),
+        ));
+    }
+
+    // Resolve the restricted SIDs, granting write access where the policy allows it.
+    let mut restricting_sids: Vec<String> = Vec::new();
+    match policy.scope {
+        SandboxScope::ReadOnly => {
+            let state = ensure_state()?;
+            restricting_sids.push(state.readonly_sid.clone());
+        }
+        SandboxScope::WorkspaceWrite => {
+            let mut state = ensure_state()?;
+            let mut changed = false;
+            for root in &policy.writable_roots {
+                if !root.is_absolute() {
+                    return Err(SandboxError::Unenforceable(format!(
+                        "writable root `{}` is not an absolute path",
+                        root.display()
+                    )));
+                }
+                let key = root_key(root);
+                let sid = match state.roots.get(&key) {
+                    Some(sid) => sid.clone(),
+                    None => {
+                        let sid = random_sid_string();
+                        state.roots.insert(key.clone(), sid.clone());
+                        changed = true;
+                        sid
+                    }
+                };
+                ensure_root_writable(&sid, root)?;
+                restricting_sids.push(sid);
+            }
+            if changed {
+                save_state(&state)?;
+            }
+        }
+        SandboxScope::DangerFullAccess => unreachable!("checked above"),
+    }
+
+    unsafe { spawn_restricted(command, &restricting_sids, capture_stdout) }
+}
+
+unsafe fn spawn_restricted(
+    command: &[String],
+    restricting_sids: &[String],
+    capture_stdout: bool,
+) -> Result<RunOutcome, SandboxError> {
+    // SID string -> SID, kept alive for the whole spawn.
+    let mut sid_pointers: Vec<*mut c_void> = Vec::new();
+    for value in restricting_sids {
+        let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sid: *mut c_void = std::ptr::null_mut();
+        if ConvertStringSidToSidW(wide.as_ptr(), &mut sid) == 0 {
+            return Err(SandboxError::Backend(format!(
+                "cannot turn `{value}` into a SID (error {})",
+                GetLastError()
+            )));
+        }
+        sid_pointers.push(sid);
+    }
+    let result = spawn_restricted_inner(command, &sid_pointers, capture_stdout);
+    for sid in sid_pointers {
+        LocalFree(sid as *mut c_void);
+    }
+    result
+}
+
+unsafe fn spawn_restricted_inner(
+    command: &[String],
+    sid_pointers: &[*mut c_void],
+    capture_stdout: bool,
+) -> Result<RunOutcome, SandboxError> {
+    let mut current_token: HANDLE = std::ptr::null_mut();
+    if OpenProcessToken(
+        GetCurrentProcess(),
+        TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
+        &mut current_token,
+    ) == 0
+    {
+        return Err(SandboxError::Backend(format!(
+            "OpenProcessToken failed with error {}",
+            GetLastError()
+        )));
+    }
+    let mut entries: Vec<SID_AND_ATTRIBUTES> = sid_pointers
+        .iter()
+        .map(|sid| SID_AND_ATTRIBUTES {
+            Sid: *sid,
+            Attributes: 0,
+        })
+        .collect();
+    let mut restricted_token: HANDLE = std::ptr::null_mut();
+    let created = CreateRestrictedToken(
+        current_token,
+        DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED,
+        0,
+        std::ptr::null(),
+        0,
+        std::ptr::null(),
+        entries.len() as u32,
+        entries.as_mut_ptr(),
+        &mut restricted_token,
+    );
+    CloseHandle(current_token);
+    if created == 0 {
+        return Err(SandboxError::Backend(format!(
+            "CreateRestrictedToken failed with error {}",
+            GetLastError()
+        )));
+    }
+
+    // Stdio: inherit the helper's handles (pipes or a ConPTY); fall back to the console.
+    let mut startup: STARTUPINFOW = std::mem::zeroed();
+    startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+    let mut pipe_handles: Vec<HANDLE> = Vec::new();
+    let mut pipe_read: HANDLE = std::ptr::null_mut();
+    if capture_stdout {
+        let mut read_end: HANDLE = std::ptr::null_mut();
+        let mut write_end: HANDLE = std::ptr::null_mut();
+        if CreatePipe(&mut read_end, &mut write_end, std::ptr::null(), 0) == 0 {
+            CloseHandle(restricted_token);
+            return Err(SandboxError::Backend(format!(
+                "CreatePipe failed with error {}",
+                GetLastError()
+            )));
+        }
+        SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(write_end, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        startup.dwFlags |= STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = write_end;
+        startup.hStdError = write_end;
+        pipe_read = read_end;
+        pipe_handles.push(write_end);
+    } else {
+        let input = GetStdHandle(STD_INPUT_HANDLE);
+        let output = GetStdHandle(STD_OUTPUT_HANDLE);
+        let error = GetStdHandle(STD_ERROR_HANDLE);
+        let valid = |handle: HANDLE| !handle.is_null() && handle != INVALID_HANDLE_VALUE;
+        if valid(input) && valid(output) && valid(error) {
+            for handle in [input, output, error] {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            }
+            startup.dwFlags |= STARTF_USESTDHANDLES;
+            startup.hStdInput = input;
+            startup.hStdOutput = output;
+            startup.hStdError = error;
+        }
+    }
+
+    let mut command_line: Vec<u16> = quote_command_line(command)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
+    let spawned = CreateProcessAsUserW(
+        restricted_token,
+        std::ptr::null(),
+        command_line.as_mut_ptr(),
+        std::ptr::null(),
+        std::ptr::null(),
+        1,
+        CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+        std::ptr::null(),
+        std::ptr::null(),
+        &startup,
+        &mut process_info,
+    );
+    CloseHandle(restricted_token);
+    if spawned == 0 {
+        for handle in &pipe_handles {
+            CloseHandle(*handle);
+        }
+        if !pipe_read.is_null() {
+            CloseHandle(pipe_read);
+        }
+        return Err(SandboxError::Backend(format!(
+            "CreateProcessAsUserW failed with error {}",
+            GetLastError()
+        )));
+    }
+
+    let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+    let mut in_job = false;
+    if !job.is_null() {
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &limits as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) != 0
+        {
+            if AssignProcessToJobObject(job, process_info.hProcess) != 0 {
+                in_job = true;
+            } else {
+                tracing::warn!(
+                    "could not assign the sandboxed process to its job object (error {}); \
+                     descendants are not guaranteed to be killed with the helper",
+                    GetLastError()
+                );
+            }
+        }
+    }
+    ResumeThread(process_info.hThread);
+    CloseHandle(process_info.hThread);
+
+    // Read the captured pipe while the child runs so it can never block on a full pipe.
+    let reader = if capture_stdout && !pipe_read.is_null() {
+        for handle in &pipe_handles {
+            CloseHandle(*handle);
+        }
+        let read_handle = pipe_read as isize;
+        Some(std::thread::spawn(move || {
+            use std::io::Read;
+            use std::os::windows::io::FromRawHandle as _;
+            let mut file = unsafe { std::fs::File::from_raw_handle(read_handle as *mut c_void) };
+            let mut buffer = Vec::new();
+            let _ = file.read_to_end(&mut buffer);
+            buffer
+        }))
+    } else {
+        None
+    };
+
+    WaitForSingleObject(process_info.hProcess, INFINITE);
+    let mut exit_code: u32 = 0;
+    GetExitCodeProcess(process_info.hProcess, &mut exit_code);
+    CloseHandle(process_info.hProcess);
+    if in_job {
+        CloseHandle(job);
+    }
+    let stdout = match reader {
+        Some(handle) => match handle.join() {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(_) => String::new(),
+        },
+        None => String::new(),
+    };
+    Ok(RunOutcome {
+        exit_code: exit_code as i32,
+        stdout,
+    })
+}
+
+/// Grant a capability SID write access on `root` (inheritable, so existing descendants are
+/// updated and future children inherit it).
+pub fn ensure_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
+    unsafe {
+        let sid_pointer = sid_to_pointer(sid)?;
+        let result = ensure_ace(sid_pointer, root);
+        LocalFree(sid_pointer as *mut c_void);
+        result
+    }
+}
+
+/// Remove every ACE for `sid` from `root`'s DACL (descendants follow through propagation).
+pub fn revoke_root_writable(sid: &str, root: &Path) -> Result<(), SandboxError> {
+    if !root.exists() {
+        return Ok(());
+    }
+    unsafe {
+        let sid_pointer = sid_to_pointer(sid)?;
+        let result = remove_aces(sid_pointer, root);
+        LocalFree(sid_pointer as *mut c_void);
+        result
+    }
+}
+
+unsafe fn sid_to_pointer(sid: &str) -> Result<*mut c_void, SandboxError> {
+    let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut pointer: *mut c_void = std::ptr::null_mut();
+    if ConvertStringSidToSidW(wide.as_ptr(), &mut pointer) == 0 {
+        return Err(SandboxError::Backend(format!(
+            "cannot turn `{sid}` into a SID (error {})",
+            GetLastError()
+        )));
+    }
+    Ok(pointer)
+}
+
+unsafe fn ensure_ace(sid: *const c_void, root: &Path) -> Result<(), SandboxError> {
+    let wide: Vec<u16> = root
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: *mut c_void = std::ptr::null_mut();
+    let status = GetNamedSecurityInfoW(
+        wide.as_ptr(),
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        &mut dacl,
+        std::ptr::null_mut(),
+        &mut descriptor,
+    );
+    if status != 0 {
+        return Err(SandboxError::Backend(format!(
+            "GetNamedSecurityInfoW failed for `{}` with error {status}",
+            root.display()
+        )));
+    }
+
+    let mut size_info: ACL_SIZE_INFORMATION = std::mem::zeroed();
+    if GetAclInformation(
+        dacl,
+        &mut size_info as *mut _ as *mut c_void,
+        std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+        AclSizeInformation,
+    ) == 0
+    {
+        LocalFree(descriptor);
+        return Err(SandboxError::Backend(format!(
+            "GetAclInformation failed for `{}` with error {}",
+            root.display(),
+            GetLastError()
+        )));
+    }
+
+    // Already granted?
+    for index in 0..size_info.AceCount {
+        let mut ace: *mut c_void = std::ptr::null_mut();
+        if GetAce(dacl, index as u32, &mut ace) == 0 {
+            continue;
+        }
+        let header = ace as *const u8;
+        let ace_type = *header;
+        if ace_type == 0
+        /* ACCESS_ALLOWED_ACE_TYPE */
+        {
+            let ace_sid = header.add(8) as *const c_void;
+            if windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
+                != 0
+            {
+                LocalFree(descriptor);
+                return Ok(());
+            }
+        }
+    }
+
+    let sid_length = GetLengthSid(sid as *mut c_void) as usize;
+    let ace_size = 8 + sid_length;
+    let new_size = size_info.AclBytesInUse as usize + ace_size + 4;
+    let new_dacl = LocalAlloc(LPTR, new_size) as *mut ACL;
+    if new_dacl.is_null() {
+        LocalFree(descriptor);
+        return Err(SandboxError::Backend(
+            "LocalAlloc failed for a new DACL".into(),
+        ));
+    }
+    std::ptr::copy_nonoverlapping(
+        dacl as *const u8,
+        new_dacl as *mut u8,
+        size_info.AclBytesInUse as usize,
+    );
+    (*new_dacl).AclSize = new_size as u16;
+
+    let mut ace_bytes = vec![0u8; ace_size];
+    ace_bytes[0] = 0; // ACCESS_ALLOWED_ACE_TYPE
+    ace_bytes[1] = INHERIT_BOTH;
+    ace_bytes[2..4].copy_from_slice(&(ace_size as u16).to_le_bytes());
+    ace_bytes[4..8].copy_from_slice(&CAPABILITY_WRITE_MASK.to_le_bytes());
+    std::ptr::copy_nonoverlapping(sid as *const u8, ace_bytes.as_mut_ptr().add(8), sid_length);
+    if AddAce(
+        new_dacl,
+        ACL_REVISION as u32,
+        u32::MAX,
+        ace_bytes.as_ptr() as *const c_void,
+        ace_size as u32,
+    ) == 0
+    {
+        LocalFree(new_dacl as *mut c_void);
+        LocalFree(descriptor);
+        return Err(SandboxError::Backend(format!(
+            "AddAce failed for `{}` with error {}",
+            root.display(),
+            GetLastError()
+        )));
+    }
+
+    let applied = SetNamedSecurityInfoW(
+        wide.as_ptr() as *mut u16,
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        new_dacl,
+        std::ptr::null_mut(),
+    );
+    LocalFree(new_dacl as *mut c_void);
+    LocalFree(descriptor);
+    if applied != 0 {
+        return Err(SandboxError::Backend(format!(
+            "SetNamedSecurityInfoW failed for `{}` with error {applied}",
+            root.display()
+        )));
+    }
+    Ok(())
+}
+
+unsafe fn remove_aces(sid: *const c_void, root: &Path) -> Result<(), SandboxError> {
+    let wide: Vec<u16> = root
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: *mut c_void = std::ptr::null_mut();
+    let status = GetNamedSecurityInfoW(
+        wide.as_ptr(),
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        &mut dacl,
+        std::ptr::null_mut(),
+        &mut descriptor,
+    );
+    if status != 0 {
+        return Err(SandboxError::Backend(format!(
+            "GetNamedSecurityInfoW failed for `{}` with error {status}",
+            root.display()
+        )));
+    }
+    let mut size_info: ACL_SIZE_INFORMATION = std::mem::zeroed();
+    if GetAclInformation(
+        dacl,
+        &mut size_info as *mut _ as *mut c_void,
+        std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+        AclSizeInformation,
+    ) == 0
+    {
+        LocalFree(descriptor);
+        return Err(SandboxError::Backend(
+            "GetAclInformation failed while revoking".into(),
+        ));
+    }
+
+    let buffer_size = (size_info.AclBytesInUse + 8) as u32;
+    let new_dacl = LocalAlloc(LPTR, buffer_size as usize) as *mut ACL;
+    if new_dacl.is_null() {
+        LocalFree(descriptor);
+        return Err(SandboxError::Backend(
+            "LocalAlloc failed while revoking".into(),
+        ));
+    }
+    if windows_sys::Win32::Security::InitializeAcl(new_dacl, buffer_size, ACL_REVISION as u32) == 0
+    {
+        LocalFree(new_dacl as *mut c_void);
+        LocalFree(descriptor);
+        return Err(SandboxError::Backend("InitializeAcl failed".into()));
+    }
+    for index in 0..size_info.AceCount {
+        let mut ace: *mut c_void = std::ptr::null_mut();
+        if GetAce(dacl, index as u32, &mut ace) == 0 {
+            continue;
+        }
+        let header = ace as *const u8;
+        let ace_type = *header;
+        let ace_size = u16::from_le_bytes([*header.add(2), *header.add(3)]) as u32;
+        let mut keep = true;
+        if matches!(ace_type, 0 | 1 /* ALLOWED | DENIED */) {
+            let ace_sid = header.add(8) as *const c_void;
+            if windows_sys::Win32::Security::EqualSid(ace_sid as *mut c_void, sid as *mut c_void)
+                != 0
+            {
+                keep = false;
+            }
+        }
+        if keep
+            && AddAce(
+                new_dacl as *mut ACL,
+                ACL_REVISION as u32,
+                u32::MAX,
+                ace,
+                ace_size,
+            ) == 0
+        {
+            LocalFree(new_dacl as *mut c_void);
+            LocalFree(descriptor);
+            return Err(SandboxError::Backend("AddAce failed while revoking".into()));
+        }
+    }
+    let applied = SetNamedSecurityInfoW(
+        wide.as_ptr() as *mut u16,
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        new_dacl as *mut ACL,
+        std::ptr::null_mut(),
+    );
+    LocalFree(new_dacl as *mut c_void);
+    LocalFree(descriptor);
+    if applied != 0 {
+        return Err(SandboxError::Backend(format!(
+            "SetNamedSecurityInfoW failed while revoking `{}` with error {applied}",
+            root.display()
+        )));
+    }
+    Ok(())
+}
+
+/// MSVC command-line quoting (the same algorithm Rust's `std` uses for `cmd.exe`-style parsing).
+pub fn quote_windows_arg(argument: &str) -> String {
+    if !argument.is_empty()
+        && !argument
+            .chars()
+            .any(|ch| matches!(ch, ' ' | '\t' | '\n' | '\x0b' | '"'))
+    {
+        return argument.to_string();
+    }
+    let mut result = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in argument.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+                continue;
+            }
+            '"' => {
+                result.push_str(&"\\".repeat(backslashes * 2 + 1));
+                result.push('"');
+            }
+            other => {
+                result.push_str(&"\\".repeat(backslashes));
+                result.push(other);
+            }
+        }
+        backslashes = 0;
+    }
+    result.push_str(&"\\".repeat(backslashes * 2));
+    result.push('"');
+    result
+}
+
+fn quote_command_line(command: &[String]) -> String {
+    command
+        .iter()
+        .map(|argument| quote_windows_arg(argument))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Canonical key for a writable root (lowercased, `\\?\` prefix removed).
+pub fn root_key(root: &Path) -> String {
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let text = canonical.to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.to_lowercase()
+}
+
+fn random_sid_string() -> String {
+    use rand::Rng;
+    let mut rng = rand::thread_rng();
+    let (first, second, third, fourth) = (
+        rng.gen::<u32>(),
+        rng.gen::<u32>(),
+        rng.gen::<u32>(),
+        rng.gen::<u32>(),
+    );
+    format!("S-1-5-21-{first}-{second}-{third}-{fourth}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoting_matches_msvc_rules() {
+        assert_eq!(quote_windows_arg("plain"), "plain");
+        assert_eq!(quote_windows_arg("has space"), "\"has space\"");
+        assert_eq!(quote_windows_arg(""), "\"\"");
+        assert_eq!(quote_windows_arg("say \"hi\""), "\"say \\\"hi\\\"\"");
+        assert_eq!(quote_windows_arg("trailing\\"), "trailing\\");
+        assert_eq!(quote_windows_arg("path with\\"), "\"path with\\\\\"");
+    }
+
+    #[test]
+    fn root_keys_are_lowercase_and_stripped() {
+        let key = root_key(Path::new("C:\\Windows"));
+        assert!(!key.starts_with(r"\\?\"));
+        assert_eq!(key, key.to_lowercase());
+    }
+
+    #[test]
+    fn random_sids_are_distinct_and_well_formed() {
+        let first = random_sid_string();
+        let second = random_sid_string();
+        assert_ne!(first, second);
+        assert!(first.starts_with("S-1-5-21-"));
+        assert_eq!(first.split('-').count(), 8);
+    }
+}

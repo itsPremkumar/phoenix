@@ -18,7 +18,7 @@
 - **Verified latest:** `git ls-remote` on 2026-10-18 returned the same hash for `HEAD` and `refs/heads/main`.
 - **Local reference checkout:** `C:\Users\PREM KUMAR\AppData\Local\Temp\codex-reference-phoenix-20261018` (full history, partial-blob clone).
 - **License:** Codex is Apache-2.0 with root `NOTICE` material (including a Ratatui-derived MIT notice). Phoenix is MIT.
-- **Policy:** default is behavioral reimplementation without copying source. If a Codex snippet is ever copied: retain copyright/NOTICE, mark modified files, and record exact commit/path in the provenance log (§9). Never add a codex-rs crate as a dependency.
+- **Policy:** default is behavioral reimplementation without copying source. If a Codex snippet is ever copied: retain copyright/NOTICE, mark modified files, and record exact commit/path in the provenance log (§10). Never add a codex-rs crate as a dependency.
 - Reference paths in this document are relative to `codex-rs/` in the pinned checkout.
 
 ## 3. Parity ledger convention
@@ -32,7 +32,7 @@ Feature rows use these statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED` (fe
 | 0 | Baseline & inventory | Pin clone, git baseline, program doc, Phase 1 inventory | S | **Complete** |
 | 1 | Headless CLI parity | `exec` (JSONL, stdin, output files), `resume`/`fork`/`review`, `completion`, `doctor`, `features`, shared flags, security mapping | M | **Slices 1a–1c complete**; `--add-dir`, `--profile`, `--oss`, `--image` deferred to later phases (rows 14–16, 21); `--approve-for-me` delivered in slice 2e (row 18) |
 | 2 | Runtime core parity | Unified exec, typed tool router lifecycle, execpolicy rules engine, approval extensions, turn diffs, apply-patch engine, interruption | L | **Complete**: slices 2a (apply-patch engine + tool), 2b (turn-diff tracker + `phoenix apply`), 2c (typed tool lifecycle), 2d (execpolicy `.rules` engine + `execpolicy check`), 2e (approval extensions), 2f (unified exec sessions) and 2g (interruption item parity) implemented |
-| 3 | Sandbox platform parity | Windows-first OS containment, Linux bwrap/landlock, macOS seatbelt, network proxy, capability detection, `sandbox setup/uninstall` | L, security-critical | Planned |
+| 3 | Sandbox platform parity | Windows-first OS containment, Linux bwrap/landlock, macOS seatbelt, network proxy, capability detection, `sandbox setup/uninstall` | L, security-critical | **In progress**: slices 3a (policy/detection/CLI), 3b (Windows containment), 3c (Unix backends), 3d (shell/exec integration), 3e (network proxy) |
 | 4 | Config & providers parity | TOML profiles, strict schemas, feature flags, model catalog/manager, Ollama/LM Studio/custom transports, keyring secrets, local login/logout | M | Planned |
 | 5 | Interop parity | MCP client + server, skills loader, plugins/hooks over the Phoenix kernel, app-server protocol + SDK, exec-server design | L | Planned |
 | 6 | TUI parity | ratatui TUI: composer, slash commands, approval/plan UI, diffs, keymap, notifications, pickers, transcript/pager, themes, snapshot tests | XL | Planned |
@@ -154,21 +154,41 @@ Statuses follow §3. Rows 28–35 are new features of this phase.
 8. An interrupted turn reports Codex's aborted per-tool outputs (`Wall time: {secs} seconds\naborted by user` for `exec_command`, `aborted by user after {secs}s` otherwise), leaves the `<turn_aborted>` marker for the next request, renders `turn interrupted` without a JSONL turn event (exit 0), and spawned sessions are not orphaned.
 9. `cargo check --workspace` stays clean and each slice lands with focused tests and a changelog entry.
 
-## 8. Deferred surfaces and decision points
+## 8. Phase 3 — sandbox platform parity
+
+**Goal:** replace "`trusted_local` is not isolation" with a real, detected, fail-closed containment layer: one portable policy (what a child may read, write, execute and network), a platform backend that enforces it (Windows restricted-token + ACL sandbox, Linux `bwrap`, macOS seatbelt), capability detection surfaced by `phoenix sandbox status`, idempotent `phoenix sandbox setup/uninstall` for host provisioning, and a local egress proxy so network access is denied unless allowlisted by domain.
+
+**Slice plan (approved 2026-10-19, proceeding without review checkpoints per operator instruction):**
+
+- **3a — Sandbox policy, detection and CLI:** new `phoenix-sandbox` crate (policy types, `--sandbox` scope mapping, capability probe with reasons, denial classification) plus `phoenix sandbox status|setup|uninstall`; `[security] process_sandbox = "os_enforced"` stops being rejected when a backend is detected.
+- **3b — Windows containment:** a `phoenix-sandbox-run` helper binary using a write-restricted token with per-run ACL grants for writable roots and deny-read ACEs, a kill-on-close job object so a dropped session tears down the tree, and always-cleanup ACL bookkeeping.
+- **3c — Unix backends:** Linux `bwrap` argv construction (read-only binds, writable-root binds, `/tmp` policy, namespaces) and macOS seatbelt profile construction (`sandbox-exec -p`), both as pure builders with policy tests and cfg-gated spawns (runtime enforcement is exercisable on those platforms only).
+- **3d — Shell + exec integration:** `shell_exec` and managed `exec_command`/`write_stdin` sessions spawn through the detected backend when `os_enforced`; `--sandbox read-only|workspace-write|danger-full-access` selects the policy scope; a missing backend fails closed with a clear error instead of silently degrading.
+- **3e — Network proxy:** a local HTTP proxy (CONNECT + absolute-form GET) enforcing the network policy (default deny, domain allowlist with wildcards), injected into contained children through proxy environment variables.
+
+**Acceptance criteria:**
+
+1. `phoenix sandbox status --json` reports the detected backend, availability and a reason on the host platform; `setup`/`uninstall` are idempotent and record their state.
+2. On Windows, a contained child writes inside configured roots, is denied writes outside them, and is denied reads of deny-read paths; descendant processes keep the containment; dropped sessions leave no processes.
+3. Linux/macOS argv/profile builders are unit-tested on any host; runtime enforcement is verified on those platforms when available (documented divergence otherwise).
+4. `os_enforced` fails closed with an actionable error when no backend is available; `trusted_local` behavior is unchanged.
+5. The proxy denies unlisted hosts (403 with a machine-readable reason) and allows listed ones, and contained children receive `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`.
+
+## 9. Deferred surfaces and decision points
 
 - **TUI (Phase 6)** — largest surface; depends on runtime + protocol maturity.
 - **App-server / editor interop (Phase 5)** — JSON-RPC protocol, daemon, SDK; decide scope when Phase 5 starts.
 - **Cloud / ChatGPT auth / marketplace / analytics (Phase 9)** — coupled to OpenAI services; implement local equivalents or record `EXCLUDED` rationale. None of these may become a hidden runtime dependency.
 - **Voice, realtime WebRTC, code-mode/V8, image generation, web search** — Phase 9 decisions; each needs a provider story before it is scheduled.
 
-## 9. Provenance log
+## 10. Provenance log
 
 No Codex source has been copied into Phoenix. All work to date is behavioral reimplementation against the pinned commit. If source is ever copied, record here: file, commit, license/NOTICE handling, modifications.
 
 - 2026-10-19 (slice 2f): the unified-exec design (yield clamps, buffer policy, pruning, `write_stdin` rules, output header shape) was reimplemented from reading `codex-rs/core/src/unified_exec/` and `core/src/tools/handlers/shell_spec.rs` at the pinned commit; no code was copied. Phoenix depends on the third-party `portable-pty` 0.9 crate (MIT, the same crate family Codex uses for ConPTY) rather than any codex-rs crate.
 - 2026-10-19 (slice 2g): the interruption semantics — the per-tool abort messages in `core/src/tools/parallel.rs`, the `<turn_aborted>` marker in `core/src/context/turn_aborted.rs`, the exec JSONL/human handling of interrupted turns (`exec/src/event_processor_with_human_output.rs`, `event_processor_with_jsonl_output.rs`) and the `turn/interrupt` Ctrl-C path in `exec/src/lib.rs` — were reimplemented from reading the pinned `codex-rs` at the pinned commit; no code was copied.
 
-## 10. Change log
+## 11. Change log
 
 - 2026-10-18: Program started. Baseline commit `e3ca36f`; LF pin `0427cf1`; this document added (Phase 0 complete, Phase 1 inventory).
 - 2026-10-18: Phase 1 slice 1a implemented: `phoenix exec` with Codex-compatible prompt intake, JSONL events, `--output-last-message`, ephemeral runs, sandbox/bypass flag mapping, `--strict-config` top-level key rejection, and `phoenix features`. `phoenix-config` gained `load_with_options`; `phoenix-storage`'s `UsageTotals` gained cached/reasoning token aggregates. Tests: `phoenix-config` 12, `phoenix-cli` 13; workspace build and tests re-run.
