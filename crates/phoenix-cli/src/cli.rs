@@ -47,6 +47,8 @@ pub enum Command {
     Logout(LogoutArgs),
     /// Inspect the configured model catalog.
     Models(ModelsArgs),
+    /// Inspect the linked plugin catalog.
+    Plugins(PluginsArgs),
     /// Inspect and call Model Context Protocol servers.
     Mcp(McpArgs),
     /// Read and post inter-agent board messages.
@@ -170,6 +172,9 @@ pub struct AppServerArgs {
     /// starting the server.
     #[arg(long = "print-startup-config")]
     pub print_startup_config: bool,
+    /// Run a scripted round-trip against the app server instead of serving it.
+    #[arg(long)]
+    pub client: bool,
 }
 
 #[derive(Debug, Args)]
@@ -226,6 +231,24 @@ pub struct BoardPostArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct PluginsArgs {
+    #[command(subcommand)]
+    pub command: Option<PluginsSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginsSubcommand {
+    /// List the linked plugins and their grants.
+    List(PluginsListArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct PluginsListArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct McpArgs {
     #[command(subcommand)]
     pub command: McpSubcommand,
@@ -237,6 +260,8 @@ pub enum McpSubcommand {
     List(McpListArgs),
     /// Re-list every server's tools and report the catalog.
     Refresh(McpRefreshArgs),
+    /// Serve Phoenix's own tools as an MCP server over stdio.
+    Serve,
     /// Call a tool on a configured MCP server.
     Call(McpCallArgs),
 }
@@ -848,7 +873,8 @@ mod tests {
                 .unwrap()
                 .command,
             Some(Command::AppServer(AppServerArgs {
-                print_startup_config: true
+                print_startup_config: true,
+                client: false
             }))
         ));
         assert!(matches!(

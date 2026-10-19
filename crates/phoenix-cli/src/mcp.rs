@@ -43,6 +43,35 @@ pub async fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Run `phoenix mcp serve`.
+///
+/// Phoenix acts as an MCP *server*: another agent (or an editor) can call Phoenix's own
+/// tools over stdio JSON-RPC. The calls go through the same tool registry the agent uses,
+/// so the policy, the approvals and the output bounds still apply.
+pub async fn serve() -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _ephemeral) = crate::exec::open_store(&config, false)?;
+    let (tools, _plugin_host, _statuses) =
+        crate::setup::build_tooling(&config, store.clone(), false)
+            .await
+            .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
+    let specs = tools.specs().to_vec();
+    let server_tools = phoenix_mcp::server::server_tools(&specs);
+    let executor_tools = tools.clone();
+    let server = phoenix_mcp::server::McpServer::new(
+        "phoenix",
+        server_tools,
+        move |name: String, arguments: serde_json::Value| {
+            let tools = executor_tools.clone();
+            Box::pin(async move {
+                let output = tools.execute(&name, &arguments).await;
+                Ok(phoenix_mcp::server::tool_output_text(&output))
+            })
+        },
+    );
+    phoenix_mcp::server::serve_stdio(server).await
+}
+
 /// Run `phoenix mcp refresh`.
 ///
 /// The refresh re-lists every server's tools and reports what changed, so an operator can

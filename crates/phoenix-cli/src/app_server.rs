@@ -28,6 +28,28 @@ pub struct Request {
 
 use serde_json::{json, Value};
 
+/// Run `phoenix app-server client` — a scripted round-trip against the app server.
+///
+/// The command is the SDK's worked example: it starts the server, creates a
+/// conversation, reads it back and shuts it down.
+pub fn client() -> Result<()> {
+    let mut client = crate::app_server_client::AppServerClient::start()?;
+    let initialized = client.call("initialize", serde_json::json!({}))?;
+    println!("initialized: {}", initialized);
+    let thread_id = client.new_conversation("app-server client demo")?;
+    println!("conversation: {thread_id}");
+    let read = client.call("thread/read", serde_json::json!({ "threadId": thread_id }))?;
+    println!(
+        "items: {}",
+        read["items"]
+            .as_array()
+            .map(|items| items.len())
+            .unwrap_or(0)
+    );
+    client.call("shutdown", serde_json::json!({}))?;
+    Ok(())
+}
+
 /// Run the app server until the client disconnects.
 pub fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();
@@ -124,6 +146,8 @@ async fn serve(config: Config, store: Store) -> Result<()> {
         store,
         agent,
         threads: Vec::new(),
+        subscribed: Vec::new(),
+        dynamic_tools: Vec::new(),
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -183,6 +207,20 @@ pub struct AppServer {
     store: Store,
     agent: AgentRunner,
     threads: Vec<ThreadId>,
+    /// The threads the client subscribed to. A thread that is not subscribed receives no
+    /// notifications.
+    subscribed: Vec<ThreadId>,
+    /// The dynamic tools the client registered. The model may call them; the server then
+    /// asks the client to run them.
+    dynamic_tools: Vec<DynamicTool>,
+}
+
+/// A tool the client provides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicTool {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
 }
 
 impl AppServer {
@@ -191,7 +229,13 @@ impl AppServer {
             "initialize" => Ok(json!({
                 "protocolVersion": "1.0",
                 "serverInfo": { "name": "phoenix", "version": env!("CARGO_PKG_VERSION") },
-                "capabilities": { "conversation": true, "turns": true, "interrupt": true },
+                "capabilities": {
+                    "conversation": true,
+                    "turns": true,
+                    "interrupt": true,
+                    "dynamicTools": true,
+                    "subscriptions": true,
+                },
             })),
             "newConversation" => {
                 let thread_id = ThreadId::new();
@@ -204,7 +248,83 @@ impl AppServer {
                     .create_thread(thread_id, Some(title), None)
                     .await?;
                 self.threads.push(thread_id);
+                self.subscribed.push(thread_id);
                 Ok(json!({ "threadId": thread_id.to_string() }))
+            }
+            "subscribe" | "thread/subscribe" => {
+                let thread_id = self.resolve_thread(request)?;
+                if !self.subscribed.contains(&thread_id) {
+                    self.subscribed.push(thread_id);
+                }
+                Ok(json!({ "threadId": thread_id.to_string(), "status": "subscribed" }))
+            }
+            "unsubscribe" | "thread/unsubscribe" => {
+                let thread_id = self.resolve_thread(request)?;
+                self.subscribed.retain(|thread| *thread != thread_id);
+                Ok(json!({ "threadId": thread_id.to_string(), "status": "unsubscribed" }))
+            }
+            "thread/read" | "readConversation" => {
+                let thread_id = self.resolve_thread(request)?;
+                let messages = self.store.list_messages(thread_id, 200).await?;
+                let items: Vec<Value> = messages
+                    .iter()
+                    .map(|message| {
+                        json!({
+                            "type": "threadItem",
+                            "role": message.role,
+                            "text": message_text(&message.parts),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "threadId": thread_id.to_string(), "items": items }))
+            }
+            "thread/loadedList" => {
+                let threads = self.store.list_threads(100).await?;
+                Ok(json!({
+                    "threads": threads
+                        .iter()
+                        .map(|thread| json!({
+                            "threadId": thread.id,
+                            "title": thread.title,
+                            "updatedAt": thread.updated_at,
+                        }))
+                        .collect::<Vec<_>>(),
+                }))
+            }
+            "dynamicTool/register" => {
+                let tools = request
+                    .params
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut registered = Vec::new();
+                for tool in tools {
+                    let name = tool
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let dynamic = DynamicTool {
+                        name: name.clone(),
+                        description: tool
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        input_schema: tool
+                            .get("inputSchema")
+                            .cloned()
+                            .unwrap_or_else(|| json!({"type": "object"})),
+                    };
+                    self.dynamic_tools.retain(|existing| existing.name != name);
+                    self.dynamic_tools.push(dynamic.clone());
+                    registered.push(json!({ "name": dynamic.name }));
+                }
+                Ok(json!({ "registered": registered }))
             }
             "sendUserTurn" => {
                 let thread_id = self.resolve_thread(request)?;
@@ -218,14 +338,16 @@ impl AppServer {
                     bail!("`text` must not be empty");
                 }
                 let row = self.agent.execute_turn(thread_id, &text).await?;
-                notifications.push(json!({
-                    "jsonrpc": "2.0",
-                    "method": "turnCompleted",
-                    "params": {
-                        "threadId": thread_id.to_string(),
-                        "items": items_from_message(&row),
-                    },
-                }));
+                if self.subscribed.contains(&thread_id) {
+                    notifications.push(json!({
+                        "jsonrpc": "2.0",
+                        "method": "turnCompleted",
+                        "params": {
+                            "threadId": thread_id.to_string(),
+                            "items": items_from_message(&row),
+                        },
+                    }));
+                }
                 Ok(json!({
                     "threadId": thread_id.to_string(),
                     "status": "completed",
@@ -262,6 +384,21 @@ impl AppServer {
         }
     }
 
+    /// The dynamic tools the client registered, in the shape the model catalog expects.
+    pub fn dynamic_tool_specs(&self) -> Vec<phoenix_core::ToolSpec> {
+        self.dynamic_tools
+            .iter()
+            .map(|tool| {
+                phoenix_core::ToolSpec::new(
+                    tool.name.clone(),
+                    tool.description.clone(),
+                    tool.input_schema.clone(),
+                    phoenix_core::RiskLevel::External,
+                )
+            })
+            .collect()
+    }
+
     fn resolve_thread(&self, request: &Request) -> Result<ThreadId> {
         if let Some(id) = request.params.get("threadId").and_then(Value::as_str) {
             let thread: ThreadId = id
@@ -274,6 +411,23 @@ impl AppServer {
             .copied()
             .context("no conversation has been created yet")
     }
+}
+
+/// Read the text of a persisted message row.
+fn message_text(parts: &str) -> String {
+    serde_json::from_str::<Vec<ContentPart>>(parts)
+        .ok()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
 }
 
 /// Render a persisted assistant message as protocol items.

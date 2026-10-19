@@ -4,6 +4,7 @@
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
 mod app_server;
+mod app_server_client;
 mod apply;
 mod auth;
 mod board;
@@ -14,6 +15,7 @@ mod execpolicy;
 mod login;
 mod mcp;
 mod models;
+mod plugins;
 mod sandbox;
 mod serve;
 mod setup;
@@ -133,6 +135,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         std::process::exit(1);
                     }
                 }
+            } else if args.client {
+                match app_server::client() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
             } else {
                 match app_server::run() {
                     Ok(()) => Ok(()),
@@ -167,10 +177,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Plugins(args)) => {
+            let json = matches!(
+                args.command,
+                Some(cli::PluginsSubcommand::List(cli::PluginsListArgs {
+                    json: true
+                }))
+            );
+            match plugins::list(json).await {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
                 cli::McpSubcommand::Refresh(a) => mcp::refresh(a.json).await,
+                cli::McpSubcommand::Serve => mcp::serve().await,
                 cli::McpSubcommand::Call(a) => {
                     mcp::call(&a.server, &a.tool, a.arguments.as_deref().unwrap_or("")).await
                 }

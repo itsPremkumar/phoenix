@@ -4,6 +4,11 @@
 //! protocol (`initialize`, `tools/list`, `tools/call`), and exposes the
 //! remote tools under the local policy/approval/timeout pipeline as
 //! `mcp.<server>.<tool>`.
+//!
+//! The crate also hosts the other half: [`server`] exposes Phoenix's own tools
+//! to another agent over the same protocol.
+
+pub mod server;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
