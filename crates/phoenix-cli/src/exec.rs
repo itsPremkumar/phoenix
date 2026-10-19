@@ -13,7 +13,9 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
 use phoenix_config::{Config, ConfigLoadOptions};
-use phoenix_core::{ContentPart, EventId, MessageId, RunId, Severity, ThreadId};
+use phoenix_core::{
+    ContentPart, EventId, MessageId, ProcessSandboxMode, RunId, Severity, ThreadId,
+};
 use phoenix_runtime::review::ReviewTarget;
 use phoenix_storage::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
 use serde::Serialize;
@@ -125,6 +127,11 @@ fn reject_unsupported(args: &ExecArgs) -> Result<()> {
 /// Map Codex-style sandbox/bypass flags onto Phoenix security settings. Phoenix only ever
 /// *tightens* here: `read_only` stays authoritative and tool policy, path jails and executable
 /// allowlists are never bypassed by a command-line flag.
+///
+/// `read-only` and `workspace-write` select the OS-enforced backend (`os_enforced`) with the
+/// matching scope; a host without a backend rejects the configuration instead of running the
+/// command unsandboxed. `danger-full-access` is the one flag that explicitly asks for *less*
+/// containment: it falls back to `trusted_local` and is recorded in the run audit trail.
 fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
     if args.bypass_approvals_and_sandbox {
         eprintln!(
@@ -140,6 +147,8 @@ fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
                 eprintln!("note: read-only sandbox mode hides every write tool for this run");
             }
             config.security.read_only = true;
+            config.security.sandbox_mode = crate::sandbox::scope_of(SandboxMode::ReadOnly);
+            config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
         }
         Some(SandboxMode::WorkspaceWrite) => {
             if config.security.read_only {
@@ -148,12 +157,18 @@ fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
                      writes remain disabled"
                 );
             }
+            config.security.sandbox_mode = crate::sandbox::scope_of(SandboxMode::WorkspaceWrite);
+            config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
         }
         Some(SandboxMode::DangerFullAccess) => {
             eprintln!(
-                "warning: --sandbox danger-full-access requested; Phoenix has no OS sandbox to \
-                 disable and configured tool policy still applies"
+                "warning: --sandbox danger-full-access disables OS-enforced containment for this \
+                 run; configured tool policy still applies"
             );
+            if config.security.process_sandbox == ProcessSandboxMode::OsEnforced {
+                config.security.process_sandbox = ProcessSandboxMode::TrustedLocal;
+            }
+            config.security.sandbox_mode = crate::sandbox::scope_of(SandboxMode::DangerFullAccess);
             if !args.bypass_approvals_and_sandbox {
                 eprintln!(
                     "warning: use --dangerously-bypass-approvals-and-sandbox to also disable \

@@ -1,7 +1,7 @@
 # Codex → Phoenix parity program
 
 **Started:** 2026-10-18
-**Status:** Phases 0–1 complete. Phase 2 (runtime core) is in progress — slices 2a–2d landed 2026-10-19. Phases 3–9 are planned and gated on review checkpoints.
+**Status:** Phases 0–2 complete. Phase 3 (sandbox platform parity) is implemented — slices 3a–3e landed 2026-10-19. Phases 4–9 remain, proceeding without review checkpoints per operator instruction.
 
 ## 1. Locked decisions (2026-10-18)
 
@@ -18,7 +18,7 @@
 - **Verified latest:** `git ls-remote` on 2026-10-18 returned the same hash for `HEAD` and `refs/heads/main`.
 - **Local reference checkout:** `C:\Users\PREM KUMAR\AppData\Local\Temp\codex-reference-phoenix-20261018` (full history, partial-blob clone).
 - **License:** Codex is Apache-2.0 with root `NOTICE` material (including a Ratatui-derived MIT notice). Phoenix is MIT.
-- **Policy:** default is behavioral reimplementation without copying source. If a Codex snippet is ever copied: retain copyright/NOTICE, mark modified files, and record exact commit/path in the provenance log (§10). Never add a codex-rs crate as a dependency.
+- **Policy:** default is behavioral reimplementation without copying source. If a Codex snippet is ever copied: retain copyright/NOTICE, mark modified files, and record exact commit/path in the provenance log (§16). Never add a codex-rs crate as a dependency.
 - Reference paths in this document are relative to `codex-rs/` in the pinned checkout.
 
 ## 3. Parity ledger convention
@@ -32,13 +32,13 @@ Feature rows use these statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED` (fe
 | 0 | Baseline & inventory | Pin clone, git baseline, program doc, Phase 1 inventory | S | **Complete** |
 | 1 | Headless CLI parity | `exec` (JSONL, stdin, output files), `resume`/`fork`/`review`, `completion`, `doctor`, `features`, shared flags, security mapping | M | **Slices 1a–1c complete**; `--add-dir`, `--profile`, `--oss`, `--image` deferred to later phases (rows 14–16, 21); `--approve-for-me` delivered in slice 2e (row 18) |
 | 2 | Runtime core parity | Unified exec, typed tool router lifecycle, execpolicy rules engine, approval extensions, turn diffs, apply-patch engine, interruption | L | **Complete**: slices 2a (apply-patch engine + tool), 2b (turn-diff tracker + `phoenix apply`), 2c (typed tool lifecycle), 2d (execpolicy `.rules` engine + `execpolicy check`), 2e (approval extensions), 2f (unified exec sessions) and 2g (interruption item parity) implemented |
-| 3 | Sandbox platform parity | Windows-first OS containment, Linux bwrap/landlock, macOS seatbelt, network proxy, capability detection, `sandbox setup/uninstall` | L, security-critical | **In progress**: slices 3a (policy/detection/CLI), 3b (Windows containment), 3c (Unix backends), 3d (shell/exec integration), 3e (network proxy) |
-| 4 | Config & providers parity | TOML profiles, strict schemas, feature flags, model catalog/manager, Ollama/LM Studio/custom transports, keyring secrets, local login/logout | M | Planned |
-| 5 | Interop parity | MCP client + server, skills loader, plugins/hooks over the Phoenix kernel, app-server protocol + SDK, exec-server design | L | Planned |
-| 6 | TUI parity | ratatui TUI: composer, slash commands, approval/plan UI, diffs, keymap, notifications, pickers, transcript/pager, themes, snapshot tests | XL | Planned |
-| 7 | Memory / history / rollout | Rollout store + compaction, trace/replay, memories read/write, context fragments, fork/resume fidelity | M | Planned |
-| 8 | Orchestration parity | Agent roles/graph, thread manager, message board, guardian review, user verification, collaboration modes, worktrees; extends existing bots/swarms | M-L | Planned |
-| 9 | Product surfaces | Local equivalents or documented exclusions: cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, web search, image gen, IDE context, desktop app, marketplace, analytics/otel | Decision-driven | Planned |
+| 3 | Sandbox platform parity | Windows-first OS containment, Linux bwrap/landlock, macOS seatbelt, network proxy, capability detection, `sandbox setup/uninstall` | L, security-critical | **Implemented**: slices 3a (policy/detection/CLI), 3b (Windows containment), 3c (Unix builders), 3d (shell/exec integration), 3e (network proxy); elevated Windows backend, landlock and SOCKS/MITM remain deferred (see §8 notes) |
+| 4 | Config & providers parity | TOML profiles, strict schemas, feature flags, model catalog/manager, Ollama/LM Studio/custom transports, keyring secrets, local login/logout | M | Planned — slices defined in §9 |
+| 5 | Interop parity | MCP client + server, skills loader, plugins/hooks over the Phoenix kernel, app-server protocol + SDK, exec-server design | L | Planned — slices defined in §10 |
+| 6 | TUI parity | ratatui TUI: composer, slash commands, approval/plan UI, diffs, keymap, notifications, pickers, transcript/pager, themes, snapshot tests | XL | Planned — slices defined in §11 |
+| 7 | Memory / history / rollout | Rollout store + compaction, trace/replay, memories read/write, context fragments, fork/resume fidelity | M | Planned — slices defined in §12 |
+| 8 | Orchestration parity | Agent roles/graph, thread manager, message board, guardian review, user verification, collaboration modes, worktrees; extends existing bots/swarms | M-L | Planned — slices defined in §13 |
+| 9 | Product surfaces | Local equivalents or documented exclusions: cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, web search, image gen, IDE context, desktop app, marketplace, analytics/otel | Decision-driven | Planned — slices defined in §14 |
 
 ## 5. Phase 0 — baseline (complete)
 
@@ -169,26 +169,146 @@ Statuses follow §3. Rows 28–35 are new features of this phase.
 **Acceptance criteria:**
 
 1. `phoenix sandbox status --json` reports the detected backend, availability and a reason on the host platform; `setup`/`uninstall` are idempotent and record their state.
-2. On Windows, a contained child writes inside configured roots, is denied writes outside them, and is denied reads of deny-read paths; descendant processes keep the containment; dropped sessions leave no processes.
+2. On Windows, a contained child writes inside configured roots and is denied writes outside them; deny-read paths are refused fail-closed (the unprivileged restricted token cannot make deny-read ACEs participate in access checks, exactly as Codex's unelevated backend documents); descendant processes stay in the job object and dropped sessions leave no processes.
 3. Linux/macOS argv/profile builders are unit-tested on any host; runtime enforcement is verified on those platforms when available (documented divergence otherwise).
 4. `os_enforced` fails closed with an actionable error when no backend is available; `trusted_local` behavior is unchanged.
 5. The proxy denies unlisted hosts (403 with a machine-readable reason) and allows listed ones, and contained children receive `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`.
 
-## 9. Deferred surfaces and decision points
+**Slice status (2026-10-19, all implemented):**
+
+- **3a — policy, detection, CLI.** `phoenix-sandbox` owns `SandboxPolicy`/`SandboxScope`/`ProxySettings`, a validating policy surface (workspace-write needs roots; an allowed-host list needs a running proxy; scope/root mismatches are errors), `detect()` with per-platform capability probes and reasons, and denial classification (`operation_not_permitted`, `permission_denied`, `read_only_file_system`, `policy_denied`, `failed_to_write_file`; exit codes 2/126/127 are never denials). `phoenix sandbox status [--json]`, `setup`, `uninstall` and `run [--sandbox MODE] [-C DIR] -- CMD...` exist; `setup`/`uninstall` are Windows-only and say so elsewhere, matching Codex. `[security] process_sandbox = "os_enforced"` is rejected at configuration validation only when the probe fails, with the backend name and reason in the error.
+- **3b — Windows containment.** Persisted capability SIDs (`%APPDATA%\phoenix\sandbox.json`), inheritable `GRANT` ACEs on writable roots (Windows propagates inheritable ACEs to existing descendants, which the end-to-end test verifies by overwriting a pre-existing file), `CreateProcessAsUserW` with a `WRITE_RESTRICTED | LUA_TOKEN | DISABLE_MAX_PRIVILEGE` restricted token whose restricted SIDs are exactly the capability SIDs, inherited stdio (pipes and ConPTY), and a kill-on-close job object. Support is unprivileged — no accounts, service, firewall rules or elevation. Reads stay available and deny-read lists are refused, mirroring Codex's unelevated refusals; network filtering (WFP/firewall) is not implemented and the divergence is reported by `status`.
+- **3c — Unix builders.** Pure `linux::bwrap_args` (`--new-session --die-with-parent --cap-drop ALL --unshare-user/ipc/pid`, `--unshare-net` when the policy denies network without a proxy, `--ro-bind / /`, `--dev`, `--proc`, `--bind` per writable root, `--perms 000 --tmpfs --remount-ro` directory masks and `/dev/null` file masks for deny-read, literal `--` separator) and pure `macos::seatbelt_profile` (`(deny default)`, scoped `file-read*`/`file-write*`, deny-read rules, proxy-port grants, `/usr/bin/sandbox-exec -p ... --`)
+- **3d — shell/exec integration.** `shell_exec` and managed `exec_command` spawns are wrapped through the backend whenever `os_enforced` is active; a refused wrap produces an error before any process starts (never an unsandboxed retry). `--sandbox read-only|workspace-write` now selects `os_enforced` with the matching scope (read-only also hides write tools), and `--sandbox danger-full-access` is the one flag that drops to `trusted_local` and says so. Shell tools are advertised under `os_enforced` only when the probe succeeds. Denials are surfaced as `sandbox_denied`/`sandbox_denied_reason` fields on shell results.
+- **3e — network proxy.** A default-deny forward proxy (CONNECT tunnels, absolute-form requests, host allowlist with `*`/`**`/`?` grammar, loopback/private blocking unless `sandbox_allow_local_binding`, `403` + `x-proxy-error` + Codex-shaped JSON/text bodies, `503 network proxy is disabled`) starts once per process when an allowed-host list is configured, and children receive the full 16-key proxy environment plus `NO_PROXY` semantics.
+
+**Documented Phase 3 divergences (deliberate, fail-closed):**
+
+- Windows: reads are not restricted and deny-read lists are refused; network is not filtered (needs WFP + elevation, Codex's "elevated" backend). There is no elevated/sandbox-account mode, no private desktop and no `setup --elevated`.
+- Linux: when a proxy is configured the child keeps direct network access and is only *pointed* at the proxy (Codex passes the proxy socket into the netns); seccomp/landlock syscall filtering and the `codex-linux-sandbox` helper nesting are not implemented.
+- Proxy: SOCKS5, limited-mode method policy, MITM interception, Unix-socket proxying and DNS re-checking are not implemented; `x-proxy-error` uses the same reason vocabulary.
+- `sandbox run` executes one command with inherited stdio (no PTY switching), and `sandbox setup/uninstall` do not touch firewall rules or accounts (there are none to touch).
+
+## 9. Phase 4 — config & providers parity
+
+**Goal:** close the deferred CLI/config rows (11, 14, 15, 16) and make provider configuration first-class: typed `-c key=value` overrides, per-invocation extra roots, named TOML profiles, keyless local providers (Ollama, LM Studio), a model catalog/manager, and secret references that never require secrets in plaintext TOML (including a local `login`/`logout` equivalent; ChatGPT auth stays excluded with rationale).
+
+**Slice plan:**
+
+- **4a — config layering and CLI rows:** typed `-c/--config key=value` overrides for known dotted keys (validated like TOML, rejected for unknown keys), `--add-dir DIR` extending `[security] workspace_roots` for one invocation, `-p/--profile NAME` selecting a `[profiles.NAME]` layer that deep-merges over the base config, and `--oss`/`--local-provider ollama|lmstudio` selecting a keyless local provider preset.
+- **4b — provider transports and model management:** explicit `wire_api` per provider (`chat_completions` default, `responses` where a compatible endpoint is configured), keyless local endpoints (`http://localhost:11434/v1`, `http://localhost:1234/v1`), model aliases/catalog surfaced by `phoenix models list` and validated against configured providers, and per-request feature flags (reasoning/stream options).
+- **4c — secrets and local auth:** `keyring:` secret references (Windows Credential Manager / freedesktop secret service where available) plus `phoenix login --provider NAME` / `phoenix logout --provider NAME` managing a local provider credential store; ChatGPT account auth is documented `EXCLUDED` in favour of API keys.
+
+**Acceptance criteria:**
+
+1. `-c key=value` applies typed overrides, rejects unknown keys/values, and composes with `--strict-config`.
+2. `--add-dir` widens the path jail for exactly one invocation; persisted config is untouched.
+3. `[profiles.NAME]` deep-merges over the base config; `-p` selects it and an unknown name lists available profiles.
+4. Ollama and LM Studio endpoints run end-to-end without an API key; a custom OpenAI-compatible provider is configurable.
+5. Secrets resolve from `env:`, `file:` and `keyring:` (or the documented local credential store); `phoenix login`/`logout` round-trip a credential and `doctor` reports missing secrets without leaking values.
+
+## 10. Phase 5 — interop parity
+
+**Goal:** connect Phoenix to the outside: an MCP client (and a minimal server), a skills loader, hooks over the existing plugin kernel, and the app-server JSON-RPC surface with a small SDK, so editor/agent integrations have a supported protocol. The exec-server is a design note only.
+
+**Slice plan:**
+
+- **5a — MCP client:** new `phoenix-mcp` crate (JSON-RPC 2.0 over stdio): `initialize`/`tools/list`/`tools/call`, `[[mcp_servers]]` configuration (command, args, env allowlist), tools registered as `mcp.<server>.<tool>` under the normal policy/approval/timeout pipeline, and `phoenix mcp list|call` diagnostics.
+- **5b — skills loader:** new `phoenix-skills` crate: scans user and project skill directories for `SKILL.md` (name/description frontmatter), injects a bounded index into the system prompt, and exposes a `skill` tool that loads one skill's full instructions (with approval like Codex).
+- **5c — hooks over the plugin kernel:** `[hooks]` configuration (`pre_tool_use`, `post_tool_use`, `post_turn`) executed as bounded allowlisted commands with JSON payloads on stdin; failures are logged and never crash a run (documented).
+- **5d — app-server protocol subset:** `phoenix app-server` speaking newline-delimited JSON-RPC over stdio (`initialize`, `newConversation`, `sendUserTurn`, `interrupt`, `shutdown`, streamed event notifications) plus a minimal client example; exec-server kept as a documented design surface.
+
+**Acceptance criteria:**
+
+1. A configured MCP server's tools are listed, invoked, and policy-gated (`mcp.<server>.<tool>`); a failing server degrades with a clear warning, never silently.
+2. Skills load from both layers; the prompt index lists name+description; the `skill` tool returns full content.
+3. Hooks run in configured order with bounded output; a failing hook is logged and the run continues.
+4. `app-server` completes a scripted JSON-RPC conversation and streams the same item events as exec JSONL.
+
+## 11. Phase 6 — TUI parity
+
+**Goal:** a real terminal UI (`phoenix tui`) over the existing agent runtime: transcript, composer, streaming text, tool activity, approvals, slash commands, diffs, themes and a documented keymap — a Phoenix-native lightweight sibling of Codex's ratatui TUI, with snapshot tests.
+
+**Slice plan:**
+
+- **6a — shell and transcript:** `ratatui`/`crossterm` TUI with a header, scrollable transcript (user/assistant/tool rows), composer with multi-line editing, streaming assistant deltas, and a status bar (model, tokens, approvals pending).
+- **6b — interaction:** slash commands (`/model`, `/approvals`, `/diff`, `/quit`, `/clear`), approval prompts answered from the keyboard, Ctrl-C cancelling the active run, diff rendering for `turn.diff`, and a `[tui]` theme/keymap section.
+- **6c — tests and docs:** `TestBackend` snapshot tests for transcript, composer, approval and diff states; `docs/TUI.md` keymap and limitations.
+
+**Acceptance criteria:**
+
+1. A scripted session renders transcript + composer and streams assistant text without blocking input.
+2. Approvals are answerable from the TUI and persist through the existing approval flow.
+3. Ctrl-C cancels the active run and renders Codex's `turn interrupted` semantics.
+4. Snapshots are stable across platforms; non-TTY invocation fails with a clear message.
+
+## 12. Phase 7 — memory / history / rollout
+
+**Goal:** durable memory and context management: read/write memory tools, rollout compaction that survives resume/fork, replay of persisted rollout events, and explicit context-fragment assembly with budget accounting.
+
+**Slice plan:**
+
+- **7a — memory tools:** `memory_read`/`memory_write` built-ins over `phoenix-memory` (workspace-scoped, Mutating + approval for writes, bounded payloads).
+- **7b — rollout compaction and trace:** `[agent] compaction` (token threshold, keep-recent window) persisting a `compaction` event with the summary; resumed threads inject the newest summary instead of dropped history; `phoenix trace THREAD_ID [--json]` replays persisted events in order.
+- **7c — context fragments and resume fidelity:** assemble history explicitly (system, skills index, memory, compaction summary, recent turns) with per-fragment budgets recorded as `context.fragments` metadata; fork/resume reproduce the same fragments.
+
+**Acceptance criteria:**
+
+1. Memory writes round-trip through the store and are readable by a later run.
+2. Compaction triggers at the configured threshold; resume uses the summary and keeps the recent window.
+3. `phoenix trace` replays a thread's events deterministically (human and JSONL).
+4. Fragment assembly is deterministic and budget-recorded.
+
+## 13. Phase 8 — orchestration parity
+
+**Goal:** multi-agent orchestration on top of the existing task scheduler and role system: a thread manager, collaboration modes, an inter-agent message board, guardian review before completion, and git worktree isolation.
+
+**Slice plan:**
+
+- **8a — thread manager and collaboration modes:** `phoenix threads list|show|archive|delete`; `[orchestrator] collaboration = "single"|"pair"|"swarm"` gating worker behaviour (pair = one worker + one reviewer, swarm = the existing keyed plan DAG).
+- **8b — message board:** persisted `agent_messages` (migration) with `phoenix board post|list` and worker pickup; board messages are injected into the relevant task prompts.
+- **8c — guardian review and worktrees:** `[orchestrator] guardian = true` runs a reviewer pass that must approve a task before completion (fail-closed); `phoenix worktree create|list|remove` wraps `git worktree`, and `phoenix exec --worktree` runs a turn inside a dedicated worktree.
+
+**Acceptance criteria:**
+
+1. Collaboration modes change worker behaviour and are validated at configuration load.
+2. Board messages persist and are visible to later task runs.
+3. Guardian blocks unapproved completion and records the review.
+4. Worktrees are created/removed idempotently and `exec --worktree` runs isolated from the main checkout.
+
+## 14. Phase 9 — product surfaces (decision-driven)
+
+**Goal:** resolve the remaining Codex product surfaces by local implementation or documented exclusion, so nothing is silently missing: web search, image input, analytics/OTel export, and the decision table for cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, image generation, IDE context, desktop app and marketplace.
+
+**Slice plan:**
+
+- **9a — web search tool:** `web_search` built-in with configurable backends (keyless DuckDuckGo HTML by default, API-key backends where configured), policy-gated like shell, emitting Codex's `web_search` exec item.
+- **9b — analytics/OTel:** best-effort OTLP/HTTP JSON export of run/tool metrics (`[observability] otlp_endpoint`), bounded and off by default.
+- **9c — image input and decision table:** `-i/--image FILE` attaching data-URI image content parts for vision-capable providers (rejecting otherwise); a decision table (`EXCLUDED` or local equivalent) for cloud tasks, ChatGPT auth, voice/realtime, code-mode/V8, image generation, IDE context, desktop app, and marketplace.
+
+**Acceptance criteria:**
+
+1. Web search round-trips against a fake local endpoint and renders as `web_search` items in exec JSONL.
+2. OTLP export posts bounded payloads and never blocks a run.
+3. Image attachments are accepted only when the provider/model declares vision support; the decision table covers every remaining Codex surface with rationale.
+
+## 15. Deferred surfaces and decision points
 
 - **TUI (Phase 6)** — largest surface; depends on runtime + protocol maturity.
 - **App-server / editor interop (Phase 5)** — JSON-RPC protocol, daemon, SDK; decide scope when Phase 5 starts.
 - **Cloud / ChatGPT auth / marketplace / analytics (Phase 9)** — coupled to OpenAI services; implement local equivalents or record `EXCLUDED` rationale. None of these may become a hidden runtime dependency.
 - **Voice, realtime WebRTC, code-mode/V8, image generation, web search** — Phase 9 decisions; each needs a provider story before it is scheduled.
 
-## 10. Provenance log
+## 16. Provenance log
 
 No Codex source has been copied into Phoenix. All work to date is behavioral reimplementation against the pinned commit. If source is ever copied, record here: file, commit, license/NOTICE handling, modifications.
 
 - 2026-10-19 (slice 2f): the unified-exec design (yield clamps, buffer policy, pruning, `write_stdin` rules, output header shape) was reimplemented from reading `codex-rs/core/src/unified_exec/` and `core/src/tools/handlers/shell_spec.rs` at the pinned commit; no code was copied. Phoenix depends on the third-party `portable-pty` 0.9 crate (MIT, the same crate family Codex uses for ConPTY) rather than any codex-rs crate.
 - 2026-10-19 (slice 2g): the interruption semantics — the per-tool abort messages in `core/src/tools/parallel.rs`, the `<turn_aborted>` marker in `core/src/context/turn_aborted.rs`, the exec JSONL/human handling of interrupted turns (`exec/src/event_processor_with_human_output.rs`, `event_processor_with_jsonl_output.rs`) and the `turn/interrupt` Ctrl-C path in `exec/src/lib.rs` — were reimplemented from reading the pinned `codex-rs` at the pinned commit; no code was copied.
+- 2026-10-19 (slice 3b): the unprivileged Windows containment model — capability SIDs persisted per workspace, inheritable write ACEs on writable roots, restricted-token `CreateProcessAsUserW` with `WRITE_RESTRICTED`, kill-on-close job objects, and the unelevated refusals for deny-read and split read restrictions — was reimplemented from studying `windows-sandbox-rs/src/{acl.rs, cap.rs, token.rs, workspace_acl.rs, deny_read_*.rs}` at the pinned commit; no code was copied.
+- 2026-10-19 (slice 3c/3e): the `bwrap` argument shape (`linux-sandbox/src/bwrap.rs`, `landlock.rs`), the seatbelt profile shape (`sandboxing/src/seatbelt*.rs`), and the proxy environment/response surface (`network-proxy/src/`) were reimplemented from studying the pinned `codex-rs`; no code was copied, and no codex-rs crate is a dependency.
 
-## 11. Change log
+## 17. Change log
 
 - 2026-10-18: Program started. Baseline commit `e3ca36f`; LF pin `0427cf1`; this document added (Phase 0 complete, Phase 1 inventory).
 - 2026-10-18: Phase 1 slice 1a implemented: `phoenix exec` with Codex-compatible prompt intake, JSONL events, `--output-last-message`, ephemeral runs, sandbox/bypass flag mapping, `--strict-config` top-level key rejection, and `phoenix features`. `phoenix-config` gained `load_with_options`; `phoenix-storage`'s `UsageTotals` gained cached/reasoning token aggregates. Tests: `phoenix-config` 12, `phoenix-cli` 13; workspace build and tests re-run.
@@ -202,3 +322,5 @@ No Codex source has been copied into Phoenix. All work to date is behavioral rei
 - 2026-10-19: Phase 2 slice 2e implemented: approval extensions. `phoenix-agent` gains a session-scoped, in-memory `ApprovalStore` keyed per thread by canonical approval keys (exact `shell_exec` command words, one key per `apply_patch` file, the escalation marker, or an exact tool-call digest) that is never persisted, plus `AgentRunner::with_auto_review(true)` — wired to `phoenix exec --approve-for-me` / `--not-so-yolo`, which conflicts with `--sandbox` and `--dangerously-bypass-approvals-and-sandbox` exactly like Codex — routing approval-required calls through a bounded model reviewer that must answer strict JSON (`approve`/`approve_for_session`/`deny`) and fails closed to a stated denial on any unparseable answer. `shell_exec` accepts Codex's `sandbox_permissions` argument (`use_default`/`require_escalated`; `with_additional_permissions` is rejected) and an escalation request parks even when the command policy allows it, unless the session holds an escalation grant; a new `request_permissions` tool (registered with shell enablement, always `Ask`, advertised while asking) parks for a decision and, once approved, records the in-memory escalation grant for the session. Multi-call batches now run their safe calls in order, park the first approval-required call and record deferred results for the remaining calls instead of failing the whole batch; scheduler-owned runs keep the fail-closed permission error. `resume_approved_call` records a session grant when the decision scope is `session` or the approved call is a `request_permissions` request, while the call itself still uses the single-use `ApprovedOnce` path; approvals storage gains `decision_scope` (migration `0009_approval_scope.sql`) and the API accepts `scope: "once"|"session"` and returns `decision_scope`. `phoenix-apply-patch` gains `patch_paths` for the per-file approval keys. Tests: `phoenix-agent` 31 (+13), `phoenix-tools` 35 (+3), `phoenix-storage` 33 (+1), `phoenix-api` 18 (+1), `phoenix-cli` 41 (+1), `phoenix-apply-patch` 38 (+1); workspace total 422 green; `cargo check --workspace` clean.
 - 2026-10-19: Phase 2 slice 2f implemented: unified exec sessions. New transport-only `phoenix-unified-exec` crate over `portable-pty` 0.9 and tokio pipes: a 64-session store with ids, Codex-parity yield clamping (250 ms–30 s, 5 s empty-poll minimum, 10 s Windows initial floor), per-poll output drains into a 1 MiB head/tail buffer with an omission marker, watch-epoch exit tracking with a 50 ms post-exit close grace, exited-LRU pruning that protects the newest eight sessions, `write_stdin` TTY input plus Codex's interrupt byte (`Ctrl-C`, 100 ms grace, then kill), and text input rejected without a TTY. Windows PTY spawns resolve bare names against the spawn `PATH`/`PATHEXT`, wrap `.cmd`/`.bat` in `cmd.exe /C`, always emit a well-formed environment block, answer ConPTY's `INHERIT_CURSOR` query, and bound the post-kill wait so `ClosePseudoConsole` cannot hang. `phoenix-tools` registers `exec_command` (allowlisted `program`+`args`, `cwd`, `tty`, `yield_time_ms`, `max_output_tokens`, `sandbox_permissions`; 45 s timeout) and `write_stdin` (330 s timeout) exactly when shell execution is enabled, renders Codex's `Chunk ID`/`Wall time`/`Process running with session ID N`/`Process exited with code N`/`Original token count`/`Output:` header with token-budget middle truncation, applies `.rules` and escalation/approval keys to `exec_command` like `shell_exec`, and the sandbox deny-list and exec command-item rendering cover all three shell tools. Tests: `phoenix-unified-exec` 10 (new), `phoenix-tools` 39 (+4); workspace total 436 green; `cargo check --workspace` clean and rustfmt `--check` exit 0. Documented divergences: `program`+`args` instead of Codex shell strings (shell detection N/A), `cwd` instead of `workdir`, non-TTY interrupt kills instead of signaling, no escalated-session stdin review, in-memory session lifetime only. Remaining slice: 2g (interruption item parity).
 - 2026-10-19: Phase 2 slice 2g implemented — interruption item parity, completing Phase 2 (slices 2a–2g, rows 28–35 all IMPLEMENTED). Aborted tool outputs are tool-aware: `exec_command` reports Codex's unified-exec wording `Wall time: {secs:.1} seconds\naborted by user` while every other tool keeps `aborted by user after {secs:.1}s`. `AgentStreamEvent::ToolCallCompleted` gains an item-level `status` (`completed`/`failed`/`declined`/`aborted`): policy- and operator-rejected calls render Codex's `declined` command-execution item, aborted calls render `failed` with the aborted output (Codex's item schema has no aborted state). Operator interrupts (API cancel, Ctrl-C) persist Codex's `<turn_aborted>` marker as a user-role transcript entry before the terminal transition — gated by the new `[agent] interrupt_message` config knob (default true) and skipped for scheduler-owned runs — while a dropped stream stops the run without the marker; marker rows are excluded from the resume flow's last-user-message selection and hidden by the browser UI. `phoenix exec` installs a Ctrl-C watcher that requests cancellation of the active run (repeated signals idempotent, pre-run signals replayed when the run id arrives); an interrupted turn renders Codex's dimmed `turn interrupted`, emits no JSONL turn event, and exits 0, with durable exec sessions surviving the abort. Divergence: `AgentStreamEvent::Error` gains a `cancelled` flag rather than a new turn-status wire event. Tests: `phoenix-agent` 32 (+1), `phoenix-tools` 40 (+1), `phoenix-config` 13 (+2 assertions), `phoenix-cli` 41; workspace total 438 green; `cargo check --workspace` clean and rustfmt `--check` exit 0.
+- 2026-10-19: Phase 3 slices 3a-3c implemented: the `phoenix-sandbox` crate becomes the real containment layer. Policy/scope/proxy types with fail-closed validation; per-platform capability detection (`bwrap` on PATH, `/usr/bin/sandbox-exec`, the restricted-token helper) with reasons and caveats; the Windows backend (persisted capability SIDs in `%APPDATA%\phoenix\sandbox.json`, inheritable capability ACEs on writable roots with propagation to pre-existing descendants, `CreateProcessAsUserW` with `WRITE_RESTRICTED|LUA_TOKEN|DISABLE_MAX_PRIVILEGE` restricted SIDs, inherited stdio, kill-on-close job object, `setup`/`uninstall`/`self-test`); `phoenix-sandbox-run` helper with MSVC quoting; pure `bwrap` argv and seatbelt SBPL builders compiled on every host; denial classification. Verified by 33 unit tests plus an end-to-end Windows containment test (create/overwrite inside, deny outside, delete, read-only denial, proxy env, revoke). Commit `4156e86`.
+- 2026-10-19: Phase 3 slices 3d-3e implemented: `os_enforced` is accepted when the probe succeeds and every shell/exec spawn is wrapped or refused; `--sandbox read-only|workspace-write` maps to `os_enforced` scopes, `danger-full-access` explicitly falls back to `trusted_local` with a warning and the audit trail; `[security]` gains `sandbox_mode`, `sandbox_writable_roots`, `sandbox_deny_read`, `sandbox_network_access`, `sandbox_allowed_hosts`, `sandbox_allow_local_binding`, `sandbox_exclude_tmpdir`; the default-deny proxy (CONNECT + absolute-form, allowlist grammar, 403/`x-proxy-error`/JSON shapes, 503) starts once per process for allowed-host lists and injects the 16-key proxy environment; `phoenix sandbox status|setup|uninstall|run` ships and `phoenix features` marks `sandbox` as in_progress with the real description. Divergences recorded in §8: Windows reads/firewall and elevated mode, Linux netns proxy bridge and seccomp, SOCKS/MITM.

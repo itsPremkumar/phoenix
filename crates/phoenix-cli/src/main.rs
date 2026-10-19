@@ -8,6 +8,7 @@ mod cli;
 mod doctor;
 mod exec;
 mod execpolicy;
+mod sandbox;
 mod serve;
 mod setup;
 mod usage;
@@ -68,6 +69,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             print_features();
             Ok(())
         }
+        Some(cli::Command::Sandbox(args)) => match sandbox::run(&args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
     }
 }
 
@@ -159,8 +168,8 @@ fn print_features() {
         ("skills", "not_started", "loader not implemented"),
         (
             "sandbox",
-            "not_started",
-            "no OS-enforced backend; trusted_local is not isolation",
+            "in_progress",
+            "OS-enforced process sandbox: restricted token on Windows, bwrap/seatbelt builders, allowlisting proxy; no elevation required",
         ),
     ];
     println!("{:<12} {:<12} NOTE", "FEATURE", "STATUS");

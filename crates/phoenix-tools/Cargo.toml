@@ -17,6 +17,7 @@ phoenix-memory.workspace = true
 phoenix-python.workspace = true
 phoenix-security.workspace = true
 phoenix-plugins.workspace = true
+phoenix-sandbox.workspace = true
 async-trait.workspace = true
 phoenix-skills.workspace = true
 phoenix-storage.workspace = true

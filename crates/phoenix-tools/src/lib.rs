@@ -72,8 +72,12 @@ pub struct ToolPolicyConfig {
     pub read_only: bool,
     pub denied_tools: Vec<String>,
     pub allow_shell: bool,
-    /// Process isolation choice. OS-enforced mode stays unavailable until a verified backend is installed.
+    /// Process isolation choice. `os_enforced` requires a detected platform backend.
     pub process_sandbox: ProcessSandboxMode,
+    /// Containment policy used when `process_sandbox = "os_enforced"`.
+    pub sandbox_policy: phoenix_sandbox::SandboxPolicy,
+    /// Environment additions for contained children (proxy settings, policy payload).
+    pub sandbox_env: Vec<(String, String)>,
     pub shell_allowlist: Vec<String>,
     pub default_timeout_ms: u64,
     pub default_max_output_bytes: usize,
@@ -88,13 +92,56 @@ impl ToolPolicyConfig {
     fn shell_enabled(&self) -> bool {
         self.allow_shell
             && !self.shell_allowlist.is_empty()
-            && self.process_sandbox == ProcessSandboxMode::TrustedLocal
+            && match self.process_sandbox {
+                ProcessSandboxMode::TrustedLocal => true,
+                // Fail closed: without a backend the shell tool is not advertised at all.
+                ProcessSandboxMode::OsEnforced => phoenix_sandbox::backend_available(),
+                ProcessSandboxMode::Disabled => false,
+            }
+    }
+
+    /// The containment runtime, when this policy asks for OS enforcement.
+    fn sandbox_runtime(&self) -> Option<SandboxRuntime> {
+        if self.process_sandbox != ProcessSandboxMode::OsEnforced
+            || !self.sandbox_policy.is_contained()
+        {
+            return None;
+        }
+        Some(SandboxRuntime {
+            policy: self.sandbox_policy.clone(),
+            env: self.sandbox_env.clone(),
+        })
+    }
+}
+
+/// Containment state carried by a registry: the policy plus environment additions.
+#[derive(Debug, Clone)]
+pub struct SandboxRuntime {
+    pub policy: phoenix_sandbox::SandboxPolicy,
+    pub env: Vec<(String, String)>,
+}
+
+impl SandboxRuntime {
+    /// Wrap `program args...` for containment. Every failure is terminal for the spawn.
+    pub fn wrap(
+        &self,
+        program: &str,
+        args: &[String],
+    ) -> Result<(String, Vec<String>, Vec<(String, String)>), String> {
+        let wrapped = phoenix_sandbox::wrap_command(&self.policy, program, args)
+            .map_err(|error| error.to_string())?;
+        Ok((
+            wrapped.program.to_string_lossy().into_owned(),
+            wrapped.args,
+            wrapped.env,
+        ))
     }
 }
 
 /// Translate operator configuration into an execution policy. Shell execution requires explicit
-/// operator opt-in, a non-empty executable allowlist, and an explicit process mode. Phoenix does
-/// not currently ship an OS sandbox backend; `os_enforced` requests therefore fail closed.
+/// operator opt-in, a non-empty executable allowlist, and an explicit process mode. Under
+/// `os_enforced` every shell spawn is wrapped by the platform backend; a missing backend hides
+/// the shell tools entirely (fail closed).
 fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
     let mut policy = PermissionPolicy::local_default();
     policy.read_only_mode = config.read_only;
@@ -187,6 +234,8 @@ pub struct ToolRegistry {
     rules: phoenix_execpolicy::Policy,
     shell_allowlist: Vec<String>,
     shell_enabled: bool,
+    /// Containment runtime for shell tools when `os_enforced` is selected.
+    sandbox: Option<std::sync::Arc<SandboxRuntime>>,
     /// Managed interactive sessions shared by every clone of this registry.
     unified_exec: std::sync::Arc<phoenix_unified_exec::SessionManager>,
     specs: Vec<ToolSpec>,
@@ -219,6 +268,7 @@ impl ToolRegistry {
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
+            sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
@@ -333,6 +383,7 @@ impl ToolRegistry {
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
+            sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             specs,
             plugins: std::collections::HashMap::new(),
@@ -889,6 +940,7 @@ impl ToolRegistry {
             &cwd,
             SHELL_OUTPUT_BYTES,
             std::time::Duration::from_millis(SHELL_TIMEOUT_MS),
+            self.sandbox.as_deref(),
         )
         .await
     }
@@ -958,11 +1010,26 @@ impl ToolRegistry {
                 _ => return ToolOutput::error("`max_output_tokens` must be a positive integer"),
             },
         };
+        let (wrapped_program, wrapped_args, env) = match &self.sandbox {
+            None => (program.to_string(), args, shell_environment()),
+            Some(runtime) => match runtime.wrap(program, &args) {
+                Ok((wrapped_program, wrapped_args, mut sandbox_env)) => {
+                    let mut env = shell_environment();
+                    env.append(&mut sandbox_env);
+                    (wrapped_program, wrapped_args, env)
+                }
+                Err(error) => {
+                    return ToolOutput::error(format!(
+                        "sandbox refused to run `{program}`: {error}"
+                    ))
+                }
+            },
+        };
         let request = phoenix_unified_exec::SpawnRequest {
-            program: program.to_string(),
-            args,
+            program: wrapped_program,
+            args: wrapped_args,
             cwd,
-            env: shell_environment(),
+            env,
             tty,
         };
         match self.unified_exec.exec_command(request, yield_time_ms).await {
@@ -1440,18 +1507,29 @@ fn new_chunk_id() -> String {
 }
 
 /// Run one allowlisted program without a shell. The child inherits only an allowlisted
-/// environment, is killed on timeout, and its combined output is bounded.
+/// environment, is killed on timeout, and its combined output is bounded. Under `os_enforced`
+/// the spawn target is the platform sandbox wrapper; a refused wrap never runs anything.
 async fn run_allowlisted_command(
     program: &str,
     args: &[String],
     cwd: &std::path::Path,
     output_limit: usize,
     timeout: std::time::Duration,
+    sandbox: Option<&SandboxRuntime>,
 ) -> ToolOutput {
     let started = Instant::now();
-    let mut command = tokio::process::Command::new(program);
+    let (spawn_program, spawn_args, sandbox_env) = match sandbox {
+        None => (program.to_string(), args.to_vec(), Vec::new()),
+        Some(runtime) => match runtime.wrap(program, args) {
+            Ok((wrapped_program, wrapped_args, env)) => (wrapped_program, wrapped_args, env),
+            Err(error) => {
+                return ToolOutput::error(format!("sandbox refused to run `{program}`: {error}"))
+            }
+        },
+    };
+    let mut command = tokio::process::Command::new(&spawn_program);
     command
-        .args(args)
+        .args(&spawn_args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1462,6 +1540,9 @@ async fn run_allowlisted_command(
         if let Ok(value) = std::env::var(key) {
             command.env(key, value);
         }
+    }
+    for (key, value) in &sandbox_env {
+        command.env(key, value);
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -1508,6 +1589,14 @@ async fn run_allowlisted_command(
     };
     let truncated = stdout_truncated || stderr_truncated;
     let exit_code = status.code();
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&stdout_bytes),
+        String::from_utf8_lossy(&stderr_bytes)
+    );
+    let denial = (!status.success())
+        .then(|| phoenix_sandbox::classify_denial(&combined, exit_code))
+        .flatten();
     let summary = format!(
         "`{program}` exited with {}",
         match exit_code {
@@ -1526,6 +1615,9 @@ async fn run_allowlisted_command(
         "stderr": String::from_utf8_lossy(&stderr_bytes),
         "truncated": truncated,
         "duration_ms": started.elapsed().as_millis() as u64,
+        "sandbox_denied": denial.is_some(),
+        "sandbox_denied_reason": denial.as_ref().map(|denial| denial.reason),
+        "sandbox_backend": denial.as_ref().map(|denial| denial.backend),
     }));
     if status.success() {
         output
@@ -2592,23 +2684,24 @@ mod tests {
                 .is_error
         );
 
-        let os_backend_missing = ToolRegistry::with_policy(&ToolPolicyConfig {
+        // `os_enforced` advertises the shell only when a backend exists, and then only wrapped.
+        let os_enforced = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             allow_shell: true,
             process_sandbox: ProcessSandboxMode::OsEnforced,
+            sandbox_policy: phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir
+                .path()
+                .to_path_buf()]),
             shell_allowlist: vec!["cargo".into()],
             ..Default::default()
         })
         .unwrap();
-        assert!(!os_backend_missing
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "shell_exec"));
-        assert!(
-            os_backend_missing
-                .execute("shell_exec", &json!({"program":"cargo"}))
-                .await
-                .is_error
+        assert_eq!(
+            os_enforced
+                .specs()
+                .iter()
+                .any(|spec| spec.name == "shell_exec"),
+            phoenix_sandbox::backend_available()
         );
 
         let empty_allowlist = ToolRegistry::with_policy(&ToolPolicyConfig {
@@ -2642,6 +2735,36 @@ mod tests {
             .await;
         assert!(denied.is_error);
         assert!(denied.content.contains("allowlist"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn os_enforced_refuses_policies_the_windows_backend_cannot_enforce() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy =
+            phoenix_sandbox::SandboxPolicy::workspace_write(vec![dir.path().to_path_buf()]);
+        policy.deny_read.push(dir.path().join("secret.txt"));
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::OsEnforced,
+            sandbox_policy: policy,
+            shell_allowlist: vec!["cmd".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute(
+                "shell_exec",
+                &json!({"program":"cmd","args":["/C","echo hi"]}),
+            )
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        assert!(
+            output.content.contains("refusing to run unsandboxed"),
+            "{}",
+            output.content
+        );
     }
 
     #[test]
@@ -2928,6 +3051,7 @@ mod tests {
                 dir.path(),
                 4096,
                 std::time::Duration::from_millis(300),
+                None,
             ),
         )
         .await

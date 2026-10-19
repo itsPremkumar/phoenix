@@ -37,12 +37,26 @@ read_only = false
 # external | privileged. The default ("mutating") auto-approves workspace writes and asks for
 # anything more dangerous.
 # max_auto_risk = "mutating"
-# Shell requires allow_shell = true, process_sandbox = "trusted_local", and a non-empty
-# executable allowlist. trusted_local is not OS isolation.
+# Shell requires allow_shell = true and a non-empty executable allowlist. `trusted_local` means
+# the operator trusts the allowlisted binaries; `os_enforced` contains them with the platform
+# backend (Windows restricted token, Linux bwrap, macOS seatbelt).
 allow_shell = false
-# Shell is disabled unless process_sandbox is explicitly set to "trusted_local".
-# trusted_local is not OS isolation; "os_enforced" fails closed until a backend is installed.
+# Process isolation for shell tools: "disabled" (no shell), "trusted_local" (operator trust,
+# not isolation) or "os_enforced" (requires a detected backend; fails closed otherwise).
 process_sandbox = "disabled"
+# Containment scope used by os_enforced: read-only | workspace-write | danger-full-access.
+# sandbox_mode = "workspace-write"
+# Extra writable roots on top of workspace_roots, the working directory and the temp directory.
+# sandbox_writable_roots = []
+# Paths contained children may not read (Linux/macOS only; Windows refuses this fail-closed).
+# sandbox_deny_read = []
+# Direct network access for contained children. When an allowed-host list is set the local
+# Phoenix proxy is started and children are pointed at it instead.
+# sandbox_network_access = true
+# sandbox_allowed_hosts = ["**.github.com", "registry.npmjs.org"]
+# sandbox_allow_local_binding = false
+# Keep the system temp directory out of the writable roots.
+# sandbox_exclude_tmpdir = false
 
 [tools]
 # Global upper bounds applied to every built-in tool.

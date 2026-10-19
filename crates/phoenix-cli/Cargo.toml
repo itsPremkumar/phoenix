@@ -26,6 +26,7 @@ phoenix-observability.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-plugins.workspace = true
 phoenix-runtime.workspace = true
+phoenix-sandbox.workspace = true
 phoenix-security.workspace = true
 phoenix-storage.workspace = true
 phoenix-tools.workspace = true

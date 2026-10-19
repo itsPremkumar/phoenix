@@ -44,12 +44,120 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         denied_tools: config.security.denied_tools.clone(),
         allow_shell: config.security.allow_shell,
         process_sandbox: config.security.process_sandbox,
+        sandbox_policy: sandbox_policy(config)?,
+        sandbox_env: Vec::new(),
         shell_allowlist: config.tools.shell_allowlist.clone(),
         default_timeout_ms: config.tools.default_timeout_ms,
         default_max_output_bytes: config.tools.default_max_output_bytes,
         max_auto_risk,
         rules: phoenix_execpolicy::Policy::empty(),
     })
+}
+
+/// Build the containment policy from `[security]` configuration.
+///
+/// Workspace-write roots are the configured `workspace_roots`, the current directory, the system
+/// temp directory (unless `sandbox_exclude_tmpdir`) and any `sandbox_writable_roots`; every entry
+/// is canonicalized so the platform ACLs, binds and profiles target real paths. The allowed-host
+/// list is attached by [`sandbox_policy_with_proxy`] together with the running proxy.
+pub fn sandbox_policy(config: &Config) -> Result<phoenix_sandbox::SandboxPolicy, String> {
+    let mut policy = match config.security.sandbox_mode {
+        phoenix_sandbox::SandboxScope::ReadOnly => phoenix_sandbox::SandboxPolicy::read_only(),
+        phoenix_sandbox::SandboxScope::DangerFullAccess => {
+            phoenix_sandbox::SandboxPolicy::unrestricted()
+        }
+        phoenix_sandbox::SandboxScope::WorkspaceWrite => {
+            let mut roots: Vec<std::path::PathBuf> = Vec::new();
+            roots.extend(config.security.workspace_roots.iter().cloned());
+            if let Ok(cwd) = std::env::current_dir() {
+                roots.push(cwd);
+            }
+            if !config.security.sandbox_exclude_tmpdir {
+                roots.push(std::env::temp_dir());
+            }
+            roots.extend(config.security.sandbox_writable_roots.iter().cloned());
+            let mut normalized: Vec<std::path::PathBuf> = Vec::new();
+            for root in roots {
+                let canonical = std::fs::canonicalize(&root).unwrap_or(root);
+                if !normalized.contains(&canonical) {
+                    normalized.push(canonical);
+                }
+            }
+            if normalized.is_empty() {
+                return Err(
+                    "workspace-write sandboxing needs at least one writable root; configure \
+                     [security] workspace_roots or sandbox_writable_roots"
+                        .into(),
+                );
+            }
+            phoenix_sandbox::SandboxPolicy::workspace_write(normalized)
+        }
+    };
+    policy.deny_read = config
+        .security
+        .sandbox_deny_read
+        .iter()
+        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+    policy.network_access = config.security.sandbox_network_access;
+    policy
+        .validate()
+        .map_err(|error| format!("sandbox policy: {error}"))?;
+    Ok(policy)
+}
+
+/// A running proxy kept alive for the whole process; the handle owns the accept loop.
+struct ProxyBundle {
+    handle: phoenix_sandbox::proxy::ProxyHandle,
+    env: Vec<(String, String)>,
+}
+
+static PROXY: tokio::sync::OnceCell<Option<ProxyBundle>> = tokio::sync::OnceCell::const_new();
+
+/// The containment policy plus the environment sandboxed children need.
+///
+/// When `os_enforced` is active and an allowed-host list is configured, the local default-deny
+/// proxy is started (once per process) and children are pointed at it through the proxy
+/// environment.
+pub async fn sandbox_policy_with_proxy(
+    config: &Config,
+) -> Result<(phoenix_sandbox::SandboxPolicy, Vec<(String, String)>), String> {
+    let mut policy = sandbox_policy(config)?;
+    let enforce = config.security.process_sandbox == phoenix_core::ProcessSandboxMode::OsEnforced;
+    if !enforce || !policy.is_contained() || config.security.sandbox_allowed_hosts.is_empty() {
+        return Ok((policy, Vec::new()));
+    }
+    let bundle = PROXY
+        .get_or_try_init(|| async {
+            let proxy_config = phoenix_sandbox::proxy::ProxyConfig {
+                enabled: true,
+                allowed_hosts: config.security.sandbox_allowed_hosts.clone(),
+                allow_local_binding: config.security.sandbox_allow_local_binding,
+            };
+            let handle = phoenix_sandbox::proxy::start_proxy(proxy_config)
+                .await
+                .map_err(|error| format!("cannot start the sandbox network proxy: {error}"))?;
+            let env = phoenix_sandbox::proxy::env::proxy_env(
+                &handle.http_url,
+                None,
+                config.security.sandbox_allow_local_binding,
+            );
+            Ok::<Option<ProxyBundle>, String>(Some(ProxyBundle { handle, env }))
+        })
+        .await?;
+    if let Some(bundle) = bundle {
+        policy.allowed_hosts = config.security.sandbox_allowed_hosts.clone();
+        policy.proxy = Some(phoenix_sandbox::ProxySettings {
+            http_url: bundle.handle.http_url.clone(),
+            socks_url: None,
+            allow_local_binding: config.security.sandbox_allow_local_binding,
+        });
+        policy
+            .validate()
+            .map_err(|error| format!("sandbox policy: {error}"))?;
+        return Ok((policy, bundle.env.clone()));
+    }
+    Ok((policy, Vec::new()))
 }
 
 /// Assemble the linked plugin host and the bounded tool registry for one process.
@@ -71,6 +179,9 @@ pub async fn build_tooling(
     let (rules, _rule_warnings) = load_exec_policy(ignore_rules)?;
     let mut tool_policy = tool_policy_config(config)?;
     tool_policy.rules = rules;
+    let (sandbox_policy, sandbox_env) = sandbox_policy_with_proxy(config).await?;
+    tool_policy.sandbox_policy = sandbox_policy;
+    tool_policy.sandbox_env = sandbox_env;
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

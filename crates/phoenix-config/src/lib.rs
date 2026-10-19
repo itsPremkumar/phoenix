@@ -288,16 +288,38 @@ impl Config {
         {
             errs.push(ValidationError {
                 path: "security.process_sandbox".into(),
-                message: "must explicitly be trusted_local; OS-enforced sandboxing is not currently available".into(),
+                message:
+                    "must be `trusted_local` (reduced-trust local execution) or `os_enforced` \
+                     (requires a detected platform backend); disable the shell or pick a mode"
+                        .into(),
             });
         }
         if self.security.allow_shell
             && self.security.process_sandbox == ProcessSandboxMode::OsEnforced
         {
-            errs.push(ValidationError {
-                path: "security.process_sandbox".into(),
-                message: "os_enforced was requested but no verified platform sandbox backend is installed".into(),
-            });
+            let capability = phoenix_sandbox::detect();
+            if !capability.available {
+                errs.push(ValidationError {
+                    path: "security.process_sandbox".into(),
+                    message: format!(
+                        "os_enforced was requested but the {} backend is not available: {}",
+                        capability.backend.name(),
+                        capability
+                            .reason
+                            .unwrap_or_else(|| "no reason reported".into())
+                    ),
+                });
+            }
+        }
+        if !self.security.sandbox_allowed_hosts.is_empty() {
+            if let Err(error) =
+                phoenix_sandbox::proxy::HostMatcher::new(&self.security.sandbox_allowed_hosts)
+            {
+                errs.push(ValidationError {
+                    path: "security.sandbox_allowed_hosts".into(),
+                    message: error,
+                });
+            }
         }
         let mut allowlist = std::collections::HashSet::new();
         for command in &self.tools.shell_allowlist {
@@ -541,7 +563,7 @@ impl Default for MemoryConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecurityConfig {
     #[serde(default)]
@@ -589,6 +611,32 @@ pub struct SecurityConfig {
     pub max_auto_risk: String,
     #[serde(default)]
     pub denied_tools: Vec<String>,
+}
+
+impl Default for SecurityConfig {
+    /// Must match the serde defaults above; `sandbox_network_access` defaults to `true`
+    /// (Codex keeps network restricted by default; Phoenix documents this divergence).
+    fn default() -> Self {
+        Self {
+            workspace_roots: Vec::new(),
+            read_only: false,
+            allow_shell: false,
+            process_sandbox: ProcessSandboxMode::default(),
+            sandbox_mode: phoenix_sandbox::SandboxScope::default(),
+            sandbox_network_access: true,
+            sandbox_writable_roots: Vec::new(),
+            sandbox_deny_read: Vec::new(),
+            sandbox_allowed_hosts: Vec::new(),
+            sandbox_allow_local_binding: false,
+            sandbox_exclude_tmpdir: false,
+            allow_network: false,
+            egress_allow_private: false,
+            egress_allowed_hosts: None,
+            egress_denied_hosts: Vec::new(),
+            max_auto_risk: String::new(),
+            denied_tools: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -671,6 +719,9 @@ fn default_max_steps() -> u64 {
     60
 }
 fn default_interrupt_message() -> bool {
+    true
+}
+fn default_true() -> bool {
     true
 }
 fn default_retention_days() -> u64 {
@@ -940,10 +991,11 @@ api_token = "a-long-test-token-value"
             .iter()
             .any(|error| error.path == "tools.shell_allowlist"));
         config.security.process_sandbox = ProcessSandboxMode::OsEnforced;
-        assert!(config
+        let rejected = config
             .validate()
             .iter()
-            .any(|error| error.path == "security.process_sandbox"));
+            .any(|error| error.path == "security.process_sandbox");
+        assert_eq!(rejected, !phoenix_sandbox::backend_available());
         config.security.process_sandbox = ProcessSandboxMode::TrustedLocal;
         assert!(!config
             .validate()
@@ -965,6 +1017,32 @@ api_token = "a-long-test-token-value"
             toml::from_str::<Config>("[security]\nprocess_sandox = 'trusted_local'\n").is_err()
         );
         assert!(toml::from_str::<Config>("[tools]\nshell_allowlilst = ['echo']\n").is_err());
+    }
+
+    #[test]
+    fn sandbox_host_patterns_and_scope_are_validated() {
+        let mut config = Config::default();
+        config.security.sandbox_allowed_hosts = vec!["   ".into()];
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.sandbox_allowed_hosts"));
+
+        config.security.sandbox_allowed_hosts =
+            vec!["**.example.com".into(), "*.api.example.com".into()];
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path == "security.sandbox_allowed_hosts"));
+
+        let scope: Config = toml::from_str("[security]\nsandbox_mode = 'read-only'\n").unwrap();
+        assert_eq!(
+            scope.security.sandbox_mode,
+            phoenix_sandbox::SandboxScope::ReadOnly
+        );
+        assert!(toml::from_str::<Config>("[security]\nsandbox_mode = 'nonsense'\n").is_err());
+        assert!(Config::default().security.sandbox_network_access);
+        assert!(toml::from_str::<Config>("[security]\nsandbox_exclude_unknown = true\n").is_err());
     }
 
     #[test]

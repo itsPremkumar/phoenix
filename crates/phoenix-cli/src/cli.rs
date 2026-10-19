@@ -39,6 +39,61 @@ pub enum Command {
     /// Execpolicy tooling: check `.rules` files against a command without running a turn.
     #[command(hide = true)]
     Execpolicy(ExecpolicyArgs),
+    /// Run and inspect the OS-enforced process sandbox.
+    Sandbox(SandboxArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxArgs {
+    #[command(subcommand)]
+    pub command: SandboxSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SandboxSubcommand {
+    /// Report the detected backend, its capabilities and local setup state.
+    Status(SandboxStatusArgs),
+    /// Prepare the platform backend (Windows: create sandbox state and self-test).
+    Setup,
+    /// Remove the platform backend's machine state (Windows: revoke capability ACLs).
+    Uninstall,
+    /// Run one command inside the sandbox under the configured policy.
+    Run(SandboxRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxStatusArgs {
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxRunArgs {
+    /// Containment scope for this command (defaults to the configured `sandbox_mode`).
+    #[arg(short = 's', long = "sandbox", value_enum, value_name = "MODE")]
+    pub scope: Option<SandboxMode>,
+
+    /// Working directory for the command (defaults to the current directory).
+    #[arg(short = 'C', long = "cd", value_name = "DIR")]
+    pub cd: Option<PathBuf>,
+
+    /// Do not load the on-disk configuration; use built-in defaults only.
+    #[arg(long = "ignore-user-config")]
+    pub ignore_user_config: bool,
+
+    /// Reject unrecognized top-level configuration keys.
+    #[arg(long = "strict-config")]
+    pub strict_config: bool,
+
+    /// Command to run, after `--`.
+    #[arg(
+        value_name = "COMMAND",
+        required = true,
+        trailing_var_arg = true,
+        allow_hyphen_values = true
+    )]
+    pub command: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -409,6 +464,53 @@ mod tests {
     fn no_subcommand_means_server_default() {
         let cli = Cli::try_parse_from(["phoenix"]).unwrap();
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn sandbox_subcommands_parse() {
+        let cli = Cli::try_parse_from(["phoenix", "sandbox", "status", "--json"]).unwrap();
+        let Some(Command::Sandbox(args)) = cli.command else {
+            panic!("expected sandbox");
+        };
+        let SandboxSubcommand::Status(status) = args.command else {
+            panic!("expected status");
+        };
+        assert!(status.json);
+
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "sandbox", "setup"])
+                .unwrap()
+                .command,
+            Some(Command::Sandbox(SandboxArgs {
+                command: SandboxSubcommand::Setup
+            }))
+        ));
+
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "sandbox",
+            "run",
+            "--sandbox",
+            "read-only",
+            "-C",
+            ".",
+            "--",
+            "cargo",
+            "--offline",
+            "build",
+        ])
+        .unwrap();
+        let Some(Command::Sandbox(args)) = cli.command else {
+            panic!("expected sandbox");
+        };
+        let SandboxSubcommand::Run(run) = args.command else {
+            panic!("expected run");
+        };
+        assert_eq!(run.scope, Some(SandboxMode::ReadOnly));
+        assert_eq!(run.cd.as_deref(), Some(std::path::Path::new(".")));
+        assert_eq!(run.command, vec!["cargo", "--offline", "build"]);
+
+        assert!(Cli::try_parse_from(["phoenix", "sandbox", "run"]).is_err());
     }
 
     #[test]

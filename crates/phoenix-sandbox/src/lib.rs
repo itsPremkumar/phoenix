@@ -39,7 +39,7 @@ pub mod windows;
 pub use denial::{classify_denial, SandboxDenial};
 pub use detect::{backend_available, detect, SandboxBackend, SandboxCapability};
 pub use policy::{ProxySettings, SandboxPolicy, SandboxScope};
-pub use state::phoenix_home;
+pub use state::{phoenix_home, state_path};
 pub use wrap::{wrap_command, SandboxCommand};
 
 /// Environment variable carrying the serialized [`SandboxPolicy`] to the Windows helper.
