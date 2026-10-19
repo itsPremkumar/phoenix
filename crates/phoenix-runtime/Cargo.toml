@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+phoenix-apply-patch.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-mcp.workspace = true
@@ -21,11 +22,12 @@ phoenix-tools.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

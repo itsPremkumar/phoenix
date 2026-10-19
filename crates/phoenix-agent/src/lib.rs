@@ -1,6 +1,7 @@
 //! Rust-owned bounded agent execution.
 
 use futures_util::StreamExt;
+use phoenix_apply_patch::AppliedPatch;
 use phoenix_config::Config;
 use phoenix_core::{
     AgentId, ApprovalId, Budget, BudgetSnapshot, ContentPart, EventId, EventKind, Message,
@@ -9,6 +10,7 @@ use phoenix_core::{
 };
 use phoenix_memory::MemoryService;
 use phoenix_models::{ChatChunk, ChatRequest, ModelRouter};
+use phoenix_runtime::turn_diff::TurnDiffTracker;
 use phoenix_storage::{EventRow, MessageRow, Store, TaskClaim};
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
@@ -96,7 +98,8 @@ impl AgentRunner {
 
     /// Dispatch a tool call. When running as a bot, `message_agent` gets its `from` field
     /// injected from the runner identity so the model cannot spoof another bot's sender id.
-    async fn dispatch_tool(&self, call: &ToolCall) -> ToolOutput {
+    /// A committed `apply_patch` delta is returned alongside the output for turn-diff tracking.
+    async fn dispatch_tool(&self, call: &ToolCall) -> (ToolOutput, Option<AppliedPatch>) {
         let mut arguments = call.arguments.clone();
         if call.name == "message_agent" {
             if let Some(identity) = &self.identity {
@@ -108,7 +111,9 @@ impl AgentRunner {
                 }
             }
         }
-        self.tools.execute(&call.name, &arguments).await
+        self.tools
+            .execute_with_patch_delta(&call.name, &arguments)
+            .await
     }
 
     /// Return a runner clone for planning or other model-only work with no tool catalog.
@@ -354,11 +359,14 @@ impl AgentRunner {
             run_id.to_string(),
             CancellationToken::new(),
         );
-        let output = if consumed.state == "denied" {
-            ToolOutput::error("tool call was denied by the operator")
+        let (output, patch_delta) = if consumed.state == "denied" {
+            (
+                ToolOutput::error("tool call was denied by the operator"),
+                None,
+            )
         } else {
             self.tools
-                .execute_approved(&call.name, &consumed_args)
+                .execute_approved_with_patch_delta(&call.name, &consumed_args)
                 .await
         };
         record_tool_event(
@@ -411,6 +419,7 @@ impl AgentRunner {
                 None,
                 true,
                 Some(budget_snapshot),
+                patch_delta,
             )
             .await;
         match result {
@@ -682,6 +691,7 @@ impl AgentRunner {
                 events,
                 approval_allowed,
                 None,
+                None,
             )
             .await
         {
@@ -734,7 +744,9 @@ impl AgentRunner {
         events: Option<mpsc::Sender<AgentStreamEvent>>,
         approval_allowed: bool,
         initial_budget: Option<BudgetSnapshot>,
+        initial_patch_delta: Option<AppliedPatch>,
     ) -> Result<MessageRow> {
+        let mut turn_diff = RunTurnDiff::new(initial_patch_delta);
         if let Some(event_tx) = events.as_ref() {
             if event_tx
                 .send(AgentStreamEvent::Started {
@@ -919,6 +931,21 @@ impl AgentRunner {
                 let assistant = Message::assistant(response.content);
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;
+                if let Some(unified) = turn_diff.finish() {
+                    append_turn_diff_event(&self.store, run_id, &unified).await?;
+                    if let Some(event_tx) = events.as_ref() {
+                        if event_tx
+                            .send(AgentStreamEvent::TurnDiff {
+                                run_id: run_id.to_string(),
+                                unified_diff: unified,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            return Err(PhoenixError::Cancelled);
+                        }
+                    }
+                }
                 return Ok(row);
             }
             if step == step_limit {
@@ -1010,7 +1037,7 @@ impl AgentRunner {
                         return Err(PhoenixError::Cancelled);
                     }
                 }
-                let output = tokio::select! {
+                let (output, patch_delta) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     output = self.dispatch_tool(&call) => output,
                 };
@@ -1028,6 +1055,23 @@ impl AgentRunner {
                 };
                 record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
                     .await?;
+                if let Some(delta) = patch_delta.as_ref() {
+                    if let Some(unified) = turn_diff.track(delta) {
+                        append_turn_diff_event(&self.store, run_id, &unified).await?;
+                        if let Some(event_tx) = events.as_ref() {
+                            if event_tx
+                                .send(AgentStreamEvent::TurnDiff {
+                                    run_id: run_id.to_string(),
+                                    unified_diff: unified,
+                                })
+                                .await
+                                .is_err()
+                            {
+                                return Err(PhoenixError::Cancelled);
+                            }
+                        }
+                    }
+                }
                 if let Some(events) = events.as_ref() {
                     if events
                         .send(AgentStreamEvent::ToolCallCompleted {
@@ -1092,6 +1136,12 @@ pub enum AgentStreamEvent {
         is_error: bool,
         output: String,
         structured: Option<serde_json::Value>,
+    },
+    /// The accumulated net diff for the run changed. An empty diff means an inexact patch
+    /// invalidated tracking for the rest of the run.
+    TurnDiff {
+        run_id: String,
+        unified_diff: String,
     },
     Completed {
         message_id: String,
@@ -1260,10 +1310,72 @@ async fn record_tool_event(
         .map(|_| ())
 }
 
+/// Turn-diff accumulation for one run: the tracker plus the last diff published, so a repeated
+/// publish of the same text is suppressed (Codex re-emits the near-duplicate at turn end).
+struct RunTurnDiff {
+    tracker: TurnDiffTracker,
+    published: Option<String>,
+}
+
+impl RunTurnDiff {
+    /// Start tracking, optionally seeded with the committed delta of an approved call that was
+    /// dispatched while resuming a parked run. A seed is not considered published, so it is
+    /// still written out if the run ends without another tracked change.
+    fn new(initial: Option<AppliedPatch>) -> Self {
+        let mut tracker = TurnDiffTracker::new();
+        if let Some(delta) = initial.as_ref() {
+            tracker.track_delta(delta);
+        }
+        Self {
+            tracker,
+            published: None,
+        }
+    }
+
+    /// Track a committed patch delta; returns the diff text to persist when it changed.
+    fn track(&mut self, delta: &AppliedPatch) -> Option<String> {
+        let diff = self.tracker.track_delta(delta)?;
+        self.publish(diff)
+    }
+
+    /// The final diff to persist at run end, when it was not already published.
+    fn finish(&mut self) -> Option<String> {
+        let diff = self.tracker.unified_diff()?.to_string();
+        self.publish(diff)
+    }
+
+    fn publish(&mut self, diff: String) -> Option<String> {
+        if self.published.as_deref() == Some(diff.as_str()) {
+            return None;
+        }
+        self.published = Some(diff.clone());
+        Some(diff)
+    }
+}
+
+/// Persist a `turn.diff` event. The payload's `unified_diff` is the whole accumulated turn diff,
+/// or an empty string when an inexact patch invalidated tracking (Codex parity).
+async fn append_turn_diff_event(store: &Store, run_id: RunId, unified_diff: &str) -> Result<()> {
+    store
+        .append_event(&EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: EventKind::TurnDiff.as_str().into(),
+            severity: Severity::Info.as_str().into(),
+            message: "Turn diff updated".into(),
+            payload: json!({"unified_diff": unified_diff}).to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+        .map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use async_trait::async_trait;
+    use phoenix_apply_patch::AppliedChange;
     use phoenix_config::Config;
     use phoenix_core::{FinishReason, GoalId, GoalState, ProviderKind, TaskState, Usage};
     use phoenix_models::{
@@ -1529,7 +1641,8 @@ mod tests {
                 AgentStreamEvent::Started { .. } => {}
                 AgentStreamEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
                 AgentStreamEvent::ToolCallStarted { .. }
-                | AgentStreamEvent::ToolCallCompleted { .. } => {}
+                | AgentStreamEvent::ToolCallCompleted { .. }
+                | AgentStreamEvent::TurnDiff { .. } => {}
                 AgentStreamEvent::Completed { run_id, .. } => completed_run = Some(run_id),
                 AgentStreamEvent::Error { message } => {
                     panic!("unexpected stream failure: {message}")
@@ -2192,5 +2305,236 @@ mod tests {
             .expect("memory use should be auditable");
         assert!(retrieval.payload.contains("memory_ids"));
         assert!(!retrieval.payload.contains("Plugin grants live in TOML"));
+    }
+
+    #[test]
+    fn run_turn_diff_dedupes_repeats_and_publishes_invalidation() {
+        let mut run = RunTurnDiff::new(None);
+        let delta = AppliedPatch {
+            changes: vec![AppliedChange::Add {
+                path: "added.txt".to_string(),
+                content: "one\n".to_string(),
+                overwritten: None,
+            }],
+            added: vec!["added.txt".to_string()],
+            exact: true,
+            ..Default::default()
+        };
+        let first = run.track(&delta).expect("first diff");
+        assert!(first.contains("diff --git a/added.txt b/added.txt"));
+        assert_eq!(
+            run.track(&delta),
+            None,
+            "an unchanged diff is not re-published"
+        );
+        assert_eq!(run.finish(), None, "run end does not repeat the last diff");
+
+        let mut inexact = delta.clone();
+        inexact.exact = false;
+        assert_eq!(run.track(&inexact), Some(String::new()));
+        assert_eq!(run.finish(), None);
+    }
+
+    #[test]
+    fn run_turn_diff_publishes_a_seeded_approved_delta_once() {
+        let seed = AppliedPatch {
+            changes: vec![AppliedChange::Add {
+                path: "seeded.txt".to_string(),
+                content: "seed\n".to_string(),
+                overwritten: None,
+            }],
+            added: vec!["seeded.txt".to_string()],
+            exact: true,
+            ..Default::default()
+        };
+        let mut run = RunTurnDiff::new(Some(seed));
+        let diff = run.finish().expect("seeded diff is published at run end");
+        assert!(diff.contains("diff --git a/seeded.txt b/seeded.txt"));
+        assert_eq!(run.finish(), None);
+    }
+
+    #[tokio::test]
+    async fn patched_turn_persists_accumulated_turn_diff_events() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("turn-diff-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "turn-diff-model-id".into(),
+            provider: "mock".into(),
+            model: "mock-model".into(),
+            ..Default::default()
+        });
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::from([
+                mock_response(
+                    "",
+                    vec![ToolCall::new(
+                        "apply_patch",
+                        json!({"patch":"*** Begin Patch\n*** Add File: a.txt\n+one\n*** End Patch"}),
+                    )],
+                ),
+                mock_response(
+                    "",
+                    vec![ToolCall::new(
+                        "apply_patch",
+                        json!({"patch":"*** Begin Patch\n*** Add File: b.txt\n+two\n*** End Patch"}),
+                    )],
+                ),
+                mock_response("both files created", Vec::new()),
+            ])),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let assistant = runner
+            .execute_turn(thread, "create two files")
+            .await
+            .unwrap();
+        let run_id = assistant
+            .run_id
+            .as_deref()
+            .unwrap()
+            .parse::<RunId>()
+            .unwrap();
+
+        let events = store.list_events(run_id, 50).await.unwrap();
+        let diffs = events
+            .iter()
+            .filter(|event| event.kind == "turn.diff")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            diffs.len(),
+            2,
+            "one publish per tracked delta, none repeated at run end"
+        );
+        let first = serde_json::from_str::<serde_json::Value>(&diffs[0].payload).unwrap();
+        let first = first["unified_diff"].as_str().unwrap();
+        assert!(first.contains("diff --git a/a.txt b/a.txt"));
+        assert!(
+            !first.contains("b.txt"),
+            "the first publish only knows about the first patch"
+        );
+        let last = serde_json::from_str::<serde_json::Value>(&diffs[1].payload).unwrap();
+        let last = last["unified_diff"].as_str().unwrap();
+        assert!(last.contains("diff --git a/a.txt b/a.txt"));
+        assert!(last.contains("+one\n"));
+        assert!(last.contains("diff --git a/b.txt b/b.txt"));
+        assert!(last.contains("+two\n"));
+    }
+
+    #[tokio::test]
+    async fn turn_without_patch_calls_persists_no_turn_diff_event() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("no-diff-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "no-diff-model-id".into(),
+            provider: "mock".into(),
+            model: "mock-model".into(),
+            ..Default::default()
+        });
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::from([mock_response(
+                "nothing to change",
+                Vec::new(),
+            )])),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let assistant = runner.execute_turn(thread, "say hi").await.unwrap();
+        let run_id = assistant
+            .run_id
+            .as_deref()
+            .unwrap()
+            .parse::<RunId>()
+            .unwrap();
+        let events = store.list_events(run_id, 50).await.unwrap();
+        assert!(!events.iter().any(|event| event.kind == "turn.diff"));
+    }
+
+    #[tokio::test]
+    async fn streaming_turn_forwards_turn_diffs() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("stream-diff-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "streaming".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "stream-diff-model-id".into(),
+            provider: "streaming".into(),
+            model: "stream-model".into(),
+            ..Default::default()
+        });
+        let provider = Arc::new(ScriptedStreamingProvider {
+            responses: Mutex::new(VecDeque::from([
+                vec![ChatChunk {
+                    tool_call_index: Some(0),
+                    tool_call_id: Some("call_diff_1".into()),
+                    tool_call_name: Some("apply_patch".into()),
+                    tool_call_arguments_delta: Some(
+                        r#"{"patch":"*** Begin Patch\n*** Add File: streamed.txt\n+hello\n*** End Patch"}"#
+                            .into(),
+                    ),
+                    finish_reason: Some(FinishReason::ToolCalls),
+                    ..Default::default()
+                }],
+                vec![ChatChunk {
+                    delta_text: "done".into(),
+                    finish_reason: Some(FinishReason::Stop),
+                    ..Default::default()
+                }],
+            ])),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let mut events = runner.execute_turn_stream(thread, "create a file".into());
+        let mut diffs = Vec::new();
+        let mut completed = false;
+        while let Some(event) = events.recv().await {
+            match event {
+                AgentStreamEvent::TurnDiff { unified_diff, .. } => diffs.push(unified_diff),
+                AgentStreamEvent::Completed { .. } => completed = true,
+                AgentStreamEvent::Error { message } => {
+                    panic!("unexpected stream failure: {message}")
+                }
+                _ => {}
+            }
+        }
+        assert!(completed);
+        assert_eq!(diffs.len(), 1);
+        assert!(diffs[0].contains("diff --git a/streamed.txt b/streamed.txt"));
+        assert!(diffs[0].contains("+hello\n"));
     }
 }

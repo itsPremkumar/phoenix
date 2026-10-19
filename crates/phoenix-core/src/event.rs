@@ -60,6 +60,7 @@ pub enum EventKind {
     ToolCallCompleted,
     ToolCallDenied,
     ToolCallFailed,
+    TurnDiff,
     ApprovalRequested,
     ApprovalDecided,
     VerificationStarted,
@@ -106,6 +107,7 @@ impl EventKind {
             EventKind::ToolCallCompleted => "tool.completed",
             EventKind::ToolCallDenied => "tool.denied",
             EventKind::ToolCallFailed => "tool.failed",
+            EventKind::TurnDiff => "turn.diff",
             EventKind::ApprovalRequested => "approval.requested",
             EventKind::ApprovalDecided => "approval.decided",
             EventKind::VerificationStarted => "verification.started",
@@ -152,6 +154,7 @@ impl EventKind {
             "tool.completed" => EventKind::ToolCallCompleted,
             "tool.denied" => EventKind::ToolCallDenied,
             "tool.failed" => EventKind::ToolCallFailed,
+            "turn.diff" => EventKind::TurnDiff,
             "approval.requested" => EventKind::ApprovalRequested,
             "approval.decided" => EventKind::ApprovalDecided,
             "verification.started" => EventKind::VerificationStarted,
@@ -274,6 +277,7 @@ mod tests {
         for kind in [
             EventKind::RunCreated,
             EventKind::ToolCallCompleted,
+            EventKind::TurnDiff,
             EventKind::VerificationFailed,
             EventKind::RecoverySucceeded,
         ] {

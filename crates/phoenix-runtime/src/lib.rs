@@ -1,6 +1,8 @@
 //! Process lifecycle helpers shared by Phoenix entry points.
 
+pub mod apply;
 pub mod review;
+pub mod turn_diff;
 
 use std::future::Future;
 use std::time::Duration;

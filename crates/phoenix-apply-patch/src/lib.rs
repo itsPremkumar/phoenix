@@ -120,6 +120,28 @@ impl AppliedPatch {
         }
         out
     }
+
+    /// Rewrite every path with `map`, in place. Callers use this to hand downstream
+    /// consumers (turn-diff tracking, structured payloads) display-normalized paths
+    /// without re-reading the filesystem.
+    pub fn map_paths(&mut self, map: impl Fn(&str) -> String) {
+        for change in &mut self.changes {
+            match change {
+                AppliedChange::Add { path, .. } | AppliedChange::Delete { path, .. } => {
+                    *path = map(path);
+                }
+                AppliedChange::Update { path, move_to, .. } => {
+                    *path = map(path);
+                    if let Some(destination) = move_to {
+                        *destination = map(destination);
+                    }
+                }
+            }
+        }
+        self.added = self.added.iter().map(|path| map(path)).collect();
+        self.modified = self.modified.iter().map(|path| map(path)).collect();
+        self.deleted = self.deleted.iter().map(|path| map(path)).collect();
+    }
 }
 
 /// Why a patch could not be applied.
@@ -791,5 +813,61 @@ mod tests {
             failure.applied.changes.as_slice(),
             [AppliedChange::Add { path, .. }] if path == "dest.txt"
         ));
+    }
+
+    #[test]
+    fn map_paths_rewrites_changes_and_summary_lists() {
+        let fs = MemoryFs::with_files(&[
+            ("update.txt", "old\n"),
+            ("move.txt", "move me\n"),
+            ("delete.txt", "bye\n"),
+        ]);
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: added.txt\n",
+            "+new file\n",
+            "*** Update File: update.txt\n",
+            "@@\n",
+            "-old\n",
+            "+new\n",
+            "*** Delete File: delete.txt\n",
+            "*** Update File: move.txt\n",
+            "*** Move to: moved/file.txt\n",
+            "@@\n",
+            "-move me\n",
+            "+moved content\n",
+            "*** End Patch"
+        );
+        let mut applied = apply_patch(patch, &fs).unwrap();
+        applied.map_paths(|path| format!("workspace/{path}"));
+
+        assert_eq!(applied.added, vec!["workspace/added.txt"]);
+        assert_eq!(
+            applied.modified,
+            vec!["workspace/update.txt", "workspace/move.txt"]
+        );
+        assert_eq!(applied.deleted, vec!["workspace/delete.txt"]);
+        assert_eq!(
+            applied.summary_lines(),
+            "A workspace/added.txt\nM workspace/update.txt\nM workspace/move.txt\nD workspace/delete.txt\n"
+        );
+        let AppliedChange::Update {
+            path,
+            move_to: Some(destination),
+            old_content,
+            new_content,
+            ..
+        } = applied
+            .changes
+            .iter()
+            .find(|change| change.path() == "workspace/move.txt")
+            .expect("moved update present")
+        else {
+            panic!("expected the move to be mapped");
+        };
+        assert_eq!(path, "workspace/move.txt");
+        assert_eq!(destination, "workspace/moved/file.txt");
+        assert_eq!(old_content, "move me\n");
+        assert_eq!(new_content, "moved content\n");
     }
 }

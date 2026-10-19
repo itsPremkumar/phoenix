@@ -299,12 +299,34 @@ impl ToolRegistry {
     }
 
     pub async fn execute(&self, name: &str, arguments: &Value) -> ToolOutput {
-        self.execute_with_approval(name, arguments, false).await
+        self.execute_with_approval(name, arguments, false).await.0
     }
 
     /// Execute a single invocation after an external approval decision. A current deny rule still
     /// wins; the approval only satisfies an `Ask` decision and is never cached or reusable.
     pub async fn execute_approved(&self, name: &str, arguments: &Value) -> ToolOutput {
+        self.execute_with_approval(name, arguments, true).await.0
+    }
+
+    /// Execute a single invocation, additionally returning the committed `apply_patch` delta.
+    ///
+    /// The delta carries the old and new contents of every recorded change, so it is handed
+    /// to callers out of band rather than through `ToolOutput` (whose structured payload is
+    /// size-bounded and truncated). Only `apply_patch` produces one.
+    pub async fn execute_with_patch_delta(
+        &self,
+        name: &str,
+        arguments: &Value,
+    ) -> (ToolOutput, Option<AppliedPatch>) {
+        self.execute_with_approval(name, arguments, false).await
+    }
+
+    /// [`Self::execute_approved`] with the committed `apply_patch` delta included.
+    pub async fn execute_approved_with_patch_delta(
+        &self,
+        name: &str,
+        arguments: &Value,
+    ) -> (ToolOutput, Option<AppliedPatch>) {
         self.execute_with_approval(name, arguments, true).await
     }
 
@@ -313,36 +335,49 @@ impl ToolRegistry {
         name: &str,
         arguments: &Value,
         approved_once: bool,
-    ) -> ToolOutput {
+    ) -> (ToolOutput, Option<AppliedPatch>) {
         let started = Instant::now();
         let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
-            return ToolOutput::error(format!("tool `{name}` is not available"));
+            return (
+                ToolOutput::error(format!("tool `{name}` is not available")),
+                None,
+            );
         };
         match self.policy.evaluate(spec) {
             ToolDecision::Allow => {}
             ToolDecision::Deny { reason } => {
-                return ToolOutput::error(format!("tool denied: {reason}"))
+                return (ToolOutput::error(format!("tool denied: {reason}")), None)
             }
             ToolDecision::Ask { reason } if !approved_once => {
-                return ToolOutput::error(format!(
-                    "approval required but no approval workflow is available: {reason}"
-                ))
+                return (
+                    ToolOutput::error(format!(
+                        "approval required but no approval workflow is available: {reason}"
+                    )),
+                    None,
+                )
             }
             ToolDecision::Ask { .. } => {}
         }
         if name == "shell_exec" && !self.shell_enabled {
-            return ToolOutput::error("shell execution is disabled because no explicitly selected supported process sandbox mode is available");
+            return (
+                ToolOutput::error("shell execution is disabled because no explicitly selected supported process sandbox mode is available"),
+                None,
+            );
         }
         if let Err(reason) = self.validate_arguments(name, arguments) {
-            return ToolOutput::error(format!("tool arguments rejected: {reason}"));
+            return (
+                ToolOutput::error(format!("tool arguments rejected: {reason}")),
+                None,
+            );
         }
         let plugin = self.plugins.get(name).cloned();
+        let mut patch_delta = None;
         let result =
             tokio::time::timeout(std::time::Duration::from_millis(spec.timeout_ms), async {
                 if let Some(plugin) = plugin {
                     plugin.execute(arguments).await
                 } else {
-                    self.execute_inner(name, arguments).await
+                    self.execute_inner(name, arguments, &mut patch_delta).await
                 }
             })
             .await;
@@ -353,17 +388,22 @@ impl ToolRegistry {
         output = output
             .with_duration(started.elapsed().as_millis().min(u64::MAX as u128) as u64)
             .truncate_to(spec.max_output_bytes);
-        output
+        (output, patch_delta)
     }
 
-    async fn execute_inner(&self, name: &str, arguments: &Value) -> ToolOutput {
+    async fn execute_inner(
+        &self,
+        name: &str,
+        arguments: &Value,
+        patch_delta: &mut Option<AppliedPatch>,
+    ) -> ToolOutput {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments).await,
-            "apply_patch" => self.execute_apply_patch(arguments).await,
+            "apply_patch" => self.execute_apply_patch(arguments, patch_delta).await,
             "shell_exec" => self.execute_shell(arguments).await,
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
@@ -475,7 +515,11 @@ impl ToolRegistry {
 
     /// Apply an `apply_patch` block through the path jail. Parsing happens up front so the
     /// optional environment marker can be rejected before any filesystem access.
-    async fn execute_apply_patch(&self, arguments: &Value) -> ToolOutput {
+    async fn execute_apply_patch(
+        &self,
+        arguments: &Value,
+        patch_delta: &mut Option<AppliedPatch>,
+    ) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
@@ -509,8 +553,16 @@ impl ToolRegistry {
             tokio::task::spawn_blocking(move || phoenix_apply_patch::apply_parsed(&parsed, &fs))
                 .await;
         match result {
-            Ok(Ok(applied)) => ToolOutput::ok(applied.summary())
-                .with_structured(patch_change_payload(&display_jail, &applied, false)),
+            Ok(Ok(applied)) => {
+                if !applied.is_empty() {
+                    *patch_delta = Some(display_patch_delta(&display_jail, &applied));
+                }
+                ToolOutput::ok(applied.summary()).with_structured(patch_change_payload(
+                    &display_jail,
+                    &applied,
+                    false,
+                ))
+            }
             Ok(Err(failure)) => {
                 let mut message = failure.error.to_string();
                 if !failure.applied.is_empty() {
@@ -519,6 +571,7 @@ impl ToolRegistry {
                 }
                 let mut output = ToolOutput::error(message);
                 if !failure.applied.is_empty() {
+                    *patch_delta = Some(display_patch_delta(&display_jail, &failure.applied));
                     output = output.with_structured(patch_change_payload(
                         &display_jail,
                         &failure.applied,
@@ -688,6 +741,23 @@ fn patch_change_payload(jail: &PathJail, applied: &AppliedPatch, partial: bool) 
         "exact": applied.exact,
         "partial": partial,
     })
+}
+
+/// Rewrites a committed patch delta onto display-normalized (jail-relative, `/`-separated)
+/// paths, so turn-level consumers can key on stable names and the rendered diff applies
+/// from the workspace root.
+///
+/// Every path is resolved through the same write-path logic the patch used; if a path has
+/// vanished since (for example a deleted file under a removed parent), the raw spelling is
+/// normalized instead.
+fn display_patch_delta(jail: &PathJail, applied: &AppliedPatch) -> AppliedPatch {
+    let display = |path: &str| match jail.resolve_for_write(path) {
+        Ok(resolved) => jail.display_relative(&resolved),
+        Err(_) => jail.display_relative(Path::new(path)),
+    };
+    let mut delta = applied.clone();
+    delta.map_paths(display);
+    delta
 }
 
 /// Validate a JSON value against the same bounded schema subset used for tool arguments.
@@ -1685,6 +1755,97 @@ mod tests {
             structured["changes"],
             json!([{"path": "added.txt", "kind": "add"}])
         );
+    }
+
+    #[tokio::test]
+    async fn patch_delta_channel_reports_display_normalized_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("move.txt"), "move me\n").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: sub/new.txt\n",
+            "+hello\n",
+            "*** Update File: move.txt\n",
+            "*** Move to: moved/move.txt\n",
+            "@@\n",
+            "-move me\n",
+            "+moved\n",
+            "*** End Patch"
+        );
+        let (output, delta) = registry
+            .execute_with_patch_delta("apply_patch", &json!({"patch": patch}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        let delta = delta.expect("apply_patch reports a delta");
+        assert!(delta.exact);
+        assert_eq!(
+            delta.changes[0],
+            AppliedChange::Add {
+                path: "sub/new.txt".to_string(),
+                content: "hello\n".to_string(),
+                overwritten: None,
+            }
+        );
+        assert_eq!(
+            delta.changes[1],
+            AppliedChange::Update {
+                path: "move.txt".to_string(),
+                move_to: Some("moved/move.txt".to_string()),
+                old_content: "move me\n".to_string(),
+                new_content: "moved\n".to_string(),
+                overwritten_move: None,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn patch_delta_channel_is_absent_for_other_tools_and_rejections() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "hi\n").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let (output, delta) = registry
+            .execute_with_patch_delta("fs_read", &json!({"path":"note.txt"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(delta.is_none());
+
+        let (output, delta) = registry
+            .execute_with_patch_delta("not_a_tool", &json!({}))
+            .await;
+        assert!(output.is_error);
+        assert!(delta.is_none());
+
+        let (output, delta) = registry
+            .execute_with_patch_delta("apply_patch", &json!({"patch":"not a patch"}))
+            .await;
+        assert!(output.is_error);
+        assert!(delta.is_none());
+    }
+
+    #[tokio::test]
+    async fn patch_delta_channel_reports_partial_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "content\n").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: kept.txt\n",
+            "+kept\n",
+            "*** Update File: note.txt\n",
+            "@@\n",
+            "-missing context\n",
+            "+never\n",
+            "*** End Patch"
+        );
+        let (output, delta) = registry
+            .execute_with_patch_delta("apply_patch", &json!({"patch": patch}))
+            .await;
+        assert!(output.is_error, "{}", output.content);
+        let delta = delta.expect("partial apply reports the committed delta");
+        assert_eq!(delta.added, ["kept.txt"]);
+        assert_eq!(delta.changes.len(), 1);
     }
 
     #[tokio::test]

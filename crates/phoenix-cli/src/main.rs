@@ -3,6 +3,7 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod apply;
 mod cli;
 mod doctor;
 mod exec;
@@ -43,6 +44,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Apply(args)) => match apply::run(args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Completion(args)) => {
             print_completion(&args);
             Ok(())
@@ -73,6 +82,11 @@ fn print_features() {
             "exec",
             "in_progress",
             "non-interactive turn: JSONL events incl. tool items, resume/fork/review, output-schema",
+        ),
+        (
+            "apply",
+            "implemented",
+            "apply a task's persisted turn diff with git apply --3way",
         ),
         (
             "doctor",

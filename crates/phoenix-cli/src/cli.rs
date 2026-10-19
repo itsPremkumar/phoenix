@@ -28,6 +28,8 @@ pub enum Command {
     /// Run a single non-interactive agent turn.
     #[command(visible_alias = "e")]
     Exec(ExecArgs),
+    /// Apply a task's persisted turn diff to this repository.
+    Apply(ApplyArgs),
     /// List implemented capability flags.
     Features,
     /// Diagnose the local environment, configuration, database, and workspace roots.
@@ -52,6 +54,25 @@ pub struct CompletionArgs {
 
 #[derive(Debug, Args, Default)]
 pub struct ServeArgs {}
+
+#[derive(Debug, Args)]
+pub struct ApplyArgs {
+    /// Task whose latest persisted turn diff should be applied.
+    #[arg(value_name = "TASK_ID")]
+    pub task_id: String,
+
+    /// Patch the repository in this directory instead of the current one.
+    #[arg(short = 'C', long = "cd", value_name = "DIR")]
+    pub cd: Option<PathBuf>,
+
+    /// Do not load the on-disk configuration; use built-in defaults only.
+    #[arg(long = "ignore-user-config")]
+    pub ignore_user_config: bool,
+
+    /// Reject unrecognized top-level configuration keys.
+    #[arg(long = "strict-config")]
+    pub strict_config: bool,
+}
 
 #[derive(Debug, Args)]
 pub struct ExecArgs {
@@ -225,6 +246,18 @@ pub enum SandboxMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apply_parses_a_task_id_and_working_directory() {
+        let cli = Cli::try_parse_from(["phoenix", "apply", "task-123", "-C", "."]).unwrap();
+        let Some(Command::Apply(args)) = cli.command else {
+            panic!("expected apply");
+        };
+        assert_eq!(args.task_id, "task-123");
+        assert_eq!(args.cd, Some(PathBuf::from(".")));
+        assert!(!args.ignore_user_config);
+        assert!(!args.strict_config);
+    }
 
     #[test]
     fn exec_accepts_the_codex_compatibility_flags() {

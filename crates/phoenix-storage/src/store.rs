@@ -602,6 +602,54 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// List the runs linked to a task's attempts, newest attempt first (ties broken by link
+    /// order), so callers can locate the most recently persisted turn diff.
+    pub async fn list_task_run_ids(&self, task_id: TaskId) -> Result<Vec<RunId>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT run_id FROM task_runs WHERE task_id = ?1 ORDER BY attempt DESC",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![task_id.to_string()], |row| row.get::<_, String>(0))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let mut runs = Vec::new();
+                for row in rows {
+                    let raw = row.map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let run_id = raw
+                        .parse::<RunId>()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    runs.push(run_id);
+                }
+                Ok(runs)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The payload of the most recent `turn.diff` event persisted for a run, if any.
+    pub async fn latest_turn_diff(&self, run_id: RunId) -> Result<Option<String>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .query_row(
+                        "SELECT payload FROM run_events WHERE run_id = ?1 AND kind = 'turn.diff' ORDER BY seq DESC LIMIT 1",
+                        params![run_id.to_string()],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     pub async fn update_run_state(&self, id: RunId, state: RunState) -> Result<()> {
         let pool = self.pool.clone();
         let sid = state.as_str().to_string();
@@ -3345,6 +3393,76 @@ mod tests {
             cost_micros: 0,
             owner_agent: None,
         }
+    }
+
+    #[tokio::test]
+    async fn linked_runs_and_turn_diffs_read_latest_first() {
+        let store = memory_store().await;
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Apply program".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&test_task(task_id, goal_id, "Link runs"))
+            .await
+            .unwrap();
+        assert!(store.list_task_run_ids(task_id).await.unwrap().is_empty());
+
+        store
+            .claim_next_task("link-worker", 1, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store.create_run(run, thread, "linked run").await.unwrap();
+        assert!(
+            store
+                .link_task_run_claim(task_id, "other-worker", run)
+                .await
+                .is_err(),
+            "only the lease owner may link a run"
+        );
+        store
+            .link_task_run_claim(task_id, "link-worker", run)
+            .await
+            .unwrap();
+        assert_eq!(store.list_task_run_ids(task_id).await.unwrap(), vec![run]);
+        assert!(store.latest_turn_diff(run).await.unwrap().is_none());
+
+        for (diff, message) in [("diff one\n", "first"), ("diff two\n", "second")] {
+            store
+                .append_event(&EventRow {
+                    id: EventId::new().to_string(),
+                    run_id: run.to_string(),
+                    seq: 0,
+                    kind: "turn.diff".into(),
+                    severity: Severity::Info.as_str().into(),
+                    message: message.into(),
+                    payload: serde_json::json!({"unified_diff": diff}).to_string(),
+                    created_at: Utc::now().to_rfc3339(),
+                })
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            store.latest_turn_diff(run).await.unwrap().as_deref(),
+            Some(r#"{"unified_diff":"diff two\n"}"#)
+        );
     }
 
     #[tokio::test]

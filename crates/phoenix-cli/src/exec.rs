@@ -176,7 +176,7 @@ fn security_overrides(args: &ExecArgs) -> Vec<String> {
     overrides
 }
 
-fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
+pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
     if ephemeral {
         let path = std::env::temp_dir().join(format!("phoenix-exec-{}.db", RunId::new().simple()));
         let store = Store::new(&path)
@@ -570,6 +570,9 @@ async fn execute_turn(
                     .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
                 let item = tool_item(&call_id, &tool, &arguments, Some(&completion));
                 output.tool_completed(&item);
+            }
+            AgentStreamEvent::TurnDiff { unified_diff, .. } => {
+                output.turn_diff(&unified_diff);
             }
             AgentStreamEvent::Completed { message_id, run_id } => {
                 // The final assistant message is the source of truth; streamed deltas can span
@@ -1163,6 +1166,7 @@ struct ExecOutput {
     color: bool,
     streamed_any: bool,
     trailing_newline: bool,
+    last_turn_diff: String,
 }
 
 impl ExecOutput {
@@ -1177,6 +1181,7 @@ impl ExecOutput {
             color,
             streamed_any: false,
             trailing_newline: true,
+            last_turn_diff: String::new(),
         }
     }
 
@@ -1313,6 +1318,19 @@ impl ExecOutput {
                 usage: ExecUsage::from(usage),
             });
         }
+    }
+
+    /// Print the accumulated turn diff to stderr when it changed and is non-empty, like Codex.
+    /// Empty updates (an inexact patch invalidated tracking) only update the remembered text,
+    /// so a later restored diff renders again. JSONL output carries no turn-diff item.
+    fn turn_diff(&mut self, unified_diff: &str) {
+        if self.json {
+            return;
+        }
+        if unified_diff != self.last_turn_diff && !unified_diff.trim().is_empty() {
+            eprintln!("{unified_diff}");
+        }
+        self.last_turn_diff = unified_diff.to_string();
     }
 
     fn stream_text(&mut self, text: &str) {
