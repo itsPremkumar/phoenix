@@ -547,11 +547,7 @@ impl Store {
     }
 
     /// Revoke a personal access token owned by the given user.
-    pub async fn revoke_personal_access_token(
-        &self,
-        id: TokenId,
-        user_id: UserId,
-    ) -> Result<bool> {
+    pub async fn revoke_personal_access_token(&self, id: TokenId, user_id: UserId) -> Result<bool> {
         let pool = self.pool.clone();
         let id = id.to_string();
         let user_id = user_id.to_string();
@@ -588,11 +584,7 @@ fn map_user(row: &Row<'_>) -> rusqlite::Result<UserRow> {
 
 fn parse_id<T: std::str::FromStr>(value: &str, kind: &'static str) -> rusqlite::Result<T> {
     value.parse::<T>().map_err(|_| {
-        rusqlite::Error::InvalidColumnType(
-            0,
-            kind.to_string(),
-            rusqlite::types::Type::Text,
-        )
+        rusqlite::Error::InvalidColumnType(0, kind.to_string(), rusqlite::types::Type::Text)
     })
 }
 
@@ -681,7 +673,10 @@ mod tests {
             .unwrap();
 
         store.set_user_password(id, "new-hash").await.unwrap();
-        assert_eq!(store.get_user(id).await.unwrap().unwrap().password_hash, "new-hash");
+        assert_eq!(
+            store.get_user(id).await.unwrap().unwrap().password_hash,
+            "new-hash"
+        );
 
         store
             .set_user_roles(id, &["operator".to_string()])
@@ -707,7 +702,14 @@ mod tests {
 
         let session = SessionId::new();
         store
-            .create_session(session, user, "session-hash", "2099-01-01T00:00:00Z", None, None)
+            .create_session(
+                session,
+                user,
+                "session-hash",
+                "2099-01-01T00:00:00Z",
+                None,
+                None,
+            )
             .await
             .unwrap();
 
@@ -760,8 +762,14 @@ mod tests {
         assert_eq!(found.scopes, vec!["threads:read".to_string()]);
 
         // A different owner cannot revoke it.
-        assert!(!store.revoke_personal_access_token(token, other).await.unwrap());
-        assert!(store.revoke_personal_access_token(token, user).await.unwrap());
+        assert!(!store
+            .revoke_personal_access_token(token, other)
+            .await
+            .unwrap());
+        assert!(store
+            .revoke_personal_access_token(token, user)
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
@@ -825,7 +833,11 @@ mod tests {
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         store
-            .set_resource_owner(OwnedResource::Threads, &thread.to_string(), &owner.to_string())
+            .set_resource_owner(
+                OwnedResource::Threads,
+                &thread.to_string(),
+                &owner.to_string(),
+            )
             .await
             .unwrap();
 

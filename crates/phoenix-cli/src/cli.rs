@@ -200,6 +200,22 @@ pub enum ThreadsSubcommand {
     List(ThreadsListArgs),
     /// Show a thread and its runs.
     Show(ThreadsShowArgs),
+    /// Archive a thread (its history stays auditable).
+    Archive(ThreadsArchiveArgs),
+    /// Restore an archived thread.
+    Unarchive(ThreadsArchiveArgs),
+    /// Delete a thread and its history.
+    Delete(ThreadsDeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsArchiveArgs {
+    pub thread_id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsDeleteArgs {
+    pub thread_id: String,
 }
 
 #[derive(Debug, Args)]
