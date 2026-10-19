@@ -32,6 +32,12 @@ impl ProviderKind {
     }
 }
 
+impl Default for ProviderKind {
+    fn default() -> Self {
+        Self::OpenAiCompatible
+    }
+}
+
 /// Tri-state capability value. `NotVerified` is distinct from `Unsupported`: the former means
 /// "we have no evidence", the latter means "the provider documents this as unavailable".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

@@ -21,13 +21,37 @@ enable_subagents = false
 max_concurrency = 4
 # Nested model-invoked agent calls; 0 disables delegation, maximum supported value is 4.
 max_delegation_depth = 2
+# Collaboration mode: single | pair (worker + reviewer) | swarm (keyed plan DAG).
+# collaboration = "single"
+# Require a guardian review before a task is marked complete.
+# guardian = false
 
 [[providers]]
 id = "openai-compatible"
 enabled = true
 kind = "open_ai_compatible"
+# Wire API: "chat_completions" (default) or "responses" (OpenAI Responses API).
+# wire_api = "chat_completions"
 base_url = "https://api.openai.com/v1"
+# Credentials accept env:NAME, $NAME, file:/path, phoenix-auth:PROVIDER (from
+# `phoenix login --provider NAME`) or a literal value.
 api_key = "env:OPENAI_API_KEY"
+
+# Keyless local providers. `phoenix exec --oss` selects Ollama; `--local-provider lmstudio`
+# selects LM Studio. Both synthesize the provider and its default model on demand.
+# [[providers]]
+# id = "ollama"
+# enabled = true
+# kind = "ollama"
+# base_url = "http://127.0.0.1:11434"
+
+# Named configuration layers. `phoenix exec -p NAME` merges the layer over the base
+# document; `phoenix exec -c key=value` overrides individual values.
+# [profiles.fast]
+# default_model = "fast-chat"
+# [profiles.safe]
+# [profiles.safe.security]
+# read_only = true
 
 [security]
 workspace_roots = ["."]
@@ -90,6 +114,8 @@ id = "default-chat"
 provider = "openai-compatible"
 model = "gpt-4o-mini"
 display_name = "Default chat model"
+# Alternate names accepted by `-m/--model` and `default_model`.
+# aliases = ["fast", "default"]
 context_window = 128000
 max_output_tokens = 16384
 tags = ["chat"]

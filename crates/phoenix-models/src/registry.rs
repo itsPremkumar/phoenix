@@ -129,6 +129,8 @@ fn curated_table() -> Vec<Curated> {
 #[derive(Clone)]
 pub struct ModelRegistry {
     models: HashMap<String, ModelDescriptor>,
+    /// Alias name -> configured model id.
+    aliases: HashMap<String, String>,
 }
 
 impl ModelRegistry {
@@ -138,6 +140,7 @@ impl ModelRegistry {
         provider_configs: &[phoenix_config::ProviderConfig],
     ) -> Self {
         let mut models = HashMap::new();
+        let mut aliases: HashMap<String, String> = HashMap::new();
         let curated = curated_table();
         let mut provider_kind: HashMap<String, ProviderKind> = HashMap::new();
         let mut provider_base: HashMap<String, String> = HashMap::new();
@@ -203,12 +206,26 @@ impl ModelRegistry {
                 fallbacks: m.fallbacks.clone(),
             };
             models.insert(descriptor.id.clone(), descriptor);
+            for alias in &m.aliases {
+                let alias = alias.trim();
+                if !alias.is_empty() {
+                    aliases.insert(alias.to_string(), m.id.clone());
+                }
+            }
         }
-        Self { models }
+        Self { models, aliases }
     }
 
     pub fn get(&self, id: &str) -> Option<&ModelDescriptor> {
         self.models.get(id)
+    }
+
+    /// Resolve a model name that may be a configured id or one of its aliases.
+    pub fn resolve(&self, name: &str) -> Option<&ModelDescriptor> {
+        if let Some(descriptor) = self.models.get(name) {
+            return Some(descriptor);
+        }
+        self.aliases.get(name).and_then(|id| self.models.get(id))
     }
 
     pub fn all(&self) -> Vec<ModelDescriptor> {
@@ -238,6 +255,7 @@ pub fn adapter_configs(providers: &[phoenix_config::ProviderConfig]) -> Vec<Adap
             AdapterConfig::from_parts(
                 p.id.clone(),
                 p.kind,
+                p.wire_api,
                 p.base_url.clone(),
                 p.api_key.clone(),
                 p.timeout_ms,
@@ -260,6 +278,22 @@ mod tests {
             model: model.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn aliases_resolve_to_their_model_id() {
+        let mut model = mc("gpt-4o", "openai", "gpt-4o");
+        model.aliases = vec!["fast".into(), "default".into()];
+        let models = vec![model];
+        let providers = vec![phoenix_config::ProviderConfig {
+            id: "openai".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        }];
+        let reg = ModelRegistry::build(&models, &providers);
+        assert_eq!(reg.resolve("fast").map(|d| d.id.as_str()), Some("gpt-4o"));
+        assert_eq!(reg.resolve("gpt-4o").map(|d| d.id.as_str()), Some("gpt-4o"));
+        assert!(reg.resolve("missing").is_none());
     }
 
     #[test]

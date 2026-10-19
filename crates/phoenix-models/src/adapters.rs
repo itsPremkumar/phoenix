@@ -33,6 +33,8 @@ use crate::types::{
 pub struct AdapterConfig {
     pub id: String,
     pub kind: ProviderKind,
+    /// Wire API shape (chat_completions vs responses). Only used for OpenAiCompatible.
+    pub wire_api: phoenix_config::WireApi,
     pub base_url: String,
     pub api_key: SecretType,
     pub timeout_ms: u64,
@@ -45,6 +47,7 @@ impl AdapterConfig {
     pub fn from_parts(
         id: impl Into<String>,
         kind: ProviderKind,
+        wire_api: phoenix_config::WireApi,
         base_url: impl Into<String>,
         api_key: SecretType,
         timeout_ms: u64,
@@ -54,6 +57,7 @@ impl AdapterConfig {
         Self {
             id: id.into(),
             kind,
+            wire_api,
             base_url: base_url.into(),
             api_key,
             timeout_ms,
@@ -66,6 +70,7 @@ impl AdapterConfig {
 struct AdapterInner {
     id: String,
     kind: ProviderKind,
+    wire_api: phoenix_config::WireApi,
     base_url: String,
     api_key: SecretType,
     client: reqwest::Client,
@@ -88,6 +93,7 @@ impl ProviderAdapter {
             inner: Arc::new(AdapterInner {
                 id: cfg.id,
                 kind: cfg.kind,
+                wire_api: cfg.wire_api,
                 base_url: cfg.base_url,
                 api_key: cfg.api_key,
                 client,
@@ -101,6 +107,15 @@ impl ProviderAdapter {
         match self.inner.kind {
             ProviderKind::Gemini => format!("{}{}?key={}", base, path, self.inner.api_key.expose()),
             _ => format!("{}{}", base, path),
+        }
+    }
+
+    fn completion_path(&self) -> &str {
+        match self.inner.kind {
+            ProviderKind::OpenAiCompatible => self.inner.wire_api.path(),
+            ProviderKind::Anthropic => "/v1/messages",
+            ProviderKind::Gemini => "/v1/models/{model}:generateContent",
+            ProviderKind::Ollama => "/api/chat",
         }
     }
 
@@ -153,9 +168,28 @@ impl ChatProvider for ProviderAdapter {
     async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
         match self.inner.kind {
             ProviderKind::OpenAiCompatible => {
+                if self.inner.wire_api == phoenix_config::WireApi::Responses {
+                    let body = self.to_responses_request(req, false)?;
+                    let resp = self
+                        .request_builder(self.completion_path())
+                        .json(&body)
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                        })?;
+                    let status = resp.status();
+                    if !status.is_success() {
+                        return Err(map_http_error(&self.inner.id, resp).await);
+                    }
+                    let v: Value = resp.json().await.map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                    return self.from_responses_response(v);
+                }
                 let body = self.to_openai_request(req, false)?;
                 let resp = self
-                    .request_builder("/chat/completions")
+                    .request_builder(self.completion_path())
                     .json(&body)
                     .send()
                     .await
@@ -175,7 +209,7 @@ impl ChatProvider for ProviderAdapter {
                 let (system, messages) = to_anthropic_messages(&req.messages);
                 let body = self.to_anthropic_request(req, &system, &messages, false)?;
                 let resp = self
-                    .request_builder("/v1/messages")
+                    .request_builder(self.completion_path())
                     .json(&body)
                     .send()
                     .await
@@ -214,7 +248,7 @@ impl ChatProvider for ProviderAdapter {
             ProviderKind::Ollama => {
                 let body = self.to_ollama_request(req)?;
                 let resp = self
-                    .request_builder("/api/chat")
+                    .request_builder(self.completion_path())
                     .json(&body)
                     .send()
                     .await
@@ -494,6 +528,93 @@ impl ProviderAdapter {
         Ok(body)
     }
 
+    /// Build a Responses-API request body from the normalized chat request.
+    ///
+    /// The Responses API takes `input` items instead of `messages`; system content becomes an
+    /// `instructions` string and tool definitions keep the flat function shape.
+    fn to_responses_request(&self, req: &ChatRequest, stream: bool) -> PResult<Value> {
+        let mut instructions: Vec<String> = Vec::new();
+        let mut input: Vec<Value> = Vec::new();
+        for message in &req.messages {
+            let text = message.text();
+            match message.role {
+                Role::System => {
+                    if !text.is_empty() {
+                        instructions.push(text);
+                    }
+                }
+                Role::User => {
+                    input.push(json!({
+                        "role": "user",
+                        "content": [{ "type": "input_text", "text": text }],
+                    }));
+                }
+                Role::Assistant => {
+                    input.push(json!({
+                        "role": "assistant",
+                        "content": [{ "type": "output_text", "text": text }],
+                    }));
+                }
+                Role::Tool => {
+                    input.push(json!({
+                        "role": "user",
+                        "content": [{
+                            "type": "input_text",
+                            "text": text,
+                        }],
+                    }));
+                }
+            }
+        }
+        let mut body = json!({
+            "model": req.model,
+            "input": input,
+        });
+        if !instructions.is_empty() {
+            body["instructions"] = json!(instructions.join("\n\n"));
+        }
+        if !req.tools.is_empty() {
+            body["tools"] = json!(req
+                .tools
+                .iter()
+                .map(|tool| json!({
+                    "type": "function",
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.input_schema,
+                }))
+                .collect::<Vec<Value>>());
+        }
+        if let Some(mt) = req.max_tokens {
+            body["max_output_tokens"] = json!(mt);
+        }
+        if let Some(t) = req.temperature {
+            body["temperature"] = json!(t);
+        }
+        if let Some(tp) = req.top_p {
+            body["top_p"] = json!(tp);
+        }
+        if let Some(re) = req.reasoning_effort {
+            body["reasoning"] = json!({ "effort": re.as_str() });
+        }
+        if let Some(rf) = &req.response_format {
+            if let ResponseFormat::JsonSchema { schema, name } = rf {
+                body["text"] = json!({
+                    "format": { "type": "json_schema", "name": name, "schema": schema }
+                });
+            } else if matches!(rf, ResponseFormat::JsonObject) {
+                body["text"] = json!({ "format": { "type": "json_object" } });
+            }
+        }
+        if stream {
+            body["stream"] = json!(true);
+        }
+        for (k, v) in &req.extra {
+            body[k] = v.clone();
+        }
+        Ok(body)
+    }
+
     fn to_anthropic_request(
         &self,
         req: &ChatRequest,
@@ -684,6 +805,71 @@ impl ProviderAdapter {
         ))
     }
 
+    /// Parse a non-streaming Responses API payload.
+    ///
+    /// `output` holds typed items: `message` (with `content` parts) and `function_call`.
+    fn from_responses_response(&self, v: Value) -> PResult<ChatResponse> {
+        let mut content = String::new();
+        let mut reasoning = None;
+        let mut tool_calls: Vec<ToolCall> = Vec::new();
+        if let Some(items) = v["output"].as_array() {
+            for item in items {
+                match item["type"].as_str() {
+                    Some("message") => {
+                        if let Some(parts) = item["content"].as_array() {
+                            for part in parts {
+                                if part["type"].as_str() == Some("output_text") {
+                                    if let Some(text) = part["text"].as_str() {
+                                        content.push_str(text);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some("reasoning") => {
+                        if let Some(parts) = item["summary"].as_array() {
+                            let summary: Vec<&str> = parts
+                                .iter()
+                                .filter_map(|part| part["text"].as_str())
+                                .collect();
+                            if !summary.is_empty() {
+                                reasoning = Some(summary.join("\n"));
+                            }
+                        }
+                    }
+                    Some("function_call") => {
+                        let name = item["name"].as_str().unwrap_or_default().to_string();
+                        let id = item["call_id"]
+                            .as_str()
+                            .or_else(|| item["id"].as_str())
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| format!("call_{}", Uuid::now_v7().simple()));
+                        let arguments = item["arguments"]
+                            .as_str()
+                            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                            .unwrap_or(Value::Null);
+                        tool_calls.push(ToolCall {
+                            id,
+                            name,
+                            arguments,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(ChatResponse {
+            content,
+            tool_calls,
+            reasoning_content: reasoning,
+            finish_reason: map_finish_reason(v["status"].as_str()).0,
+            usage: parse_openai_usage(&v["usage"]),
+            model: v["model"].as_str().unwrap_or_default().to_string(),
+            latency_ms: 0,
+            raw_finish: Some(v["status"].as_str().unwrap_or_default().to_string()),
+        })
+    }
+
     fn from_anthropic_response(&self, v: Value) -> PResult<ChatResponse> {
         let mut content = String::new();
         let mut tool_calls: Vec<ToolCall> = Vec::new();
@@ -843,7 +1029,7 @@ impl ProviderAdapter {
     async fn stream_openai(&self, req: ChatRequest) -> PResult<ChatStream> {
         let body = self.to_openai_request(&req, true)?;
         let resp = self
-            .request_builder("/chat/completions")
+            .request_builder(self.completion_path())
             .json(&body)
             .send()
             .await
@@ -924,7 +1110,7 @@ impl ProviderAdapter {
         let (system, messages) = to_anthropic_messages(&req.messages);
         let body = self.to_anthropic_request(&req, &system, &messages, true)?;
         let resp = self
-            .request_builder("/v1/messages")
+            .request_builder(self.completion_path())
             .json(&body)
             .send()
             .await
@@ -1005,7 +1191,7 @@ impl ProviderAdapter {
         let mut body = self.to_ollama_request(&req)?;
         body["stream"] = json!(true);
         let resp = self
-            .request_builder("/api/chat")
+            .request_builder(self.completion_path())
             .json(&body)
             .send()
             .await

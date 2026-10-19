@@ -247,24 +247,7 @@ impl Config {
         };
         // Serializing a fully populated template makes the recognized key set authoritative
         // instead of a hand-maintained list that could drift from the struct definitions.
-        let template = Config {
-            default_model: Some(String::new()),
-            ..Config::default()
-        };
-        let known: Vec<String> = serde_json::to_value(&template)
-            .ok()
-            .and_then(|value| {
-                value
-                    .as_object()
-                    .map(|object| object.keys().cloned().collect::<Vec<_>>())
-            })
-            .unwrap_or_default();
-        // `[profiles.*]` is consumed by the loader before deserialization, so it is a
-        // recognized top-level key even though `Config` has no field for it.
-        let known: Vec<String> = known
-            .into_iter()
-            .chain(std::iter::once("profiles".to_string()))
-            .collect();
+        let known = known_top_level_keys();
         let mut unknown: Vec<String> = table
             .keys()
             .filter(|key| !known.iter().any(|known_key| known_key == *key))
@@ -553,6 +536,28 @@ pub struct ServerConfig {
     pub cors_origins: Vec<String>,
 }
 
+/// The recognized top-level configuration keys, derived from the struct definitions so the
+/// list can never drift from the schema.
+fn known_top_level_keys() -> Vec<String> {
+    let template = Config {
+        default_model: Some(String::new()),
+        ..Config::default()
+    };
+    let mut known: Vec<String> = serde_json::to_value(&template)
+        .ok()
+        .and_then(|value| {
+            value
+                .as_object()
+                .map(|object| object.keys().cloned().collect::<Vec<_>>())
+        })
+        .unwrap_or_default();
+    // `[profiles.*]` is consumed by the loader before deserialization.
+    known.push("profiles".to_string());
+    known.sort();
+    known.dedup();
+    known
+}
+
 /// Recursively merge `layer` over `base`: tables merge key-wise, every other value replaces.
 fn deep_merge(base: toml::Value, layer: toml::Value) -> toml::Value {
     match (base, layer) {
@@ -593,10 +598,16 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
         return Err(format!("override `{raw}` has an empty key"));
     }
     let unknown_path = || {
-        let mut known: Vec<String> = root
+        let mut known = known_top_level_keys();
+        for key in root
             .as_table()
-            .map(|table| table.keys().cloned().collect())
-            .unwrap_or_default();
+            .map(|table| table.keys().cloned().collect::<Vec<String>>())
+            .unwrap_or_default()
+        {
+            if !known.contains(&key) {
+                known.push(key);
+            }
+        }
         known.sort();
         format!(
             "unknown configuration key `{key}`; recognized top-level keys: {}",
@@ -607,9 +618,15 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     if segments.iter().any(|segment| segment.is_empty()) {
         return Err(format!("override `{raw}` has an empty path segment"));
     }
-    match root.as_table() {
-        Some(table) if table.contains_key(segments[0]) => {}
-        _ => return Err(unknown_path()),
+    // The first segment must be a known configuration key: either one the schema defines or
+    // one the document already carries.
+    let known = known_top_level_keys();
+    let present = root
+        .as_table()
+        .map(|table| table.contains_key(segments[0]))
+        .unwrap_or(false);
+    if !present && !known.iter().any(|candidate| candidate == segments[0]) {
+        return Err(unknown_path());
     }
     let mut cursor = &*root;
     for (index, segment) in segments.iter().enumerate().take(segments.len() - 1) {
@@ -625,7 +642,9 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
         }
     }
     let mut nested = parse_override_value(value.trim());
-    for segment in segments.iter().rev().skip(1) {
+    // Wrap the value in its parent tables, innermost first, so `a.b.c` becomes
+    // `{a: {b: {c: value}}}`; the deep merge then folds it into the document.
+    for segment in segments.iter().rev() {
         let mut table = toml::map::Map::new();
         table.insert((*segment).to_string(), nested);
         nested = toml::Value::Table(table);
@@ -633,7 +652,6 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
     *root = deep_merge(root.clone(), nested);
     Ok(())
 }
-
 /// Local provider presets used by `--oss`/`--local-provider` (Codex uses the same defaults).
 pub const OLLAMA_ID: &str = "ollama";
 /// Keyless Ollama OpenAI-compatible endpoint.
@@ -771,12 +789,41 @@ impl Default for DatabaseConfig {
     }
 }
 
+/// Wire API shape used by the provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WireApi {
+    /// OpenAI `/v1/chat/completions` (default for OpenAiCompatible).
+    ChatCompletions,
+    /// OpenAI `/v1/responses` (Responses API).
+    Responses,
+}
+
+impl Default for WireApi {
+    fn default() -> Self {
+        Self::ChatCompletions
+    }
+}
+
+impl WireApi {
+    pub fn path(&self) -> &'static str {
+        match self {
+            WireApi::ChatCompletions => "/v1/chat/completions",
+            WireApi::Responses => "/v1/responses",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
     pub id: String,
     #[serde(default)]
     pub enabled: bool,
     pub kind: ProviderKind,
+    /// Wire API shape: `chat_completions` (default) or `responses`. Only applies to
+    /// `OpenAiCompatible` providers; other kinds have fixed shapes.
+    #[serde(default)]
+    pub wire_api: WireApi,
     #[serde(default)]
     pub base_url: String,
     #[serde(default, with = "serde_secret")]
@@ -795,6 +842,7 @@ impl Default for ProviderConfig {
             id: String::new(),
             enabled: true,
             kind: ProviderKind::OpenAiCompatible,
+            wire_api: WireApi::default(),
             base_url: String::new(),
             api_key: Secret::new(String::new()),
             timeout_ms: default_timeout_ms(),
@@ -1435,6 +1483,96 @@ api_token = "a-long-test-token-value"
         assert!(toml::from_str::<Config>("[security]\nsandbox_mode = 'nonsense'\n").is_err());
         assert!(Config::default().security.sandbox_network_access);
         assert!(toml::from_str::<Config>("[security]\nsandbox_exclude_unknown = true\n").is_err());
+    }
+
+    #[test]
+    fn profiles_and_overrides_layer_over_the_base_document() {
+        let base = r#"
+default_model = "base-model"
+
+[[providers]]
+id = "p"
+kind = "open_ai_compatible"
+base_url = "http://localhost:8080/v1"
+
+[profiles.fast]
+default_model = "fast-model"
+
+[security]
+read_only = true
+"#;
+        let path = std::path::Path::new("phoenix.toml");
+        let options = ConfigLoadOptions {
+            profile: Some("fast".into()),
+            overrides: vec!["security.read_only=false".into()],
+            ..ConfigLoadOptions::default()
+        };
+        let config = Config::from_toml_layers(path, base, &options).unwrap();
+        assert_eq!(config.default_model.as_deref(), Some("fast-model"));
+        // The override wins over the profile layer, which wins over the base document.
+        assert!(!config.security.read_only);
+        assert_eq!(config.providers.len(), 1);
+
+        // An unknown profile is an error, not a silent no-op.
+        let options = ConfigLoadOptions {
+            profile: Some("missing".into()),
+            ..ConfigLoadOptions::default()
+        };
+        let error = Config::from_toml_layers(path, base, &options).unwrap_err();
+        assert!(error.to_string().contains("missing"));
+    }
+
+    #[test]
+    fn config_overrides_reject_unknown_keys_and_parse_toml_values() {
+        let base = "[security]\nread_only = true\n";
+        let path = std::path::Path::new("phoenix.toml");
+        let options = ConfigLoadOptions {
+            overrides: vec!["security.read_only=false".into()],
+            ..ConfigLoadOptions::default()
+        };
+        let config = Config::from_toml_layers(path, base, &options).unwrap();
+        assert!(!config.security.read_only);
+
+        // A bare word is a literal string; a quoted one is a string too.
+        let options = ConfigLoadOptions {
+            overrides: vec!["default_model=my-model".into()],
+            ..ConfigLoadOptions::default()
+        };
+        let config = Config::from_toml_layers(path, base, &options).unwrap();
+        assert_eq!(config.default_model.as_deref(), Some("my-model"));
+
+        // An unknown top-level key is rejected with the recognized key list.
+        let options = ConfigLoadOptions {
+            overrides: vec!["nonsense=1".into()],
+            ..ConfigLoadOptions::default()
+        };
+        let error = Config::from_toml_layers(path, base, &options).unwrap_err();
+        assert!(error.to_string().contains("nonsense"));
+
+        // A missing `=` is a clear error.
+        let options = ConfigLoadOptions {
+            overrides: vec!["security.read_only".into()],
+            ..ConfigLoadOptions::default()
+        };
+        assert!(Config::from_toml_layers(path, base, &options).is_err());
+    }
+
+    #[test]
+    fn local_providers_are_keyless_and_model_aliases_resolve() {
+        let mut config = Config::default();
+        let model_id = config.apply_local_provider(OLLAMA_ID).unwrap();
+        assert_eq!(model_id, format!("{OLLAMA_ID}/{OLLAMA_DEFAULT_MODEL}"));
+        let provider = config
+            .providers
+            .iter()
+            .find(|p| p.id == OLLAMA_ID)
+            .expect("ollama provider");
+        assert!(provider.api_key.is_empty());
+        assert_eq!(config.default_model.as_deref(), Some(model_id.as_str()));
+
+        config.models[0].aliases = vec!["fast".into()];
+        assert_eq!(config.resolve_model_id("fast").as_deref(), Some(model_id.as_str()));
+        assert!(config.apply_local_provider("nonsense").is_err());
     }
 
     #[test]

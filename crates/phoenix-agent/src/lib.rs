@@ -1557,6 +1557,12 @@ impl AgentRunner {
             .default_model
             .clone()
             .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?;
+        // `default_model` may name a model alias; resolve it to the configured model id.
+        // The upstream model name stays the registry's job.
+        let model_id = self
+            .config
+            .resolve_model_id(&model_id)
+            .unwrap_or(model_id);
         let user_message = Message::user(content);
         let run_id = run_id_override.unwrap_or_default();
         if !run_precreated {
