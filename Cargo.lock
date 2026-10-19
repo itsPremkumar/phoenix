@@ -1491,6 +1491,7 @@ dependencies = [
  "phoenix-hooks",
  "phoenix-memory",
  "phoenix-models",
+ "phoenix-pipeline",
  "phoenix-plugins",
  "phoenix-runtime",
  "phoenix-security",
@@ -1751,6 +1752,21 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "phoenix-pipeline"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 

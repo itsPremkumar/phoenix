@@ -1,8 +1,15 @@
+pub mod capability;
+pub mod groups;
 pub mod identity;
 pub mod ownership;
 pub mod store;
 pub mod workforce;
 
+pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
+pub use groups::{
+    GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
+    GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
+};
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
 pub use ownership::{OwnedResource, Ownership, LEGACY_OWNER};
 pub use store::{

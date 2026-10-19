@@ -10,16 +10,16 @@ which stays the phase/acceptance ledger; this file is the *backend-surface* plan
 |---|---|
 | 0 — Contracts, tiering, refactor prep | **mostly done** — nine ADRs, the 962-route ledger, the parity script; the `phoenix-api` handler split is still open |
 | 1 — Identity, tenancy, config, migrations | **core slice done** — `phoenix-identity`, the identity and ownership stores, the auth routes, the ownership guard, the CLI, the `[auth]` config section |
-| 2 — Agent runtime parity (hooks, tools, providers, context) | not started |
-| 3 — Workforce (bots, swarms, subagents, groups) | not started |
+| 2 — Agent runtime parity (hooks, tools, providers, context) | **hook contract done** — `phoenix-pipeline` with model/tool/lifecycle hooks and ten built-in behaviours, wired into the agent loop; the tool catalogue, provider fallback and context engine are still open |
+| 3 — Workforce (bots, swarms, subagents, groups) | **groups and capability mesh done** — 45 group routes and 12 capability-mesh routes, with the storage, the tree cycle check and the tests; the swarm/bot gaps and the subagent control plane are still open |
 | 4 — Workflow, project, completion engines | not started |
 | 5 — Memory and knowledge | not started |
-| 6 — Protocols, skills, extensions, channels | not started |
+| 6 — Protocols, skills, extensions, peer network (channels excluded by request) | not started |
 | 7 — Governance, safety, evals, self-improvement | not started |
 | 8 — Production operations and the real frontend | not started |
 | 9 — Hardening, conformance, release | not started |
 
-**Measured coverage:** 962 Alpha routes · 89 Phoenix routes · 43 covered (4.5%).
+**Measured coverage:** 962 Alpha routes · 163 Phoenix routes · 109 covered (11.3%).
 
 ---
 
@@ -33,12 +33,12 @@ joins it against Phoenix's registrations:
 | Metric | Value |
 |---|---:|
 | Alpha routes (method + path pairs, including 3 WebSocket routes) | **962** |
-| Phoenix routes | **89** |
-| Covered by an equivalent Phoenix route | **43 (4.5%)** |
-| Missing | 919 (of which 31 are retired on purpose) |
+| Phoenix routes | **163** |
+| Covered by an equivalent Phoenix route | **109 (11.3%)** |
+| Missing | 853 (of which 31 are retired on purpose) |
 
 The ledger in `contracts/alpha-parity.md` accounts for all 962 Alpha routes: 550 in the parity
-core (Tier A, 42 covered), 381 extended (Tier B, 1 covered), and 31 retired with a recorded
+core (Tier A, 99 covered), 381 extended (Tier B, 10 covered), and 31 retired with a recorded
 reason.
 
 The largest missing families are `projects` (76), `groups` (75), `threads` (68), `workflows`

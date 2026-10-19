@@ -244,6 +244,8 @@ pub fn router_with_plugin_status(
             axum::routing::post(stream_message),
         )
         .merge(routes::auth::router())
+        .merge(routes::groups::router())
+        .merge(routes::capability_mesh::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {

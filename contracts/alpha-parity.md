@@ -134,17 +134,17 @@
 - POST | /api/bots/{name}/smoke | A | pending | 1
 - POST | /api/bots/{name}/soul/backfill | A | pending | 1
 - POST | /api/bots/{name}/workflow | A | pending | 1
-- GET | /api/capability-mesh/calibration | B | pending | 
-- GET | /api/capability-mesh/capability | B | pending | 
+- GET | /api/capability-mesh/calibration | B | covered | 
+- GET | /api/capability-mesh/capability | B | covered | 
 - POST | /api/capability-mesh/compose | B | pending | 
-- GET | /api/capability-mesh/drift | B | pending | 
-- GET | /api/capability-mesh/independence | B | pending | 
-- GET | /api/capability-mesh/memory | B | pending | 
-- GET | /api/capability-mesh/policy | B | pending | 
-- GET | /api/capability-mesh/profiles | B | pending | 
-- POST | /api/capability-mesh/records | B | pending | 
+- GET | /api/capability-mesh/drift | B | covered | 
+- GET | /api/capability-mesh/independence | B | covered | 
+- GET | /api/capability-mesh/memory | B | covered | 
+- GET | /api/capability-mesh/policy | B | covered | 
+- GET | /api/capability-mesh/profiles | B | covered | 
+- POST | /api/capability-mesh/records | B | covered | 
 - POST | /api/capability-mesh/route | B | pending | 
-- GET | /api/capability-mesh/shadow | B | pending | 
+- GET | /api/capability-mesh/shadow | B | covered | 
 - POST | /api/capability-mesh/team | B | pending | 
 - GET | /api/channels | B | pending | 
 - GET | /api/channels/ | B | pending | 
@@ -349,81 +349,81 @@
 - POST | /api/goals/contracts/{contract_id}/attempts/{attempt_id}/transition | A | pending | 1
 - POST | /api/goals/contracts/{contract_id}/plans | A | pending | 1
 - POST | /api/goals/contracts/{contract_id}/plans/{version}/approve | A | pending | 1
-- GET | /api/groups | A | pending | 1
-- POST | /api/groups | A | pending | 1
-- GET | /api/groups/by-project/{project_id} | A | pending | 1
+- GET | /api/groups | A | covered | 
+- POST | /api/groups | A | covered | 
+- GET | /api/groups/by-project/{project_id} | A | covered | 
 - POST | /api/groups/by-project/{project_id} | A | pending | 1
-- POST | /api/groups/mentions/preview | A | pending | 1
-- GET | /api/groups/tree | A | pending | 1
-- DELETE | /api/groups/{name} | A | pending | 1
-- GET | /api/groups/{name} | A | pending | 1
-- GET | /api/groups/{name}/activity | A | pending | 1
-- POST | /api/groups/{name}/activity/heartbeat | A | pending | 1
-- POST | /api/groups/{name}/activity/reconcile | A | pending | 1
-- GET | /api/groups/{name}/activity/{bot_name} | A | pending | 1
-- GET | /api/groups/{name}/ancestors | A | pending | 1
-- GET | /api/groups/{name}/attendance | A | pending | 1
-- GET | /api/groups/{name}/children | A | pending | 1
-- GET | /api/groups/{name}/claims | A | pending | 1
-- POST | /api/groups/{name}/claims | A | pending | 1
-- DELETE | /api/groups/{name}/claims/{claim_id} | A | pending | 1
+- POST | /api/groups/mentions/preview | A | covered | 
+- GET | /api/groups/tree | A | covered | 
+- DELETE | /api/groups/{name} | A | covered | 
+- GET | /api/groups/{name} | A | covered | 
+- GET | /api/groups/{name}/activity | A | covered | 
+- POST | /api/groups/{name}/activity/heartbeat | A | covered | 
+- POST | /api/groups/{name}/activity/reconcile | A | covered | 
+- GET | /api/groups/{name}/activity/{bot_name} | A | covered | 
+- GET | /api/groups/{name}/ancestors | A | covered | 
+- GET | /api/groups/{name}/attendance | A | covered | 
+- GET | /api/groups/{name}/children | A | covered | 
+- GET | /api/groups/{name}/claims | A | covered | 
+- POST | /api/groups/{name}/claims | A | covered | 
+- DELETE | /api/groups/{name}/claims/{claim_id} | A | covered | 
 - POST | /api/groups/{name}/claims/{claim_id}/reclaim | A | pending | 1
-- POST | /api/groups/{name}/clone | A | pending | 1
+- POST | /api/groups/{name}/clone | A | covered | 
 - GET | /api/groups/{name}/coordination | A | pending | 1
-- POST | /api/groups/{name}/coordination/claims | A | pending | 1
+- POST | /api/groups/{name}/coordination/claims | A | covered | 
 - POST | /api/groups/{name}/coordination/claims/{claim_id}/reclaim | A | pending | 1
-- POST | /api/groups/{name}/coordination/claims/{claim_id}/release | A | pending | 1
-- GET | /api/groups/{name}/descendants | A | pending | 1
-- GET | /api/groups/{name}/events | A | pending | 1
-- GET | /api/groups/{name}/goals | A | pending | 1
-- POST | /api/groups/{name}/goals | A | pending | 1
+- POST | /api/groups/{name}/coordination/claims/{claim_id}/release | A | covered | 
+- GET | /api/groups/{name}/descendants | A | covered | 
+- GET | /api/groups/{name}/events | A | covered | 
+- GET | /api/groups/{name}/goals | A | covered | 
+- POST | /api/groups/{name}/goals | A | covered | 
 - PATCH | /api/groups/{name}/goals/{goal_id} | A | pending | 1
 - PATCH | /api/groups/{name}/lifecycle | A | pending | 1
-- GET | /api/groups/{name}/links | A | pending | 1
-- POST | /api/groups/{name}/links | A | pending | 1
+- GET | /api/groups/{name}/links | A | covered | 
+- POST | /api/groups/{name}/links | A | covered | 
 - PATCH | /api/groups/{name}/links/reorder | A | pending | 1
-- DELETE | /api/groups/{name}/links/{link_id} | A | pending | 1
-- GET | /api/groups/{name}/members | A | pending | 1
-- POST | /api/groups/{name}/members | A | pending | 1
-- DELETE | /api/groups/{name}/members/{bot_name} | A | pending | 1
-- POST | /api/groups/{name}/members/{bot_name}/exclude | A | pending | 1
+- DELETE | /api/groups/{name}/links/{link_id} | A | covered | 
+- GET | /api/groups/{name}/members | A | covered | 
+- POST | /api/groups/{name}/members | A | covered | 
+- DELETE | /api/groups/{name}/members/{bot_name} | A | covered | 
+- POST | /api/groups/{name}/members/{bot_name}/exclude | A | covered | 
 - POST | /api/groups/{name}/merge | A | pending | 1
-- POST | /api/groups/{name}/messages | A | pending | 1
-- DELETE | /api/groups/{name}/messages/{message_id} | A | pending | 1
+- POST | /api/groups/{name}/messages | A | covered | 
+- DELETE | /api/groups/{name}/messages/{message_id} | A | covered | 
 - PATCH | /api/groups/{name}/messages/{message_id} | A | pending | 1
-- POST | /api/groups/{name}/messages/{message_id}/forward | A | pending | 1
-- DELETE | /api/groups/{name}/messages/{message_id}/pin | A | pending | 1
-- POST | /api/groups/{name}/messages/{message_id}/pin | A | pending | 1
-- POST | /api/groups/{name}/messages/{message_id}/reactions | A | pending | 1
-- POST | /api/groups/{name}/messages/{message_id}/read | A | pending | 1
-- GET | /api/groups/{name}/messages/{message_id}/readers | A | pending | 1
-- GET | /api/groups/{name}/messages/{message_id}/thread | A | pending | 1
-- POST | /api/groups/{name}/move | A | pending | 1
-- GET | /api/groups/{name}/pinned | A | pending | 1
+- POST | /api/groups/{name}/messages/{message_id}/forward | A | covered | 
+- DELETE | /api/groups/{name}/messages/{message_id}/pin | A | covered | 
+- POST | /api/groups/{name}/messages/{message_id}/pin | A | covered | 
+- POST | /api/groups/{name}/messages/{message_id}/reactions | A | covered | 
+- POST | /api/groups/{name}/messages/{message_id}/read | A | covered | 
+- GET | /api/groups/{name}/messages/{message_id}/readers | A | covered | 
+- GET | /api/groups/{name}/messages/{message_id}/thread | A | covered | 
+- POST | /api/groups/{name}/move | A | covered | 
+- GET | /api/groups/{name}/pinned | A | covered | 
 - PATCH | /api/groups/{name}/policy | A | pending | 1
-- GET | /api/groups/{name}/presence | A | pending | 1
-- GET | /api/groups/{name}/profile | A | pending | 1
-- PATCH | /api/groups/{name}/profile | A | pending | 1
-- DELETE | /api/groups/{name}/project-link | A | pending | 1
-- GET | /api/groups/{name}/project-link | A | pending | 1
-- POST | /api/groups/{name}/project-link | A | pending | 1
-- POST | /api/groups/{name}/promote | A | pending | 1
+- GET | /api/groups/{name}/presence | A | covered | 
+- GET | /api/groups/{name}/profile | A | covered | 
+- PATCH | /api/groups/{name}/profile | A | covered | 
+- DELETE | /api/groups/{name}/project-link | A | covered | 
+- GET | /api/groups/{name}/project-link | A | covered | 
+- POST | /api/groups/{name}/project-link | A | covered | 
+- POST | /api/groups/{name}/promote | A | covered | 
 - POST | /api/groups/{name}/reconcile | A | pending | 1
-- GET | /api/groups/{name}/roll_call | A | pending | 1
-- GET | /api/groups/{name}/roster | A | pending | 1
-- POST | /api/groups/{name}/rules | A | pending | 1
-- GET | /api/groups/{name}/rules/preview | A | pending | 1
-- DELETE | /api/groups/{name}/rules/{rule_id} | A | pending | 1
+- GET | /api/groups/{name}/roll_call | A | covered | 
+- GET | /api/groups/{name}/roster | A | covered | 
+- POST | /api/groups/{name}/rules | A | covered | 
+- GET | /api/groups/{name}/rules/preview | A | covered | 
+- DELETE | /api/groups/{name}/rules/{rule_id} | A | covered | 
 - GET | /api/groups/{name}/runs | A | pending | 1
 - POST | /api/groups/{name}/runs | A | pending | 1
 - GET | /api/groups/{name}/runs/{run_id} | A | pending | 1
 - POST | /api/groups/{name}/runs/{run_id}/cancel | A | pending | 1
-- GET | /api/groups/{name}/search | A | pending | 1
-- POST | /api/groups/{name}/subgroups | A | pending | 1
+- GET | /api/groups/{name}/search | A | covered | 
+- POST | /api/groups/{name}/subgroups | A | covered | 
 - GET | /api/groups/{name}/threads | A | pending | 1
 - GET | /api/groups/{name}/typing | A | pending | 1
 - POST | /api/groups/{name}/typing | A | pending | 1
-- GET | /api/groups/{name}/unread | A | pending | 1
+- GET | /api/groups/{name}/unread | A | covered | 
 - POST | /api/harness/active/{bundle_id}/activate | B | pending | 
 - POST | /api/harness/active/{bundle_id}/rollback | B | pending | 
 - GET | /api/harness/budgets | B | pending | 
@@ -971,6 +971,6 @@
 - GET | /health/ready | B | pending | 
 
 # Totals
-# tier A: 550 routes, 42 covered
-# tier B: 381 routes, 1 covered
+# tier A: 550 routes, 99 covered
+# tier B: 381 routes, 10 covered
 # tier retired: 31 routes, 0 covered
