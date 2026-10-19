@@ -30,6 +30,24 @@ pub enum Command {
     Exec(ExecArgs),
     /// List implemented capability flags.
     Features,
+    /// Diagnose the local environment, configuration, database, and workspace roots.
+    Doctor(DoctorArgs),
+    /// Generate a shell completion script.
+    Completion(CompletionArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Emit a redacted, machine-readable JSON report.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CompletionArgs {
+    /// Shell to generate completions for.
+    #[arg(value_enum, default_value_t = clap_complete::Shell::Bash)]
+    pub shell: clap_complete::Shell,
 }
 
 #[derive(Debug, Args, Default)]
@@ -130,6 +148,31 @@ pub enum ExecSubcommand {
     Resume(ResumeArgs),
     /// Fork a recorded session into a new session, optionally sending a prompt.
     Fork(ForkArgs),
+    /// Run a code review against the repository.
+    Review(ReviewArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewArgs {
+    /// Review staged, unstaged, and untracked changes.
+    #[arg(long, conflicts_with_all = ["base", "commit", "prompt"])]
+    pub uncommitted: bool,
+
+    /// Review changes against the given base branch.
+    #[arg(long, value_name = "BRANCH", conflicts_with_all = ["uncommitted", "commit", "prompt"])]
+    pub base: Option<String>,
+
+    /// Review the changes introduced by a commit.
+    #[arg(long, value_name = "SHA", conflicts_with_all = ["uncommitted", "base", "prompt"])]
+    pub commit: Option<String>,
+
+    /// Optional commit title to display in the review summary (requires `--commit`).
+    #[arg(long, value_name = "TITLE", requires = "commit")]
+    pub commit_title: Option<String>,
+
+    /// Custom review instructions. `-` forces reading the prompt from stdin.
+    #[arg(value_name = "PROMPT")]
+    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -303,5 +346,115 @@ mod tests {
         };
         assert!(args.command.is_none());
         assert_eq!(args.prompt.as_deref(), Some("resume"));
+    }
+
+    #[test]
+    fn review_parses_modes_and_rejects_conflicts() {
+        let cli = Cli::try_parse_from(["phoenix", "exec", "review", "--uncommitted"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        let Some(ExecSubcommand::Review(review)) = args.command else {
+            panic!("expected review");
+        };
+        assert!(review.uncommitted);
+
+        let cli = Cli::try_parse_from(["phoenix", "exec", "review", "--base", "main"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        let Some(ExecSubcommand::Review(review)) = args.command else {
+            panic!("expected review");
+        };
+        assert_eq!(review.base.as_deref(), Some("main"));
+
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "review",
+            "--commit",
+            "abc123",
+            "--commit-title",
+            "Fix retries",
+        ])
+        .unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        let Some(ExecSubcommand::Review(review)) = args.command else {
+            panic!("expected review");
+        };
+        assert_eq!(review.commit.as_deref(), Some("abc123"));
+        assert_eq!(review.commit_title.as_deref(), Some("Fix retries"));
+
+        let cli =
+            Cli::try_parse_from(["phoenix", "exec", "review", "look at the retry logic"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        let Some(ExecSubcommand::Review(review)) = args.command else {
+            panic!("expected review");
+        };
+        assert_eq!(review.prompt.as_deref(), Some("look at the retry logic"));
+
+        // Activation flags are mutually exclusive, and a custom prompt cannot be combined
+        // with a diff mode.
+        assert!(Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "review",
+            "--uncommitted",
+            "--base",
+            "main"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "review",
+            "--commit",
+            "abc",
+            "--uncommitted"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "review",
+            "--base",
+            "main",
+            "and check the tests"
+        ])
+        .is_err());
+        // --commit-title only makes sense for --commit (matches Codex's `--commit-title`).
+        assert!(
+            Cli::try_parse_from(["phoenix", "exec", "review", "--commit-title", "Fix"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["phoenix", "exec", "review", "--title", "Fix"]).is_err());
+        // No mode parses; the runtime rejects it with Codex's guidance message.
+        assert!(Cli::try_parse_from(["phoenix", "exec", "review"]).is_ok());
+    }
+
+    #[test]
+    fn completion_and_doctor_parse() {
+        let cli = Cli::try_parse_from(["phoenix", "completion"]).unwrap();
+        let Some(Command::Completion(args)) = cli.command else {
+            panic!("expected completion");
+        };
+        assert_eq!(args.shell, clap_complete::Shell::Bash);
+
+        let cli = Cli::try_parse_from(["phoenix", "completion", "powershell"]).unwrap();
+        let Some(Command::Completion(args)) = cli.command else {
+            panic!("expected completion");
+        };
+        assert_eq!(args.shell, clap_complete::Shell::PowerShell);
+
+        assert!(Cli::try_parse_from(["phoenix", "completion", "xonsh"]).is_err());
+
+        let cli = Cli::try_parse_from(["phoenix", "doctor", "--json"]).unwrap();
+        let Some(Command::Doctor(args)) = cli.command else {
+            panic!("expected doctor");
+        };
+        assert!(args.json);
     }
 }

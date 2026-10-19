@@ -57,6 +57,7 @@ cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4.6"
 futures-util = "0.3"
 hex = "0.4"
 http = "1"

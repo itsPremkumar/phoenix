@@ -4,12 +4,13 @@
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
 mod cli;
+mod doctor;
 mod exec;
 mod serve;
 mod setup;
 mod usage;
 
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -34,11 +35,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Doctor(args)) => match doctor::run(&args) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Completion(args)) => {
+            print_completion(&args);
+            Ok(())
+        }
         Some(cli::Command::Features) => {
             print_features();
             Ok(())
         }
     }
+}
+
+/// Generate a completion script for the full CLI (including the exec subcommands).
+fn print_completion(args: &cli::CompletionArgs) {
+    let mut command = cli::Cli::command();
+    clap_complete::generate(args.shell, &mut command, "phoenix", &mut std::io::stdout());
 }
 
 /// Implemented capability flags. Statuses intentionally mirror `docs/FEATURE_PARITY_MATRIX.md`;
@@ -53,7 +72,17 @@ fn print_features() {
         (
             "exec",
             "in_progress",
-            "non-interactive turn: JSONL events incl. tool items, resume/fork, output-schema",
+            "non-interactive turn: JSONL events incl. tool items, resume/fork/review, output-schema",
+        ),
+        (
+            "doctor",
+            "implemented",
+            "schema-versioned local diagnostics with --json",
+        ),
+        (
+            "completion",
+            "implemented",
+            "clap-generated bash/zsh/fish/powershell scripts",
         ),
         (
             "providers",

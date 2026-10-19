@@ -338,7 +338,7 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
     #[serde(default = "default_bind")]
     pub bind: String,
@@ -363,7 +363,18 @@ fn default_port() -> u16 {
     8181
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind: default_bind(),
+            port: default_port(),
+            api_token: None,
+            cors_origins: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
     #[serde(default = "default_database_url")]
     pub url: String,
@@ -371,6 +382,14 @@ pub struct DatabaseConfig {
 
 fn default_database_url() -> String {
     "phoenix.db".into()
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: default_database_url(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -428,7 +447,7 @@ pub struct ModelConfig {
     pub fallbacks: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolsConfig {
     #[serde(default)]
@@ -445,7 +464,20 @@ pub struct ToolsConfig {
     pub custom_tools_dir: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            enabled_builtins: None,
+            disabled_builtins: Vec::new(),
+            default_timeout_ms: default_tool_timeout_ms(),
+            default_max_output_bytes: default_max_output_bytes(),
+            shell_allowlist: Vec::new(),
+            custom_tools_dir: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
     #[serde(default)]
     pub system_prompt: Option<String>,
@@ -458,6 +490,18 @@ pub struct AgentConfig {
     /// Resource budget enforced before every model and tool call. Unset fields are unlimited.
     #[serde(default)]
     pub budget: Budget,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            system_prompt: None,
+            max_steps: default_max_steps(),
+            verifier_enabled: false,
+            temperature: None,
+            budget: Budget::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -519,7 +563,7 @@ pub struct SecurityConfig {
     pub denied_tools: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ObservabilityConfig {
     #[serde(default = "default_log_level")]
     pub log_level: String,
@@ -529,7 +573,17 @@ pub struct ObservabilityConfig {
     pub metrics_interval_sec: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+impl Default for ObservabilityConfig {
+    fn default() -> Self {
+        Self {
+            log_level: default_log_level(),
+            log_format: default_log_format(),
+            metrics_interval_sec: default_metrics_interval_sec(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PythonConfig {
     #[serde(default = "default_python_enabled")]
     pub enabled: bool,
@@ -541,6 +595,18 @@ pub struct PythonConfig {
     pub max_output_bytes: usize,
     #[serde(default)]
     pub python_path: Option<PathBuf>,
+}
+
+impl Default for PythonConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_python_enabled(),
+            port: default_python_port(),
+            startup_timeout_ms: default_python_startup_timeout_ms(),
+            max_output_bytes: default_python_max_output_bytes(),
+            python_path: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -635,6 +701,67 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_sections_use_the_same_defaults_as_empty_sections() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let defaults = Config::default();
+        assert_eq!(config.server.bind, defaults.server.bind);
+        assert_eq!(config.server.bind, "127.0.0.1");
+        assert_eq!(config.server.port, defaults.server.port);
+        assert_eq!(config.server.port, 8181);
+        assert_eq!(config.database.url, defaults.database.url);
+        assert_eq!(config.database.url, "phoenix.db");
+        assert_eq!(
+            config.tools.default_timeout_ms,
+            defaults.tools.default_timeout_ms
+        );
+        assert_eq!(
+            config.tools.default_max_output_bytes,
+            defaults.tools.default_max_output_bytes
+        );
+        assert_eq!(config.agent.max_steps, defaults.agent.max_steps);
+        assert_eq!(
+            config.observability.log_level,
+            defaults.observability.log_level
+        );
+        assert_eq!(
+            config.observability.log_format,
+            defaults.observability.log_format
+        );
+        assert_eq!(config.python.enabled, defaults.python.enabled);
+        assert_eq!(
+            config.python.startup_timeout_ms,
+            defaults.python.startup_timeout_ms
+        );
+
+        // A present-but-empty section must produce the same values as a missing one.
+        let empty_sections: Config = toml::from_str(&format!(
+            "{raw}\n[server]\n[tools]\n[agent]\n[observability]\n[python]\n"
+        ))
+        .unwrap();
+        assert_eq!(config.server.port, empty_sections.server.port);
+        assert_eq!(
+            config.tools.default_timeout_ms,
+            empty_sections.tools.default_timeout_ms
+        );
+        assert_eq!(config.agent.max_steps, empty_sections.agent.max_steps);
+        assert_eq!(
+            config.observability.log_level,
+            empty_sections.observability.log_level
+        );
+        assert_eq!(
+            config.python.startup_timeout_ms,
+            empty_sections.python.startup_timeout_ms
+        );
+    }
 
     #[test]
     fn minimal_config_deserializes() {

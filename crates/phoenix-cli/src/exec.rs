@@ -14,11 +14,14 @@ use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::{ContentPart, EventId, MessageId, RunId, Severity, ThreadId};
+use phoenix_runtime::review::ReviewTarget;
 use phoenix_storage::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::cli::{ColorChoice, ExecArgs, ExecSubcommand, ForkArgs, ResumeArgs, SandboxMode};
+use crate::cli::{
+    ColorChoice, ExecArgs, ExecSubcommand, ForkArgs, ResumeArgs, ReviewArgs, SandboxMode,
+};
 use crate::setup;
 use crate::usage::StoreUsageSink;
 
@@ -100,6 +103,9 @@ async fn dispatch(
         }
         Some(ExecSubcommand::Fork(fork)) => {
             fork_session(args, config, store, fork, output_schema, audit).await
+        }
+        Some(ExecSubcommand::Review(review)) => {
+            review_session(args, config, store, review, output_schema, audit).await
         }
     }
 }
@@ -274,6 +280,67 @@ async fn fork_session(
             }
             Ok(0)
         }
+    }
+}
+
+/// Run `exec review`: collect a bounded review context with git, then run one review turn on a
+/// fresh thread. Resolving the target and building the prompt is shared with nothing else; the
+/// turn itself is the ordinary exec pipeline so `--json`, sandboxing and output flags all apply.
+async fn review_session(
+    args: &ExecArgs,
+    config: &Config,
+    store: Store,
+    review: &ReviewArgs,
+    output_schema: Option<Value>,
+    audit: Vec<String>,
+) -> Result<i32> {
+    let target = review_target(review)?;
+    let target = match target {
+        // Custom instructions follow the shared prompt intake: `-` reads stdin, and piped
+        // stdin is appended as a `<stdin>` block.
+        ReviewTarget::Custom { instructions } => ReviewTarget::Custom {
+            instructions: resolve_prompt(Some(&instructions))?,
+        },
+        other => other,
+    };
+    let cwd = std::env::current_dir().context("cannot determine the working directory")?;
+    let context = phoenix_runtime::review::resolve_review(&cwd, target)
+        .map_err(|error| anyhow!("{error}"))?;
+    let thread_id = ThreadId::new();
+    let title = thread_title(&format!("review: {}", context.hint));
+    store
+        .create_thread(thread_id, Some(&title), current_workspace().as_deref())
+        .await?;
+    execute_turn(
+        args,
+        config,
+        store,
+        thread_id,
+        context.prompt,
+        output_schema,
+        audit,
+    )
+    .await
+}
+
+/// Map review flags onto a target. clap enforces the flag conflicts; this selects the mode and
+/// reproduces Codex's guidance when none was given.
+fn review_target(review: &ReviewArgs) -> Result<ReviewTarget> {
+    if review.uncommitted {
+        Ok(ReviewTarget::Uncommitted)
+    } else if let Some(branch) = review.base.clone() {
+        Ok(ReviewTarget::Base { branch })
+    } else if let Some(sha) = review.commit.clone() {
+        Ok(ReviewTarget::Commit {
+            sha,
+            title: review.commit_title.clone(),
+        })
+    } else if let Some(prompt) = &review.prompt {
+        Ok(ReviewTarget::Custom {
+            instructions: prompt.clone(),
+        })
+    } else {
+        bail!("Specify --uncommitted, --base, --commit, or provide custom review instructions")
     }
 }
 
@@ -1513,6 +1580,56 @@ mod tests {
         let (session, prompt) = split_resume_positionals(&resume(Some("thr_1"), true, Some("go")));
         assert_eq!(session.as_deref(), Some("thr_1"));
         assert_eq!(prompt.as_deref(), Some("go"));
+    }
+
+    #[test]
+    fn review_targets_follow_the_cli_modes() {
+        let review = |uncommitted: bool,
+                      base: Option<&str>,
+                      commit: Option<&str>,
+                      title: Option<&str>,
+                      prompt: Option<&str>| ReviewArgs {
+            uncommitted,
+            base: base.map(str::to_string),
+            commit: commit.map(str::to_string),
+            commit_title: title.map(str::to_string),
+            prompt: prompt.map(str::to_string),
+        };
+
+        assert!(matches!(
+            review_target(&review(true, None, None, None, None)).unwrap(),
+            ReviewTarget::Uncommitted
+        ));
+        let target = review_target(&review(false, Some("main"), None, None, None)).unwrap();
+        assert_eq!(
+            target,
+            ReviewTarget::Base {
+                branch: "main".into()
+            }
+        );
+        let target =
+            review_target(&review(false, None, Some("abc123"), Some("Fix"), None)).unwrap();
+        assert_eq!(
+            target,
+            ReviewTarget::Commit {
+                sha: "abc123".into(),
+                title: Some("Fix".into())
+            }
+        );
+        let target = review_target(&review(false, None, None, None, Some("look here"))).unwrap();
+        assert_eq!(
+            target,
+            ReviewTarget::Custom {
+                instructions: "look here".into()
+            }
+        );
+
+        // No mode at all: Codex's guidance message.
+        let error = review_target(&review(false, None, None, None, None)).unwrap_err();
+        assert!(
+            error.to_string().contains("Specify --uncommitted"),
+            "{error}"
+        );
     }
 
     #[test]
