@@ -321,6 +321,11 @@ impl McpRegistry {
         self.configs.lock().await.insert(config.id.clone(), config);
     }
 
+    /// The configured servers.
+    pub async fn configured_servers(&self) -> Vec<McpServerConfig> {
+        self.configs.lock().await.values().cloned().collect()
+    }
+
     pub async fn start(&self, id: &str) -> Result<Arc<McpClient>, McpError> {
         let mut clients = self.clients.lock().await;
         if let Some(client) = clients.get(id) {

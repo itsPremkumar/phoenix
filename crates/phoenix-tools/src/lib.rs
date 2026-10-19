@@ -88,6 +88,8 @@ pub struct ToolPolicyConfig {
     pub rules: phoenix_execpolicy::Policy,
     /// MCP server configurations. Each enabled server's tools are exposed as `mcp.<server>.<tool>`.
     pub mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
+    /// Hooks executed around tool calls and turns.
+    pub hooks: Vec<phoenix_hooks::HookConfig>,
 }
 
 impl ToolPolicyConfig {
@@ -240,6 +242,12 @@ pub struct ToolRegistry {
     sandbox: Option<std::sync::Arc<SandboxRuntime>>,
     /// Managed interactive sessions shared by every clone of this registry.
     unified_exec: std::sync::Arc<phoenix_unified_exec::SessionManager>,
+    /// MCP servers and their lazily started clients.
+    mcp: std::sync::Arc<phoenix_mcp::McpRegistry>,
+    /// The configured MCP servers.
+    mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
+    /// Hooks executed around tool calls and turns.
+    hooks: Vec<phoenix_hooks::HookConfig>,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
 }
@@ -272,6 +280,9 @@ impl ToolRegistry {
             shell_enabled: config.shell_enabled(),
             sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
+            mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
+            mcp_servers: config.mcp_servers.clone(),
+            hooks: config.hooks.clone(),
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
         })
@@ -395,9 +406,135 @@ impl ToolRegistry {
             shell_enabled: config.shell_enabled(),
             sandbox: config.sandbox_runtime().map(std::sync::Arc::new),
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
+            mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
+            mcp_servers: config.mcp_servers.clone(),
+            hooks: config.hooks.clone(),
             specs,
             plugins: std::collections::HashMap::new(),
         })
+    }
+
+    /// Register the tools exposed by the configured MCP servers.
+    ///
+    /// Each remote tool is exposed as `mcp.<server>.<tool>`. A server that cannot be started
+    /// or that does not answer is reported as a warning and skipped — a broken MCP server must
+    /// never take the whole tool catalog down.
+    pub async fn register_mcp_tools(&mut self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let servers = self.mcp_servers.clone();
+        for server in servers {
+            if !server.enabled {
+                continue;
+            }
+            self.mcp.register_config(server.clone()).await;
+            let tools = match self.mcp.start(&server.id).await {
+                Ok(client) => match client.list_tools().await {
+                    Ok(tools) => tools,
+                    Err(error) => {
+                        warnings.push(format!("mcp server `{}` failed to list tools: {error}", server.id));
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    warnings.push(format!("mcp server `{}` failed to start: {error}", server.id));
+                    continue;
+                }
+            };
+            for tool in tools {
+                let name = format!("mcp.{}.{}", server.id, tool.name);
+                if self.specs.iter().any(|current| current.name == name) {
+                    warnings.push(format!("mcp tool `{name}` is already registered"));
+                    continue;
+                }
+                // A server's own allowlist narrows what is exposed; an empty list means "all".
+                if !server.allowed_tools.is_empty()
+                    && !server.allowed_tools.iter().any(|allowed| allowed == &tool.name)
+                {
+                    continue;
+                }
+                let spec = ToolSpec::new(
+                    name,
+                    if tool.description.is_empty() {
+                        format!("MCP tool `{}` from server `{}`", tool.name, server.id)
+                    } else {
+                        tool.description
+                    },
+                    tool.input_schema.clone(),
+                    RiskLevel::External,
+                )
+                .with_timeout_ms(60_000)
+                .with_max_output_bytes(64 * 1024)
+                .with_categories(&["mcp"]);
+                self.specs.push(spec);
+            }
+        }
+        warnings
+    }
+
+    /// Call an MCP tool through its server.
+    pub async fn call_mcp_tool(
+        &self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<String, String> {
+        let mut parts = name.splitn(3, '.');
+        let prefix = parts.next().unwrap_or_default();
+        let server = parts.next().unwrap_or_default();
+        let tool = parts.next().unwrap_or_default();
+        if prefix != "mcp" || server.is_empty() || tool.is_empty() {
+            return Err(format!("`{name}` is not an MCP tool name"));
+        }
+        let result = self
+            .mcp
+            .call(server, tool, arguments.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut text = String::new();
+        for content in &result.content {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&content.text);
+        }
+        if result.is_error {
+            return Err(text);
+        }
+        Ok(text)
+    }
+
+    /// Run the configured hooks for an event. Failures are returned as warnings; they never
+    /// abort the run.
+    pub fn run_hooks(
+        &self,
+        event: phoenix_hooks::HookEvent,
+        tool: Option<&str>,
+        payload: &Value,
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        for hook in &self.hooks {
+            if hook.event != event {
+                continue;
+            }
+            if !hook.tools.is_empty() {
+                match tool {
+                    Some(tool) if hook.tools.iter().any(|allowed| allowed == tool) => {}
+                    _ => continue,
+                }
+            }
+            match phoenix_hooks::run_hook(hook, &self.shell_allowlist, payload) {
+                Ok(phoenix_hooks::HookDecision::Allow) => {}
+                Ok(phoenix_hooks::HookDecision::Deny(reason)) => {
+                    notes.push(format!("hook `{}` blocked the call: {reason}", hook.command));
+                }
+                Ok(phoenix_hooks::HookDecision::Failed(reason)) => {
+                    notes.push(format!("hook `{}` failed: {reason}", hook.command));
+                }
+                Err(error) => {
+                    notes.push(format!("hook `{}` failed: {error}", hook.command));
+                }
+            }
+        }
+        notes
     }
 
     /// Add one plugin-provided tool. The same policy, timeout and output bounds used by
@@ -725,6 +862,12 @@ impl ToolRegistry {
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
+            other if other.starts_with("mcp.") => {
+                match self.call_mcp_tool(other, arguments).await {
+                    Ok(text) => ToolOutput::ok(text),
+                    Err(error) => ToolOutput::error(error),
+                }
+            }
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
     }

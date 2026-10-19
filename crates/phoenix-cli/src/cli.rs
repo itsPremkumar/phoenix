@@ -47,6 +47,10 @@ pub enum Command {
     Logout(LogoutArgs),
     /// Inspect the configured model catalog.
     Models(ModelsArgs),
+    /// Inspect and call Model Context Protocol servers.
+    Mcp(McpArgs),
+    /// Run the JSON-RPC app server over stdio.
+    AppServer,
     /// Replay persisted rollout events for a thread.
     Trace(TraceArgs),
     /// Inspect persisted threads.
@@ -106,6 +110,36 @@ pub struct TraceArgs {
     /// Emit events as JSONL.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct McpArgs {
+    #[command(subcommand)]
+    pub command: McpSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpSubcommand {
+    /// List configured MCP servers.
+    List(McpListArgs),
+    /// Call a tool on a configured MCP server.
+    Call(McpCallArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct McpListArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct McpCallArgs {
+    /// Configured server id.
+    pub server: String,
+    /// Tool name on that server.
+    pub tool: String,
+    /// Tool arguments as a JSON object.
+    pub arguments: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -617,6 +651,54 @@ mod tests {
     fn no_subcommand_means_server_default() {
         let cli = Cli::try_parse_from(["phoenix"]).unwrap();
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn interop_and_config_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "exec",
+            "hi",
+            "-c",
+            "security.read_only=true",
+            "--add-dir",
+            ".",
+            "-p",
+            "fast",
+            "--oss",
+        ])
+        .unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert_eq!(args.config_overrides, vec!["security.read_only=true"]);
+        assert_eq!(args.add_dirs, vec![PathBuf::from(".")]);
+        assert_eq!(args.profile.as_deref(), Some("fast"));
+        assert!(args.oss);
+
+        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert_eq!(args.local_provider, Some(LocalProvider::Lmstudio));
+
+        let cli = Cli::try_parse_from(["phoenix", "mcp", "list", "--json"]).unwrap();
+        let Some(Command::Mcp(args)) = cli.command else {
+            panic!("expected mcp");
+        };
+        let McpSubcommand::List(list) = args.command else {
+            panic!("expected list");
+        };
+        assert!(list.json);
+
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "app-server"]).unwrap().command,
+            Some(Command::AppServer)
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"]).unwrap().command,
+            Some(Command::Login(_))
+        ));
     }
 
     #[test]

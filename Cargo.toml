@@ -2,8 +2,8 @@
 resolver = "2"
 members = [
     "crates/phoenix-core",
-    "crates/phoenix-identity",
     "crates/phoenix-config",
+    "crates/phoenix-identity",
     "crates/phoenix-security",
     "crates/phoenix-storage",
     "crates/phoenix-observability",
@@ -17,6 +17,7 @@ members = [
     "crates/phoenix-skills",
     "crates/phoenix-plugins",
     "crates/phoenix-mcp",
+    "crates/phoenix-hooks",
     "crates/phoenix-python",
     "crates/phoenix-a2a",
     "crates/phoenix-runtime",
@@ -36,8 +37,8 @@ authors = ["Phoenix Contributors"]
 
 [workspace.dependencies]
 phoenix-core = { path = "crates/phoenix-core" }
-phoenix-identity = { path = "crates/phoenix-identity" }
 phoenix-config = { path = "crates/phoenix-config" }
+phoenix-identity = { path = "crates/phoenix-identity" }
 phoenix-security = { path = "crates/phoenix-security" }
 phoenix-storage = { path = "crates/phoenix-storage" }
 phoenix-observability = { path = "crates/phoenix-observability" }
@@ -51,6 +52,7 @@ phoenix-tools = { path = "crates/phoenix-tools" }
 phoenix-skills = { path = "crates/phoenix-skills" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }
 phoenix-mcp = { path = "crates/phoenix-mcp" }
+phoenix-hooks = { path = "crates/phoenix-hooks" }
 phoenix-python = { path = "crates/phoenix-python" }
 phoenix-a2a = { path = "crates/phoenix-a2a" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }

@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-hooks"
+description = "Pre/post tool and turn hooks over the Phoenix plugin kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

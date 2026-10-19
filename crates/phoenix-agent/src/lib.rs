@@ -847,8 +847,29 @@ impl AgentRunner {
         } else {
             ApprovalState::NotRequired
         };
-        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;
-        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
+        // Pre-tool hooks may veto the call; a veto is reported like a policy denial.
+        let hook_notes = self.tools.run_hooks(
+            phoenix_hooks::HookEvent::PreToolUse,
+            Some(&call.name),
+            &serde_json::json!({ "tool": call.name, "arguments": call.arguments }),
+        );
+        if let Some(block) = hook_notes
+            .iter()
+            .find(|note| note.contains("blocked the call"))
+        {
+            return Ok(CallResolution::Outcome(ToolOutcome {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                decision: ToolDecision::Deny {
+                    reason: format!("tool `{}` was blocked by a hook", call.name),
+                },
+                approval: ApprovalState::NotRequired,
+                result: ToolCallResult::Denied {
+                    reason: format!("tool `{}` was blocked by a hook: {block}", call.name),
+                },
+            }));
+        }
+        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;        if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
             return self
                 .resolve_approval_needed(
                     call,

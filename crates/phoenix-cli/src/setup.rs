@@ -51,7 +51,8 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         default_max_output_bytes: config.tools.default_max_output_bytes,
         max_auto_risk,
         rules: phoenix_execpolicy::Policy::empty(),
-        mcp_servers: Vec::new(),
+        mcp_servers: config.tools.mcp_servers.clone(),
+        hooks: config.tools.hooks.clone(),
     })
 }
 
@@ -219,6 +220,11 @@ pub async fn build_tooling(
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
         store,
     )))?;
+    // MCP servers are optional: a server that cannot start is reported, never fatal.
+    let mcp_warnings = tools.register_mcp_tools().await;
+    for warning in mcp_warnings {
+        eprintln!("warning: {warning}");
+    }
     let statuses = plugin_host.statuses().to_vec();
     Ok((tools, plugin_host, statuses))
 }

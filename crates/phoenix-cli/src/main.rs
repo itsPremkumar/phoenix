@@ -3,12 +3,14 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod app_server;
 mod apply;
 mod cli;
 mod doctor;
 mod exec;
 mod execpolicy;
 mod login;
+mod mcp;
 mod models;
 mod sandbox;
 mod serve;
@@ -103,6 +105,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json: true }))
             );
             match models::list(json) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::AppServer) => match app_server::run() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Mcp(args)) => {
+            let result = match args.command {
+                cli::McpSubcommand::List(a) => mcp::list(a.json).await,
+                cli::McpSubcommand::Call(a) => {
+                    mcp::call(&a.server, &a.tool, a.arguments.as_deref().unwrap_or("")).await
+                }
+            };
+            match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     eprintln!("error: {error}");

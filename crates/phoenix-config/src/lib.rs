@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use phoenix_core::{Budget, Capabilities, Pricing, ProcessSandboxMode, ProviderKind};
+use phoenix_hooks::{HookConfig, HookEvent};
+use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
 use phoenix_security::Secret;
 
@@ -892,6 +894,13 @@ pub struct ToolsConfig {
     pub shell_allowlist: Vec<String>,
     #[serde(default)]
     pub custom_tools_dir: Option<PathBuf>,
+    /// Model Context Protocol servers. Each enabled server's tools are exposed as
+    /// `mcp.<server>.<tool>`.
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerConfig>,
+    /// Hooks executed around tool calls and turns.
+    #[serde(default)]
+    pub hooks: Vec<HookConfig>,
 }
 
 impl Default for ToolsConfig {
@@ -903,6 +912,8 @@ impl Default for ToolsConfig {
             default_max_output_bytes: default_max_output_bytes(),
             shell_allowlist: Vec::new(),
             custom_tools_dir: None,
+            mcp_servers: Vec::new(),
+            hooks: Vec::new(),
         }
     }
 }

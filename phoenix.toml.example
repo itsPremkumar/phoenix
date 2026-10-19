@@ -93,6 +93,26 @@ default_max_output_bytes = 262144
 # Paths, whitespace and duplicate entries are rejected at startup.
 shell_allowlist = []
 
+# Model Context Protocol servers. Each enabled server's tools are exposed as
+# `mcp.<server>.<tool>` and run through the normal policy, approval and timeout pipeline.
+# [[tools.mcp_servers]]
+# id = "filesystem"
+# enabled = true
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+# env = { }
+# Only these tools are exposed; an empty list exposes every tool the server offers.
+# allowed_tools = ["read_file"]
+
+# Hooks run around tool calls and turns. A hook receives a JSON payload on stdin and may
+# answer `{"decision": "deny", "reason": "..."}` to block a call. A failing hook is
+# reported and the run continues.
+# [[tools.hooks]]
+# event = "pre_tool_use"
+# command = "git"
+# args = ["diff", "--quiet"]
+# tools = ["fs_write"]
+
 [agent]
 max_steps = 6
 # Resource budget checked before every model and tool call. Unset limits are unlimited.
