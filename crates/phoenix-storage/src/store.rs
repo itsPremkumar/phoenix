@@ -96,6 +96,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0019_thread_surface",
         include_str!("../../../migrations/0019_thread_surface.sql"),
     ),
+    (
+        "0020_operations",
+        include_str!("../../../migrations/0020_operations.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -1110,8 +1114,48 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
-    pub async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
+    /// List every run, including the ones that reached a terminal state.
+    ///
+    /// The operations surfaces report on finished work as well as live work, so they need the
+    /// whole journal rather than only the active runs.
+    pub async fn list_runs(&self, limit: usize) -> Result<Vec<RunRow>> {
         let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs ORDER BY created_at DESC LIMIT ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let rows = stmt.query_map(params![limit as i64], |row| {
+                    Ok(RunRow {
+                        id: row.get(0)?,
+                        thread_id: row.get(1)?,
+                        goal_id: row.get(2)?,
+                        parent_run_id: row.get(3)?,
+                        agent_id: row.get(4)?,
+                        state: row.get(5)?,
+                        input: row.get(6)?,
+                        output: row.get(7)?,
+                        error: row.get(8)?,
+                        model: row.get(9)?,
+                        created_at: row.get(10)?,
+                        started_at: row.get(11)?,
+                        ended_at: row.get(12)?,
+                        steps: row.get(13)?,
+                        tokens_in: row.get(14)?,
+                        tokens_out: row.get(15)?,
+                        cost_micros: row.get(16)?,
+                        cancel_requested: row.get::<_, i64>(17)? != 0,
+                        checkpoint: row.get(18)?,
+                    })
+                }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut out = Vec::new();
+                for row in rows { out.push(row.map_err(|e| PhoenixError::Storage(e.to_string()))?); }
+                Ok(out)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    pub async fn list_active_runs(&self) -> Result<Vec<RunRow>> {        let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
                 let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC").map_err(|e| PhoenixError::Storage(e.to_string()))?;

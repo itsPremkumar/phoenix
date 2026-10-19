@@ -80,9 +80,9 @@
 - POST | /api/autonomy/sentinel/run | B | pending | 
 - GET | /api/autonomy/sentinel/signals | B | pending | 
 - GET | /api/autonomy/status | B | pending | 
-- GET | /api/benchmarks/results | B | pending | 
-- GET | /api/benchmarks/suites | B | pending | 
-- POST | /api/benchmarks/suites/{name}/run | B | pending | 
+- GET | /api/benchmarks/results | B | covered | 
+- GET | /api/benchmarks/suites | B | covered | 
+- POST | /api/benchmarks/suites/{name}/run | B | covered | 
 - GET | /api/bots | A | covered | 
 - POST | /api/bots | A | covered | 
 - GET | /api/bots/departments | A | pending | 1
@@ -259,17 +259,17 @@
 - POST | /api/completion/scopes/{scope_id}/tasks | B | pending | 
 - POST | /api/completion/scopes/{scope_id}/tasks/{task_id}/block | B | pending | 
 - POST | /api/completion/scopes/{scope_id}/tasks/{task_id}/verify | B | pending | 
-- GET | /api/console/insights | B | pending | 
-- GET | /api/console/runs | B | pending | 
-- GET | /api/console/stats | B | pending | 
-- GET | /api/console/usage | B | pending | 
+- GET | /api/console/insights | B | covered | 
+- GET | /api/console/runs | B | covered | 
+- GET | /api/console/stats | B | covered | 
+- GET | /api/console/usage | B | covered | 
 - GET | /api/council/cases | B | pending | 
 - POST | /api/council/cases | B | pending | 
 - GET | /api/council/cases/{case_id} | B | pending | 
 - POST | /api/council/cases/{case_id}/reviews | B | pending | 
 - DELETE | /api/credentials/clear | A | pending | 1
-- GET | /api/credentials/pending | A | pending | 1
-- POST | /api/credentials/submit | A | pending | 1
+- GET | /api/credentials/pending | A | covered | 
+- POST | /api/credentials/submit | A | covered | 
 - POST | /api/deliberation/evaluate | B | pending | 
 - POST | /api/deliberation/run | B | pending | 
 - GET | /api/enterprise/council/releases | B | pending | 
@@ -309,7 +309,7 @@
 - POST | /api/evolution/update-recover | B | pending | 
 - POST | /api/evolution/update-skip | B | pending | 
 - GET | /api/evolution/update-state | B | pending | 
-- GET | /api/features | A | pending | 1
+- GET | /api/features | A | covered | 
 - GET | /api/gateway/api/commands | retired | pending | 
 - POST | /api/gateway/api/commands/auto-trigger | retired | pending | 
 - GET | /api/gateway/api/commands/categories | retired | pending | 
@@ -443,7 +443,7 @@
 - GET | /api/harness/runs/{run_id}/events | B | pending | 
 - POST | /api/harness/runs/{run_id}/resume | B | pending | 
 - GET | /api/harness/status | B | pending | 
-- POST | /api/input-polish | A | pending | 1
+- POST | /api/input-polish | A | covered | 
 - POST | /api/integrations/lark/auth/complete | B | pending | 
 - POST | /api/integrations/lark/auth/start | B | pending | 
 - POST | /api/integrations/lark/config/complete | B | pending | 
@@ -555,26 +555,26 @@
 - POST | /api/multimodal/stt | B | pending | 
 - POST | /api/multimodal/tts | B | pending | 
 - WS | /api/multimodal/voice | B | pending | 
-- GET | /api/notifications | A | pending | 1
-- GET | /api/notifications/preferences | A | pending | 1
-- PATCH | /api/notifications/preferences | A | pending | 1
-- POST | /api/notifications/read-all | A | pending | 1
-- GET | /api/notifications/test | A | pending | 1
-- GET | /api/notifications/unread-count | A | pending | 1
-- POST | /api/notifications/{notification_id}/read | A | pending | 1
-- GET | /api/ops/advice | A | pending | 1
-- GET | /api/ops/context-windows | A | pending | 1
-- GET | /api/ops/event-loop | A | pending | 1
-- GET | /api/ops/integration-health | A | pending | 1
-- GET | /api/ops/metrics | A | pending | 1
-- GET | /api/ops/network | A | pending | 1
-- POST | /api/ops/network/recheck | A | pending | 1
-- GET | /api/ops/readiness | A | pending | 1
-- GET | /api/ops/reliability | A | pending | 1
-- GET | /api/ops/resources | A | pending | 1
-- GET | /api/ops/runtime | A | pending | 1
-- GET | /api/ops/status | A | pending | 1
-- GET | /api/ops/version | A | pending | 1
+- GET | /api/notifications | A | covered | 
+- GET | /api/notifications/preferences | A | covered | 
+- PATCH | /api/notifications/preferences | A | covered | 
+- POST | /api/notifications/read-all | A | covered | 
+- GET | /api/notifications/test | A | covered | 
+- GET | /api/notifications/unread-count | A | covered | 
+- POST | /api/notifications/{notification_id}/read | A | covered | 
+- GET | /api/ops/advice | A | covered | 
+- GET | /api/ops/context-windows | A | covered | 
+- GET | /api/ops/event-loop | A | covered | 
+- GET | /api/ops/integration-health | A | covered | 
+- GET | /api/ops/metrics | A | covered | 
+- GET | /api/ops/network | A | covered | 
+- POST | /api/ops/network/recheck | A | covered | 
+- GET | /api/ops/readiness | A | covered | 
+- GET | /api/ops/reliability | A | covered | 
+- GET | /api/ops/resources | A | covered | 
+- GET | /api/ops/runtime | A | covered | 
+- GET | /api/ops/status | A | covered | 
+- GET | /api/ops/version | A | covered | 
 - GET | /api/peer-network/card | B | pending | 
 - GET | /api/peer-network/conversations | B | pending | 
 - POST | /api/peer-network/conversations | B | pending | 
@@ -781,7 +781,7 @@
 - GET | /api/subagents/scenarios | B | pending | 
 - DELETE | /api/subagents/{name} | B | pending | 
 - PUT | /api/subagents/{name} | B | pending | 
-- GET | /api/suggestions/config | A | pending | 1
+- GET | /api/suggestions/config | A | covered | 
 - POST | /api/supervision/adopt | B | pending | 
 - GET | /api/supervision/anomalies | B | pending | 
 - GET | /api/supervision/fleet | B | pending | 
@@ -811,12 +811,12 @@
 - GET | /api/swarms/{swarm_id}/tasks/{task_id} | A | pending | 1
 - POST | /api/swarms/{swarm_id}/tasks/{task_id}/claim | A | pending | 1
 - POST | /api/swarms/{swarm_id}/tasks/{task_id}/complete | A | pending | 1
-- GET | /api/system/alerts | B | pending | 
-- GET | /api/system/capabilities | B | pending | 
-- GET | /api/system/history | B | pending | 
-- GET | /api/system/network/interfaces | B | pending | 
-- GET | /api/system/processes | B | pending | 
-- GET | /api/system/vitals | B | pending | 
+- GET | /api/system/alerts | B | covered | 
+- GET | /api/system/capabilities | B | covered | 
+- GET | /api/system/history | B | covered | 
+- GET | /api/system/network/interfaces | B | covered | 
+- GET | /api/system/processes | B | covered | 
+- GET | /api/system/vitals | B | covered | 
 - GET | /api/tasks | B | covered | 
 - GET | /api/teams/roster | B | pending | 
 - GET | /api/teams/{swarm_id} | B | pending | 
@@ -971,6 +971,6 @@
 - GET | /health/ready | B | pending | 
 
 # Totals
-# tier A: 550 routes, 304 covered
-# tier B: 381 routes, 10 covered
+# tier A: 550 routes, 329 covered
+# tier B: 381 routes, 23 covered
 # tier retired: 31 routes, 0 covered

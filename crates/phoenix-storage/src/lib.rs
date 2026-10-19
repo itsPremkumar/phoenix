@@ -2,6 +2,7 @@ pub mod capability;
 pub mod cognitive;
 pub mod groups;
 pub mod identity;
+pub mod operations;
 pub mod ownership;
 pub mod projects;
 pub mod skills;
@@ -17,6 +18,9 @@ pub use groups::{
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use operations::{
+    BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
+};
 pub use ownership::{OwnedResource, Ownership, LEGACY_OWNER};
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
