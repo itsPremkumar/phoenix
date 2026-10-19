@@ -996,6 +996,14 @@ pub struct ToolsConfig {
     /// Hooks executed around tool calls and turns.
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
+    /// Whether the `web_search` tool is available. It is off by default because it
+    /// reaches the network.
+    #[serde(default)]
+    pub web_search: bool,
+    /// The web search backend: `duckduckgo` (keyless) or an http(s) endpoint that returns
+    /// `{"results": [{"title", "url", "snippet"}]}`.
+    #[serde(default = "default_web_search_backend")]
+    pub web_search_backend: String,
 }
 
 impl Default for ToolsConfig {
@@ -1009,6 +1017,8 @@ impl Default for ToolsConfig {
             custom_tools_dir: None,
             mcp_servers: Vec::new(),
             hooks: Vec::new(),
+            web_search: false,
+            web_search_backend: default_web_search_backend(),
         }
     }
 }
@@ -1030,6 +1040,13 @@ pub struct AgentConfig {
     /// Resource budget enforced before every model and tool call. Unset fields are unlimited.
     #[serde(default)]
     pub budget: Budget,
+    /// Compact the thread history once it grows past this many messages. The oldest turns
+    /// are replaced by a persisted summary; `0` disables compaction.
+    #[serde(default = "default_compaction_threshold")]
+    pub compaction_threshold: usize,
+    /// How many of the most recent messages survive compaction untouched.
+    #[serde(default = "default_compaction_keep_recent")]
+    pub compaction_keep_recent: usize,
 }
 
 impl Default for AgentConfig {
@@ -1041,6 +1058,8 @@ impl Default for AgentConfig {
             interrupt_message: default_interrupt_message(),
             temperature: None,
             budget: Budget::default(),
+            compaction_threshold: default_compaction_threshold(),
+            compaction_keep_recent: default_compaction_keep_recent(),
         }
     }
 }
@@ -1161,6 +1180,9 @@ pub struct ObservabilityConfig {
     pub log_format: String,
     #[serde(default = "default_metrics_interval_sec")]
     pub metrics_interval_sec: u64,
+    /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
+    #[serde(default)]
+    pub otlp_endpoint: String,
 }
 
 impl Default for ObservabilityConfig {
@@ -1169,6 +1191,7 @@ impl Default for ObservabilityConfig {
             log_level: default_log_level(),
             log_format: default_log_format(),
             metrics_interval_sec: default_metrics_interval_sec(),
+            otlp_endpoint: String::new(),
         }
     }
 }
@@ -1289,6 +1312,18 @@ fn default_delegation_depth() -> u8 {
 
 fn default_collaboration_mode() -> String {
     "single".into()
+}
+
+fn default_compaction_threshold() -> usize {
+    120
+}
+
+fn default_compaction_keep_recent() -> usize {
+    40
+}
+
+fn default_web_search_backend() -> String {
+    "duckduckgo".into()
 }
 
 /// Errors raised during configuration loading.

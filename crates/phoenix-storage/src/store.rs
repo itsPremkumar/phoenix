@@ -76,6 +76,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0014_owner_scope",
         include_str!("../../../migrations/0014_owner_scope.sql"),
     ),
+    (
+        "0015_board_messages",
+        include_str!("../../../migrations/0015_board_messages.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -258,6 +262,114 @@ impl Store {
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Archive a thread. The rows stay in the database (the history is still auditable);
+    /// the title is prefixed so the thread is visibly archived.
+    pub async fn archive_thread(&self, id: ThreadId) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let title: Option<String> = c
+                    .query_row(
+                        "SELECT title FROM threads WHERE id = ?1",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let Some(title) = title else {
+                    return Ok(false);
+                };
+                let archived = if title.starts_with("[archived] ") {
+                    title
+                } else {
+                    format!("[archived] {title}")
+                };
+                c.execute(
+                    "UPDATE threads SET title = ?2, updated_at = datetime('now') WHERE id = ?1",
+                    params![id, archived],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Unarchive a thread by dropping the archive marker from its title.
+    pub async fn unarchive_thread(&self, id: ThreadId) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let title: Option<String> = c
+                    .query_row(
+                        "SELECT title FROM threads WHERE id = ?1",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let Some(title) = title else {
+                    return Ok(false);
+                };
+                let restored = title
+                    .strip_prefix("[archived] ")
+                    .unwrap_or(&title)
+                    .to_string();
+                c.execute(
+                    "UPDATE threads SET title = ?2, updated_at = datetime('now') WHERE id = ?1",
+                    params![id, restored],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Delete a thread and everything recorded under it. The deletion is one transaction,
+    /// so a thread is never left half-removed.
+    pub async fn delete_thread(&self, id: ThreadId) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let tx = c
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let exists: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM threads WHERE id = ?1",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if exists.is_none() {
+                    return Ok(false);
+                }
+                for statement in [
+                    "DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE thread_id = ?1)",
+                    "DELETE FROM approvals WHERE thread_id = ?1",
+                    "DELETE FROM messages WHERE thread_id = ?1",
+                    "DELETE FROM runs WHERE thread_id = ?1",
+                    "DELETE FROM threads WHERE id = ?1",
+                ] {
+                    tx.execute(statement, params![id])
+                        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                }
+                tx.commit()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(true)
             })
         })
         .await
@@ -5493,6 +5605,43 @@ mod tests {
             store.get_memory("unrelated").await.unwrap().unwrap().id,
             "unrelated"
         );
+    }
+
+    #[tokio::test]
+    async fn threads_can_be_archived_restored_and_deleted() {
+        let store = memory_store().await;
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("a session"), None)
+            .await
+            .unwrap();
+
+        assert!(store.archive_thread(thread).await.unwrap());
+        let archived = store.get_thread(thread).await.unwrap().unwrap();
+        assert!(archived
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("[archived] "));
+
+        assert!(store.unarchive_thread(thread).await.unwrap());
+        let restored = store.get_thread(thread).await.unwrap().unwrap();
+        assert_eq!(restored.title.as_deref(), Some("a session"));
+
+        // Archiving twice does not stack the marker.
+        store.archive_thread(thread).await.unwrap();
+        store.archive_thread(thread).await.unwrap();
+        let archived = store.get_thread(thread).await.unwrap().unwrap();
+        assert_eq!(
+            archived.title.as_deref(),
+            Some("[archived] a session"),
+            "the archive marker must not be applied twice"
+        );
+
+        assert!(store.delete_thread(thread).await.unwrap());
+        assert!(store.get_thread(thread).await.unwrap().is_none());
+        // Deleting a thread that is gone is not an error, it just reports "not found".
+        assert!(!store.delete_thread(thread).await.unwrap());
     }
 
     #[tokio::test]

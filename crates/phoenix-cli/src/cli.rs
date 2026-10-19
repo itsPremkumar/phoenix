@@ -49,6 +49,8 @@ pub enum Command {
     Models(ModelsArgs),
     /// Inspect and call Model Context Protocol servers.
     Mcp(McpArgs),
+    /// Read and post inter-agent board messages.
+    Board(BoardArgs),
     /// Run the JSON-RPC app server over stdio.
     AppServer,
     /// Replay persisted rollout events for a thread.
@@ -172,6 +174,50 @@ pub struct TraceArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct BoardArgs {
+    #[command(subcommand)]
+    pub command: BoardSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardSubcommand {
+    /// List board messages.
+    List(BoardListArgs),
+    /// Post a board message.
+    Post(BoardPostArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BoardListArgs {
+    /// Filter by thread id.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// Filter by task id.
+    #[arg(long)]
+    pub task: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardPostArgs {
+    /// Thread the message belongs to.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// Task the message belongs to.
+    #[arg(long)]
+    pub task: Option<String>,
+    /// Message topic.
+    #[arg(long, default_value = "general")]
+    pub topic: String,
+    /// The agent posting the message.
+    #[arg(long)]
+    pub from: Option<String>,
+    /// The message body.
+    pub content: String,
+}
+
+#[derive(Debug, Args)]
 pub struct McpArgs {
     #[command(subcommand)]
     pub command: McpSubcommand,
@@ -213,6 +259,22 @@ pub enum ThreadsSubcommand {
     List(ThreadsListArgs),
     /// Show a thread and its runs.
     Show(ThreadsShowArgs),
+    /// Archive a thread (its history stays auditable).
+    Archive(ThreadsArchiveArgs),
+    /// Restore an archived thread.
+    Unarchive(ThreadsArchiveArgs),
+    /// Delete a thread and its history.
+    Delete(ThreadsDeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsArchiveArgs {
+    pub thread_id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsDeleteArgs {
+    pub thread_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -493,6 +555,10 @@ pub struct ExecArgs {
     /// string fallback, and dotted keys override nested values (`-c security.read_only=true`).
     #[arg(short = 'c', long = "config", value_name = "KEY=VALUE", global = true)]
     pub config_overrides: Vec<String>,
+
+    /// Run the turn inside a dedicated git worktree (created for this invocation).
+    #[arg(long = "worktree", value_name = "NAME", global = true)]
+    pub worktree: Option<String>,
 
     /// JSON Schema file describing the final response shape. The final message is validated
     /// against the schema before the run is reported as completed.

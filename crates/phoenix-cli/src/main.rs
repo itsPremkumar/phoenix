@@ -6,6 +6,7 @@
 mod app_server;
 mod apply;
 mod auth;
+mod board;
 mod cli;
 mod doctor;
 mod exec;
@@ -130,6 +131,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Board(args)) => {
+            let result = match args.command {
+                cli::BoardSubcommand::List(a) => {
+                    board::list(a.thread.as_deref(), a.task.as_deref(), a.json).await
+                }
+                cli::BoardSubcommand::Post(a) => {
+                    board::post(
+                        a.thread.as_deref(),
+                        a.task.as_deref(),
+                        &a.topic,
+                        a.from.as_deref(),
+                        &a.content,
+                    )
+                    .await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
@@ -161,6 +186,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })) {
                     cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
                     cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
+                    cli::ThreadsSubcommand::Archive(a) => {
+                        threads::archive(&a.thread_id, false).await
+                    }
+                    cli::ThreadsSubcommand::Unarchive(a) => {
+                        threads::archive(&a.thread_id, true).await
+                    }
+                    cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
                 };
             match result {
                 Ok(()) => Ok(()),
@@ -232,7 +264,7 @@ fn print_features() {
         (
             "providers",
             "in_progress",
-            "OpenAI-compatible, Anthropic, Ollama; Gemini streaming pending",
+            "OpenAI-compatible (chat completions and responses), Anthropic, Gemini, Ollama and LM Studio; keyless local providers",
         ),
         (
             "tasks",
@@ -247,7 +279,7 @@ fn print_features() {
         (
             "tools",
             "in_progress",
-            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins; managed exec_command/write_stdin sessions (pipes or TTY)",
+            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins; managed exec_command/write_stdin sessions (pipes or TTY); memory, skill and web-search tools",
         ),
         (
             "execpolicy",
@@ -276,14 +308,53 @@ fn print_features() {
         ),
         (
             "mcp",
-            "not_started",
-            "protocol crates exist; no interoperable client/server",
+            "implemented",
+            "stdio JSON-RPC client; remote tools appear as mcp.<server>.<tool>",
         ),
-        ("skills", "not_started", "loader not implemented"),
+        (
+            "skills",
+            "implemented",
+            "SKILL.md discovery, bounded prompt index and a skill tool",
+        ),
+        (
+            "hooks",
+            "implemented",
+            "pre/post tool and turn hooks; a hook may block a call, a failure never stops a run",
+        ),
         (
             "sandbox",
-            "in_progress",
+            "implemented",
             "OS-enforced process sandbox: restricted token on Windows, bwrap/seatbelt builders, allowlisting proxy; no elevation required",
+        ),
+        (
+            "tui",
+            "implemented",
+            "ratatui terminal interface with streaming turns, keyboard approvals and Ctrl-C interruption",
+        ),
+        (
+            "app_server",
+            "implemented",
+            "newline-delimited JSON-RPC 2.0 over stdio for editor integrations",
+        ),
+        (
+            "compaction",
+            "implemented",
+            "transcript-derived history summary with a keep-recent window",
+        ),
+        (
+            "guardian",
+            "implemented",
+            "fail-closed review that must approve a scheduled task before it completes",
+        ),
+        (
+            "web_search",
+            "implemented",
+            "opt-in search tool with a keyless default backend and Codex's exec item shape",
+        ),
+        (
+            "otel",
+            "implemented",
+            "opt-in OTLP/HTTP JSON export of run usage metrics",
         ),
     ];
     println!("{:<12} {:<12} NOTE", "FEATURE", "STATUS");
