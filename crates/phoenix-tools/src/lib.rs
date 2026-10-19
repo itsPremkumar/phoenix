@@ -8,6 +8,7 @@ use std::{
     time::Instant,
 };
 
+use phoenix_apply_patch::{AppliedChange, AppliedPatch, PatchFs};
 use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest};
 use phoenix_security::{PathJail, PermissionPolicy, PolicyAction, Rule};
@@ -16,6 +17,8 @@ use std::sync::Arc;
 
 const MAX_READ_BYTES: usize = 256 * 1024;
 const MAX_WRITE_BYTES: usize = 256 * 1024;
+const MAX_PATCH_BYTES: usize = 256 * 1024;
+const MAX_PATCH_FILE_BYTES: usize = 256 * 1024;
 const MAX_LIST_ENTRIES: usize = 200;
 const MAX_SHELL_ARGS: usize = 100;
 const MAX_SHELL_ARG_BYTES: usize = 4096;
@@ -174,6 +177,14 @@ impl ToolRegistry {
                     json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative file path"},"content":{"type":"string","description":"Full replacement text; at most 256 KiB"}},"required":["path","content"],"additionalProperties":false}),
                     RiskLevel::Mutating,
                 ).with_timeout_ms(15_000).with_max_output_bytes(4 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "apply_patch",
+                    "Apply a patch block (`*** Begin Patch` ... `*** End Patch`) to workspace files. Supports `*** Add File:`, `*** Delete File:` and `*** Update File:` hunks with `@@` context blocks and an optional `*** Move to:` target. Paths are workspace-relative; application is sequential, so a failing hunk can leave earlier changes applied.",
+                    json!({"type":"object","properties":{"patch":{"type":"string","description":"Full apply_patch text; at most 256 KiB"}},"required":["patch"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(15_000).with_max_output_bytes(8 * 1024).with_categories(&["workspace", "filesystem"]),
             );
         }
         if jail.is_some() && !config.read_only && config.shell_enabled() {
@@ -352,6 +363,7 @@ impl ToolRegistry {
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments).await,
+            "apply_patch" => self.execute_apply_patch(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
@@ -461,6 +473,64 @@ impl ToolRegistry {
         }
     }
 
+    /// Apply an `apply_patch` block through the path jail. Parsing happens up front so the
+    /// optional environment marker can be rejected before any filesystem access.
+    async fn execute_apply_patch(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 1 || !object.contains_key("patch") {
+            return ToolOutput::error("exactly `patch` is required");
+        }
+        let Some(patch) = arguments.get("patch").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `patch` is missing");
+        };
+        if patch.trim().is_empty() {
+            return ToolOutput::error("`patch` must be non-empty");
+        }
+        if patch.len() > MAX_PATCH_BYTES {
+            return ToolOutput::error(format!("`patch` exceeds the {MAX_PATCH_BYTES}-byte limit"));
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let parsed = match phoenix_apply_patch::parse_patch(patch) {
+            Ok(parsed) => parsed,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
+        if let Some(environment_id) = &parsed.environment_id {
+            return ToolOutput::error(format!(
+                "environment-scoped patches are not supported; the patch names environment `{environment_id}`"
+            ));
+        }
+        let fs = JailPatchFs { jail: jail.clone() };
+        let display_jail = jail.clone();
+        let result =
+            tokio::task::spawn_blocking(move || phoenix_apply_patch::apply_parsed(&parsed, &fs))
+                .await;
+        match result {
+            Ok(Ok(applied)) => ToolOutput::ok(applied.summary())
+                .with_structured(patch_change_payload(&display_jail, &applied, false)),
+            Ok(Err(failure)) => {
+                let mut message = failure.error.to_string();
+                if !failure.applied.is_empty() {
+                    message.push_str("\n\nPartially applied changes:\n");
+                    message.push_str(&failure.applied.summary_lines());
+                }
+                let mut output = ToolOutput::error(message);
+                if !failure.applied.is_empty() {
+                    output = output.with_structured(patch_change_payload(
+                        &display_jail,
+                        &failure.applied,
+                        true,
+                    ));
+                }
+                output
+            }
+            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
     async fn execute_shell(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -530,6 +600,94 @@ impl ToolRegistry {
         )
         .await
     }
+}
+
+/// `PatchFs` implementation that resolves every patch path through the workspace jail.
+///
+/// Reads go through the capability-based [`PathJail::read_file`]; writes create missing
+/// parent directories only after the containment check, then delegate to
+/// [`PathJail::write_file`]; deletes require the path to resolve inside a root.
+struct JailPatchFs {
+    jail: PathJail,
+}
+
+impl PatchFs for JailPatchFs {
+    fn read(&self, path: &str) -> Result<Option<String>, String> {
+        let resolved = self
+            .jail
+            .resolve_for_write(path)
+            .map_err(|error| error.to_string())?;
+        if !resolved.exists() {
+            return Ok(None);
+        }
+        let bytes = self
+            .jail
+            .read_file(path, MAX_PATCH_FILE_BYTES)
+            .map_err(|error| error.to_string())?;
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| "file is not valid UTF-8 text".to_string())
+    }
+
+    fn write(&self, path: &str, contents: &str) -> Result<(), String> {
+        if contents.len() > MAX_PATCH_FILE_BYTES {
+            return Err(format!(
+                "patch result is {} bytes, above the {MAX_PATCH_FILE_BYTES}-byte file limit",
+                contents.len()
+            ));
+        }
+        let resolved = self
+            .jail
+            .resolve_for_write(path)
+            .map_err(|error| error.to_string())?;
+        if let Some(parent) = resolved.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("could not create parent directory: {error}"))?;
+            }
+        }
+        self.jail
+            .write_file(path, contents.as_bytes())
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn remove(&self, path: &str) -> Result<(), String> {
+        let resolved = self
+            .jail
+            .resolve_existing(path)
+            .map_err(|error| error.to_string())?;
+        std::fs::remove_file(&resolved).map_err(|error| error.to_string())
+    }
+}
+
+/// Machine-readable patch result handed to stream/exec consumers. The `changes` entries
+/// mirror the exec JSONL `file_change` shape; `move_to` is an internal addition.
+fn patch_change_payload(jail: &PathJail, applied: &AppliedPatch, partial: bool) -> Value {
+    let display = |path: &str| jail.display_relative(Path::new(path));
+    let changes: Vec<Value> = applied
+        .changes
+        .iter()
+        .map(|change| {
+            let mut entry = json!({"path": display(change.path()), "kind": change.kind()});
+            if let AppliedChange::Update {
+                move_to: Some(destination),
+                ..
+            } = change
+            {
+                entry["move_to"] = json!(display(destination));
+            }
+            entry
+        })
+        .collect();
+    json!({
+        "changes": changes,
+        "added": applied.added.iter().map(|path| display(path)).collect::<Vec<_>>(),
+        "modified": applied.modified.iter().map(|path| display(path)).collect::<Vec<_>>(),
+        "deleted": applied.deleted.iter().map(|path| display(path)).collect::<Vec<_>>(),
+        "exact": applied.exact,
+        "partial": partial,
+    })
 }
 
 /// Validate a JSON value against the same bounded schema subset used for tool arguments.
@@ -1160,7 +1318,7 @@ mod tests {
                 .iter()
                 .map(|s| s.name.as_str())
                 .collect::<Vec<_>>(),
-            ["fs_read", "fs_list_dir", "fs_write"]
+            ["fs_read", "fs_list_dir", "fs_write", "apply_patch"]
         );
         let output = registry
             .execute("fs_read", &json!({"path":"note.txt"}))
@@ -1296,6 +1454,237 @@ mod tests {
             )
             .await;
         assert!(extra.is_error);
+    }
+
+    #[tokio::test]
+    async fn apply_patch_tool_applies_add_update_delete_and_move() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "keep\nold\nkeep\n").unwrap();
+        std::fs::write(dir.path().join("move.txt"), "move me\n").unwrap();
+        std::fs::write(dir.path().join("old.txt"), "bye\n").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: sub/new.txt\n",
+            "+hello\n",
+            "*** Update File: note.txt\n",
+            "@@\n",
+            " keep\n",
+            "-old\n",
+            "+new\n",
+            " keep\n",
+            "*** Update File: move.txt\n",
+            "*** Move to: moved/move.txt\n",
+            "@@\n",
+            "-move me\n",
+            "+moved\n",
+            "*** Delete File: old.txt\n",
+            "*** End Patch"
+        );
+        let output = registry
+            .execute("apply_patch", &json!({"patch": patch}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(
+            output.content,
+            "Success. Updated the following files:\n\
+             A sub/new.txt\nM note.txt\nM move.txt\nD old.txt\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("sub/new.txt")).unwrap(),
+            "hello\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("note.txt")).unwrap(),
+            "keep\nnew\nkeep\n"
+        );
+        assert!(!dir.path().join("move.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("moved/move.txt")).unwrap(),
+            "moved\n"
+        );
+        assert!(!dir.path().join("old.txt").exists());
+
+        let structured = structured(&output);
+        assert_eq!(structured["exact"], true);
+        assert_eq!(structured["partial"], false);
+        assert_eq!(
+            structured["changes"],
+            json!([
+                {"path": "sub/new.txt", "kind": "add"},
+                {"path": "note.txt", "kind": "update"},
+                {"path": "move.txt", "kind": "update", "move_to": "moved/move.txt"},
+                {"path": "old.txt", "kind": "delete"}
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_patch_tool_preserves_crlf_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("win.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Update File: win.txt\n",
+            "@@\n",
+            " one\n",
+            "-two\n",
+            "+TWO\n",
+            " three\n",
+            "*** End Patch"
+        );
+        let output = registry
+            .execute("apply_patch", &json!({"patch": patch}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("win.txt")).unwrap(),
+            "one\r\nTWO\r\nthree\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_patch_tool_is_hidden_when_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
+        assert!(!registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "apply_patch"));
+        let output = registry
+            .execute(
+                "apply_patch",
+                &json!({"patch": "*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch"}),
+            )
+            .await;
+        assert!(output.is_error);
+        assert!(!dir.path().join("a.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn apply_patch_tool_rejects_paths_outside_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let output = registry
+            .execute(
+                "apply_patch",
+                &json!({"patch": "*** Begin Patch\n*** Add File: ../outside.txt\n+escape\n*** End Patch"}),
+            )
+            .await;
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("escapes the workspace"),
+            "{}",
+            output.content
+        );
+        assert!(!dir.path().parent().unwrap().join("outside.txt").exists());
+        // Nothing was committed, so no delta is attached.
+        assert!(output.structured.is_none());
+    }
+
+    #[tokio::test]
+    async fn apply_patch_tool_reports_parse_errors_and_environment_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let malformed = registry
+            .execute("apply_patch", &json!({"patch": "not a patch"}))
+            .await;
+        assert!(malformed.is_error);
+        assert!(
+            malformed
+                .content
+                .contains("The first line of the patch must be '*** Begin Patch'"),
+            "{}",
+            malformed.content
+        );
+
+        let environment = registry
+            .execute(
+                "apply_patch",
+                &json!({"patch": "*** Begin Patch\n*** Environment ID: cloud-1\n*** Add File: a.txt\n+x\n*** End Patch"}),
+            )
+            .await;
+        assert!(environment.is_error);
+        assert!(
+            environment.content.contains("cloud-1"),
+            "{}",
+            environment.content
+        );
+        assert!(!dir.path().join("a.txt").exists());
+
+        let oversized = registry
+            .execute(
+                "apply_patch",
+                &json!({"patch": "x".repeat(MAX_PATCH_BYTES + 1)}),
+            )
+            .await;
+        assert!(oversized.is_error);
+        assert!(
+            oversized.content.contains("byte limit"),
+            "{}",
+            oversized.content
+        );
+
+        let extra = registry
+            .execute(
+                "apply_patch",
+                &json!({"patch": "*** Begin Patch\n*** End Patch", "dry_run": true}),
+            )
+            .await;
+        assert!(extra.is_error);
+    }
+
+    #[tokio::test]
+    async fn apply_patch_tool_reports_partial_progress_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "content\n").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: added.txt\n",
+            "+ok\n",
+            "*** Update File: note.txt\n",
+            "@@\n",
+            "-missing context\n",
+            "+never\n",
+            "*** End Patch"
+        );
+        let output = registry
+            .execute("apply_patch", &json!({"patch": patch}))
+            .await;
+        assert!(output.is_error);
+        assert!(
+            output
+                .content
+                .contains("Failed to find expected lines in note.txt"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output
+                .content
+                .contains("Partially applied changes:\nA added.txt"),
+            "{}",
+            output.content
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("added.txt")).unwrap(),
+            "ok\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("note.txt")).unwrap(),
+            "content\n"
+        );
+        let structured = structured(&output);
+        assert_eq!(structured["partial"], true);
+        assert_eq!(structured["added"], json!(["added.txt"]));
+        assert_eq!(
+            structured["changes"],
+            json!([{"path": "added.txt", "kind": "add"}])
+        );
     }
 
     #[tokio::test]

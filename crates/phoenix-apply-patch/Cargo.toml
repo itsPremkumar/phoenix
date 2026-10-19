@@ -1,0 +1,9 @@
+[package]
+name = "phoenix-apply-patch"
+description = "Lenient parser and sequential applier for the apply_patch text format"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

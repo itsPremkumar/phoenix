@@ -8,6 +8,7 @@ members = [
     "crates/phoenix-observability",
     "crates/phoenix-models",
     "crates/phoenix-memory",
+    "crates/phoenix-apply-patch",
     "crates/phoenix-tools",
     "crates/phoenix-skills",
     "crates/phoenix-plugins",
@@ -37,6 +38,7 @@ phoenix-storage = { path = "crates/phoenix-storage" }
 phoenix-observability = { path = "crates/phoenix-observability" }
 phoenix-models = { path = "crates/phoenix-models" }
 phoenix-memory = { path = "crates/phoenix-memory" }
+phoenix-apply-patch = { path = "crates/phoenix-apply-patch" }
 phoenix-tools = { path = "crates/phoenix-tools" }
 phoenix-skills = { path = "crates/phoenix-skills" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }

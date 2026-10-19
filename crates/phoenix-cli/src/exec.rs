@@ -1001,6 +1001,43 @@ fn tool_item(
                 },
             }
         }
+        "apply_patch" => {
+            // Codex publishes the parsed patch as the file-change list when the item starts
+            // and keeps it for the completed item, so a failed apply still lists the
+            // attempt. Phoenix follows that for the start event and prefers the committed
+            // delta reported by the tool when a later hunk failed, which keeps the
+            // completed list confined to changes that actually landed. Moves map onto a
+            // plain `update` entry carrying the source path; the exec item shape is the
+            // shared Codex one, so no extra fields are exposed here.
+            let planned = apply_patch_changes(arguments);
+            let changes = completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("changes"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let path = item.get("path").and_then(Value::as_str)?.to_string();
+                            let kind = match item.get("kind").and_then(Value::as_str) {
+                                Some("add") => "add",
+                                Some("delete") => "delete",
+                                _ => "update",
+                            };
+                            Some(FileUpdateChange { path, kind })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or(planned);
+            ExecItemDetails::FileChange {
+                changes,
+                status: match completion {
+                    None => PatchApplyStatus::InProgress,
+                    Some(completion) if completion.is_error => PatchApplyStatus::Failed,
+                    Some(_) => PatchApplyStatus::Completed,
+                },
+            }
+        }
         _ => {
             let (result, error, status) = match completion {
                 None => (None, None, McpToolCallStatus::InProgress),
@@ -1031,6 +1068,34 @@ fn tool_item(
         }
     };
     ExecItem { id, details }
+}
+
+/// Planned file-change list for an `apply_patch` invocation, parsed from the patch text so
+/// the started and completed exec items carry the same Codex-shaped catalogue even before
+/// the tool reports back. Unparseable patches yield an empty list.
+fn apply_patch_changes(arguments: &Value) -> Vec<FileUpdateChange> {
+    arguments
+        .get("patch")
+        .and_then(Value::as_str)
+        .and_then(|patch| phoenix_apply_patch::parse_patch(patch).ok())
+        .map(|parsed| {
+            parsed
+                .hunks
+                .iter()
+                .map(|hunk| {
+                    let kind = match hunk {
+                        phoenix_apply_patch::parser::Hunk::AddFile { .. } => "add",
+                        phoenix_apply_patch::parser::Hunk::DeleteFile { .. } => "delete",
+                        phoenix_apply_patch::parser::Hunk::UpdateFile { .. } => "update",
+                    };
+                    FileUpdateChange {
+                        path: hunk.path().to_string(),
+                        kind,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn shell_command_display(arguments: &Value, completion: Option<&ToolCompletion>) -> String {
@@ -1459,6 +1524,105 @@ mod tests {
         assert_eq!(
             json,
             r#"{"type":"item.completed","item":{"id":"call_3","type":"file_change","changes":[{"path":"sub/a.txt","kind":"add"}],"status":"completed"}}"#
+        );
+
+        // apply_patch publishes the parsed patch as its file-change list at start, matching
+        // Codex; moves map onto the source path, so the `move_to` addition stays internal.
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: sub/new.txt\n",
+            "+hi\n",
+            "*** Update File: moved-from.txt\n",
+            "*** Move to: moved-to.txt\n",
+            "@@\n",
+            "-old\n",
+            "+new\n",
+            "*** Delete File: gone.txt\n",
+            "*** End Patch"
+        );
+        let arguments = json!({ "patch": patch });
+        let started = tool_item("call_4", "apply_patch", &arguments, None);
+        let json = serde_json::to_string(&ExecEvent::ItemStarted { item: started }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.started","item":{"id":"call_4","type":"file_change","changes":[{"path":"sub/new.txt","kind":"add"},{"path":"moved-from.txt","kind":"update"},{"path":"gone.txt","kind":"delete"}],"status":"in_progress"}}"#
+        );
+
+        let patched = ToolCompletion {
+            is_error: false,
+            output: "Success. Updated the following files:\nA sub/new.txt\nM moved-from.txt\nD gone.txt\n"
+                .into(),
+            structured: Some(json!({
+                "changes": [
+                    {"path": "sub/new.txt", "kind": "add"},
+                    {"path": "moved-from.txt", "kind": "update", "move_to": "moved-to.txt"},
+                    {"path": "gone.txt", "kind": "delete"}
+                ],
+                "added": ["sub/new.txt"],
+                "modified": ["moved-from.txt"],
+                "deleted": ["gone.txt"],
+                "exact": true,
+                "partial": false
+            })),
+        };
+        let item = tool_item("call_4", "apply_patch", &arguments, Some(&patched));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_4","type":"file_change","changes":[{"path":"sub/new.txt","kind":"add"},{"path":"moved-from.txt","kind":"update"},{"path":"gone.txt","kind":"delete"}],"status":"completed"}}"#
+        );
+
+        // A failing apply with no committed delta keeps the planned list and fails the item.
+        let failed_patch =
+            "*** Begin Patch\n*** Update File: note.txt\n@@\n-missing\n+never\n*** End Patch";
+        let patch_failed = ToolCompletion {
+            is_error: true,
+            output: "Failed to find expected lines in note.txt:\nmissing".into(),
+            structured: None,
+        };
+        let item = tool_item(
+            "call_5",
+            "apply_patch",
+            &json!({ "patch": failed_patch }),
+            Some(&patch_failed),
+        );
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_5","type":"file_change","changes":[{"path":"note.txt","kind":"update"}],"status":"failed"}}"#
+        );
+
+        // A partially applied patch reports only the changes that landed.
+        let partial = ToolCompletion {
+            is_error: true,
+            output: "Failed to find expected lines in note.txt:\nmissing\n\nPartially applied changes:\nA sub/new.txt\n".into(),
+            structured: Some(json!({
+                "changes": [{"path": "sub/new.txt", "kind": "add"}],
+                "added": ["sub/new.txt"],
+                "modified": [],
+                "deleted": [],
+                "exact": true,
+                "partial": true
+            })),
+        };
+        let item = tool_item("call_6", "apply_patch", &arguments, Some(&partial));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_6","type":"file_change","changes":[{"path":"sub/new.txt","kind":"add"}],"status":"failed"}}"#
+        );
+
+        // An unparseable patch has no planned changes to publish.
+        let started = tool_item(
+            "call_7",
+            "apply_patch",
+            &json!({"patch": "not a patch"}),
+            None,
+        );
+        let json = serde_json::to_string(&ExecEvent::ItemStarted { item: started }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.started","item":{"id":"call_7","type":"file_change","changes":[],"status":"in_progress"}}"#
         );
     }
 

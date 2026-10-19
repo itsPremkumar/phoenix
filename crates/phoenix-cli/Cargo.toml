@@ -16,6 +16,7 @@ tracing-subscriber.workspace = true
 async-trait.workspace = true
 phoenix-agent.workspace = true
 phoenix-api.workspace = true
+phoenix-apply-patch.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-memory.workspace = true

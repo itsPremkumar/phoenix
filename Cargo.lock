@@ -1275,6 +1275,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-apply-patch"
+version = "0.1.0"
+
+[[package]]
 name = "phoenix-cli"
 version = "0.1.0"
 dependencies = [
@@ -1286,6 +1290,7 @@ dependencies = [
  "clap_complete",
  "phoenix-agent",
  "phoenix-api",
+ "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
  "phoenix-memory",
@@ -1538,6 +1543,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "futures-util",
+ "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
  "phoenix-mcp",

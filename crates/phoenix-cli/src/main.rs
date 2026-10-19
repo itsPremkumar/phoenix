@@ -102,7 +102,7 @@ fn print_features() {
         (
             "tools",
             "in_progress",
-            "jailed filesystem tools; shell gated behind explicit opt-ins",
+            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins",
         ),
         (
             "approvals",
