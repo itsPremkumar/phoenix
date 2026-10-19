@@ -39,6 +39,7 @@ pub async fn run(args: ApplyArgs) -> Result<i32> {
         Config::load_with_options(ConfigLoadOptions {
             ignore_user_config: false,
             strict: args.strict_config,
+            ..ConfigLoadOptions::default()
         })?
     };
 

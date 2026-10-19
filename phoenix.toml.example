@@ -19,6 +19,8 @@ retention_days = 90
 [orchestrator]
 enable_subagents = false
 max_concurrency = 4
+# Nested model-invoked agent calls; 0 disables delegation, maximum supported value is 4.
+max_delegation_depth = 2
 
 [[providers]]
 id = "openai-compatible"

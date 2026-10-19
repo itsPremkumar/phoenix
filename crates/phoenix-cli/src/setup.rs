@@ -209,7 +209,15 @@ pub async fn build_tooling(
     }
     // Agent-to-agent messaging is part of the built-in workforce surface; it is policy-gated like
     // every other tool and hidden when mutated by the deny list.
-    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceMessagingTool::new(store)))?;
+    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceMessagingTool::new(
+        store.clone(),
+    )))?;
+    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::reader(
+        store.clone(),
+    )))?;
+    tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
+        store,
+    )))?;
     let statuses = plugin_host.statuses().to_vec();
     Ok((tools, plugin_host, statuses))
 }

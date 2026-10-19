@@ -85,12 +85,17 @@ pub struct Config {
 }
 
 /// Options controlling configuration discovery and loading.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ConfigLoadOptions {
     /// Skip on-disk configuration entirely and return built-in defaults.
     pub ignore_user_config: bool,
     /// Reject unrecognized top-level keys instead of silently ignoring them.
     pub strict: bool,
+    /// `[profiles.NAME]` layer merged over the base document before deserialization.
+    pub profile: Option<String>,
+    /// `key=value` overrides applied after the profile merge. The value is parsed as TOML
+    /// and falls back to a literal string, matching Codex's `-c` semantics.
+    pub overrides: Vec<String>,
 }
 
 impl Config {
@@ -109,17 +114,117 @@ impl Config {
             path: path.display().to_string(),
             message: e.to_string(),
         })?;
-        let mut config: Config = toml::from_str(&contents).map_err(|e| ConfigError::Parse {
-            path: path.display().to_string(),
-            message: e.to_string(),
-        })?;
         if options.strict {
             Self::reject_unknown_top_level_keys(&path, &contents)?;
         }
+        let mut config = Self::from_toml_layers(&path, &contents, &options)?;
         config.providers.retain(|p| p.enabled);
         let errs = config.validate();
         if !errs.is_empty() {
             return Err(ConfigError::Validation(errs));
+        }
+        Ok(config)
+    }
+
+    /// Deserialize a TOML document with the selected profile layer merged in and the
+    /// command-line overrides applied.
+    fn from_toml_layers(
+        path: &std::path::Path,
+        contents: &str,
+        options: &ConfigLoadOptions,
+    ) -> Result<Config, ConfigError> {
+        let value: toml::Value =
+            contents
+                .parse::<toml::Value>()
+                .map_err(|e| ConfigError::Parse {
+                    path: path.display().to_string(),
+                    message: e.to_string(),
+                })?;
+        let toml::Value::Table(mut table) = value else {
+            return Err(ConfigError::Parse {
+                path: path.display().to_string(),
+                message: "the configuration root must be a table".into(),
+            });
+        };
+        // Profiles are a loader concern; they are stripped before deserialization so the
+        // rest of the system only ever sees the merged configuration.
+        let profiles = match table.remove("profiles") {
+            None => toml::map::Map::new(),
+            Some(toml::Value::Table(profiles)) => profiles,
+            Some(_) => {
+                return Err(ConfigError::Parse {
+                    path: path.display().to_string(),
+                    message: "`profiles` must be a table of profile tables".into(),
+                })
+            }
+        };
+        let mut merged = toml::Value::Table(table);
+        if let Some(name) = options.profile.as_deref() {
+            if let Some(layer) = profiles.get(name) {
+                merged = deep_merge(merged, layer.clone());
+            } else {
+                // Codex's v2 profiles live in `<home>/<name>.config.toml`; accept that file
+                // when the base document has no inline `[profiles.<name>]` table.
+                let layer = Self::profile_path(name)
+                    .map(|path| {
+                        std::fs::read_to_string(&path)
+                            .map_err(|error| (path.display().to_string(), error.to_string()))
+                            .and_then(|contents| {
+                                contents.parse::<toml::Value>().map_err(|error| {
+                                    (path.display().to_string(), error.to_string())
+                                })
+                            })
+                    })
+                    .transpose();
+                match layer {
+                    Ok(Some(layer)) => merged = deep_merge(merged, layer),
+                    Ok(None) => {
+                        let mut available: Vec<&String> = profiles.keys().collect();
+                        available.sort();
+                        let hint = if available.is_empty() {
+                            "the file defines no [profiles.*] sections and no profile file was found"
+                                .to_string()
+                        } else {
+                            format!(
+                                "available profiles: {}",
+                                available
+                                    .iter()
+                                    .map(|name| name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        };
+                        return Err(ConfigError::Validation(vec![ValidationError {
+                            path: "profiles".into(),
+                            message: format!("profile `{name}` does not exist; {hint}"),
+                        }]));
+                    }
+                    Err((path, message)) => {
+                        return Err(ConfigError::Parse { path, message });
+                    }
+                }
+            }
+        }
+        for raw in &options.overrides {
+            apply_override(&mut merged, raw).map_err(|message| {
+                ConfigError::Validation(vec![ValidationError {
+                    path: "config override".into(),
+                    message,
+                }])
+            })?;
+        }
+        let mut config: Config = merged.try_into().map_err(|e| ConfigError::Parse {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        // A `default_model` that names an alias is normalized to the model id the router
+        // needs; an unknown name is left for `validate()` to report.
+        if let Some(resolved) = config
+            .default_model
+            .as_deref()
+            .and_then(|name| config.resolve_model_id(name))
+        {
+            config.default_model = Some(resolved);
         }
         Ok(config)
     }
@@ -154,6 +259,12 @@ impl Config {
                     .map(|object| object.keys().cloned().collect::<Vec<_>>())
             })
             .unwrap_or_default();
+        // `[profiles.*]` is consumed by the loader before deserialization, so it is a
+        // recognized top-level key even though `Config` has no field for it.
+        let known: Vec<String> = known
+            .into_iter()
+            .chain(std::iter::once("profiles".to_string()))
+            .collect();
         let mut unknown: Vec<String> = table
             .keys()
             .filter(|key| !known.iter().any(|known_key| known_key == *key))
@@ -175,6 +286,31 @@ impl Config {
                 })
                 .collect(),
         ))
+    }
+
+    /// Profile files live in `$PHOENIX_HOME` (Windows: `%APPDATA%\phoenix`; Unix:
+    /// `$XDG_CONFIG_HOME/phoenix` or `~/.config/phoenix`) as `<name>.config.toml`.
+    fn profile_path(name: &str) -> Option<PathBuf> {
+        if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
+            return None;
+        }
+        let home = std::env::var_os("PHOENIX_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("phoenix"))
+            })
+            .or_else(|| {
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .map(|xdg| xdg.join("phoenix"))
+            })
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|home| home.join(".config").join("phoenix"))
+            })?;
+        let path = home.join(format!("{name}.config.toml"));
+        path.is_file().then_some(path)
     }
 
     fn discover_path() -> Result<PathBuf, ConfigError> {
@@ -210,6 +346,7 @@ impl Config {
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
         let mut model_ids = std::collections::HashSet::new();
+        let mut model_aliases = std::collections::HashSet::new();
         for m in &self.models {
             if !model_ids.insert(m.id.clone()) {
                 errs.push(ValidationError {
@@ -222,6 +359,29 @@ impl Config {
                     path: format!("models.{}", m.id),
                     message: format!("references unknown provider `{}`", m.provider),
                 });
+            }
+            for alias in &m.aliases {
+                let alias = alias.trim();
+                if alias.is_empty() {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.aliases", m.id),
+                        message: "model aliases must not be empty".into(),
+                    });
+                    continue;
+                }
+                if self.models.iter().any(|other| other.id == alias) {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.aliases", m.id),
+                        message: format!("alias `{alias}` shadows a model id"),
+                    });
+                    continue;
+                }
+                if !model_aliases.insert(alias.to_string()) {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.aliases", m.id),
+                        message: format!("duplicate model alias `{alias}`"),
+                    });
+                }
             }
         }
         if let Some(ref default) = self.default_model {
@@ -248,6 +408,12 @@ impl Config {
             errs.push(ValidationError {
                 path: "orchestrator.max_concurrency".into(),
                 message: "must be between 1 and 128".into(),
+            });
+        }
+        if self.orchestrator.max_delegation_depth > 4 {
+            errs.push(ValidationError {
+                path: "orchestrator.max_delegation_depth".into(),
+                message: "must be between 0 and 4".into(),
             });
         }
         for root in &self.security.workspace_roots {
@@ -378,6 +544,177 @@ pub struct ServerConfig {
     pub cors_origins: Vec<String>,
 }
 
+/// Recursively merge `layer` over `base`: tables merge key-wise, every other value replaces.
+fn deep_merge(base: toml::Value, layer: toml::Value) -> toml::Value {
+    match (base, layer) {
+        (toml::Value::Table(mut base), toml::Value::Table(layer)) => {
+            for (key, value) in layer {
+                let merged = match base.remove(&key) {
+                    Some(existing) => deep_merge(existing, value),
+                    None => value,
+                };
+                base.insert(key, merged);
+            }
+            toml::Value::Table(base)
+        }
+        (_, layer) => layer,
+    }
+}
+
+/// Parse one override value the way Codex's `-c` does: as a TOML literal, falling back to a
+/// literal string (with optional surrounding quotes stripped).
+fn parse_override_value(raw: &str) -> toml::Value {
+    let wrapped = format!("x = {raw}");
+    if let Ok(toml::Value::Table(table)) = wrapped.parse::<toml::Value>() {
+        if let Some(value) = table.get("x") {
+            return value.clone();
+        }
+    }
+    toml::Value::String(raw.trim_matches(|c| c == '"' || c == '\'').to_string())
+}
+
+/// Apply one `key=value` override onto the document tree, rejecting unknown top-level keys
+/// and paths that walk through non-table values.
+fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
+    let (key, value) = raw
+        .split_once('=')
+        .ok_or_else(|| format!("override `{raw}` is missing `=`; expected key=value"))?;
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(format!("override `{raw}` has an empty key"));
+    }
+    let unknown_path = || {
+        let mut known: Vec<String> = root
+            .as_table()
+            .map(|table| table.keys().cloned().collect())
+            .unwrap_or_default();
+        known.sort();
+        format!(
+            "unknown configuration key `{key}`; recognized top-level keys: {}",
+            known.join(", ")
+        )
+    };
+    let segments: Vec<&str> = key.split('.').map(str::trim).collect();
+    if segments.iter().any(|segment| segment.is_empty()) {
+        return Err(format!("override `{raw}` has an empty path segment"));
+    }
+    match root.as_table() {
+        Some(table) if table.contains_key(segments[0]) => {}
+        _ => return Err(unknown_path()),
+    }
+    let mut cursor = &*root;
+    for (index, segment) in segments.iter().enumerate().take(segments.len() - 1) {
+        match cursor.as_table().and_then(|table| table.get(*segment)) {
+            Some(value) if value.is_table() => cursor = value,
+            Some(_) => {
+                return Err(format!(
+                    "`{key}` cannot be set: `{}` is not a table",
+                    segments[..=index].join(".")
+                ))
+            }
+            None => break,
+        }
+    }
+    let mut nested = parse_override_value(value.trim());
+    for segment in segments.iter().rev().skip(1) {
+        let mut table = toml::map::Map::new();
+        table.insert((*segment).to_string(), nested);
+        nested = toml::Value::Table(table);
+    }
+    *root = deep_merge(root.clone(), nested);
+    Ok(())
+}
+
+/// Local provider presets used by `--oss`/`--local-provider` (Codex uses the same defaults).
+pub const OLLAMA_ID: &str = "ollama";
+/// Keyless Ollama OpenAI-compatible endpoint.
+pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
+/// Codex's default OSS model for Ollama.
+pub const OLLAMA_DEFAULT_MODEL: &str = "gpt-oss:20b";
+/// LM Studio provider id.
+pub const LMSTUDIO_ID: &str = "lmstudio";
+/// Keyless LM Studio OpenAI-compatible endpoint.
+pub const LMSTUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
+/// Codex's default OSS model for LM Studio.
+pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
+
+impl Config {
+    /// Resolve a model name to a configured model id, accepting ids and aliases.
+    pub fn resolve_model_id(&self, name: &str) -> Option<String> {
+        if self.models.iter().any(|model| model.id == name) {
+            return Some(name.to_string());
+        }
+        self.models
+            .iter()
+            .find(|model| model.aliases.iter().any(|alias| alias == name))
+            .map(|model| model.id.clone())
+    }
+
+    /// Ensure the named local provider and its default OSS model exist, returning the model id.
+    pub fn apply_local_provider(&mut self, provider: &str) -> Result<String, ConfigError> {
+        let (id, base_url, default_model) = match provider {
+            OLLAMA_ID => (OLLAMA_ID, OLLAMA_BASE_URL, OLLAMA_DEFAULT_MODEL),
+            LMSTUDIO_ID => (LMSTUDIO_ID, LMSTUDIO_BASE_URL, LMSTUDIO_DEFAULT_MODEL),
+            other => {
+                return Err(ConfigError::Validation(vec![ValidationError {
+                    path: "--local-provider".into(),
+                    message: format!(
+                    "unknown local provider `{other}`; expected `{OLLAMA_ID}` or `{LMSTUDIO_ID}`"
+                ),
+                }]))
+            }
+        };
+        if let Some(provider) = self.providers.iter_mut().find(|entry| entry.id == id) {
+            provider.enabled = true;
+            if provider.base_url.trim().is_empty() {
+                provider.base_url = base_url.to_string();
+            }
+        } else {
+            self.providers.push(ProviderConfig {
+                id: id.to_string(),
+                enabled: true,
+                kind: ProviderKind::OpenAiCompatible,
+                base_url: base_url.to_string(),
+                ..ProviderConfig::default()
+            });
+        }
+        let model_id = self.ensure_local_model(id, default_model)?;
+        if self.default_model.is_none() {
+            self.default_model = Some(model_id.clone());
+        }
+        Ok(model_id)
+    }
+
+    /// Ensure `<provider>/<model>` exists, returning the model id `-m` should use.
+    pub fn ensure_local_model(
+        &mut self,
+        provider: &str,
+        model: &str,
+    ) -> Result<String, ConfigError> {
+        if !self.providers.iter().any(|entry| entry.id == provider) {
+            return Err(ConfigError::Validation(vec![ValidationError {
+                path: "--local-provider".into(),
+                message: format!("provider `{provider}` is not configured"),
+            }]));
+        }
+        let prefix = format!("{provider}/");
+        let (id, bare) = match model.strip_prefix(prefix.as_str()) {
+            Some(bare) => (model.to_string(), bare.to_string()),
+            None => (format!("{provider}/{model}"), model.to_string()),
+        };
+        if !self.models.iter().any(|entry| entry.id == id) {
+            self.models.push(ModelConfig {
+                id: id.clone(),
+                provider: provider.to_string(),
+                model: bare.clone(),
+                display_name: bare,
+                ..ModelConfig::default()
+            });
+        }
+        Ok(id)
+    }
+}
+
 fn default_bind() -> String {
     "127.0.0.1".into()
 }
@@ -455,6 +792,9 @@ pub struct ModelConfig {
     pub model: String,
     #[serde(default)]
     pub display_name: String,
+    /// Alternate names accepted by `-m/--model` and `default_model`.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     #[serde(default)]
     pub context_window: Option<u32>,
     #[serde(default)]
@@ -691,6 +1031,9 @@ pub struct OrchestratorConfig {
     pub max_concurrency: usize,
     #[serde(default)]
     pub enable_subagents: bool,
+    /// Maximum nested model-invoked delegation edges. Zero disables delegation tools.
+    #[serde(default = "default_delegation_depth")]
+    pub max_delegation_depth: u8,
 }
 
 impl Default for OrchestratorConfig {
@@ -698,6 +1041,7 @@ impl Default for OrchestratorConfig {
         Self {
             max_concurrency: default_concurrency(),
             enable_subagents: false,
+            max_delegation_depth: default_delegation_depth(),
         }
     }
 }
@@ -759,6 +1103,9 @@ fn default_python_max_output_bytes() -> usize {
 }
 fn default_concurrency() -> usize {
     4
+}
+fn default_delegation_depth() -> u8 {
+    2
 }
 
 /// Errors raised during configuration loading.
@@ -908,7 +1255,7 @@ mod tests {
         let raw = r#"[server]
 api_token = "a-long-test-token-value"
 "#;
-        let config: Config = toml::from_str(&raw).unwrap();
+        let config: Config = toml::from_str(raw).unwrap();
         assert_eq!(
             config.server.api_token.as_ref().unwrap().expose(),
             "a-long-test-token-value"
@@ -929,12 +1276,25 @@ api_token = "a-long-test-token-value"
         let defaults = Config::default();
         assert_eq!(defaults.orchestrator.max_concurrency, 4);
         assert!(!defaults.orchestrator.enable_subagents);
+        assert_eq!(defaults.orchestrator.max_delegation_depth, 2);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
         assert!(invalid
             .validate()
             .iter()
             .any(|error| error.path == "orchestrator.max_concurrency"));
+        let mut invalid_depth = Config::default();
+        invalid_depth.orchestrator.max_delegation_depth = 5;
+        assert!(invalid_depth
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.max_delegation_depth"));
+        let mut disabled_depth = Config::default();
+        disabled_depth.orchestrator.max_delegation_depth = 0;
+        assert!(!disabled_depth
+            .validate()
+            .iter()
+            .any(|error| error.path == "orchestrator.max_delegation_depth"));
     }
     #[test]
     fn invalid_provider_reference_is_caught_in_validation() {
@@ -1090,6 +1450,7 @@ api_token = "a-long-test-token-value"
         let options = ConfigLoadOptions {
             ignore_user_config: true,
             strict: true,
+            ..ConfigLoadOptions::default()
         };
         let config = Config::load_with_options(options).unwrap();
         assert!(config.providers.is_empty());

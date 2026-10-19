@@ -214,6 +214,28 @@ pub struct ExecArgs {
     #[arg(short = 'C', long = "cd", value_name = "DIR", global = true)]
     pub cd: Option<PathBuf>,
 
+    /// Additional workspace root for this invocation only; repeatable.
+    #[arg(long = "add-dir", value_name = "DIR", global = true)]
+    pub add_dirs: Vec<PathBuf>,
+
+    /// Configuration profile to layer over the base config: an inline `[profiles.NAME]`
+    /// table or `$PHOENIX_HOME/NAME.config.toml`.
+    #[arg(short = 'p', long = "profile", value_name = "NAME", global = true)]
+    pub profile: Option<String>,
+
+    /// Use a local OSS provider (Ollama by default).
+    #[arg(long = "oss", global = true)]
+    pub oss: bool,
+
+    /// Local OSS provider to use (`ollama` or `lmstudio`); implies `--oss`.
+    #[arg(
+        long = "local-provider",
+        value_name = "NAME",
+        value_enum,
+        global = true
+    )]
+    pub local_provider: Option<LocalProvider>,
+
     /// Do not load the on-disk configuration; use built-in defaults only.
     #[arg(long = "ignore-user-config", global = true)]
     pub ignore_user_config: bool,
@@ -260,7 +282,8 @@ pub struct ExecArgs {
     #[arg(short = 'i', long = "image", value_name = "FILE", global = true)]
     pub images: Vec<PathBuf>,
 
-    /// Configuration overrides as `key=value` (not supported yet).
+    /// Configuration overrides as `KEY=VALUE`; the value is parsed as TOML with a literal
+    /// string fallback, and dotted keys override nested values (`-c security.read_only=true`).
     #[arg(short = 'c', long = "config", value_name = "KEY=VALUE", global = true)]
     pub config_overrides: Vec<String>,
 
@@ -348,6 +371,22 @@ pub enum SandboxMode {
     ReadOnly,
     WorkspaceWrite,
     DangerFullAccess,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "kebab-case")]
+pub enum LocalProvider {
+    Ollama,
+    Lmstudio,
+}
+
+impl LocalProvider {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LocalProvider::Ollama => "ollama",
+            LocalProvider::Lmstudio => "lmstudio",
+        }
+    }
 }
 
 #[cfg(test)]

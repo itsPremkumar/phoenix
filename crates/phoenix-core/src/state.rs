@@ -201,7 +201,7 @@ impl TaskState {
                 WaitingDependency,
                 Retrying,
             ],
-            WaitingDependency => &[Ready, Blocked, Cancelled, Failed],
+            WaitingDependency => &[Ready, Blocked, Cancelled, Failed, Skipped],
             Retrying => &[Ready, Running, Failed, Cancelled],
             Verifying => &[Completed, Failed, Running, Retrying, Cancelled],
             Completed | Failed | Cancelled | Skipped | Blocked => &[],

@@ -13,7 +13,9 @@ use axum::{
     Json, Router,
 };
 use phoenix_core::{BotState, Budget, GoalId, SwarmState};
-use phoenix_storage::{AgentMessageRow, BotPatch, BotRow, SwarmBudget, WorkforceEventRow};
+use phoenix_storage::{
+    AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmStrategy, WorkforceEventRow,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -34,6 +36,22 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/resume", post(resume_bot))
         .route("/api/bots/{bot_id}/heartbeat", post(bot_heartbeat))
         .route("/api/bots/{bot_id}/events", get(bot_events))
+        .route(
+            "/api/bots/{bot_id}/profile/revisions",
+            get(bot_profile_revisions),
+        )
+        .route(
+            "/api/bots/{bot_id}/profile/proposals",
+            get(bot_profile_proposals).post(create_bot_profile_proposal),
+        )
+        .route(
+            "/api/bots/{bot_id}/profile/proposals/{proposal_id}/review",
+            post(review_bot_profile_proposal),
+        )
+        .route(
+            "/api/bots/{bot_id}/profile/rollback",
+            post(rollback_bot_profile),
+        )
         .route("/api/bots/{bot_id}/dm", post(send_dm))
         .route("/api/bots/{bot_id}/inbox", get(bot_inbox))
         .route(
@@ -339,6 +357,156 @@ async fn patch_bot(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CreateProfileProposalRequest {
+    base_version: i64,
+    proposed_soul: Option<String>,
+    rationale: String,
+    evidence: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewProfileProposalRequest {
+    approve: bool,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RollbackProfileRequest {
+    revision: i64,
+    reason: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ProfileProposalQuery {
+    state: Option<String>,
+    limit: Option<usize>,
+}
+
+fn redact_profile_text(config: &phoenix_config::Config, value: &str) -> String {
+    let mut secrets: Vec<&str> = config
+        .providers
+        .iter()
+        .flat_map(|provider| {
+            std::iter::once(provider.api_key.expose())
+                .chain(provider.headers.values().map(String::as_str))
+        })
+        .collect();
+    if let Some(token) = config.server.api_token.as_ref() {
+        secrets.push(token.expose());
+    }
+    phoenix_security::Redactor::new()
+        .with_secrets(&secrets)
+        .redact(value)
+}
+
+async fn bot_profile_revisions(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+) -> Response {
+    if let Err(response) = bot_or_404(&state, &bot_id).await {
+        return response;
+    }
+    match state.store.list_bot_profile_revisions(&bot_id, 100).await {
+        Ok(rows) => Json(json!({"data": rows})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn bot_profile_proposals(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<ProfileProposalQuery>,
+) -> Response {
+    if let Err(response) = bot_or_404(&state, &bot_id).await {
+        return response;
+    }
+    match state
+        .store
+        .list_bot_profile_proposals(&bot_id, query.state.as_deref(), query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(rows) => Json(json!({"data": rows})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn create_bot_profile_proposal(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(input): Json<CreateProfileProposalRequest>,
+) -> Response {
+    let bot = match bot_or_404(&state, &bot_id).await {
+        Ok(bot) => bot,
+        Err(response) => return response,
+    };
+    let soul = input
+        .proposed_soul
+        .as_deref()
+        .map(|s| redact_profile_text(&state.config, s));
+    let rationale = redact_profile_text(&state.config, &input.rationale);
+    let evidence = input
+        .evidence
+        .as_deref()
+        .map(|s| redact_profile_text(&state.config, s));
+    match state
+        .store
+        .create_bot_profile_proposal(
+            &bot.id,
+            input.base_version,
+            soul.as_deref(),
+            &rationale,
+            evidence.as_deref(),
+            ACTOR,
+        )
+        .await
+    {
+        Ok(proposal) => (StatusCode::CREATED, Json(json!({"data": proposal}))).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn review_bot_profile_proposal(
+    State(state): State<AppState>,
+    Path((bot_id, proposal_id)): Path<(String, String)>,
+    Json(input): Json<ReviewProfileProposalRequest>,
+) -> Response {
+    let note = input
+        .note
+        .as_deref()
+        .map(|s| redact_profile_text(&state.config, s));
+    match state
+        .store
+        .review_bot_profile_proposal(&bot_id, &proposal_id, input.approve, ACTOR, note.as_deref())
+        .await
+    {
+        Ok(proposal) => Json(json!({"data": proposal})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn rollback_bot_profile(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(input): Json<RollbackProfileRequest>,
+) -> Response {
+    let reason = redact_profile_text(&state.config, &input.reason);
+    match state
+        .store
+        .rollback_bot_profile(&bot_id, input.revision, ACTOR, &reason)
+        .await
+    {
+        Ok((bot, revision)) => {
+            Json(json!({"data": bot_json(&bot), "revision": revision})).into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TransitionBotRequest {
     state: String,
     #[serde(default)]
@@ -632,6 +800,8 @@ struct SwarmMemberInput {
 struct CreateSwarmRequest {
     goal_id: String,
     #[serde(default)]
+    strategy: SwarmStrategy,
+    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     max_concurrency: Option<u32>,
@@ -656,8 +826,9 @@ async fn create_swarm(
         .collect();
     match state
         .store
-        .create_swarm(
+        .create_swarm_with_strategy(
             goal_id,
+            input.strategy,
             input.name.as_deref(),
             input.max_concurrency.unwrap_or(1),
             input.budget,

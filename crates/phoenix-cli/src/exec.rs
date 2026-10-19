@@ -45,20 +45,57 @@ pub async fn run(args: ExecArgs) -> Result<i32> {
     }
 
     let mut config = if args.ignore_user_config {
+        if args.profile.is_some() || !args.config_overrides.is_empty() {
+            // `--ignore-user-config` means "defaults only"; layering a profile or overrides
+            // on built-in defaults would silently invent a configuration document.
+            bail!("--profile and -c/--config need a configuration file; drop --ignore-user-config");
+        }
         Config::default()
     } else {
         Config::load_with_options(ConfigLoadOptions {
             ignore_user_config: false,
             strict: args.strict_config,
+            profile: args.profile.clone(),
+            overrides: args.config_overrides.clone(),
         })?
     };
+    // Local OSS providers (`--oss`, `--local-provider`) synthesize a keyless provider preset
+    // (and its default model) before model selection runs.
+    let local_provider = if let Some(provider) = args.local_provider {
+        Some(provider.as_str())
+    } else if args.oss {
+        Some("ollama")
+    } else {
+        None
+    };
+    if let Some(provider) = local_provider {
+        config.apply_local_provider(provider)?;
+    }
     if let Some(model) = args
         .model
         .as_deref()
         .map(str::trim)
         .filter(|m| !m.is_empty())
     {
-        config.default_model = Some(model.to_string());
+        let resolved = match (local_provider, config.resolve_model_id(model)) {
+            (_, Some(id)) => id,
+            (Some(provider), None) => config.ensure_local_model(provider, model)?,
+            // Unknown names are reported by `validate()` with the configured model list.
+            (None, None) => model.to_string(),
+        };
+        config.default_model = Some(resolved);
+    }
+    if !args.add_dirs.is_empty() {
+        for dir in &args.add_dirs {
+            let canonical = std::fs::canonicalize(dir)
+                .with_context(|| format!("--add-dir `{}` cannot be resolved", dir.display()))?;
+            if !canonical.is_dir() {
+                bail!("--add-dir `{}` is not a directory", canonical.display());
+            }
+            if !config.security.workspace_roots.contains(&canonical) {
+                config.security.workspace_roots.push(canonical);
+            }
+        }
     }
     apply_security_flags(&mut config, &args);
     let errors = config.validate();
@@ -117,9 +154,6 @@ async fn dispatch(
 fn reject_unsupported(args: &ExecArgs) -> Result<()> {
     if !args.images.is_empty() {
         bail!("image attachments are not supported yet; remove -i/--image");
-    }
-    if !args.config_overrides.is_empty() {
-        bail!("-c/--config overrides are not supported yet");
     }
     Ok(())
 }
@@ -1828,6 +1862,10 @@ mod tests {
             skip_git_repo_check: false,
             model: None,
             cd: None,
+            add_dirs: Vec::new(),
+            profile: None,
+            oss: false,
+            local_provider: None,
             ignore_user_config: false,
             strict_config: false,
             ignore_rules: false,
@@ -1979,7 +2017,7 @@ mod tests {
         assert!(reject_unsupported(&args).is_err());
         let mut args = exec_args(None, false);
         args.config_overrides.push("model=x".into());
-        assert!(reject_unsupported(&args).is_err());
+        assert!(reject_unsupported(&args).is_ok());
         // --output-schema is implemented and must no longer be rejected.
         assert!(reject_unsupported(&exec_args(None, false)).is_ok());
     }

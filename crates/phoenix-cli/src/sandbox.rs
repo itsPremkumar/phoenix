@@ -172,6 +172,7 @@ async fn run_command(args: &SandboxRunArgs) -> Result<i32> {
         Config::load_with_options(ConfigLoadOptions {
             ignore_user_config: false,
             strict: args.strict_config,
+            ..ConfigLoadOptions::default()
         })?
     };
     match args.scope {

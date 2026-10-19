@@ -1771,6 +1771,47 @@ fn message_agent_spec() -> ToolSpec {
     .with_categories(&["workforce", "messaging"])
 }
 
+fn agent_inbox_spec() -> ToolSpec {
+    ToolSpec::new(
+        "agent_inbox",
+        "Read messages addressed to the current bot and swarm blackboard posts. The runtime supplies the bot identity; do not use this for other bots.",
+        json!({
+            "type": "object",
+            "properties": {
+                "bot_id": {"type": "string", "description": "Injected by Phoenix from the active bot profile."},
+                "unread_only": {"type": "boolean", "default": true},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20}
+            },
+            "required": ["bot_id"],
+            "additionalProperties": false
+        }),
+        RiskLevel::ReadOnly,
+    )
+    .with_timeout_ms(10_000)
+    .with_max_output_bytes(16 * 1024)
+    .with_categories(&["workforce", "messaging"])
+}
+
+fn acknowledge_agent_message_spec() -> ToolSpec {
+    ToolSpec::new(
+        "acknowledge_agent_message",
+        "Acknowledge a message in the current bot's inbox after it has been handled. The runtime supplies the bot identity and Phoenix verifies that it is a recipient.",
+        json!({
+            "type": "object",
+            "properties": {
+                "bot_id": {"type": "string", "description": "Injected by Phoenix from the active bot profile."},
+                "message_id": {"type": "string"}
+            },
+            "required": ["bot_id", "message_id"],
+            "additionalProperties": false
+        }),
+        RiskLevel::Mutating,
+    )
+    .with_timeout_ms(10_000)
+    .with_max_output_bytes(4 * 1024)
+    .with_categories(&["workforce", "messaging"])
+}
+
 /// Linked workforce extension: durable agent-to-agent messaging.
 pub struct WorkforceMessagingTool {
     store: phoenix_storage::Store,
@@ -1861,6 +1902,95 @@ impl PhoenixTool for WorkforceMessagingTool {
                 }))
             }
             Err(error) => ToolOutput::error(format!("message_agent failed: {error}")),
+        }
+    }
+}
+
+/// Read and acknowledge operations are separate tools so acknowledgement remains visible to
+/// policy and audit as a mutation. Bot identity is injected by AgentRunner at dispatch time.
+pub struct WorkforceInboxTool {
+    store: phoenix_storage::Store,
+    acknowledge: bool,
+}
+
+impl WorkforceInboxTool {
+    pub const ID: &'static str = "phoenix.workforce.inbox";
+
+    pub fn reader(store: phoenix_storage::Store) -> Self {
+        Self {
+            store,
+            acknowledge: false,
+        }
+    }
+
+    pub fn acknowledger(store: phoenix_storage::Store) -> Self {
+        Self {
+            store,
+            acknowledge: true,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixTool for WorkforceInboxTool {
+    fn plugin_id(&self) -> &str {
+        Self::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        if self.acknowledge {
+            acknowledge_agent_message_spec()
+        } else {
+            agent_inbox_spec()
+        }
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let Some(bot_id) = arguments
+            .get("bot_id")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+        else {
+            return ToolOutput::error("workforce inbox requires an active bot profile");
+        };
+        if self.acknowledge {
+            let Some(message_id) = arguments.get("message_id").and_then(Value::as_str) else {
+                return ToolOutput::error("acknowledge_agent_message requires `message_id`");
+            };
+            return match self.store.ack_agent_message(message_id, bot_id).await {
+                Ok(message) => ToolOutput::ok(format!("message `{}` acknowledged", message.id))
+                    .with_structured(json!({"message_id": message.id, "status": message.status})),
+                Err(error) => ToolOutput::error(format!("message acknowledgement failed: {error}")),
+            };
+        }
+
+        let unread_only = arguments
+            .get("unread_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let limit = arguments
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20)
+            .clamp(1, 50) as usize;
+        match self.store.bot_inbox(bot_id, unread_only, limit).await {
+            Ok(messages) => {
+                let count = messages.len();
+                let payload = messages
+                    .into_iter()
+                    .map(|m| {
+                        json!({
+                            "id": m.id, "from_bot": m.from_bot, "to_bot": m.to_bot,
+                            "swarm_id": m.swarm_id, "topic": m.topic, "kind": m.kind,
+                            "content": m.content, "correlation_id": m.correlation_id,
+                            "status": m.status, "created_at": m.created_at
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                ToolOutput::ok(format!("retrieved {count} inbox message(s)"))
+                    .with_structured(json!({"messages": payload, "count": count}))
+            }
+            Err(error) => ToolOutput::error(format!("agent inbox failed: {error}")),
         }
     }
 }
@@ -3464,6 +3594,16 @@ mod tests {
                 store.clone(),
             )))
             .unwrap();
+        registry
+            .register_plugin_tool(std::sync::Arc::new(WorkforceInboxTool::reader(
+                store.clone(),
+            )))
+            .unwrap();
+        registry
+            .register_plugin_tool(std::sync::Arc::new(WorkforceInboxTool::acknowledger(
+                store.clone(),
+            )))
+            .unwrap();
         let spec = registry
             .specs()
             .into_iter()
@@ -3478,15 +3618,45 @@ mod tests {
             )
             .await;
         assert!(!output.is_error, "{}", output.content);
-        let structured = structured(&output).clone();
-        let message_id = structured["message_id"].as_str().unwrap().to_string();
-        assert_eq!(structured["status"], "unread");
+        let sent = structured(&output).clone();
+        let message_id = sent["message_id"].as_str().unwrap().to_string();
+        assert_eq!(sent["status"], "unread");
 
         let inbox = store.bot_inbox(&bob.id, true, 10).await.unwrap();
         assert_eq!(inbox.len(), 1);
         assert_eq!(inbox[0].id, message_id);
         assert_eq!(inbox[0].from_bot, alice.id);
         assert_eq!(inbox[0].correlation_id.as_deref(), Some("task-1"));
+
+        let read = registry
+            .execute(
+                "agent_inbox",
+                &json!({"bot_id":bob.id,"unread_only":true,"limit":10}),
+            )
+            .await;
+        assert!(!read.is_error, "{}", read.content);
+        assert_eq!(structured(&read)["count"], 1);
+        assert_eq!(structured(&read)["messages"][0]["id"], message_id);
+
+        let denied_ack = registry
+            .execute(
+                "acknowledge_agent_message",
+                &json!({"bot_id":alice.id,"message_id":message_id}),
+            )
+            .await;
+        assert!(
+            denied_ack.is_error,
+            "a non-recipient must not acknowledge the message"
+        );
+        let ack = registry
+            .execute(
+                "acknowledge_agent_message",
+                &json!({"bot_id":bob.id,"message_id":message_id}),
+            )
+            .await;
+        assert!(!ack.is_error, "{}", ack.content);
+        assert_eq!(structured(&ack)["status"], "acked");
+        assert!(store.bot_inbox(&bob.id, true, 10).await.unwrap().is_empty());
 
         // Unknown sender and unknown recipient references are refused.
         let unknown_sender = registry

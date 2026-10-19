@@ -1,9 +1,9 @@
 //! Workforce persistence: bot profiles, the kill switch, swarms, task assignment and the
 //! agent-to-agent message plane.
 //!
-//! Assignment (`tasks.assigned_bot`) is the only bridge between the workforce and the scheduler.
-//! It selects the execution-time model/budget for a claim and gates claims when a bot or swarm
-//! is paused, suspended, archived or budget-capped. It never grants tools or permissions.
+//! `tasks.assigned_bot` selects the execution-time model/profile; `task_swarm_assignments` records
+//! exact swarm ownership for budget, concurrency, and settlement accounting. Neither relation
+//! grants tools or permissions.
 
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -18,6 +18,8 @@ use phoenix_core::{
 use crate::store::{append_task_event_in_conn, Store};
 
 const MAX_SOUL_BYTES: usize = 32 * 1024;
+const MAX_PROFILE_NOTE_BYTES: usize = 8 * 1024;
+const MAX_PROFILE_EVIDENCE_BYTES: usize = 32 * 1024;
 const MAX_BUDGET_JSON_BYTES: usize = 8 * 1024;
 const MAX_METADATA_JSON_BYTES: usize = 8 * 1024;
 const MAX_PAYLOAD_JSON_BYTES: usize = 16 * 1024;
@@ -26,6 +28,7 @@ const MAX_DECLARED_ITEM_CHARS: usize = 64;
 const MAX_LIST_LIMIT: usize = 500;
 const MAX_SWARM_MEMBERS: usize = 32;
 const MAX_SWARM_CONCURRENCY: u32 = 16;
+const MAX_SWARM_RESULT_TASKS: usize = 64;
 
 const BOT_COLUMNS: &str = "id, name, display_name, role, state, model, soul, department, capabilities, toolsets, skills, budget, max_concurrency, paused_reason, paused_at, last_heartbeat_at, heartbeat_task_id, heartbeat_details, version, metadata, created_at, updated_at, archived_at";
 const SWARM_COLUMNS: &str = "id, goal_id, name, state, strategy, max_concurrency, budget, plan_summary, result, error, terminal_reason, created_at, updated_at, started_at, ended_at";
@@ -77,6 +80,58 @@ pub struct BotPatch {
     pub metadata: Option<Value>,
 }
 
+/// Immutable snapshot of one bot prompt version. Permissions and capabilities are not stored in
+/// the editable prompt revision stream.
+#[derive(Debug, Clone, Serialize)]
+pub struct BotProfileRevisionRow {
+    pub bot_id: String,
+    pub revision: i64,
+    pub soul: Option<String>,
+    pub source: String,
+    pub author: String,
+    pub note: Option<String>,
+    pub created_at: String,
+}
+
+/// Reviewable prompt-only change proposed against a specific bot version.
+#[derive(Debug, Clone, Serialize)]
+pub struct BotProfileProposalRow {
+    pub id: String,
+    pub bot_id: String,
+    pub base_version: i64,
+    pub proposed_soul: Option<String>,
+    pub rationale: String,
+    pub evidence: Option<String>,
+    pub proposer: String,
+    pub state: String,
+    pub reviewer: Option<String>,
+    pub review_note: Option<String>,
+    pub created_at: String,
+    pub reviewed_at: Option<String>,
+}
+
+/// Execution shape selected for a persisted goal-bound swarm.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmStrategy {
+    #[default]
+    GoalDag,
+    SequentialWorkflow,
+    ConcurrentWorkflow,
+    AgentRearrange,
+}
+
+impl SwarmStrategy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GoalDag => "goal_dag",
+            Self::SequentialWorkflow => "sequential_workflow",
+            Self::ConcurrentWorkflow => "concurrent_workflow",
+            Self::AgentRearrange => "agent_rearrange",
+        }
+    }
+}
+
 /// A swarm bound to one goal's task graph.
 #[derive(Debug, Clone, Serialize)]
 pub struct SwarmRow {
@@ -113,6 +168,14 @@ pub struct SwarmBudget {
     pub max_tasks: Option<u32>,
     #[serde(flatten)]
     pub run: Budget,
+}
+
+/// Durable swarm budget and usage snapshot attached to an exact task assignment.
+#[derive(Debug, Clone)]
+pub struct SwarmBudgetState {
+    pub swarm_id: String,
+    pub budget: Budget,
+    pub snapshot: phoenix_core::BudgetSnapshot,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -188,6 +251,64 @@ fn bot_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotRow> {
         updated_at: row.get(21)?,
         archived_at: row.get(22)?,
     })
+}
+
+fn profile_revision_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfileRevisionRow> {
+    Ok(BotProfileRevisionRow {
+        bot_id: row.get(0)?,
+        revision: row.get(1)?,
+        soul: row.get(2)?,
+        source: row.get(3)?,
+        author: row.get(4)?,
+        note: row.get(5)?,
+        created_at: row.get(6)?,
+    })
+}
+
+fn profile_proposal_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfileProposalRow> {
+    Ok(BotProfileProposalRow {
+        id: row.get(0)?,
+        bot_id: row.get(1)?,
+        base_version: row.get(2)?,
+        proposed_soul: row.get(3)?,
+        rationale: row.get(4)?,
+        evidence: row.get(5)?,
+        proposer: row.get(6)?,
+        state: row.get(7)?,
+        reviewer: row.get(8)?,
+        review_note: row.get(9)?,
+        created_at: row.get(10)?,
+        reviewed_at: row.get(11)?,
+    })
+}
+
+const PROFILE_REVISION_COLUMNS: &str = "bot_id, revision, soul, source, author, note, created_at";
+const PROFILE_PROPOSAL_COLUMNS: &str =
+    "id, bot_id, base_version, proposed_soul, rationale, evidence, proposer, state, reviewer, review_note, created_at, reviewed_at";
+
+fn append_profile_revision_in_conn(
+    connection: &Connection,
+    bot_id: &str,
+    soul: Option<&str>,
+    source: &str,
+    author: &str,
+    note: Option<&str>,
+    created_at: &str,
+) -> Result<i64> {
+    let revision: i64 = connection
+        .query_row(
+            "SELECT COALESCE(MAX(revision), 0) + 1 FROM bot_profile_revisions WHERE bot_id = ?1",
+            params![bot_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+    connection
+        .execute(
+            "INSERT INTO bot_profile_revisions(bot_id, revision, soul, source, author, note, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![bot_id, revision, soul, source, author, note, created_at],
+        )
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+    Ok(revision)
 }
 
 fn swarm_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SwarmRow> {
@@ -319,6 +440,56 @@ fn max_limit(limit: usize) -> i64 {
     limit.clamp(1, MAX_LIST_LIMIT) as i64
 }
 
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let mut result: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        result.push_str("…[truncated]");
+    }
+    result
+}
+
+fn swarm_result_in_conn(connection: &Connection, goal_id: &str, swarm_id: &str) -> Result<String> {
+    let mut stmt = connection
+        .prepare(
+            "SELECT t.id, t.title, t.state, t.assigned_bot, t.result, t.error FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE t.goal_id = ?1 AND a.swarm_id = ?2 ORDER BY t.created_at ASC, t.id ASC LIMIT ?3",
+        )
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+    let rows = stmt
+        .query_map(
+            params![goal_id, swarm_id, MAX_SWARM_RESULT_TASKS as i64 + 1],
+            |row| {
+                Ok(serde_json::json!({
+                    "task_id": row.get::<_, String>(0)?,
+                    "title": truncate_chars(&row.get::<_, String>(1)?, 128),
+                    "state": row.get::<_, String>(2)?,
+                    "bot_id": row.get::<_, Option<String>>(3)?,
+                    "result": row.get::<_, Option<String>>(4)?.as_deref().map(|s| truncate_chars(s, 2048)),
+                    "error": row.get::<_, Option<String>>(5)?.as_deref().map(|s| truncate_chars(s, 512)),
+                }))
+            },
+        )
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+    let truncated = rows.len() > MAX_SWARM_RESULT_TASKS;
+    let mut result = serde_json::json!({
+        "version": 1,
+        "tasks": rows.into_iter().take(MAX_SWARM_RESULT_TASKS).collect::<Vec<_>>(),
+        "truncated": truncated,
+    });
+    let encoded =
+        serde_json::to_string(&result).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+    if encoded.len() <= 256 * 1024 {
+        return Ok(encoded);
+    }
+    // Keep the persisted record strictly bounded even if outputs contain many escaped control
+    // characters. Retain the summary metadata and omit per-task detail in this rare case.
+    result["tasks"] = serde_json::json!([]);
+    result["truncated"] = serde_json::json!(true);
+    serde_json::to_string(&result).map_err(|e| PhoenixError::Storage(e.to_string()))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_workforce_event_in_conn(
     connection: &Connection,
@@ -401,17 +572,32 @@ pub(crate) fn task_dispatch_blockers_in_conn(
     task_id: TaskId,
 ) -> Result<Vec<String>> {
     let mut blockers = Vec::new();
-    let task: Option<(String, Option<String>)> = connection
+    let task: Option<(String, Option<String>, Option<String>)> = connection
         .query_row(
-            "SELECT goal_id, assigned_bot FROM tasks WHERE id = ?1",
+            "SELECT goal_id, assigned_bot, (SELECT swarm_id FROM task_swarm_assignments WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
             params![task_id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-    let Some((goal_id, Some(bot_id))) = task else {
+    let Some((goal_id, Some(bot_id), assigned_swarm)) = task else {
         return Ok(blockers);
     };
+    if let Some(swarm_id) = assigned_swarm.as_deref() {
+        let membership: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM swarms s JOIN swarm_members m ON m.swarm_id = s.id WHERE s.id = ?1 AND s.goal_id = ?2 AND m.bot_id = ?3)",
+                params![swarm_id, goal_id, bot_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        if !membership {
+            blockers.push(format!(
+                "task is assigned to swarm `{swarm_id}`, but bot `{bot_id}` is no longer a member"
+            ));
+            return Ok(blockers);
+        }
+    }
     if kill_switch_active_in_conn(connection)? {
         blockers.push("global kill switch is engaged".into());
     }
@@ -430,14 +616,16 @@ pub(crate) fn task_dispatch_blockers_in_conn(
         blockers.push(format!("bot `{}` is paused: {reason}", bot.name));
     }
 
-    // Swarm gates: membership of any swarm bound to this goal.
+    // New assignments use exact task-to-swarm ownership. The membership fallback supports
+    // databases created before this relation existed without attributing a mapped task to every
+    // swarm its bot happens to join.
     let mut stmt = connection
         .prepare(
-            "SELECT s.id, s.state, s.max_concurrency, s.budget, s.started_at FROM swarms s JOIN swarm_members m ON m.swarm_id = s.id WHERE s.goal_id = ?1 AND m.bot_id = ?2",
+            "SELECT s.id, s.state, s.max_concurrency, s.budget, s.started_at FROM swarms s JOIN swarm_members m ON m.swarm_id = s.id WHERE s.goal_id = ?1 AND m.bot_id = ?2 AND (?3 IS NULL OR s.id = ?3)",
         )
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
     let swarms = stmt
-        .query_map(params![goal_id, bot_id], |row| {
+        .query_map(params![goal_id, bot_id, assigned_swarm], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -471,8 +659,8 @@ pub(crate) fn task_dispatch_blockers_in_conn(
         }
         let running: i64 = connection
             .query_row(
-                "SELECT COUNT(*) FROM tasks WHERE goal_id = ?1 AND state = 'running' AND lease_expires_at > ?2 AND assigned_bot IN (SELECT bot_id FROM swarm_members WHERE swarm_id = ?3)",
-                params![goal_id, now.to_rfc3339(), swarm_id],
+                "SELECT COUNT(*) FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE a.swarm_id = ?3 AND t.state = 'running' AND t.lease_expires_at > ?2 AND t.id != ?4",
+                params![goal_id, now.to_rfc3339(), swarm_id, task_id.to_string()],
                 |row| row.get(0),
             )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -485,7 +673,7 @@ pub(crate) fn task_dispatch_blockers_in_conn(
         if let Some(max_tasks) = budget.max_tasks {
             let claimed: i64 = connection
                 .query_row(
-                    "SELECT COUNT(*) FROM tasks WHERE goal_id = ?1 AND attempts > 0 AND assigned_bot IN (SELECT bot_id FROM swarm_members WHERE swarm_id = ?2)",
+                    "SELECT COUNT(*) FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE t.goal_id = ?1 AND t.attempts > 0 AND a.swarm_id = ?2",
                     params![goal_id, swarm_id],
                     |row| row.get(0),
                 )
@@ -506,14 +694,36 @@ pub(crate) fn task_dispatch_blockers_in_conn(
                 }
             }
         }
-        let (tokens, cost): (i64, i64) = connection
+        let (input, output, cost, steps): (i64, i64, i64, i64) = connection
             .query_row(
-                "SELECT COALESCE(SUM(r.tokens_in + r.tokens_out), 0), COALESCE(SUM(r.cost_micros), 0) FROM task_runs tr JOIN runs r ON r.id = tr.run_id JOIN tasks t ON t.id = tr.task_id WHERE t.goal_id = ?1 AND t.assigned_bot IN (SELECT bot_id FROM swarm_members WHERE swarm_id = ?2)",
+                "SELECT COALESCE(SUM(r.tokens_in), 0), COALESCE(SUM(r.tokens_out), 0), COALESCE(SUM(r.cost_micros), 0), COALESCE(SUM(r.steps), 0) FROM task_runs tr JOIN runs r ON r.id = tr.run_id JOIN task_swarm_assignments a ON a.task_id = tr.task_id WHERE a.swarm_id = ?2",
                 params![goal_id, swarm_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let tool_calls: i64 = connection
+            .query_row(
+                "WITH RECURSIVE run_tree(root_id, run_id) AS (SELECT tr.run_id, tr.run_id FROM task_swarm_assignments a JOIN task_runs tr ON tr.task_id = a.task_id WHERE a.swarm_id = ?1 UNION ALL SELECT run_tree.root_id, child.id FROM runs child JOIN run_tree ON child.parent_run_id = run_tree.run_id) SELECT COUNT(*) FROM run_tree JOIN messages m ON m.run_id = run_tree.run_id WHERE m.role = 'tool' AND m.tool_call_id IS NOT NULL",
+                params![swarm_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        for (dimension, used, limit) in [
+            ("input token", input, budget.run.max_input_tokens),
+            ("output token", output, budget.run.max_output_tokens),
+            ("step", steps, budget.run.max_steps),
+            ("tool call", tool_calls, budget.run.max_tool_calls),
+        ] {
+            if let Some(limit) = limit {
+                if used >= limit as i64 {
+                    blockers.push(format!(
+                        "swarm `{swarm_id}` {dimension} budget exhausted ({used}/{limit})"
+                    ));
+                }
+            }
+        }
         if let Some(max_tokens) = budget.run.max_total_tokens {
+            let tokens = input.saturating_add(output);
             if tokens >= max_tokens as i64 {
                 blockers.push(format!(
                     "swarm `{swarm_id}` token budget exhausted ({tokens}/{max_tokens})"
@@ -533,6 +743,358 @@ pub(crate) fn task_dispatch_blockers_in_conn(
 
 impl Store {
     // ------------------------------------------------------------------ bots
+
+    pub async fn list_bot_profile_revisions(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<BotProfileRevisionRow>> {
+        let bot_id = bot_id.to_string();
+        let limit = limit.clamp(1, 100) as i64;
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(&format!("SELECT {PROFILE_REVISION_COLUMNS} FROM bot_profile_revisions WHERE bot_id = ?1 ORDER BY revision DESC LIMIT ?2"))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![bot_id, limit], profile_revision_from_row)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
+    pub async fn list_bot_profile_proposals(
+        &self,
+        bot_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotProfileProposalRow>> {
+        if let Some(state) = state {
+            if !matches!(state, "pending" | "approved" | "rejected" | "superseded") {
+                return Err(PhoenixError::Invalid(
+                    "unknown bot profile proposal state".into(),
+                ));
+            }
+        }
+        let bot_id = bot_id.to_string();
+        let state = state.map(str::to_string);
+        let limit = limit.clamp(1, 100) as i64;
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(&format!(
+                    "SELECT {PROFILE_PROPOSAL_COLUMNS} FROM bot_profile_proposals WHERE bot_id = ?1 AND (?2 IS NULL OR state = ?2) ORDER BY created_at DESC, id DESC LIMIT ?3"
+                )).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![bot_id, state, limit], profile_proposal_from_row)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
+    pub async fn create_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        base_version: i64,
+        proposed_soul: Option<&str>,
+        rationale: &str,
+        evidence: Option<&str>,
+        proposer: &str,
+    ) -> Result<BotProfileProposalRow> {
+        validate_optional_text(proposed_soul, "proposed_soul", MAX_SOUL_BYTES)?;
+        validate_optional_text(Some(rationale), "rationale", MAX_PROFILE_NOTE_BYTES)?;
+        validate_optional_text(evidence, "evidence", MAX_PROFILE_EVIDENCE_BYTES)?;
+        validate_optional_text(Some(proposer), "proposer", 128)?;
+        if rationale.trim().is_empty() || proposer.trim().is_empty() || base_version < 1 {
+            return Err(PhoenixError::Invalid(
+                "profile proposal requires a rationale, proposer, and positive base version".into(),
+            ));
+        }
+        let bot_id = bot_id.to_string();
+        let proposed_soul = proposed_soul.map(str::to_string);
+        let rationale = rationale.trim().to_string();
+        let evidence = evidence.map(str::to_string);
+        let proposer = proposer.trim().to_string();
+        let proposal_id = EventId::new().to_string();
+        let now = Utc::now().to_rfc3339();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let bot_version: Option<i64> = tx
+                    .query_row(
+                        "SELECT version FROM bots WHERE id = ?1",
+                        params![bot_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let bot_version = bot_version.ok_or_else(|| PhoenixError::NotFound {
+                    entity: "bot",
+                    id: bot_id.clone(),
+                })?;
+                if bot_version != base_version {
+                    return Err(PhoenixError::PermissionDenied(
+                        "bot profile changed before this proposal was submitted".into(),
+                    ));
+                }
+                let pending_count: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM bot_profile_proposals WHERE bot_id = ?1 AND state = 'pending'",
+                        params![bot_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if pending_count >= 32 {
+                    return Err(PhoenixError::Invalid(
+                        "bot already has the maximum number of pending profile proposals".into(),
+                    ));
+                }
+                tx.execute(
+                    "INSERT INTO bot_profile_proposals(id, bot_id, base_version, proposed_soul, rationale, evidence, proposer, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
+                    params![proposal_id, bot_id, base_version, proposed_soul, rationale, evidence, proposer, now],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                append_workforce_event_in_conn(
+                    &tx,
+                    "bot",
+                    &bot_id,
+                    "bot.profile.proposed",
+                    None,
+                    None,
+                    Some(&proposer),
+                    Some("A reusable bot prompt change awaits operator review"),
+                    &serde_json::json!({"proposal_id":proposal_id,"base_version":base_version}),
+                    &now,
+                )?;
+                let row = tx
+                    .query_row(
+                        &format!("SELECT {PROFILE_PROPOSAL_COLUMNS} FROM bot_profile_proposals WHERE id = ?1"),
+                        params![proposal_id],
+                        profile_proposal_from_row,
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(row)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
+    /// Review a prompt-only proposal. If the profile version has moved since submission, mark
+    /// the proposal superseded instead of overwriting the newer profile.
+    pub async fn review_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        proposal_id: &str,
+        approve: bool,
+        reviewer: &str,
+        review_note: Option<&str>,
+    ) -> Result<BotProfileProposalRow> {
+        validate_optional_text(Some(reviewer), "reviewer", 128)?;
+        validate_optional_text(review_note, "review_note", MAX_PROFILE_NOTE_BYTES)?;
+        if reviewer.trim().is_empty() {
+            return Err(PhoenixError::Invalid("reviewer must be non-empty".into()));
+        }
+        let proposal_id = proposal_id.to_string();
+        let bot_id = bot_id.to_string();
+        let reviewer = reviewer.trim().to_string();
+        let review_note = review_note.map(str::to_string);
+        let now = Utc::now().to_rfc3339();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let proposal = tx
+                    .query_row(
+                        &format!("SELECT {PROFILE_PROPOSAL_COLUMNS} FROM bot_profile_proposals WHERE id = ?1"),
+                        params![proposal_id],
+                        profile_proposal_from_row,
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .ok_or_else(|| PhoenixError::NotFound {
+                        entity: "bot profile proposal",
+                        id: proposal_id.clone(),
+                    })?;
+                if proposal.bot_id != bot_id {
+                    return Err(PhoenixError::NotFound {
+                        entity: "bot profile proposal",
+                        id: proposal_id.clone(),
+                    });
+                }
+                if proposal.state != "pending" {
+                    tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(proposal);
+                }
+                let current_version: i64 = tx
+                    .query_row(
+                        "SELECT version FROM bots WHERE id = ?1",
+                        params![proposal.bot_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let next_state = if current_version != proposal.base_version {
+                    "superseded"
+                } else if approve {
+                    "approved"
+                } else {
+                    "rejected"
+                };
+                if next_state == "approved" {
+                    tx.execute(
+                        "UPDATE bots SET soul = ?1, version = version + 1, updated_at = ?2 WHERE id = ?3 AND version = ?4",
+                        params![proposal.proposed_soul, now, proposal.bot_id, proposal.base_version],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let revision = append_profile_revision_in_conn(
+                        &tx,
+                        &proposal.bot_id,
+                        proposal.proposed_soul.as_deref(),
+                        "approved_proposal",
+                        &reviewer,
+                        Some(&format!("proposal {}: {}", proposal.id, proposal.rationale)),
+                        &now,
+                    )?;
+                    append_workforce_event_in_conn(
+                        &tx,
+                        "bot",
+                        &proposal.bot_id,
+                        "bot.profile.approved",
+                        None,
+                        None,
+                        Some(&reviewer),
+                        review_note.as_deref(),
+                        &serde_json::json!({"proposal_id":proposal.id,"revision":revision}),
+                        &now,
+                    )?;
+                } else {
+                    append_workforce_event_in_conn(
+                        &tx,
+                        "bot",
+                        &proposal.bot_id,
+                        if next_state == "rejected" { "bot.profile.rejected" } else { "bot.profile.superseded" },
+                        None,
+                        None,
+                        Some(&reviewer),
+                        review_note.as_deref(),
+                        &serde_json::json!({"proposal_id":proposal.id,"base_version":proposal.base_version,"current_version":current_version}),
+                        &now,
+                    )?;
+                }
+                tx.execute(
+                    "UPDATE bot_profile_proposals SET state = ?1, reviewer = ?2, review_note = ?3, reviewed_at = ?4 WHERE id = ?5 AND state = 'pending'",
+                    params![next_state, reviewer, review_note, now, proposal.id],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let row = tx
+                    .query_row(
+                        &format!("SELECT {PROFILE_PROPOSAL_COLUMNS} FROM bot_profile_proposals WHERE id = ?1"),
+                        params![proposal.id],
+                        profile_proposal_from_row,
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(row)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
+
+    pub async fn rollback_bot_profile(
+        &self,
+        bot_id: &str,
+        target_revision: i64,
+        actor: &str,
+        reason: &str,
+    ) -> Result<(BotRow, BotProfileRevisionRow)> {
+        validate_optional_text(Some(actor), "actor", 128)?;
+        validate_optional_text(Some(reason), "reason", MAX_PROFILE_NOTE_BYTES)?;
+        if actor.trim().is_empty() || reason.trim().is_empty() || target_revision < 1 {
+            return Err(PhoenixError::Invalid(
+                "profile rollback requires a positive revision, actor, and reason".into(),
+            ));
+        }
+        let bot_id = bot_id.to_string();
+        let actor = actor.trim().to_string();
+        let reason = reason.trim().to_string();
+        let now = Utc::now().to_rfc3339();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let target = tx
+                    .query_row(
+                        &format!("SELECT {PROFILE_REVISION_COLUMNS} FROM bot_profile_revisions WHERE bot_id = ?1 AND revision = ?2"),
+                        params![bot_id, target_revision],
+                        profile_revision_from_row,
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                    .ok_or_else(|| PhoenixError::NotFound {
+                        entity: "bot profile revision",
+                        id: format!("{bot_id}:{target_revision}"),
+                    })?;
+                tx.execute(
+                    "UPDATE bots SET soul = ?1, version = version + 1, updated_at = ?2 WHERE id = ?3",
+                    params![target.soul, now, bot_id],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let revision = append_profile_revision_in_conn(
+                    &tx,
+                    &bot_id,
+                    target.soul.as_deref(),
+                    "rollback",
+                    &actor,
+                    Some(&format!("restored revision {}: {reason}", target.revision)),
+                    &now,
+                )?;
+                append_workforce_event_in_conn(
+                    &tx,
+                    "bot",
+                    &bot_id,
+                    "bot.profile.rollback",
+                    None,
+                    None,
+                    Some(&actor),
+                    Some(&reason),
+                    &serde_json::json!({"restored_revision":target.revision,"new_revision":revision}),
+                    &now,
+                )?;
+                let bot = tx
+                    .query_row(&format!("SELECT {BOT_COLUMNS} FROM bots WHERE id = ?1"), params![bot_id], bot_from_row)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let snapshot = tx
+                    .query_row(
+                        &format!("SELECT {PROFILE_REVISION_COLUMNS} FROM bot_profile_revisions WHERE bot_id = ?1 AND revision = ?2"),
+                        params![bot_id, revision],
+                        profile_revision_from_row,
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok((bot, snapshot))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
 
     #[allow(clippy::too_many_arguments)]
     pub async fn create_bot(
@@ -605,6 +1167,15 @@ impl Store {
                     ],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                append_profile_revision_in_conn(
+                    &tx,
+                    &id,
+                    soul.as_deref(),
+                    "created",
+                    &actor,
+                    Some("Initial bot prompt snapshot"),
+                    &now,
+                )?;
                 append_workforce_event_in_conn(
                     &tx,
                     "bot",
@@ -828,6 +1399,17 @@ impl Store {
                     ],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if next_soul != current.soul {
+                    append_profile_revision_in_conn(
+                        &tx,
+                        &id,
+                        next_soul.as_deref(),
+                        "operator_edit",
+                        &actor,
+                        Some("Operator updated the bot prompt"),
+                        &now,
+                    )?;
+                }
                 append_workforce_event_in_conn(
                     &tx,
                     "bot",
@@ -1247,12 +1829,42 @@ impl Store {
         members: &[(String, Option<String>)],
         actor: &str,
     ) -> Result<SwarmRow> {
+        self.create_swarm_with_strategy(
+            goal_id,
+            SwarmStrategy::GoalDag,
+            name,
+            max_concurrency,
+            budget,
+            plan_summary,
+            members,
+            actor,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_swarm_with_strategy(
+        &self,
+        goal_id: GoalId,
+        strategy: SwarmStrategy,
+        name: Option<&str>,
+        max_concurrency: u32,
+        budget: Option<SwarmBudget>,
+        plan_summary: Option<&str>,
+        members: &[(String, Option<String>)],
+        actor: &str,
+    ) -> Result<SwarmRow> {
         validate_optional_text(name, "swarm name", 96)?;
         validate_optional_text(plan_summary, "plan summary", 4096)?;
         if !(1..=MAX_SWARM_CONCURRENCY).contains(&max_concurrency) {
             return Err(PhoenixError::Invalid(format!(
                 "swarm max_concurrency must be 1..{MAX_SWARM_CONCURRENCY}"
             )));
+        }
+        if strategy == SwarmStrategy::SequentialWorkflow && max_concurrency != 1 {
+            return Err(PhoenixError::Invalid(
+                "sequential_workflow swarms require max_concurrency = 1".into(),
+            ));
         }
         if members.is_empty() || members.len() > MAX_SWARM_MEMBERS {
             return Err(PhoenixError::Invalid(format!(
@@ -1320,8 +1932,8 @@ impl Store {
                     }
                 }
                 tx.execute(
-                    "INSERT INTO swarms(id, goal_id, name, state, strategy, max_concurrency, budget, plan_summary, created_at) VALUES (?1, ?2, ?3, 'planning', 'goal_dag', ?4, ?5, ?6, ?7)",
-                    params![id, goal_id.to_string(), name, max_concurrency as i64, budget, plan_summary, now],
+                    "INSERT INTO swarms(id, goal_id, name, state, strategy, max_concurrency, budget, plan_summary, created_at) VALUES (?1, ?2, ?3, 'planning', ?4, ?5, ?6, ?7, ?8)",
+                    params![id, goal_id.to_string(), name, strategy.as_str(), max_concurrency as i64, budget, plan_summary, now],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 for (bot_id, role) in &members {
@@ -1378,6 +1990,63 @@ impl Store {
         })
         .await
         .map_err(|e| PhoenixError::Storage(e.to_string()))?
+    }
+
+    /// Resolve the exact swarm assignment for a task and return its persisted consumption.
+    /// This avoids attributing usage through bot membership, which is ambiguous when a bot
+    /// participates in more than one swarm.
+    pub async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>> {
+        let task_id = task_id.to_string();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let assignment: Option<(String, Option<String>, Option<String>)> = connection
+                    .query_row(
+                        "SELECT s.id, s.budget, s.started_at FROM task_swarm_assignments a JOIN swarms s ON s.id = a.swarm_id WHERE a.task_id = ?1",
+                        params![task_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let Some((swarm_id, budget_json, started_at)) = assignment else {
+                    return Ok(None);
+                };
+                let budget = swarm_budget_from_json(budget_json.as_deref())?.run;
+                let (input_tokens, output_tokens, cost_micros, steps): (i64, i64, i64, i64) = connection
+                    .query_row(
+                        "SELECT COALESCE(SUM(r.tokens_in), 0), COALESCE(SUM(r.tokens_out), 0), COALESCE(SUM(r.cost_micros), 0), COALESCE(SUM(r.steps), 0) FROM task_swarm_assignments a JOIN task_runs tr ON tr.task_id = a.task_id JOIN runs r ON r.id = tr.run_id WHERE a.swarm_id = ?1",
+                        params![swarm_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let tool_calls: i64 = connection
+                    .query_row(
+                        "WITH RECURSIVE run_tree(root_id, run_id) AS (SELECT tr.run_id, tr.run_id FROM task_swarm_assignments a JOIN task_runs tr ON tr.task_id = a.task_id WHERE a.swarm_id = ?1 UNION ALL SELECT run_tree.root_id, child.id FROM runs child JOIN run_tree ON child.parent_run_id = run_tree.run_id) SELECT COUNT(*) FROM run_tree JOIN messages m ON m.run_id = run_tree.run_id WHERE m.role = 'tool' AND m.tool_call_id IS NOT NULL",
+                        params![swarm_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let elapsed_ms = started_at
+                    .as_deref()
+                    .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+                    .map(|started| Utc::now().signed_duration_since(started.with_timezone(&Utc)).num_milliseconds().max(0) as u64)
+                    .unwrap_or(0);
+                Ok(Some(SwarmBudgetState {
+                    swarm_id,
+                    budget,
+                    snapshot: phoenix_core::BudgetSnapshot {
+                        input_tokens: input_tokens.max(0) as u64,
+                        output_tokens: output_tokens.max(0) as u64,
+                        cost_micros: cost_micros.max(0) as u64,
+                        steps: steps.max(0) as u64,
+                        tool_calls: tool_calls.max(0) as u64,
+                        elapsed_ms,
+                    },
+                }))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
     pub async fn list_swarms(
@@ -1634,6 +2303,42 @@ impl Store {
                         })
                     }
                 }
+                let strategy = match swarm.strategy.as_str() {
+                    "goal_dag" => SwarmStrategy::GoalDag,
+                    "sequential_workflow" => SwarmStrategy::SequentialWorkflow,
+                    "concurrent_workflow" => SwarmStrategy::ConcurrentWorkflow,
+                    "agent_rearrange" => SwarmStrategy::AgentRearrange,
+                    other => return Err(PhoenixError::Storage(format!("unknown persisted swarm strategy `{other}`"))),
+                };
+                let (task_count, dependency_count, root_count, branching): (i64, i64, i64, bool) = tx
+                    .query_row(
+                        "SELECT (SELECT COUNT(*) FROM tasks WHERE goal_id = ?1), (SELECT COUNT(*) FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE t.goal_id = ?1), (SELECT COUNT(*) FROM tasks t WHERE t.goal_id = ?1 AND NOT EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id = t.id)), (EXISTS (SELECT 1 FROM tasks t WHERE t.goal_id = ?1 AND ((SELECT COUNT(*) FROM task_deps d WHERE d.task_id = t.id) > 1 OR (SELECT COUNT(*) FROM task_deps child WHERE child.depends_on = t.id) > 1)))",
+                        params![swarm.goal_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                match strategy {
+                    SwarmStrategy::SequentialWorkflow => {
+                        if swarm.max_concurrency != 1
+                            || task_count == 0
+                            || dependency_count != task_count - 1
+                            || root_count != 1
+                            || branching
+                        {
+                            return Err(PhoenixError::Invalid(
+                                "sequential_workflow requires one non-branching task chain and max_concurrency = 1".into(),
+                            ));
+                        }
+                    }
+                    SwarmStrategy::ConcurrentWorkflow if dependency_count != 0 => {
+                        return Err(PhoenixError::Invalid(
+                            "concurrent_workflow requires independent tasks with no dependency edges".into(),
+                        ));
+                    }
+                    SwarmStrategy::GoalDag
+                    | SwarmStrategy::ConcurrentWorkflow
+                    | SwarmStrategy::AgentRearrange => {}
+                }
                 // Member bots with their effective role.
                 let mut stmt = tx
                     .prepare(
@@ -1694,7 +2399,7 @@ impl Store {
                 let tasks = {
                     let mut stmt = tx
                         .prepare(
-                            "SELECT id, role FROM tasks WHERE goal_id = ?1 AND assigned_bot IS NULL AND cancel_requested = 0 AND state IN ('pending', 'ready', 'waiting_dependency', 'retrying') ORDER BY priority DESC, created_at ASC, id ASC LIMIT 500",
+                            "SELECT id, role FROM tasks WHERE goal_id = ?1 AND assigned_bot IS NULL AND cancel_requested = 0 AND state IN ('pending', 'ready', 'waiting_dependency', 'retrying') AND NOT EXISTS (SELECT 1 FROM task_swarm_assignments a WHERE a.task_id = tasks.id) ORDER BY priority DESC, created_at ASC, id ASC LIMIT 500",
                         )
                         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     let rows = stmt
@@ -1727,6 +2432,11 @@ impl Store {
                     tx.execute(
                         "UPDATE tasks SET assigned_bot = ?1, updated_at = ?2 WHERE id = ?3",
                         params![bot_id, now, task_raw],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    tx.execute(
+                        "INSERT INTO task_swarm_assignments(task_id, swarm_id, assigned_at) VALUES (?1, ?2, ?3)",
+                        params![task_raw, swarm_id, now],
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     *load.entry(bot_id.clone()).or_insert(0) += 1;
@@ -1882,8 +2592,8 @@ impl Store {
                 for (swarm_id, _max_concurrency, budget_json, started_at) in swarms {
                     let counts: (i64, i64, i64, i64, i64, i64) = tx
                         .query_row(
-                            "SELECT COUNT(*), SUM(CASE WHEN state IN ('completed','skipped') THEN 1 ELSE 0 END), SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), SUM(CASE WHEN state = 'cancelled' THEN 1 ELSE 0 END), SUM(CASE WHEN state NOT IN ('completed','skipped','failed','cancelled') THEN 1 ELSE 0 END), SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END) FROM tasks WHERE goal_id = ?1",
-                            params![goal],
+                            "SELECT COUNT(*), SUM(CASE WHEN t.state IN ('completed','skipped') THEN 1 ELSE 0 END), SUM(CASE WHEN t.state = 'failed' THEN 1 ELSE 0 END), SUM(CASE WHEN t.state = 'cancelled' THEN 1 ELSE 0 END), SUM(CASE WHEN t.state NOT IN ('completed','skipped','failed','cancelled') THEN 1 ELSE 0 END), SUM(CASE WHEN t.state = 'running' THEN 1 ELSE 0 END) FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE t.goal_id = ?1 AND a.swarm_id = ?2",
+                            params![goal, swarm_id],
                             |row| {
                                 Ok((
                                     row.get::<_, i64>(0)?,
@@ -1933,7 +2643,7 @@ impl Store {
                         }
                         let claimed: i64 = tx
                             .query_row(
-                                "SELECT COUNT(*) FROM tasks WHERE goal_id = ?1 AND attempts > 0 AND assigned_bot IN (SELECT bot_id FROM swarm_members WHERE swarm_id = ?2)",
+                                "SELECT COUNT(*) FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE t.goal_id = ?1 AND t.attempts > 0 AND a.swarm_id = ?2",
                                 params![goal, swarm_id],
                                 |row| row.get(0),
                             )
@@ -1946,15 +2656,36 @@ impl Store {
                             }
                         }
                         if exhaustion.is_none() {
-                            let (tokens, cost): (i64, i64) = tx
+                            let (input, output, cost, steps): (i64, i64, i64, i64) = tx
                                 .query_row(
-                                    "SELECT COALESCE(SUM(r.tokens_in + r.tokens_out), 0), COALESCE(SUM(r.cost_micros), 0) FROM task_runs tr JOIN runs r ON r.id = tr.run_id JOIN tasks t ON t.id = tr.task_id WHERE t.goal_id = ?1 AND t.assigned_bot IN (SELECT bot_id FROM swarm_members WHERE swarm_id = ?2)",
+                                    "SELECT COALESCE(SUM(r.tokens_in), 0), COALESCE(SUM(r.tokens_out), 0), COALESCE(SUM(r.cost_micros), 0), COALESCE(SUM(r.steps), 0) FROM task_runs tr JOIN runs r ON r.id = tr.run_id JOIN task_swarm_assignments a ON a.task_id = tr.task_id WHERE a.swarm_id = ?2",
                                     params![goal, swarm_id],
-                                    |row| Ok((row.get(0)?, row.get(1)?)),
+                                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                                 )
                                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                            let tool_calls: i64 = tx
+                                .query_row(
+                                    "WITH RECURSIVE run_tree(root_id, run_id) AS (SELECT tr.run_id, tr.run_id FROM task_swarm_assignments a JOIN task_runs tr ON tr.task_id = a.task_id WHERE a.swarm_id = ?1 UNION ALL SELECT run_tree.root_id, child.id FROM runs child JOIN run_tree ON child.parent_run_id = run_tree.run_id) SELECT COUNT(*) FROM run_tree JOIN messages m ON m.run_id = run_tree.run_id WHERE m.role = 'tool' AND m.tool_call_id IS NOT NULL",
+                                    params![swarm_id],
+                                    |row| row.get(0),
+                                )
+                                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                            for (dimension, used, limit) in [
+                                ("input_token_budget_exhausted", input, budget.run.max_input_tokens),
+                                ("output_token_budget_exhausted", output, budget.run.max_output_tokens),
+                                ("step_budget_exhausted", steps, budget.run.max_steps),
+                                ("tool_call_budget_exhausted", tool_calls, budget.run.max_tool_calls),
+                            ] {
+                                if exhaustion.is_none() && running == 0 {
+                                    if let Some(limit) = limit {
+                                        if used >= limit as i64 {
+                                            exhaustion = Some(dimension.into());
+                                        }
+                                    }
+                                }
+                            }
                             if let Some(max_tokens) = budget.run.max_total_tokens {
-                                if tokens >= max_tokens as i64 && running == 0 {
+                                if input.saturating_add(output) >= max_tokens as i64 && running == 0 {
                                     exhaustion = Some("token_budget_exhausted".into());
                                 }
                             }
@@ -1972,9 +2703,10 @@ impl Store {
                         }
                     };
                     SwarmState::Running.transition_to(next)?;
+                    let result = swarm_result_in_conn(&tx, &goal, &swarm_id)?;
                     tx.execute(
-                        "UPDATE swarms SET state = ?1, updated_at = ?2, ended_at = ?2, terminal_reason = ?3 WHERE id = ?4",
-                        params![next.as_str(), now_text, terminal_reason, swarm_id],
+                        "UPDATE swarms SET state = ?1, updated_at = ?2, ended_at = ?2, terminal_reason = ?3, result = ?4 WHERE id = ?5",
+                        params![next.as_str(), now_text, terminal_reason, result, swarm_id],
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     append_workforce_event_in_conn(
@@ -2536,6 +3268,117 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bot_profile_proposals_are_reviewed_versioned_and_rollback_is_a_new_revision() {
+        let store = memory_store().await;
+        let bot = store
+            .create_bot(
+                "profile-agent",
+                None,
+                "general",
+                Some("Original prompt"),
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let baseline = store.list_bot_profile_revisions(&bot.id, 10).await.unwrap();
+        assert_eq!(baseline.len(), 1);
+        assert_eq!(baseline[0].soul.as_deref(), Some("Original prompt"));
+
+        let stale = store
+            .create_bot_profile_proposal(
+                &bot.id,
+                bot.version,
+                Some("Candidate prompt"),
+                "Clarifies the role",
+                None,
+                &bot.id,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale.state, "pending");
+        assert_eq!(
+            store
+                .get_bot(&bot.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .soul
+                .as_deref(),
+            Some("Original prompt")
+        );
+        let changed = store
+            .patch_bot(
+                &bot.id,
+                BotPatch {
+                    soul: Some("Operator edit".into()),
+                    ..Default::default()
+                },
+                "operator",
+            )
+            .await
+            .unwrap();
+        let superseded = store
+            .review_bot_profile_proposal(&bot.id, &stale.id, true, "operator", None)
+            .await
+            .unwrap();
+        assert_eq!(superseded.state, "superseded");
+        assert_eq!(
+            store
+                .get_bot(&bot.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .soul
+                .as_deref(),
+            Some("Operator edit")
+        );
+
+        let proposal = store
+            .create_bot_profile_proposal(
+                &bot.id,
+                changed.version,
+                Some("Approved prompt"),
+                "Improves delegation clarity",
+                Some("Observed unclear handoffs"),
+                &bot.id,
+            )
+            .await
+            .unwrap();
+        let approved = store
+            .review_bot_profile_proposal(&bot.id, &proposal.id, true, "operator", Some("Reviewed"))
+            .await
+            .unwrap();
+        assert_eq!(approved.state, "approved");
+        assert_eq!(
+            store
+                .get_bot(&bot.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .soul
+                .as_deref(),
+            Some("Approved prompt")
+        );
+        let revisions = store.list_bot_profile_revisions(&bot.id, 10).await.unwrap();
+        assert_eq!(revisions.len(), 3);
+        let (rolled_back, rollback_revision) = store
+            .rollback_bot_profile(&bot.id, 1, "operator", "Restore baseline")
+            .await
+            .unwrap();
+        assert_eq!(rolled_back.soul.as_deref(), Some("Original prompt"));
+        assert_eq!(rollback_revision.source, "rollback");
+        assert_eq!(rollback_revision.revision, 4);
+    }
+
+    #[tokio::test]
     async fn bot_lifecycle_patch_and_audit_trail() {
         let store = memory_store().await;
         let bot = store
@@ -2696,6 +3539,99 @@ mod tests {
         let claim = store.claim_next_task("worker-1", 4, 60).await.unwrap();
         assert!(claim.is_some());
         let _ = task_ids;
+    }
+
+    #[tokio::test]
+    async fn swarm_strategy_validates_and_runs_sequential_or_concurrent_plans() {
+        let store = memory_store().await;
+        let bot = create_bot(&store, "workflow-agent", "general").await;
+        let member = [(bot.id.clone(), None)];
+
+        let (parallel_goal, parallel_tasks) =
+            active_goal_with_tasks(&store, &["first", "second"]).await;
+        let parallel = store
+            .create_swarm_with_strategy(
+                parallel_goal,
+                SwarmStrategy::ConcurrentWorkflow,
+                Some("parallel"),
+                2,
+                None,
+                None,
+                &member,
+                "operator",
+            )
+            .await
+            .unwrap();
+        assert_eq!(parallel.strategy, "concurrent_workflow");
+        let (parallel, assigned) = store.start_swarm(&parallel.id, "operator").await.unwrap();
+        assert_eq!(parallel.state, "running");
+        assert_eq!(assigned, parallel_tasks.len());
+
+        let (sequential_goal, sequential_tasks) =
+            active_goal_with_tasks(&store, &["first", "second"]).await;
+        store
+            .set_task_dependencies(sequential_tasks[1], vec![sequential_tasks[0]])
+            .await
+            .unwrap();
+        let sequential = store
+            .create_swarm_with_strategy(
+                sequential_goal,
+                SwarmStrategy::SequentialWorkflow,
+                Some("sequential"),
+                1,
+                None,
+                None,
+                &member,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let (sequential, assigned) = store.start_swarm(&sequential.id, "operator").await.unwrap();
+        assert_eq!(sequential.strategy, "sequential_workflow");
+        assert_eq!(assigned, 2);
+
+        let mismatched = store
+            .create_swarm_with_strategy(
+                sequential_goal,
+                SwarmStrategy::ConcurrentWorkflow,
+                Some("must-not-ignore-dependencies"),
+                2,
+                None,
+                None,
+                &member,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let mismatch_error = store
+            .start_swarm(&mismatched.id, "operator")
+            .await
+            .unwrap_err();
+        assert!(matches!(mismatch_error, PhoenixError::Invalid(_)));
+        assert_eq!(
+            store
+                .get_swarm(&mismatched.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            "planning"
+        );
+
+        let error = store
+            .create_swarm_with_strategy(
+                sequential_goal,
+                SwarmStrategy::SequentialWorkflow,
+                Some("invalid-concurrency"),
+                2,
+                None,
+                None,
+                &member,
+                "operator",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, PhoenixError::Invalid(_)));
     }
 
     #[tokio::test]
@@ -2868,6 +3804,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn exact_swarm_assignment_tracks_durable_usage_and_blocks_future_dispatch() {
+        let store = memory_store().await;
+        let (goal_id, task_ids) = active_goal_with_tasks(&store, &["metered", "blocked"]).await;
+        let bot = create_bot(&store, "metered-worker", "general").await;
+        let budget = SwarmBudget {
+            max_tasks: None,
+            run: Budget {
+                max_total_tokens: Some(40),
+                max_cost_micros: Some(100),
+                ..Default::default()
+            },
+        };
+        let swarm = store
+            .create_swarm(
+                goal_id,
+                Some("metered swarm"),
+                4,
+                Some(budget),
+                None,
+                &[(bot.id.clone(), None)],
+                "operator",
+            )
+            .await
+            .unwrap();
+        store.start_swarm(&swarm.id, "operator").await.unwrap();
+        let claim = store
+            .claim_next_task("budget-worker", 4, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        let task_id: TaskId = claim.task.id.parse().unwrap();
+        let initial = store.task_swarm_budget(task_id).await.unwrap().unwrap();
+        assert_eq!(initial.swarm_id, swarm.id);
+        assert_eq!(initial.snapshot.total_tokens(), 0);
+
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store.create_run(run, thread, "metered task").await.unwrap();
+        store
+            .link_task_run_claim(task_id, "budget-worker", run)
+            .await
+            .unwrap();
+        store
+            .apply_provider_usage(
+                &crate::store::UsageRecord {
+                    id: EventId::new().to_string(),
+                    ts: Utc::now().to_rfc3339(),
+                    provider: "test".into(),
+                    model: "meter".into(),
+                    run_id: Some(run.to_string()),
+                    input_tokens: 30,
+                    output_tokens: 15,
+                    cached: None,
+                    reasoning: None,
+                    cost_micros: 25,
+                    latency_ms: 5,
+                    ok: true,
+                    error_kind: None,
+                },
+                1,
+            )
+            .await
+            .unwrap();
+
+        let consumed = store.task_swarm_budget(task_id).await.unwrap().unwrap();
+        assert_eq!(consumed.snapshot.input_tokens, 30);
+        assert_eq!(consumed.snapshot.output_tokens, 15);
+        assert_eq!(consumed.snapshot.cost_micros, 25);
+        assert_eq!(consumed.snapshot.steps, 1);
+        let blockers = store.task_dispatch_blockers(task_ids[1]).await.unwrap();
+        assert!(
+            blockers
+                .iter()
+                .any(|reason| reason.contains("token budget exhausted")),
+            "{blockers:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn settlement_classifies_completed_partial_failed_and_cancelled() {
         let store = memory_store().await;
         let bot = create_bot(&store, "worker", "general").await;
@@ -2961,6 +3977,16 @@ mod tests {
         }
         let settled = store.settle_swarms_for_goal(goal_id).await.unwrap();
         assert_eq!(settled[0].1, SwarmState::Completed);
+        let completed_swarm = store.get_swarm(&swarm.id).await.unwrap().unwrap();
+        let result: Value =
+            serde_json::from_str(completed_swarm.result.as_deref().unwrap()).unwrap();
+        assert_eq!(result["version"], 1);
+        assert_eq!(result["tasks"].as_array().unwrap().len(), 2);
+        assert!(result["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task["result"] == "done"));
     }
 
     #[tokio::test]

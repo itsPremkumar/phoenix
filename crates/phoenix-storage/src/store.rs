@@ -56,7 +56,38 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0009_approval_scope",
         include_str!("../../../migrations/0009_approval_scope.sql"),
     ),
+    (
+        "0010_conditional_task_routes",
+        include_str!("../../../migrations/0010_conditional_task_routes.sql"),
+    ),
+    (
+        "0011_bot_profile_harness",
+        include_str!("../../../migrations/0011_bot_profile_harness.sql"),
+    ),
+    (
+        "0012_task_swarm_assignments",
+        include_str!("../../../migrations/0012_task_swarm_assignments.sql"),
+    ),
 ];
+
+/// A bounded, declarative condition evaluated against a completed task result.
+/// This is workflow routing only; it must never be used as an authorization decision.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TaskRouteCondition {
+    Always,
+    Contains { value: String },
+    NotContains { value: String },
+    Equals { value: String },
+}
+
+/// Conditional edge between two task IDs in one goal task plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRoute {
+    pub source: TaskId,
+    pub target: TaskId,
+    pub condition: TaskRouteCondition,
+}
 
 pub struct Pool {
     conns: Vec<Mutex<Connection>>,
@@ -285,6 +316,18 @@ impl Store {
 
     // Runs
     pub async fn create_run(&self, id: RunId, thread_id: ThreadId, input: &str) -> Result<()> {
+        self.create_run_with_parent(id, thread_id, input, None)
+            .await
+    }
+
+    /// Create a run as a durable child of another run (for delegated agent execution).
+    pub async fn create_run_with_parent(
+        &self,
+        id: RunId,
+        thread_id: ThreadId,
+        input: &str,
+        parent_run_id: Option<RunId>,
+    ) -> Result<()> {
         let pool = self.pool.clone();
         let input = input.to_string();
         tokio::task::spawn_blocking(move || {
@@ -293,8 +336,8 @@ impl Store {
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 tx.execute(
-                    "INSERT INTO runs (id, thread_id, state, input, created_at) VALUES (?1, ?2, ?3, ?4, datetime('now'))",
-                    params![id.to_string(), thread_id.to_string(), RunState::Created.as_str(), input],
+                    "INSERT INTO runs (id, thread_id, parent_run_id, state, input, created_at) VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))",
+                    params![id.to_string(), thread_id.to_string(), parent_run_id.map(|parent| parent.to_string()), RunState::Created.as_str(), input],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 append_event_in_conn(
@@ -487,7 +530,7 @@ impl Store {
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "approval", id: id.to_string() })?;
-            if !matches!(row.state.as_str(), "approved" | "denied") || row.consumed_at.is_some() || (row.state == "approved" && row.args_json.is_none()) || row.expires_at.as_deref().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()).map_or(true, |expiry| expiry <= chrono::Utc::now().fixed_offset()) {
+            if !matches!(row.state.as_str(), "approved" | "denied") || row.consumed_at.is_some() || (row.state == "approved" && row.args_json.is_none()) || row.expires_at.as_deref().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()).is_none_or(|expiry| expiry <= chrono::Utc::now().fixed_offset()) {
                 return Err(PhoenixError::PermissionDenied("approval is not resolved, is expired, or has already been consumed".into()));
             }
             let (state, cancelled): (String, bool) = tx.query_row("SELECT state, cancel_requested FROM runs WHERE id = ?1", params![row.run_id], |result| Ok((result.get(0)?, result.get(1)?))).map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -531,7 +574,7 @@ impl Store {
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             let approval = tx.query_row("SELECT run_id, state, expires_at FROM approvals WHERE id = ?1", params![id.to_string()], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,Option<String>>(2)?))).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(||PhoenixError::NotFound{entity:"approval",id:id.to_string()})?;
-            let expired = approval.2.as_deref().and_then(|value|chrono::DateTime::parse_from_rfc3339(value).ok()).map_or(true,|expiry|expiry<=chrono::Utc::now().fixed_offset());
+            let expired = approval.2.as_deref().and_then(|value|chrono::DateTime::parse_from_rfc3339(value).ok()).is_none_or(|expiry|expiry<=chrono::Utc::now().fixed_offset());
             if !expired || !matches!(approval.1.as_str(),"pending"|"approved") { tx.commit().map_err(|error|PhoenixError::Storage(error.to_string()))?; return Ok(false); }
             tx.execute("UPDATE approvals SET state = 'expired', args_json = NULL WHERE id = ?1",params![id.to_string()]).map_err(|error|PhoenixError::Storage(error.to_string()))?;
             let run: (String,bool) = tx.query_row("SELECT state,cancel_requested FROM runs WHERE id = ?1",params![approval.0],|row|Ok((row.get(0)?,row.get(1)?))).map_err(|error|PhoenixError::Storage(error.to_string()))?;
@@ -679,6 +722,45 @@ impl Store {
     /// Validate and persist a run transition together with its audit event.
     pub async fn transition_run_state(&self, id: RunId, next: RunState) -> Result<()> {
         self.transition_run_state_with_error(id, next, None).await
+    }
+
+    /// Atomically complete a run and persist its bounded final response for later collection.
+    pub async fn complete_run_with_output(&self, id: RunId, output: &str) -> Result<()> {
+        if output.len() > 64 * 1024 {
+            return Err(PhoenixError::Invalid(
+                "run output must be at most 64 KiB".into(),
+            ));
+        }
+        let output = output.to_string();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let current: Option<String> = tx
+                    .query_row("SELECT state FROM runs WHERE id = ?1", params![id.to_string()], |row| row.get(0))
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let current = current.ok_or_else(|| PhoenixError::NotFound { entity: "run", id: id.to_string() })?;
+                let current = RunState::parse(&current).ok_or_else(|| PhoenixError::Storage(format!("invalid persisted run state: {current}")))?;
+                current.transition_to(RunState::Completed)?;
+                let now = chrono::Utc::now().to_rfc3339();
+                tx.execute(
+                    "UPDATE runs SET state = 'completed', output = ?1, updated_at = ?2, ended_at = ?2, checkpoint = NULL WHERE id = ?3",
+                    params![output, now, id.to_string()],
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                append_event_in_conn(&tx, &EventRow {
+                    id: EventId::new().to_string(), run_id: id.to_string(), seq: 0,
+                    kind: "run.state_changed".into(), severity: Severity::Info.as_str().into(),
+                    message: "Run state changed from running to completed".into(),
+                    payload: serde_json::json!({"from":current.as_str(),"to":"completed","has_output":true}).to_string(),
+                    created_at: now,
+                })?;
+                tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        }).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// Validate and persist a run transition, recording a bounded error message for terminal
@@ -931,6 +1013,75 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// List direct child runs created by Swarms-style delegation/handoff, oldest first.
+    pub async fn list_child_runs(&self, parent_run_id: RunId, limit: usize) -> Result<Vec<RunRow>> {
+        let pool = self.pool.clone();
+        let limit = limit.clamp(1, 128) as i64;
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE parent_run_id = ?1 ORDER BY created_at ASC, id ASC LIMIT ?2")
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![parent_run_id.to_string(), limit], |row| {
+                        Ok(RunRow {
+                            id: row.get(0)?, thread_id: row.get(1)?, goal_id: row.get(2)?,
+                            parent_run_id: row.get(3)?, agent_id: row.get(4)?, state: row.get(5)?,
+                            input: row.get(6)?, output: row.get(7)?, error: row.get(8)?,
+                            model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
+                            ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
+                            tokens_out: row.get(15)?, cost_micros: row.get(16)?,
+                            cancel_requested: row.get(17)?, checkpoint: row.get(18)?,
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// List direct child runs with their latest bounded progress event for a live roster view.
+    pub async fn list_child_run_activity(
+        &self,
+        parent_run_id: RunId,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
+        let pool = self.pool.clone();
+        let limit = limit.clamp(1, 128) as i64;
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT child.id, child.thread_id, child.goal_id, child.parent_run_id, child.agent_id, child.state, child.input, child.output, child.error, child.model, child.created_at, child.started_at, child.ended_at, child.steps, child.tokens_in, child.tokens_out, child.cost_micros, child.cancel_requested, child.checkpoint, progress.payload, progress.created_at FROM runs child LEFT JOIN run_events progress ON progress.run_id = child.id AND progress.kind = 'agent.progress' AND progress.seq = (SELECT MAX(latest.seq) FROM run_events latest WHERE latest.run_id = child.id AND latest.kind = 'agent.progress') WHERE child.parent_run_id = ?1 ORDER BY child.created_at ASC, child.id ASC LIMIT ?2",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement.query_map(
+                    params![parent_run_id.to_string(), limit],
+                    |row| {
+                        Ok(ChildRunActivity {
+                            run: RunRow {
+                                id: row.get(0)?, thread_id: row.get(1)?, goal_id: row.get(2)?,
+                                parent_run_id: row.get(3)?, agent_id: row.get(4)?, state: row.get(5)?,
+                                input: row.get(6)?, output: row.get(7)?, error: row.get(8)?,
+                                model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
+                                ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
+                                tokens_out: row.get(15)?, cost_micros: row.get(16)?,
+                                cancel_requested: row.get(17)?, checkpoint: row.get(18)?,
+                            },
+                            latest_progress_payload: row.get(19)?,
+                            latest_progress_at: row.get(20)?,
+                        })
+                    },
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     pub async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
@@ -1052,6 +1203,73 @@ impl Store {
         })
         .await
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Persist bounded progress from a delegated child. Admission is serialized with an
+    /// immediate transaction so concurrent model tool calls cannot exceed the per-run cap.
+    /// Returns `false` when the note was rate limited or the cap was reached.
+    pub async fn append_agent_progress(&self, run_id: RunId, note: &str) -> Result<bool> {
+        const MAX_NOTE_BYTES: usize = 1024;
+        const MAX_NOTES_PER_RUN: i64 = 32;
+        const MIN_INTERVAL_MS: i64 = 1000;
+        if note.trim().is_empty() || note.len() > MAX_NOTE_BYTES {
+            return Err(PhoenixError::Invalid(format!(
+                "progress note must contain 1..={MAX_NOTE_BYTES} non-whitespace bytes"
+            )));
+        }
+        let pool = self.pool.clone();
+        let note = note.to_owned();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let run = run_id.to_string();
+                let count: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM run_events WHERE run_id = ?1 AND kind = 'agent.progress'",
+                        params![run],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if count >= MAX_NOTES_PER_RUN {
+                    tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(false);
+                }
+                let latest: Option<String> = tx
+                    .query_row(
+                        "SELECT created_at FROM run_events WHERE run_id = ?1 AND kind = 'agent.progress' ORDER BY seq DESC LIMIT 1",
+                        params![run],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let now = chrono::Utc::now();
+                if latest
+                    .as_deref()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .is_some_and(|last| (now - last.with_timezone(&chrono::Utc)).num_milliseconds() < MIN_INTERVAL_MS)
+                {
+                    tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(false);
+                }
+                let event = EventRow {
+                    id: EventId::new().to_string(),
+                    run_id: run.clone(),
+                    seq: 0,
+                    kind: "agent.progress".into(),
+                    severity: Severity::Info.as_str().into(),
+                    message: "Delegated agent progress".into(),
+                    payload: serde_json::json!({"note": note}).to_string(),
+                    created_at: now.to_rfc3339(),
+                };
+                append_event_in_conn(&tx, &event)?;
+                tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     pub async fn list_events(&self, run_id: RunId, limit: usize) -> Result<Vec<EventRow>> {
@@ -1241,6 +1459,9 @@ impl Store {
                     serde_json::json!({}),
                     &now,
                 )?;
+                if state.is_terminal() {
+                    resolve_task_routes_in_conn(&tx, id, None, &now)?;
+                }
                 tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
@@ -1324,6 +1545,7 @@ impl Store {
                     serde_json::json!({"status":"cancelled_before_execution"}),
                     &now,
                 )?;
+                resolve_task_routes_in_conn(&tx, id, None, &now)?;
                 tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(TaskCancellationStatus::Cancelled)
             })
@@ -1410,6 +1632,7 @@ impl Store {
                     serde_json::json!({"status":"executor_stopped"}),
                     &now,
                 )?;
+                resolve_task_routes_in_conn(&tx, id, None, &now)?;
                 tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
@@ -1513,6 +1736,18 @@ impl Store {
                         "dependencies can only change while a task is pending or waiting on dependencies".into(),
                     ));
                 }
+                let route_managed: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM task_routes WHERE target_task_id = ?1)",
+                        params![task_id.to_string()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if route_managed {
+                    return Err(PhoenixError::Invalid(
+                        "dependencies for a conditional workflow task can only change by replacing its unstarted goal plan".into(),
+                    ));
+                }
                 tx.execute(
                     "DELETE FROM task_deps WHERE task_id = ?1",
                     params![task_id.to_string()],
@@ -1600,6 +1835,42 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// Read completed direct prerequisites in one query for sequential workflow context.
+    pub async fn completed_task_dependency_results(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<TaskDependencyResult>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT parent.id, parent.title, parent.result FROM task_deps dependency JOIN tasks parent ON parent.id = dependency.depends_on WHERE dependency.task_id = ?1 AND parent.state = 'completed' AND parent.result IS NOT NULL ORDER BY parent.id LIMIT 50",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![task_id.to_string()], |row| {
+                        let raw_id: String = row.get(0)?;
+                        Ok((raw_id, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.map(|row| {
+                    let (raw_id, title, result) =
+                        row.map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let id = raw_id
+                        .parse()
+                        .map_err(|error: phoenix_core::ids::IdParseError| {
+                            PhoenixError::Storage(error.to_string())
+                        })?;
+                    Ok(TaskDependencyResult { id, title, result })
+                })
+                .collect()
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// Atomically claim the highest-priority dependency-ready task if capacity is available.
     pub async fn claim_next_task(
         &self,
@@ -1668,6 +1939,9 @@ impl Store {
                         serde_json::json!({"attempts":attempts,"max_attempts":max_attempts,"cancel_requested":cancel_requested}),
                         &now.to_rfc3339(),
                     )?;
+                    if next.is_terminal() {
+                        resolve_task_routes_in_conn(&tx, task_id, None, &now_text)?;
+                    }
                 }
                 let active: i64 = tx
                     .query_row(
@@ -1689,7 +1963,7 @@ impl Store {
                 let candidates: Vec<(String, String, Option<String>)> = {
                     let mut statement = tx
                         .prepare(
-                            "SELECT t.id, t.state, t.assigned_bot FROM tasks t JOIN goals g ON g.id = t.goal_id AND g.state = 'active' WHERE t.state IN ('pending', 'ready', 'waiting_dependency', 'retrying') AND t.cancel_requested = 0 AND t.attempts < t.max_attempts AND NOT EXISTS (SELECT 1 FROM task_deps d JOIN tasks dependency ON dependency.id = d.depends_on WHERE d.task_id = t.id AND dependency.state NOT IN ('completed', 'skipped')) ORDER BY CASE t.state WHEN 'retrying' THEN 0 WHEN 'ready' THEN 1 ELSE 2 END, t.priority DESC, t.created_at ASC, t.id ASC LIMIT 50",
+                            "SELECT t.id, t.state, t.assigned_bot FROM tasks t JOIN goals g ON g.id = t.goal_id AND g.state = 'active' WHERE t.state IN ('pending', 'ready', 'waiting_dependency', 'retrying') AND t.cancel_requested = 0 AND t.attempts < t.max_attempts AND NOT EXISTS (SELECT 1 FROM task_deps d JOIN tasks dependency ON dependency.id = d.depends_on WHERE d.task_id = t.id AND ((EXISTS (SELECT 1 FROM task_routes route WHERE route.target_task_id = t.id) AND dependency.state NOT IN ('completed', 'failed', 'cancelled', 'skipped', 'blocked')) OR (NOT EXISTS (SELECT 1 FROM task_routes route WHERE route.target_task_id = t.id) AND dependency.state NOT IN ('completed', 'skipped')))) AND (NOT EXISTS (SELECT 1 FROM task_routes r WHERE r.target_task_id = t.id) OR (NOT EXISTS (SELECT 1 FROM task_routes r WHERE r.target_task_id = t.id AND r.resolved = 0) AND EXISTS (SELECT 1 FROM task_routes r WHERE r.target_task_id = t.id AND r.taken = 1))) ORDER BY CASE t.state WHEN 'retrying' THEN 0 WHEN 'ready' THEN 1 ELSE 2 END, t.priority DESC, t.created_at ASC, t.id ASC LIMIT 50",
                         )
                         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     let rows = statement
@@ -1868,6 +2142,9 @@ impl Store {
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 append_task_event_in_conn(&tx, task_id, "task.attempt_failed", Some(from), Some(next), Some(&worker_id), serde_json::json!({"reason":reason,"attempts":attempts,"max_attempts":max_attempts}), &now)?;
+                if next == TaskState::Failed {
+                    resolve_task_routes_in_conn(&tx, task_id, None, &now)?;
+                }
                 tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(next)
             })
@@ -2037,6 +2314,7 @@ impl Store {
                     serde_json::json!({"result":result,"verification_evidence":verification_evidence}),
                     &now,
                 )?;
+                resolve_task_routes_in_conn(&tx, task_id, Some(&result), &now)?;
                 tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
@@ -2090,15 +2368,15 @@ impl Store {
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let now = chrono::Utc::now().to_rfc3339();
-                let row: Option<(String, i64, i64, bool)> = tx
+                let row: Option<(String, i64, i64, bool, Option<String>)> = tx
                     .query_row(
-                        "SELECT state, attempts, max_attempts, cancel_requested FROM tasks WHERE id = ?1",
+                        "SELECT state, attempts, max_attempts, cancel_requested, result FROM tasks WHERE id = ?1",
                         params![task_id.to_string()],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
                     )
                     .optional()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                let Some((raw_state, attempts, max_attempts, cancel_requested)) = row else {
+                let Some((raw_state, attempts, max_attempts, cancel_requested, result)) = row else {
                     return Err(PhoenixError::NotFound {
                         entity: "task",
                         id: task_id.to_string(),
@@ -2151,6 +2429,11 @@ impl Store {
                     }),
                     &now,
                 )?;
+                if next == TaskState::Completed {
+                    resolve_task_routes_in_conn(&tx, task_id, result.as_deref(), &now)?;
+                } else if matches!(next, TaskState::Failed | TaskState::Cancelled) {
+                    resolve_task_routes_in_conn(&tx, task_id, None, &now)?;
+                }
                 tx.commit()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(next)
@@ -2276,10 +2559,48 @@ impl Store {
         tasks: Vec<TaskRow>,
         dependencies: Vec<(TaskId, Vec<TaskId>)>,
     ) -> Result<()> {
+        self.apply_goal_task_plan_with_routes(goal_id, plan_json, tasks, dependencies, Vec::new())
+            .await
+    }
+
+    /// Atomically persist a task DAG plus its optional conditional routing edges.
+    /// When routes are supplied, they must describe every dependency edge exactly once.
+    pub async fn apply_goal_task_plan_with_routes(
+        &self,
+        goal_id: GoalId,
+        plan_json: String,
+        tasks: Vec<TaskRow>,
+        dependencies: Vec<(TaskId, Vec<TaskId>)>,
+        routes: Vec<TaskRoute>,
+    ) -> Result<()> {
         if tasks.is_empty() || tasks.len() > 64 || plan_json.len() > 64 * 1024 {
             return Err(PhoenixError::Invalid(
                 "task plan must contain 1..64 tasks and at most 64 KiB of plan data".into(),
             ));
+        }
+        if routes.len() > 512 {
+            return Err(PhoenixError::Invalid(
+                "task plan has too many route edges".into(),
+            ));
+        }
+        for route in &routes {
+            let encoded = serde_json::to_string(&route.condition).map_err(|error| {
+                PhoenixError::Invalid(format!("invalid route condition: {error}"))
+            })?;
+            let value = match &route.condition {
+                TaskRouteCondition::Always => None,
+                TaskRouteCondition::Contains { value }
+                | TaskRouteCondition::NotContains { value }
+                | TaskRouteCondition::Equals { value } => Some(value),
+            };
+            if encoded.len() > 512
+                || value.is_some_and(|value| value.is_empty() || value.len() > 256)
+            {
+                return Err(PhoenixError::Invalid(
+                    "route conditions must be at most 512 bytes and string operands 1..256 bytes"
+                        .into(),
+                ));
+            }
         }
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
@@ -2345,6 +2666,16 @@ impl Store {
                 if graph.keys().copied().any(|node| !visit(node, &graph, &mut visiting, &mut visited)) {
                     return Err(PhoenixError::Invalid("task plan dependency graph contains a cycle".into()));
                 }
+                if !routes.is_empty() {
+                    let expected = graph
+                        .iter()
+                        .flat_map(|(target, parents)| parents.iter().map(|source| (*source, *target)))
+                        .collect::<std::collections::HashSet<_>>();
+                    let actual = routes.iter().map(|route| (route.source, route.target)).collect::<std::collections::HashSet<_>>();
+                    if actual.len() != routes.len() || actual != expected {
+                        return Err(PhoenixError::Invalid("conditional route plans must define each dependency edge exactly once".into()));
+                    }
+                }
                 let existing: i64 = tx.query_row("SELECT COUNT(*) FROM tasks WHERE goal_id = ?1", params![goal_id.to_string()], |row| row.get(0)).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 if existing != 0 {
                     return Err(PhoenixError::Invalid("task plans can only be applied before tasks already exist".into()));
@@ -2360,6 +2691,14 @@ impl Store {
                         tx.execute("INSERT INTO task_deps (task_id, depends_on) VALUES (?1, ?2)", params![id_map[task_id], id_map[parent_id]])
                             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     }
+                }
+                for route in &routes {
+                    let condition = serde_json::to_string(&route.condition)
+                        .map_err(|error| PhoenixError::Invalid(format!("invalid route condition: {error}")))?;
+                    tx.execute(
+                        "INSERT INTO task_routes(source_task_id, target_task_id, condition_json) VALUES (?1, ?2, ?3)",
+                        params![id_map[&route.source], id_map[&route.target], condition],
+                    ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 }
                 tx.execute(
                     "UPDATE tasks SET state = CASE WHEN EXISTS (SELECT 1 FROM task_deps d JOIN tasks dependency ON dependency.id = d.depends_on WHERE d.task_id = tasks.id AND dependency.state NOT IN ('completed', 'skipped')) THEN 'waiting_dependency' ELSE 'pending' END WHERE goal_id = ?1",
@@ -2752,6 +3091,17 @@ impl Store {
                         ],
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    tx.execute(
+                        "WITH RECURSIVE ancestors(id) AS (SELECT parent_run_id FROM runs WHERE id = ?5 AND parent_run_id IS NOT NULL UNION SELECT runs.parent_run_id FROM runs JOIN ancestors ON runs.id = ancestors.id WHERE runs.parent_run_id IS NOT NULL) UPDATE runs SET tokens_in = tokens_in + max(?1, 0), tokens_out = tokens_out + max(?2, 0), cost_micros = cost_micros + max(?3, 0), steps = steps + ?4, updated_at = datetime('now') WHERE id IN (SELECT id FROM ancestors)",
+                        params![
+                            record.input_tokens,
+                            record.output_tokens,
+                            record.cost_micros,
+                            steps as i64,
+                            run_id,
+                        ],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 }
                 tx.commit()
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -2934,6 +3284,140 @@ pub(crate) fn append_task_event_in_conn(
     Ok(seq)
 }
 
+/// Resolve every outgoing branch from a terminal source task and propagate nodes for which all
+/// incoming branches were rejected. The queue is bounded by the 64-node task-plan limit.
+fn resolve_task_routes_in_conn(
+    connection: &Connection,
+    source_id: TaskId,
+    source_result: Option<&str>,
+    now: &str,
+) -> Result<()> {
+    let mut pending = vec![(source_id, source_result.map(str::to_owned))];
+    while let Some((source_id, output)) = pending.pop() {
+        let source_raw = source_id.to_string();
+        let routes = {
+            let mut statement = connection
+                .prepare("SELECT target_task_id, condition_json FROM task_routes WHERE source_task_id = ?1 AND resolved = 0")
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let rows = statement
+                .query_map(params![source_raw], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?
+        };
+        let mut targets = Vec::with_capacity(routes.len());
+        let mut decisions = Vec::with_capacity(routes.len());
+        for (target_raw, condition_json) in routes {
+            let condition: TaskRouteCondition =
+                serde_json::from_str(&condition_json).map_err(|error| {
+                    PhoenixError::Storage(format!("invalid persisted route condition: {error}"))
+                })?;
+            let taken = match (output.as_deref(), condition) {
+                (Some(_), TaskRouteCondition::Always) => true,
+                (Some(output), TaskRouteCondition::Contains { value }) => output.contains(&value),
+                (Some(output), TaskRouteCondition::NotContains { value }) => {
+                    !output.contains(&value)
+                }
+                (Some(output), TaskRouteCondition::Equals { value }) => output == value,
+                (None, _) => false,
+            };
+            connection
+                .execute(
+                    "UPDATE task_routes SET resolved = 1, taken = ?1, evaluated_at = ?2 WHERE source_task_id = ?3 AND target_task_id = ?4 AND resolved = 0",
+                    params![taken, now, source_raw, target_raw],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            decisions.push(serde_json::json!({"target_task_id":target_raw,"taken":taken}));
+            targets.push(target_raw);
+        }
+        if !decisions.is_empty() {
+            append_task_event_in_conn(
+                connection,
+                source_id,
+                "task.routes_resolved",
+                None,
+                None,
+                None,
+                serde_json::json!({"routes":decisions}),
+                now,
+            )?;
+        }
+
+        for target_raw in targets {
+            let (unresolved, taken_count, state): (i64, i64, String) = connection
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM task_routes WHERE target_task_id = ?1 AND resolved = 0), (SELECT COUNT(*) FROM task_routes WHERE target_task_id = ?1 AND resolved = 1 AND taken = 1), state FROM tasks WHERE id = ?1",
+                    params![target_raw],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            if unresolved != 0
+                || !matches!(state.as_str(), "pending" | "waiting_dependency" | "ready")
+            {
+                continue;
+            }
+            let target_id: TaskId =
+                target_raw
+                    .parse()
+                    .map_err(|error: phoenix_core::ids::IdParseError| {
+                        PhoenixError::Storage(error.to_string())
+                    })?;
+            if taken_count == 0 {
+                let from = TaskState::parse(&state).ok_or_else(|| {
+                    PhoenixError::Storage(format!("invalid persisted task state: {state}"))
+                })?;
+                let skipped = from.transition_to(TaskState::Skipped)?;
+                connection
+                    .execute(
+                        "UPDATE tasks SET state = 'skipped', error = 'all conditional workflow routes were rejected', updated_at = ?1, ended_at = ?1 WHERE id = ?2",
+                        params![now, target_raw],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                append_task_event_in_conn(
+                    connection,
+                    target_id,
+                    "task.route_skipped",
+                    Some(from),
+                    Some(skipped),
+                    None,
+                    serde_json::json!({"reason":"all incoming workflow routes were rejected"}),
+                    now,
+                )?;
+                pending.push((target_id, None));
+            } else {
+                let unfinished: i64 = connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM task_deps d JOIN tasks dependency ON dependency.id = d.depends_on WHERE d.task_id = ?1 AND dependency.state NOT IN ('completed', 'failed', 'cancelled', 'skipped', 'blocked')",
+                        params![target_raw],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if unfinished == 0 {
+                    connection
+                        .execute(
+                            "UPDATE tasks SET state = 'pending', updated_at = ?1 WHERE id = ?2 AND state IN ('waiting_dependency', 'ready')",
+                            params![now, target_raw],
+                        )
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    append_task_event_in_conn(
+                        connection,
+                        target_id,
+                        "task.route_selected",
+                        None,
+                        Some(TaskState::Pending),
+                        None,
+                        serde_json::json!({"selected_routes":taken_count}),
+                        now,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
     Ok(TaskRow {
         id: row.get(0)?,
@@ -3004,6 +3488,14 @@ pub struct RunRow {
     pub cost_micros: i64,
     pub cancel_requested: bool,
     pub checkpoint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChildRunActivity {
+    pub run: RunRow,
+    /// The persisted JSON payload from the newest `agent.progress` event, if present.
+    pub latest_progress_payload: Option<String>,
+    pub latest_progress_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -3089,6 +3581,14 @@ pub struct TaskRow {
 pub struct TaskClaim {
     pub task: TaskRow,
     pub lease_expires_at: String,
+}
+
+/// Bounded-by-plan result context from one completed prerequisite task.
+#[derive(Debug, Clone)]
+pub struct TaskDependencyResult {
+    pub id: TaskId,
+    pub title: String,
+    pub result: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
@@ -3708,6 +4208,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_usage_is_included_once_in_every_ancestor_run_aggregate() {
+        let store = memory_store().await;
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let root = RunId::new();
+        let child = RunId::new();
+        let grandchild = RunId::new();
+        store.create_run(root, thread, "root").await.unwrap();
+        store
+            .create_run_with_parent(child, thread, "child", Some(root))
+            .await
+            .unwrap();
+        store
+            .create_run_with_parent(grandchild, thread, "grandchild", Some(child))
+            .await
+            .unwrap();
+
+        store
+            .apply_provider_usage(
+                &UsageRecord {
+                    id: "grandchild-usage".into(),
+                    ts: chrono::Utc::now().to_rfc3339(),
+                    provider: "test".into(),
+                    model: "mock".into(),
+                    run_id: Some(grandchild.to_string()),
+                    input_tokens: 7,
+                    output_tokens: 3,
+                    cached: None,
+                    reasoning: None,
+                    cost_micros: 11,
+                    latency_ms: 1,
+                    ok: true,
+                    error_kind: None,
+                },
+                1,
+            )
+            .await
+            .unwrap();
+
+        for run in [grandchild, child, root] {
+            let row = store.get_run(run).await.unwrap().unwrap();
+            assert_eq!(
+                (row.tokens_in, row.tokens_out, row.cost_micros, row.steps),
+                (7, 3, 11, 1)
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn run_state_lifecycle() {
         let store = memory_store().await;
         let run = RunId::new();
@@ -3875,6 +4424,74 @@ mod tests {
             events.iter().map(|event| event.seq).collect::<Vec<_>>(),
             (1..=25).collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test]
+    async fn agent_progress_is_validated_rate_limited_and_capped() {
+        let store = memory_store().await;
+        let thread = ThreadId::new();
+        let run = RunId::new();
+        let parent = RunId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        store
+            .create_run(parent, thread, "parent progress test")
+            .await
+            .unwrap();
+        store
+            .create_run_with_parent(run, thread, "progress test", Some(parent))
+            .await
+            .unwrap();
+        assert!(store.append_agent_progress(run, "working").await.unwrap());
+        assert!(!store.append_agent_progress(run, "too soon").await.unwrap());
+        assert!(store.append_agent_progress(run, "").await.is_err());
+        assert!(store
+            .append_agent_progress(run, &"x".repeat(1025))
+            .await
+            .is_err());
+
+        // Age each admitted note to exercise the cap without sleeping in the test.
+        for _ in 1..32 {
+            store.pool.with_conn(|connection| {
+                connection.execute(
+                    "UPDATE run_events SET created_at = ?1 WHERE run_id = ?2 AND kind = 'agent.progress'",
+                    params!["2000-01-01T00:00:00+00:00", run.to_string()],
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            }).unwrap();
+            assert!(store
+                .append_agent_progress(run, "still working")
+                .await
+                .unwrap());
+        }
+        store.pool.with_conn(|connection| {
+            connection.execute(
+                "UPDATE run_events SET created_at = ?1 WHERE run_id = ?2 AND kind = 'agent.progress'",
+                params!["2000-01-01T00:00:00+00:00", run.to_string()],
+            ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            Ok(())
+        }).unwrap();
+        assert!(!store
+            .append_agent_progress(run, "cap reached")
+            .await
+            .unwrap());
+        assert_eq!(
+            store
+                .list_events(run, 100)
+                .await
+                .unwrap()
+                .iter()
+                .filter(|event| event.kind == "agent.progress")
+                .count(),
+            32
+        );
+        let activity = store.list_child_run_activity(parent, 10).await.unwrap();
+        assert_eq!(activity.len(), 1);
+        assert_eq!(activity[0].run.id, run.to_string());
+        assert!(activity[0]
+            .latest_progress_payload
+            .as_deref()
+            .unwrap()
+            .contains("still working"));
     }
 
     #[tokio::test]
@@ -4123,6 +4740,146 @@ mod tests {
                 .as_deref(),
             Some(r#"{"version":1}"#)
         );
+    }
+
+    #[tokio::test]
+    async fn conditional_routes_select_one_branch_and_skip_the_other() {
+        let store = memory_store().await;
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Conditional workflow".into(),
+                description: None,
+                state: GoalState::Draft.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let source = TaskId::new();
+        let secondary_source = TaskId::new();
+        let selected = TaskId::new();
+        let rejected = TaskId::new();
+        let mut secondary = test_task(secondary_source, goal_id, "Optional branch input");
+        secondary.max_attempts = 1;
+        let rows = vec![
+            test_task(source, goal_id, "Classify"),
+            secondary,
+            test_task(selected, goal_id, "Selected branch"),
+            test_task(rejected, goal_id, "Rejected branch"),
+        ];
+        store
+            .apply_goal_task_plan_with_routes(
+                goal_id,
+                r#"{"version":2}"#.into(),
+                rows,
+                vec![
+                    (source, vec![]),
+                    (secondary_source, vec![]),
+                    (selected, vec![source, secondary_source]),
+                    (rejected, vec![source]),
+                ],
+                vec![
+                    TaskRoute {
+                        source,
+                        target: selected,
+                        condition: TaskRouteCondition::Contains {
+                            value: "continue".into(),
+                        },
+                    },
+                    TaskRoute {
+                        source,
+                        target: rejected,
+                        condition: TaskRouteCondition::NotContains {
+                            value: "continue".into(),
+                        },
+                    },
+                    TaskRoute {
+                        source: secondary_source,
+                        target: selected,
+                        condition: TaskRouteCondition::Always,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        store
+            .update_goal_state(goal_id, GoalState::Active)
+            .await
+            .unwrap();
+        let claim = store
+            .claim_next_task("route-worker", 2, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        let second_claim = store
+            .claim_next_task("route-worker", 2, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(claim.task.id, second_claim.task.id);
+        let claimed_ids = [claim.task.id.clone(), second_claim.task.id.clone()];
+        assert!(claimed_ids.contains(&source.to_string()));
+        assert!(claimed_ids.contains(&secondary_source.to_string()));
+        store
+            .complete_task_claim(
+                source,
+                "route-worker",
+                "continue with the implementation",
+                serde_json::json!({"verified": true}),
+            )
+            .await
+            .unwrap();
+
+        let tasks = store.list_tasks_by_goal(goal_id).await.unwrap();
+        assert_eq!(
+            tasks
+                .iter()
+                .find(|task| task.id == selected.to_string())
+                .unwrap()
+                .state,
+            "waiting_dependency"
+        );
+        assert_eq!(
+            tasks
+                .iter()
+                .find(|task| task.id == rejected.to_string())
+                .unwrap()
+                .state,
+            "skipped"
+        );
+        assert_eq!(
+            tasks
+                .iter()
+                .find(|task| task.id == selected.to_string())
+                .unwrap()
+                .state,
+            "waiting_dependency",
+            "a join waits for every incoming route to resolve"
+        );
+        store
+            .fail_task_claim(
+                secondary_source,
+                "route-worker",
+                "secondary input unavailable",
+            )
+            .await
+            .unwrap();
+        let next = store
+            .claim_next_task("route-worker", 1, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.task.id, selected.to_string());
+        let events = store.list_task_events(rejected, 10).await.unwrap();
+        assert!(events
+            .iter()
+            .any(|event| event.kind == "task.route_skipped"));
     }
 
     #[tokio::test]
