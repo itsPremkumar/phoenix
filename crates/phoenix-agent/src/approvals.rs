@@ -1,6 +1,7 @@
 //! Session-scoped, in-memory approval grants (Codex parity: the session approval store).
 //!
-//! A grant covers canonical approval keys — the exact command words of a `shell_exec` call, one
+//! A grant covers canonical approval keys — the exact command words of a `shell_exec` or
+//! `exec_command` call, one
 //! file path per `apply_patch` hunk, the escalated-permissions marker, or an exact tool call —
 //! and lives only in memory, scoped to one thread for the life of the process. Nothing here is
 //! ever persisted, so restarting forgets every grant. Operator denials are never grants: they
@@ -30,7 +31,7 @@ pub enum ReviewDecision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalKey {
-    /// Exact canonical command words of one `shell_exec` call.
+    /// Exact canonical command words of one shell call (`shell_exec` or `exec_command`).
     ExecCommand(Vec<String>),
     /// One file path touched by an `apply_patch` call (Codex keys patch approvals per path).
     ApplyPatchFile(String),
@@ -50,7 +51,7 @@ impl ApprovalKey {
 /// The canonical approval keys of one model tool call, in a stable order.
 pub fn approval_keys(call: &ToolCall) -> Vec<ApprovalKey> {
     match call.name.as_str() {
-        "shell_exec" => {
+        "shell_exec" | "exec_command" => {
             let mut keys = Vec::new();
             if let Some(command) = phoenix_tools::shell_command_words(&call.arguments) {
                 keys.push(ApprovalKey::ExecCommand(command));
@@ -254,6 +255,18 @@ mod tests {
                 ApprovalKey::ExecCommand(vec!["cargo".into(), "test".into()]),
                 ApprovalKey::Escalation
             ]
+        );
+        // `exec_command` shares the shell key space, so a session grant carries across transports.
+        let managed = approval_keys(&call(
+            "exec_command",
+            json!({"program":"cargo","args":["test"],"yield_time_ms":250}),
+        ));
+        assert_eq!(
+            managed,
+            vec![ApprovalKey::ExecCommand(vec![
+                "cargo".into(),
+                "test".into()
+            ])]
         );
     }
 

@@ -10,6 +10,7 @@ members = [
     "crates/phoenix-memory",
     "crates/phoenix-apply-patch",
     "crates/phoenix-execpolicy",
+    "crates/phoenix-unified-exec",
     "crates/phoenix-tools",
     "crates/phoenix-skills",
     "crates/phoenix-plugins",
@@ -41,6 +42,7 @@ phoenix-models = { path = "crates/phoenix-models" }
 phoenix-memory = { path = "crates/phoenix-memory" }
 phoenix-apply-patch = { path = "crates/phoenix-apply-patch" }
 phoenix-execpolicy = { path = "crates/phoenix-execpolicy" }
+phoenix-unified-exec = { path = "crates/phoenix-unified-exec" }
 phoenix-tools = { path = "crates/phoenix-tools" }
 phoenix-skills = { path = "crates/phoenix-skills" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }
@@ -66,6 +68,7 @@ futures-util = "0.3"
 hex = "0.4"
 http = "1"
 parking_lot = "0.12"
+portable-pty = "0.9"
 rand = "0.8"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "native-tls"] }

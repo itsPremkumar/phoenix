@@ -124,12 +124,12 @@ fn print_features() {
         (
             "tools",
             "in_progress",
-            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins",
+            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins; managed exec_command/write_stdin sessions (pipes or TTY)",
         ),
         (
             "execpolicy",
             "implemented",
-            "layered .rules per-command decisions for shell_exec; hidden execpolicy check CLI",
+            "layered .rules per-command decisions for shell_exec/exec_command; hidden execpolicy check CLI",
         ),
         (
             "approvals",

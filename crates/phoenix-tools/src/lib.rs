@@ -26,6 +26,18 @@ const MAX_SHELL_ARGS: usize = 100;
 const MAX_SHELL_ARG_BYTES: usize = 4096;
 const SHELL_TIMEOUT_MS: u64 = 120_000;
 const SHELL_OUTPUT_BYTES: usize = 128 * 1024;
+/// One `exec_command` call may block for the largest tolerated yield plus overhead.
+const EXEC_COMMAND_TIMEOUT_MS: u64 = 45_000;
+/// One `write_stdin` call may block for the background-poll maximum (300 s) plus overhead.
+const WRITE_STDIN_TIMEOUT_MS: u64 = 330_000;
+/// Capture budget per session poll; the session keeps 1 MiB with an omission marker.
+const UNIFIED_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
+/// The largest single write accepted by `write_stdin`.
+const MAX_STDIN_BYTES: usize = 8 * 1024;
+/// Default wait when `yield_time_ms` is omitted (Codex parity).
+const DEFAULT_EXEC_YIELD_TIME_MS: u64 = 10_000;
+/// Default model-facing output budget for one poll (Codex parity).
+const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 // Large enough for the filesystem write tool's documented 256 KiB content
 // limit even when JSON escaping expands the serialized argument.
 const MAX_TOOL_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
@@ -92,16 +104,16 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
         policy.max_auto_risk = max_auto_risk;
     }
     if config.shell_enabled() {
-        policy.rules.insert(
-            "shell_exec".to_string(),
-            Rule {
-                action: PolicyAction::Allow,
-                reason: Some(
-                    "shell execution was explicitly enabled in [security] allow_shell with a bounded executable allowlist"
-                        .into(),
-                ),
-            },
-        );
+        let reason = "shell execution was explicitly enabled in [security] allow_shell with a bounded executable allowlist";
+        for tool in ["shell_exec", "exec_command", "write_stdin"] {
+            policy.rules.insert(
+                tool.to_string(),
+                Rule {
+                    action: PolicyAction::Allow,
+                    reason: Some(reason.into()),
+                },
+            );
+        }
         // Permission requests never auto-approve: they exist to ask the operator (or the
         // auto-reviewer) for an explicit session grant.
         policy.rules.insert(
@@ -122,7 +134,7 @@ pub const SANDBOX_PERMISSION_REQUIRE_ESCALATED: &str = "require_escalated";
 /// permissions.
 pub const REQUEST_PERMISSIONS_TOOL: &str = "request_permissions";
 
-/// The command words a `shell_exec` invocation would run, when the arguments are shaped well
+/// The command words a shell-tool invocation would run, when the arguments are shaped well
 /// enough to evaluate rules. Malformed arguments fall back to the plain tool policy; argument
 /// validation rejects them before any body runs either way.
 pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
@@ -136,7 +148,12 @@ pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
     Some(command)
 }
 
-/// Whether a `shell_exec` call asks to run with escalated permissions.
+/// Whether a tool name belongs to the shell capability (allowlisted process execution).
+pub fn is_shell_tool(name: &str) -> bool {
+    matches!(name, "shell_exec" | "exec_command" | "write_stdin")
+}
+
+/// Whether a shell-tool call asks to run with escalated permissions.
 ///
 /// Phoenix has no OS sandbox backend yet, so escalation is a consent marker: the call requires
 /// an explicit operator (or auto-review) decision before it may run.
@@ -170,6 +187,8 @@ pub struct ToolRegistry {
     rules: phoenix_execpolicy::Policy,
     shell_allowlist: Vec<String>,
     shell_enabled: bool,
+    /// Managed interactive sessions shared by every clone of this registry.
+    unified_exec: std::sync::Arc<phoenix_unified_exec::SessionManager>,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
 }
@@ -200,6 +219,7 @@ impl ToolRegistry {
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
+            unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
         })
@@ -274,6 +294,28 @@ impl ToolRegistry {
                 .with_max_output_bytes(4 * 1024)
                 .with_categories(&["shell", "process"]),
             );
+            specs.push(
+                ToolSpec::new(
+                    "exec_command",
+                    "Run one allowlisted executable as a managed session (pipes by default, a PTY with `tty`). Returns the output produced so far plus a session id while the process is still running; continue it with `write_stdin`. Commands that finish within the wait return immediately.",
+                    json!({"type":"object","properties":{"program":{"type":"string","description":"Allowlisted executable name"},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"},"tty":{"type":"boolean","description":"Allocate a PTY instead of pipes; required for interactive programs"},"yield_time_ms":{"type":"integer","description":"Wait before returning output. Defaults to 10000 ms; effective range is 250-30000 ms (at least 10000 ms on Windows)."},"max_output_tokens":{"type":"integer","description":"Approximate output budget; defaults to 10000 tokens"},"sandbox_permissions":{"type":"string","enum":["use_default","require_escalated"],"description":"`require_escalated` asks the operator to run this command with escalated permissions; approval is required. Defaults to `use_default`."}},"required":["program"],"additionalProperties":false}),
+                    RiskLevel::Destructive,
+                )
+                .with_timeout_ms(EXEC_COMMAND_TIMEOUT_MS)
+                .with_max_output_bytes(UNIFIED_EXEC_OUTPUT_BYTES)
+                .with_categories(&["shell", "process"]),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "write_stdin",
+                    "Write to a managed session and return the output produced since the previous poll. Empty `chars` only polls; the interrupt character ends a non-TTY session.",
+                    json!({"type":"object","properties":{"session_id":{"type":"integer","description":"Session id returned by exec_command"},"chars":{"type":"string","description":"Bytes to write; empty polls for new output"},"yield_time_ms":{"type":"integer","description":"Wait before returning output; defaults to 5000 ms for empty polls and 250 ms otherwise"},"max_output_tokens":{"type":"integer","description":"Approximate output budget; defaults to 10000 tokens"}},"required":["session_id"],"additionalProperties":false}),
+                    RiskLevel::Destructive,
+                )
+                .with_timeout_ms(WRITE_STDIN_TIMEOUT_MS)
+                .with_max_output_bytes(UNIFIED_EXEC_OUTPUT_BYTES)
+                .with_categories(&["shell", "process"]),
+            );
         }
         // `[tools] default_timeout_ms` and `default_max_output_bytes` are hard upper bounds on
         // every built-in, so operators can tighten budgets without editing tool code.
@@ -291,6 +333,7 @@ impl ToolRegistry {
             rules: config.rules.clone(),
             shell_allowlist: config.shell_allowlist.clone(),
             shell_enabled: config.shell_enabled(),
+            unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             specs,
             plugins: std::collections::HashMap::new(),
         })
@@ -363,7 +406,7 @@ impl ToolRegistry {
     /// heuristic decision stands.
     fn decision_for(&self, spec: &ToolSpec, arguments: &Value) -> ToolDecision {
         let base = self.policy.evaluate(spec);
-        if spec.name != "shell_exec" || self.rules.is_empty() {
+        if !matches!(spec.name.as_str(), "shell_exec" | "exec_command") || self.rules.is_empty() {
             return base;
         }
         if matches!(base, ToolDecision::Deny { .. }) {
@@ -524,7 +567,7 @@ impl ToolRegistry {
         }
         // Deep defense for the shell capability: policy may allow the tool, but execution
         // still requires the explicit operator opt-in that produced the spec.
-        if tool == "shell_exec" && !self.shell_enabled {
+        if is_shell_tool(&tool) && !self.shell_enabled {
             let reason = "shell execution is disabled because no explicitly selected supported process sandbox mode is available".to_string();
             return ToolOutcome {
                 call_id,
@@ -617,6 +660,8 @@ impl ToolRegistry {
             "fs_write" => self.execute_fs_write(arguments).await,
             "apply_patch" => self.execute_apply_patch(arguments, patch_delta).await,
             "shell_exec" => self.execute_shell(arguments).await,
+            "exec_command" => self.execute_exec_command(arguments).await,
+            "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
@@ -827,39 +872,16 @@ impl ToolRegistry {
                 "`{program}` is not on the configured shell allowlist"
             ));
         }
-        let mut args = Vec::new();
-        if let Some(value) = arguments.get("args") {
-            let Some(list) = value.as_array() else {
-                return ToolOutput::error("`args` must be an array of strings");
-            };
-            if list.len() > MAX_SHELL_ARGS {
-                return ToolOutput::error(format!(
-                    "at most {MAX_SHELL_ARGS} arguments are allowed"
-                ));
-            }
-            for item in list {
-                let Some(text) = item.as_str() else {
-                    return ToolOutput::error("`args` must contain only strings");
-                };
-                if text.len() > MAX_SHELL_ARG_BYTES {
-                    return ToolOutput::error(format!(
-                        "each argument must be at most {MAX_SHELL_ARG_BYTES} bytes"
-                    ));
-                }
-                args.push(text.to_string());
-            }
-        }
+        let args = match shell_arguments(arguments) {
+            Ok(args) => args,
+            Err(error) => return ToolOutput::error(error),
+        };
         let Some(jail) = &self.jail else {
             return ToolOutput::error("no workspace roots are configured");
         };
-        let cwd = match arguments.get("cwd").and_then(Value::as_str) {
-            Some(raw) if !raw.trim().is_empty() => match jail.resolve_existing(raw.trim()) {
-                Ok(path) if path.is_dir() => path,
-                Ok(_) => return ToolOutput::error("`cwd` is not a directory"),
-                Err(error) => return ToolOutput::error(format!("`cwd` rejected: {error}")),
-            },
-            Some(_) => return ToolOutput::error("`cwd` must be a non-empty path when present"),
-            None => jail.primary_root().to_path_buf(),
+        let cwd = match shell_working_directory(jail, arguments) {
+            Ok(cwd) => cwd,
+            Err(error) => return ToolOutput::error(error),
         };
         run_allowlisted_command(
             program,
@@ -869,6 +891,135 @@ impl ToolRegistry {
             std::time::Duration::from_millis(SHELL_TIMEOUT_MS),
         )
         .await
+    }
+
+    /// Start one allowlisted executable as a managed session (`exec_command`).
+    async fn execute_exec_command(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "program"
+                    | "args"
+                    | "cwd"
+                    | "tty"
+                    | "yield_time_ms"
+                    | "max_output_tokens"
+                    | "sandbox_permissions"
+            ) {
+                return ToolOutput::error(format!("unexpected argument `{key}`"));
+            }
+        }
+        let Some(program) = arguments.get("program").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `program` is missing");
+        };
+        let program = program.trim();
+        if program.is_empty() || program.len() > 260 {
+            return ToolOutput::error("`program` must be non-empty and at most 260 bytes");
+        }
+        if !self
+            .shell_allowlist
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(program))
+        {
+            return ToolOutput::error(format!(
+                "`{program}` is not on the configured shell allowlist"
+            ));
+        }
+        let args = match shell_arguments(arguments) {
+            Ok(args) => args,
+            Err(error) => return ToolOutput::error(error),
+        };
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let cwd = match shell_working_directory(jail, arguments) {
+            Ok(cwd) => cwd,
+            Err(error) => return ToolOutput::error(error),
+        };
+        let tty = match arguments.get("tty") {
+            None => false,
+            Some(Value::Bool(tty)) => *tty,
+            Some(_) => return ToolOutput::error("`tty` must be a boolean"),
+        };
+        let yield_time_ms = match arguments.get("yield_time_ms") {
+            None => DEFAULT_EXEC_YIELD_TIME_MS,
+            Some(value) => match value.as_u64() {
+                Some(yield_time_ms) => yield_time_ms,
+                None => return ToolOutput::error("`yield_time_ms` must be a non-negative integer"),
+            },
+        };
+        let max_output_tokens = match arguments.get("max_output_tokens") {
+            None => DEFAULT_MAX_OUTPUT_TOKENS,
+            Some(value) => match value.as_u64() {
+                Some(tokens) if tokens > 0 => tokens.min(usize::MAX as u64) as usize,
+                _ => return ToolOutput::error("`max_output_tokens` must be a positive integer"),
+            },
+        };
+        let request = phoenix_unified_exec::SpawnRequest {
+            program: program.to_string(),
+            args,
+            cwd,
+            env: shell_environment(),
+            tty,
+        };
+        match self.unified_exec.exec_command(request, yield_time_ms).await {
+            Ok(poll) => exec_poll_output(poll, max_output_tokens),
+            Err(error) => ToolOutput::error(error.to_string()),
+        }
+    }
+
+    /// Write to a managed session and return the output since the previous poll.
+    async fn execute_write_stdin(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        for key in object.keys() {
+            if !matches!(
+                key.as_str(),
+                "session_id" | "chars" | "yield_time_ms" | "max_output_tokens"
+            ) {
+                return ToolOutput::error(format!("unexpected argument `{key}`"));
+            }
+        }
+        let Some(session_id) = arguments.get("session_id").and_then(Value::as_u64) else {
+            return ToolOutput::error("required integer argument `session_id` is missing");
+        };
+        let Ok(session_id) = u32::try_from(session_id) else {
+            return ToolOutput::error("`session_id` is out of range");
+        };
+        let chars = match arguments.get("chars") {
+            None => "",
+            Some(Value::String(chars)) => chars.as_str(),
+            Some(_) => return ToolOutput::error("`chars` must be a string"),
+        };
+        if chars.len() > MAX_STDIN_BYTES {
+            return ToolOutput::error(format!("`chars` must be at most {MAX_STDIN_BYTES} bytes"));
+        }
+        let yield_time_ms = match arguments.get("yield_time_ms") {
+            None => 0,
+            Some(value) => match value.as_u64() {
+                Some(yield_time_ms) => yield_time_ms,
+                None => return ToolOutput::error("`yield_time_ms` must be a non-negative integer"),
+            },
+        };
+        let max_output_tokens = match arguments.get("max_output_tokens") {
+            None => DEFAULT_MAX_OUTPUT_TOKENS,
+            Some(value) => match value.as_u64() {
+                Some(tokens) if tokens > 0 => tokens.min(usize::MAX as u64) as usize,
+                _ => return ToolOutput::error("`max_output_tokens` must be a positive integer"),
+            },
+        };
+        match self
+            .unified_exec
+            .write_stdin(session_id, chars, yield_time_ms)
+            .await
+        {
+            Ok(poll) => exec_poll_output(poll, max_output_tokens),
+            Err(error) => ToolOutput::error(error.to_string()),
+        }
     }
 }
 
@@ -1137,6 +1288,155 @@ fn validate_schema_value(
         }
     }
     Ok(())
+}
+
+/// Parse the `args` argument shared by the shell tools.
+fn shell_arguments(arguments: &Value) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    if let Some(value) = arguments.get("args") {
+        let Some(list) = value.as_array() else {
+            return Err("`args` must be an array of strings".into());
+        };
+        if list.len() > MAX_SHELL_ARGS {
+            return Err(format!("at most {MAX_SHELL_ARGS} arguments are allowed"));
+        }
+        for item in list {
+            let Some(text) = item.as_str() else {
+                return Err("`args` must contain only strings".into());
+            };
+            if text.len() > MAX_SHELL_ARG_BYTES {
+                return Err(format!(
+                    "each argument must be at most {MAX_SHELL_ARG_BYTES} bytes"
+                ));
+            }
+            args.push(text.to_string());
+        }
+    }
+    Ok(args)
+}
+
+/// Resolve the optional `cwd` argument for a shell tool against the workspace jail.
+fn shell_working_directory(jail: &PathJail, arguments: &Value) -> Result<PathBuf, String> {
+    match arguments.get("cwd").and_then(Value::as_str) {
+        Some(raw) if !raw.trim().is_empty() => match jail.resolve_existing(raw.trim()) {
+            Ok(path) if path.is_dir() => Ok(path),
+            Ok(_) => Err("`cwd` is not a directory".into()),
+            Err(error) => Err(format!("`cwd` rejected: {error}")),
+        },
+        Some(_) => Err("`cwd` must be a non-empty path when present".into()),
+        None => Ok(jail.primary_root().to_path_buf()),
+    }
+}
+
+/// The allowlisted environment every shell child inherits.
+fn shell_environment() -> Vec<(String, String)> {
+    SHELL_ENV_ALLOWLIST
+        .iter()
+        .filter_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|value| ((*key).to_string(), value))
+        })
+        .collect()
+}
+
+/// Render one managed-session poll in Codex's header + output shape.
+fn exec_poll_output(
+    poll: phoenix_unified_exec::PollOutput,
+    max_output_tokens: usize,
+) -> ToolOutput {
+    let chunk_id = new_chunk_id();
+    let (body, truncated_tokens) =
+        truncate_to_token_budget(&String::from_utf8_lossy(&poll.output), max_output_tokens);
+    let mut header = vec![
+        format!("Chunk ID: {chunk_id}"),
+        format!("Wall time: {:.4} seconds", poll.wall_time.as_secs_f64()),
+    ];
+    if poll.running {
+        header.push(format!(
+            "Process running with session ID {}",
+            poll.session_id
+        ));
+    } else if let Some(code) = poll.exit_code {
+        header.push(format!("Process exited with code {code}"));
+    }
+    if let Some(tokens) = truncated_tokens {
+        header.push(format!("Original token count: {tokens}"));
+    }
+    header.push("Output:".to_string());
+    let structured = json!({
+        "chunk_id": chunk_id,
+        "wall_time_seconds": poll.wall_time.as_secs_f64(),
+        "session_id": if poll.running { Some(poll.session_id) } else { None },
+        "exit_code": poll.exit_code,
+        "original_token_count": truncated_tokens,
+        "omitted_bytes": poll.omitted_bytes,
+    });
+    ToolOutput::ok(format!("{}\n{body}", header.join("\n"))).with_structured(structured)
+}
+
+/// Middle-truncate text to an approximate token budget, reporting the original token count
+/// when truncation happened (Codex's `Warning: truncated output ...` shape).
+fn truncate_to_token_budget(text: &str, max_tokens: usize) -> (String, Option<usize>) {
+    let budget = max_tokens
+        .saturating_mul(4)
+        .clamp(1_024, UNIFIED_EXEC_OUTPUT_BYTES);
+    if text.len() <= budget {
+        return (text.to_string(), None);
+    }
+    let original_tokens = phoenix_unified_exec::approx_tokens(text.len());
+    let head_budget = budget * 3 / 5;
+    let tail_budget = budget - head_budget;
+    let head = truncate_head(text, head_budget);
+    let tail = truncate_tail(text, tail_budget);
+    let omitted = text.len().saturating_sub(head.len() + tail.len());
+    let marker = phoenix_unified_exec::format_output_omission_marker(omitted);
+    (
+        format!(
+            "Warning: truncated output (original token count: {original_tokens})\n{head}\n{marker}\n{tail}"
+        ),
+        Some(original_tokens),
+    )
+}
+
+/// Keep the first `budget` bytes on a UTF-8 boundary.
+fn truncate_head(text: &str, budget: usize) -> &str {
+    if text.len() <= budget {
+        return text;
+    }
+    let mut end = budget;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Keep the last `budget` bytes on a UTF-8 boundary.
+fn truncate_tail(text: &str, budget: usize) -> &str {
+    if text.len() <= budget {
+        return text;
+    }
+    let mut start = text.len() - budget;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+/// A short opaque id for one session poll (Codex reports a chunk id per response).
+fn new_chunk_id() -> String {
+    use sha2::Digest as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let digest = sha2::Sha256::digest(format!("{now}:{sequence}").as_bytes());
+    digest[..3]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Run one allowlisted program without a shell. The child inherits only an allowlisted
@@ -2635,6 +2935,209 @@ mod tests {
         assert!(quick_timeout.is_error);
         assert!(quick_timeout.content.contains("timeout"));
         assert_eq!(structured(&quick_timeout)["timed_out"], true);
+    }
+
+    fn managed_shell_registry(dir: &std::path::Path, program: &str) -> ToolRegistry {
+        ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program.into()],
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn exec_command_returns_output_and_the_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo".into(), "managed".into()])
+        } else {
+            ("echo", vec!["managed".into()])
+        };
+        let registry = managed_shell_registry(dir.path(), program);
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                "exec_command",
+                json!({"program": program, "args": args, "yield_time_ms": 250}),
+            ))
+            .await;
+        match &outcome.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(!output.is_error, "{}", output.content);
+                assert!(
+                    output.content.contains("Process exited with code 0"),
+                    "{}",
+                    output.content
+                );
+                assert!(output.content.contains("managed"), "{}", output.content);
+                let structured = structured(output);
+                assert_eq!(structured["exit_code"], 0);
+                assert!(structured["session_id"].is_null());
+            }
+            other => panic!("expected output, got {other:?}"),
+        }
+        // An exited session stays readable until the process cap prunes it.
+        assert_eq!(registry.unified_exec.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn exec_command_keeps_a_live_session_until_write_stdin_ends_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("ping", vec!["-n".into(), "30".into(), "127.0.0.1".into()])
+        } else {
+            ("sleep", vec!["30".into()])
+        };
+        let registry = managed_shell_registry(dir.path(), program);
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                "exec_command",
+                json!({"program": program, "args": args, "yield_time_ms": 250}),
+            ))
+            .await;
+        let session_id = match &outcome.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(!output.is_error, "{}", output.content);
+                assert!(
+                    output.content.contains("Process running with session ID"),
+                    "{}",
+                    output.content
+                );
+                structured(output)["session_id"]
+                    .as_u64()
+                    .expect("a live session is reported")
+            }
+            other => panic!("expected output, got {other:?}"),
+        };
+
+        // Pipe sessions accept no text input, only the interrupt character.
+        let rejected = registry
+            .invoke(ToolInvocation::new(
+                "call-2",
+                "write_stdin",
+                json!({"session_id": session_id, "chars": "hello", "yield_time_ms": 250}),
+            ))
+            .await;
+        match &rejected.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(output.is_error);
+                assert!(
+                    output.content.contains("without a TTY"),
+                    "{}",
+                    output.content
+                );
+            }
+            other => panic!("expected output, got {other:?}"),
+        }
+
+        let interrupted = registry
+            .invoke(ToolInvocation::new(
+                "call-3",
+                "write_stdin",
+                json!({"session_id": session_id, "chars": "\u{3}", "yield_time_ms": 250}),
+            ))
+            .await;
+        match &interrupted.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(!output.is_error, "{}", output.content);
+                let structured = structured(output);
+                assert!(
+                    structured["session_id"].is_null(),
+                    "the interrupted session no longer runs: {structured}"
+                );
+            }
+            other => panic!("expected output, got {other:?}"),
+        }
+
+        let unknown = registry
+            .invoke(ToolInvocation::new(
+                "call-4",
+                "write_stdin",
+                json!({"session_id": 999_999_u32, "chars": ""}),
+            ))
+            .await;
+        match &unknown.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(output.is_error);
+                assert!(
+                    output.content.contains("unknown session id"),
+                    "{}",
+                    output.content
+                );
+            }
+            other => panic!("expected output, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn exec_command_can_allocate_a_tty() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            (
+                "cmd",
+                vec!["/C".into(), "echo".into(), "tty-managed".into()],
+            )
+        } else {
+            ("echo", vec!["tty-managed".into()])
+        };
+        let registry = managed_shell_registry(dir.path(), program);
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                "exec_command",
+                json!({"program": program, "args": args, "tty": true, "yield_time_ms": 250}),
+            ))
+            .await;
+        match &outcome.result {
+            ToolCallResult::Output { output, .. } => {
+                assert!(!output.is_error, "{}", output.content);
+                assert!(output.content.contains("tty-managed"), "{}", output.content);
+                assert!(
+                    output.content.contains("Process exited with code 0"),
+                    "{}",
+                    output.content
+                );
+            }
+            other => panic!("expected output, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn execpolicy_rules_apply_to_exec_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo".into(), "ruled".into()])
+        } else {
+            ("echo", vec!["ruled".into()])
+        };
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program.into()],
+            rules: parse_rules(&format!(
+                "prefix_rule(pattern = [\"{program}\"], decision = \"prompt\", justification = \"needs review\")\n"
+            )),
+            ..Default::default()
+        })
+        .unwrap();
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                "exec_command",
+                json!({"program": program, "args": args}),
+            ))
+            .await;
+        match &outcome.result {
+            ToolCallResult::ApprovalRequired { reason } => {
+                assert!(reason.contains("requires approval"), "{reason}");
+            }
+            other => panic!("expected an approval-required result, got {other:?}"),
+        }
     }
 
     #[tokio::test]

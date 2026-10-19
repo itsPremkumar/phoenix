@@ -970,8 +970,21 @@ fn tool_item(
         call_id.to_string()
     };
     let details = match tool {
-        "shell_exec" => ExecItemDetails::CommandExecution {
+        "shell_exec" | "exec_command" => ExecItemDetails::CommandExecution {
             command: shell_command_display(arguments, completion),
+            aggregated_output: completion.map(command_output_text).unwrap_or_default(),
+            exit_code: completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("exit_code"))
+                .and_then(Value::as_i64),
+            status: match completion {
+                None => CommandExecutionStatus::InProgress,
+                Some(completion) if completion.is_error => CommandExecutionStatus::Failed,
+                Some(_) => CommandExecutionStatus::Completed,
+            },
+        },
+        "write_stdin" => ExecItemDetails::CommandExecution {
+            command: write_stdin_display(arguments),
             aggregated_output: completion.map(command_output_text).unwrap_or_default(),
             exit_code: completion
                 .and_then(|completion| completion.structured.as_ref())
@@ -1133,6 +1146,20 @@ fn quote_argument(argument: &str) -> String {
         format!("\"{argument}\"")
     } else {
         argument.to_string()
+    }
+}
+
+fn write_stdin_display(arguments: &Value) -> String {
+    let session_id = arguments
+        .get("session_id")
+        .and_then(Value::as_u64)
+        .map(|session_id| session_id.to_string())
+        .unwrap_or_else(|| "?".to_string());
+    match arguments.get("chars").and_then(Value::as_str) {
+        Some(chars) if !chars.is_empty() => {
+            format!("write_stdin session {session_id} ({} bytes)", chars.len())
+        }
+        _ => format!("write_stdin session {session_id} (poll)"),
     }
 }
 

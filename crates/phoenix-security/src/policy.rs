@@ -76,6 +76,8 @@ impl PermissionPolicy {
     pub fn sandbox() -> Self {
         let mut denied = HashSet::new();
         denied.insert("shell_exec".to_string());
+        denied.insert("exec_command".to_string());
+        denied.insert("write_stdin".to_string());
         denied.insert("credential_request_tool".to_string());
         Self {
             default_action: PolicyAction::Deny,

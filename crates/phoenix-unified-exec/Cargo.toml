@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-unified-exec"
+description = "Managed interactive process sessions: head/tail output buffers, clamped yields, pipes and PTY"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+portable-pty.workspace = true
+rand.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
