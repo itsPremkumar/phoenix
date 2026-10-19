@@ -124,13 +124,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::AppServer) => match app_server::run() {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+        Some(cli::Command::AppServer(args)) => {
+            if args.print_startup_config {
+                match app_server::print_startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match app_server::run() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
             }
-        },
+        }
         Some(cli::Command::Board(args)) => {
             let result = match args.command {
                 cli::BoardSubcommand::List(a) => {
@@ -158,6 +170,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
+                cli::McpSubcommand::Refresh(a) => mcp::refresh(a.json).await,
                 cli::McpSubcommand::Call(a) => {
                     mcp::call(&a.server, &a.tool, a.arguments.as_deref().unwrap_or("")).await
                 }

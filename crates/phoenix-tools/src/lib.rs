@@ -477,20 +477,13 @@ impl ToolRegistry {
                 continue;
             }
             self.mcp.register_config(server.clone()).await;
-            let tools = match self.mcp.start(&server.id).await {
-                Ok(client) => match client.list_tools().await {
-                    Ok(tools) => tools,
-                    Err(error) => {
-                        warnings.push(format!(
-                            "mcp server `{}` failed to list tools: {error}",
-                            server.id
-                        ));
-                        continue;
-                    }
-                },
+            // The catalog is cached: the first turn pays the `tools/list` round-trip, the
+            // later ones reuse it until the server reports a change.
+            let tools = match self.mcp.tools(&server.id).await {
+                Ok(tools) => tools,
                 Err(error) => {
                     warnings.push(format!(
-                        "mcp server `{}` failed to start: {error}",
+                        "mcp server `{}` failed to list tools: {error}",
                         server.id
                     ));
                     continue;

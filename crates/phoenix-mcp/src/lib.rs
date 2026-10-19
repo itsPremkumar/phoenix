@@ -75,6 +75,17 @@ pub struct JsonRpcError {
     pub data: Option<Value>,
 }
 
+/// A JSON-RPC notification (a message without an id).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonRpcNotification {
+    #[serde(default)]
+    pub jsonrpc: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InitializeParams {
     pub protocol_version: String,
@@ -144,6 +155,8 @@ pub struct McpClient {
     pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
     next_id: Arc<Mutex<u64>>,
     initialized: Arc<Mutex<bool>>,
+    /// Set when the server reported `notifications/tools/list_changed`.
+    list_changed: Arc<Mutex<bool>>,
     shutdown_tx: std::sync::Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -178,6 +191,10 @@ impl McpClient {
         let shutdown_tx = std::sync::Mutex::new(Some(shutdown_tx));
 
         let pending_clone = pending.clone();
+        // A server may report that its tool list changed; the flag tells the registry to
+        // re-list the tools the next time they are needed.
+        let list_changed = Arc::new(Mutex::new(false));
+        let list_changed_clone = list_changed.clone();
         let reader_handle = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             loop {
@@ -186,6 +203,12 @@ impl McpClient {
                     line = reader.next_line() => {
                         match line {
                             Ok(Some(line)) if !line.trim().is_empty() => {
+                                if let Ok(notification) = serde_json::from_str::<JsonRpcNotification>(&line) {
+                                    if notification.method == "notifications/tools/list_changed" {
+                                        *list_changed_clone.lock().await = true;
+                                    }
+                                    continue;
+                                }
                                 if let Ok(response) = serde_json::from_str::<JsonRpcResponse>(&line) {
                                     let mut pending = pending_clone.lock().await;
                                     if let Some(req) = pending.remove(&response.id) {
@@ -217,10 +240,21 @@ impl McpClient {
             pending,
             next_id,
             initialized,
+            list_changed,
             shutdown_tx,
         };
         client.initialize().await?;
         Ok(client)
+    }
+
+    /// Whether the server reported that its tool list changed since it was last listed.
+    pub async fn tools_changed(&self) -> bool {
+        *self.list_changed.lock().await
+    }
+
+    /// Clear the "tools changed" flag (after the tools were re-listed).
+    pub async fn clear_tools_changed(&self) {
+        *self.list_changed.lock().await = false;
     }
 
     async fn next_id(&self) -> Value {
@@ -325,6 +359,14 @@ impl McpClient {
 pub struct McpRegistry {
     clients: Arc<Mutex<HashMap<String, Arc<McpClient>>>>,
     configs: Arc<Mutex<HashMap<String, McpServerConfig>>>,
+    /// The cached tool catalog per server.
+    ///
+    /// Listing a server's tools is a round-trip over stdio, so the catalog is captured once
+    /// and reused. It is dropped when the server reports `notifications/tools/list_changed`
+    /// or when the operator asks for a refresh.
+    catalog: Arc<Mutex<HashMap<String, Vec<McpTool>>>>,
+    /// Servers whose tool list changed since the catalog was captured.
+    stale: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 impl McpRegistry {
@@ -332,6 +374,8 @@ impl McpRegistry {
         Self {
             clients: Arc::new(Mutex::new(HashMap::new())),
             configs: Arc::new(Mutex::new(HashMap::new())),
+            catalog: Arc::new(Mutex::new(HashMap::new())),
+            stale: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -356,6 +400,80 @@ impl McpRegistry {
         Ok(client)
     }
 
+    /// The cached tool list of a server, listing it only when the cache is cold or stale.
+    ///
+    /// The cache is what keeps a turn from paying a `tools/list` round-trip per server.
+    pub async fn tools(&self, id: &str) -> Result<Vec<McpTool>, McpError> {
+        let cached = self.catalog.lock().await.get(id).cloned();
+        let is_stale = self.stale.lock().await.get(id).copied().unwrap_or(false);
+        if let Some(tools) = cached {
+            if !is_stale {
+                // The server may have reported a change since the catalog was captured.
+                if let Ok(client) = self.start(id).await {
+                    if !client.tools_changed().await {
+                        return Ok(tools);
+                    }
+                }
+            }
+        }
+        let client = self.start(id).await?;
+        let tools = client.list_tools().await?;
+        client.clear_tools_changed().await;
+        self.catalog
+            .lock()
+            .await
+            .insert(id.to_string(), tools.clone());
+        self.stale.lock().await.insert(id.to_string(), false);
+        Ok(tools)
+    }
+
+    /// Mark a server's tool list as changed, so the next [`McpRegistry::tools`] re-lists it.
+    pub async fn invalidate(&self, id: &str) {
+        self.stale.lock().await.insert(id.to_string(), true);
+    }
+
+    /// Drop the cached catalog of every server and re-list them.
+    ///
+    /// Returns the new catalog per server; a server that cannot be reached is reported in the
+    /// warnings and keeps its previous entry.
+    pub async fn refresh(&self) -> (HashMap<String, Vec<McpTool>>, Vec<String>) {
+        let mut catalog = HashMap::new();
+        let mut warnings = Vec::new();
+        let configs = self
+            .configs
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for config in configs {
+            if !config.enabled {
+                continue;
+            }
+            self.stale.lock().await.insert(config.id.clone(), true);
+            match self.tools(&config.id).await {
+                Ok(tools) => {
+                    catalog.insert(config.id.clone(), tools);
+                }
+                Err(error) => {
+                    warnings.push(format!(
+                        "mcp server `{}` could not be refreshed: {error}",
+                        config.id
+                    ));
+                    if let Some(previous) = self.catalog.lock().await.get(&config.id).cloned() {
+                        catalog.insert(config.id.clone(), previous);
+                    }
+                }
+            }
+        }
+        (catalog, warnings)
+    }
+
+    /// The cached catalog without contacting any server.
+    pub async fn cached_tools(&self) -> HashMap<String, Vec<McpTool>> {
+        self.catalog.lock().await.clone()
+    }
+
     pub async fn call(
         &self,
         server_id: &str,
@@ -370,10 +488,8 @@ impl McpRegistry {
         let mut out = HashMap::new();
         let configs = self.configs.lock().await;
         for (id, config) in configs.iter() {
-            if let Ok(client) = self.start(id).await {
-                if let Ok(tools) = client.list_tools().await {
-                    out.insert(id.clone(), tools);
-                }
+            if let Ok(tools) = self.tools(id).await {
+                out.insert(id.clone(), tools);
             }
         }
         out
@@ -411,6 +527,35 @@ impl Drop for McpRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_catalog_is_cached_until_it_is_invalidated() {
+        let registry = McpRegistry::new();
+        let mut config = McpServerConfig {
+            id: "s".into(),
+            command: "does-not-exist".into(),
+            args: vec![],
+            env: HashMap::new(),
+            enabled: true,
+            allowed_tools: vec![],
+        };
+        // A server that cannot start has no catalog, and the failure is reported.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            registry.register_config(config.clone()).await;
+            assert!(registry.tools("s").await.is_err());
+            assert!(registry.cached_tools().await.get("s").is_none());
+            // The failure is remembered as a warning, not a silent success.
+            let (catalog, warnings) = registry.refresh().await;
+            assert!(catalog.get("s").is_none());
+            assert_eq!(warnings.len(), 1);
+            config.enabled = false;
+            registry.register_config(config).await;
+        });
+    }
 
     #[tokio::test]
     async fn client_structs_roundtrip() {

@@ -39,6 +39,73 @@ pub fn run() -> Result<()> {
     runtime.block_on(serve(config, store))
 }
 
+/// Print the startup requirements as JSON without starting the server.
+///
+/// This is the one-shot configuration discovery an editor performs before it decides
+/// whether it can talk to Phoenix at all: it validates the configuration and reports the
+/// providers, models, tools and workspace roots that are available.
+pub fn print_startup_config() -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let errors = config.validate();
+    let requirements = serde_json::json!({
+        "appServerVersion": env!("CARGO_PKG_VERSION"),
+        "configRequirements": {
+            "valid": errors.is_empty(),
+            "errors": errors
+                .iter()
+                .map(|error| serde_json::json!({
+                    "path": error.path,
+                    "message": error.message,
+                }))
+                .collect::<Vec<_>>(),
+            "providers": config
+                .providers
+                .iter()
+                .filter(|provider| provider.enabled)
+                .map(|provider| serde_json::json!({
+                    "id": provider.id,
+                    "kind": provider.kind.as_str(),
+                    "baseUrl": provider.base_url,
+                    "hasApiKey": !provider.api_key.is_empty(),
+                }))
+                .collect::<Vec<_>>(),
+            "models": config
+                .models
+                .iter()
+                .map(|model| serde_json::json!({
+                    "id": model.id,
+                    "provider": model.provider,
+                    "model": model.model,
+                    "aliases": model.aliases,
+                }))
+                .collect::<Vec<_>>(),
+            "defaultModel": config.default_model,
+            "workspaceRoots": config
+                .security
+                .workspace_roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect::<Vec<_>>(),
+            "shellEnabled": config.security.allow_shell,
+            "processSandbox": format!("{:?}", config.security.process_sandbox),
+            "mcpServers": config
+                .tools
+                .mcp_servers
+                .iter()
+                .map(|server| serde_json::json!({
+                    "id": server.id,
+                    "enabled": server.enabled,
+                }))
+                .collect::<Vec<_>>(),
+        },
+    });
+    println!("{}", serde_json::to_string_pretty(&requirements)?);
+    if !errors.is_empty() {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 async fn serve(config: Config, store: Store) -> Result<()> {
     let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(&config, Some(usage_sink), None)
@@ -47,7 +114,11 @@ async fn serve(config: Config, store: Store) -> Result<()> {
         crate::setup::build_tooling(&config, store.clone(), false)
             .await
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
-    let agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
+    let reviewer = crate::setup::guardian_approval_reviewer(&config, &models);
+    let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
+    if let Some(reviewer) = reviewer {
+        agent = agent.with_approval_reviewer(reviewer);
+    }
     let mut server = AppServer {
         config,
         store,

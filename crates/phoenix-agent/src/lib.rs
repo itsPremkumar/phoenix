@@ -25,7 +25,8 @@ use tokio_util::sync::CancellationToken;
 
 mod approvals;
 pub use approvals::{
-    approval_keys, parse_review_answer, ApprovalKey, ApprovalStore, ReviewAnswer, ReviewDecision,
+    approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
+    ReviewDecision,
 };
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
@@ -92,6 +93,8 @@ pub struct AgentRunner {
     identity: Option<TaskIdentity>,
     approvals: Arc<ApprovalStore>,
     auto_review: bool,
+    /// An optional reviewer that may decide approval requests before they reach an operator.
+    approval_reviewer: Option<Arc<dyn ApprovalReviewer>>,
     delegation_depth: u8,
     delegation_slots: Arc<Semaphore>,
     delegated_child: bool,
@@ -114,6 +117,7 @@ impl AgentRunner {
             identity: None,
             approvals: Arc::new(ApprovalStore::new()),
             auto_review: false,
+            approval_reviewer: None,
             delegation_depth: 0,
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
@@ -132,6 +136,16 @@ impl AgentRunner {
     /// instead of parking them for a human decision.
     pub fn with_auto_review(mut self, enabled: bool) -> Self {
         self.auto_review = enabled;
+        self
+    }
+
+    /// Install a reviewer that may decide approval requests.
+    ///
+    /// The reviewer is consulted before the call is parked: an approval it grants runs the
+    /// call, a rejection is reported as a denial, and only the calls it could not decide
+    /// reach the operator. A reviewer that fails must deny.
+    pub fn with_approval_reviewer(mut self, reviewer: Arc<dyn ApprovalReviewer>) -> Self {
+        self.approval_reviewer = Some(reviewer);
         self
     }
 
@@ -947,6 +961,29 @@ impl AgentRunner {
                     CallResolution::Outcome(outcome)
                 }
             });
+        }
+        // A guardian reviewer decides the call before an operator sees it.
+        if let Some(reviewer) = &self.approval_reviewer {
+            let decision = reviewer.review(call, &reason).await;
+            match decision {
+                ReviewDecision::Denied => {
+                    return Ok(CallResolution::Outcome(ToolOutcome {
+                        call_id: call.id.clone(),
+                        tool: call.name.clone(),
+                        decision: phoenix_core::ToolDecision::Ask { reason },
+                        approval: ApprovalState::Denied,
+                        result: ToolCallResult::Denied {
+                            reason: "the guardian reviewer denied the call".to_string(),
+                        },
+                    }));
+                }
+                ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
+                    let outcome = self
+                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation)
+                        .await;
+                    return Ok(CallResolution::Outcome(outcome));
+                }
+            }
         }
         // Validate before persisting: a parked approval must describe a call that could run.
         self.tools
@@ -2104,6 +2141,27 @@ impl AgentRunner {
             {
                 request = request.with_max_tokens(max_tokens);
             }
+            // The reasoning effort follows the run's setting; an override changes it for
+            // every later request of the run, exactly like a mid-thread configuration
+            // update in Codex.
+            if let Some(effort) = self
+                .config
+                .agent
+                .reasoning_effort
+                .as_deref()
+                .and_then(phoenix_models::ReasoningEffort::parse)
+            {
+                request.reasoning_effort = Some(effort);
+            }
+            // The model-request hooks are observation-only: their output is reported, never
+            // interpreted as control flow.
+            for note in self.tools.run_hooks(
+                phoenix_hooks::HookEvent::PreModelRequest,
+                None,
+                &serde_json::json!({ "model": model_id, "step": step }),
+            ) {
+                tracing::info!(%note, "model request hook");
+            }
             let response = if let Some(event_tx) = events.as_ref() {
                 let stream = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
@@ -2167,6 +2225,20 @@ impl AgentRunner {
             };
             self.record_step_hierarchy(&budget);
             self.record_usage_hierarchy(&budget, &response.usage);
+            for note in self.tools.run_hooks(
+                phoenix_hooks::HookEvent::PostModelRequest,
+                None,
+                &serde_json::json!({
+                    "model": model_id,
+                    "step": step,
+                    "usage": {
+                        "input_tokens": response.usage.input_tokens,
+                        "output_tokens": response.usage.output_tokens,
+                    },
+                }),
+            ) {
+                tracing::info!(%note, "model response hook");
+            }
             if response.tool_calls.is_empty() {
                 let assistant = Message::assistant(response.content);
                 let row = message_row(thread_id, Some(run_id), &assistant)?;

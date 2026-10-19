@@ -168,6 +168,43 @@ pub async fn sandbox_policy_with_proxy(
     Ok((policy, Vec::new()))
 }
 
+/// Build the guardian's approval reviewer when the operator enabled it.
+///
+/// The reviewer decides approval requests before they reach an operator, exactly like the
+/// upstream guardian: an approved call runs, a rejected call is denied, and a reviewer that
+/// cannot answer denies. The decision is fail-closed.
+pub fn guardian_approval_reviewer(
+    config: &Config,
+    models: &phoenix_models::ModelRouter,
+) -> Option<std::sync::Arc<dyn phoenix_agent::ApprovalReviewer>> {
+    if !config.orchestrator.guardian {
+        return None;
+    }
+    let models = models.clone();
+    let reviewer = std::sync::Arc::new(phoenix_orchestrator::guardian::ModelReviewer::new(
+        move |prompt: String| {
+            let models = models.clone();
+            async move {
+                let model = models.default_model().ok_or_else(|| {
+                    phoenix_core::PhoenixError::Config(
+                        "the guardian reviewer needs a default model".into(),
+                    )
+                })?;
+                let request = phoenix_models::ChatRequest::new(
+                    model,
+                    vec![phoenix_core::Message::user(prompt)],
+                );
+                let response = models.complete(&request).await?;
+                Ok(response.content)
+            }
+        },
+    ));
+    let reviewer = std::sync::Arc::new(phoenix_orchestrator::guardian::AgentApprovalReviewer::new(
+        reviewer,
+    ));
+    Some(reviewer)
+}
+
 /// Assemble the linked plugin host and the bounded tool registry for one process.
 ///
 /// The execpolicy `.rules` layers are loaded here and travel to every registry built from the

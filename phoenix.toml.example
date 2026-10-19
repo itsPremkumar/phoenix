@@ -52,8 +52,14 @@ max_concurrency = 4
 max_delegation_depth = 2
 # Collaboration mode: single | pair (worker + reviewer) | swarm (keyed plan DAG).
 # collaboration = "single"
-# Require a guardian review before a task is marked complete.
+# Require a guardian review before a task is marked complete. The guardian also decides
+# approval requests, so fewer calls reach the operator.
 # guardian = false
+
+# Terminal interface theme and key bindings.
+# [orchestrator.tui]
+# theme = "default"     # default | mono | night
+# keymap = { newline = "alt+enter", toggle_diff = "ctrl+d" }
 
 [[providers]]
 id = "openai-compatible"
@@ -144,6 +150,9 @@ shell_allowlist = []
 
 [agent]
 max_steps = 6
+# The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
+# provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
+# reasoning_effort = "medium"
 # Resource budget checked before every model and tool call. Unset limits are unlimited.
 # [agent.budget]
 # max_total_tokens = 400000

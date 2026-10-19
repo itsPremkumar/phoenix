@@ -43,6 +43,52 @@ pub async fn list(json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Run `phoenix mcp refresh`.
+///
+/// The refresh re-lists every server's tools and reports what changed, so an operator can
+/// see that a server added or removed a tool without restarting the process.
+pub async fn refresh(json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let registry = McpRegistry::new();
+    for server in config.tools.mcp_servers {
+        registry.register_config(server).await;
+    }
+    let (catalog, warnings) = registry.refresh().await;
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
+    }
+    if json {
+        let payload: Vec<_> = catalog
+            .iter()
+            .map(|(server, tools)| {
+                serde_json::json!({
+                    "server": server,
+                    "tools": tools
+                        .iter()
+                        .map(|tool| serde_json::json!({
+                            "name": tool.name,
+                            "description": tool.description,
+                        }))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    if catalog.is_empty() {
+        println!("(no MCP server answered)");
+        return Ok(());
+    }
+    for (server, tools) in catalog {
+        println!("{server}: {} tool(s)", tools.len());
+        for tool in tools {
+            println!("  {}", tool.name);
+        }
+    }
+    Ok(())
+}
+
 /// Run `phoenix mcp call SERVER TOOL [JSON]`.
 pub async fn call(server_id: &str, tool: &str, arguments: &str) -> Result<()> {
     let config = Config::load().unwrap_or_default();

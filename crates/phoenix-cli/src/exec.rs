@@ -112,6 +112,15 @@ async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
             }
         }
     }
+    if let Some(effort) = args.reasoning_effort.as_deref() {
+        let effort = effort.trim().to_ascii_lowercase();
+        if phoenix_models::ReasoningEffort::parse(&effort).is_none() {
+            bail!(
+                "`--reasoning-effort {effort}` is not valid; expected minimal, low, medium or high"
+            );
+        }
+        config.agent.reasoning_effort = Some(effort);
+    }
     apply_security_flags(&mut config, &args);
     let errors = config.validate();
     if !errors.is_empty() {
@@ -633,8 +642,12 @@ async fn execute_turn(
         setup::build_tooling(config, store.clone(), args.ignore_rules)
             .await
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
-    let agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
+    let reviewer = setup::guardian_approval_reviewer(config, &models);
+    let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
         .with_auto_review(args.approve_for_me);
+    if let Some(reviewer) = reviewer {
+        agent = agent.with_approval_reviewer(reviewer);
+    }
 
     let prompt = match &output_schema {
         Some(schema) => prompt_with_output_schema(prompt, schema),
@@ -2034,6 +2047,7 @@ mod tests {
             ephemeral: false,
             skip_git_repo_check: false,
             model: None,
+            reasoning_effort: None,
             cd: None,
             add_dirs: Vec::new(),
             profile: None,

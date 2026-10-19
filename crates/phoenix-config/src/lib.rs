@@ -1035,8 +1035,13 @@ pub struct AgentConfig {
     /// so the next model request learns the previous turn was interrupted.
     #[serde(default = "default_interrupt_message")]
     pub interrupt_message: bool,
+    /// The sampling temperature.
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// The reasoning effort used for model requests: `minimal`, `low`, `medium` or `high`.
+    /// Unset leaves the provider's default.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     /// Resource budget enforced before every model and tool call. Unset fields are unlimited.
     #[serde(default)]
     pub budget: Budget,
@@ -1057,6 +1062,7 @@ impl Default for AgentConfig {
             verifier_enabled: false,
             interrupt_message: default_interrupt_message(),
             temperature: None,
+            reasoning_effort: None,
             budget: Budget::default(),
             compaction_threshold: default_compaction_threshold(),
             compaction_keep_recent: default_compaction_keep_recent(),
@@ -1237,6 +1243,30 @@ pub struct OrchestratorConfig {
     /// Run a guardian review before a task is marked complete.
     #[serde(default)]
     pub guardian: bool,
+    /// Terminal interface settings (theme and key bindings).
+    #[serde(default)]
+    pub tui: TuiConfig,
+}
+
+/// The terminal interface settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TuiConfig {
+    /// The colour theme: `default`, `mono` or `night`.
+    #[serde(default = "default_tui_theme")]
+    pub theme: String,
+    /// Key bindings as `action = "binding"` pairs.
+    #[serde(default)]
+    pub keymap: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            theme: default_tui_theme(),
+            keymap: std::collections::BTreeMap::new(),
+        }
+    }
 }
 
 impl Default for OrchestratorConfig {
@@ -1247,6 +1277,7 @@ impl Default for OrchestratorConfig {
             max_delegation_depth: default_delegation_depth(),
             collaboration: default_collaboration_mode(),
             guardian: false,
+            tui: TuiConfig::default(),
         }
     }
 }
@@ -1324,6 +1355,10 @@ fn default_compaction_keep_recent() -> usize {
 
 fn default_web_search_backend() -> String {
     "duckduckgo".into()
+}
+
+fn default_tui_theme() -> String {
+    "default".into()
 }
 
 /// Errors raised during configuration loading.

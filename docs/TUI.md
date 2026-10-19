@@ -24,7 +24,11 @@ they are presented.
 |---|---|
 | printable characters | type into the composer |
 | `Enter` | send the composer line as a turn |
+| `Alt+Enter` | insert a line break in the composer |
 | `Backspace` | delete the last character |
+| `PageUp` / `PageDown` | scroll the transcript back and forth |
+| `Home` / `End` | jump to the oldest entry / back to the tail |
+| `Ctrl+D` | show or hide the diff pane |
 | `Ctrl-C` | interrupt the active turn (a second `Ctrl-C` with no turn running quits) |
 | `y` / `n` / `Esc` | answer a pending approval (allow / deny / deny) |
 
@@ -57,10 +61,24 @@ database; `phoenix trace THREAD_ID` replays it.
 
 ## Limitations
 
-- The composer is single-line; there is no multi-line editing yet.
-- The transcript is not scrollable with the keyboard — it always shows the tail.
+- The composer is single-line by default; `Alt+Enter` inserts a line break, and the
+  configured `send` binding submits the whole buffer.
 - Tool output is shown as its first line only.
-- Theme and keymap are not configurable yet.
+- The diff pane shows the last turn's diff; it is not a scrollable diff viewer.
 
-These are the remaining Phase 6 items; the rendering, the streaming, the approval flow and
-the interruption path are implemented and covered by snapshot tests.
+These are the remaining Phase 6 items; the rendering, the streaming, the approval flow, the
+interruption path, the scrolling, the diff pane and the themes are implemented and covered by
+snapshot tests.
+
+## Configuration
+
+`[orchestrator.tui]` selects the theme and the key bindings:
+
+```toml
+[orchestrator.tui]
+theme = "night"          # default | mono | night
+keymap = { newline = "alt+enter", toggle_diff = "ctrl+d" }
+```
+
+An unknown theme name leaves the current theme in place; an unknown key binding name is
+ignored.

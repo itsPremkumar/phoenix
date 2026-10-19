@@ -52,7 +52,7 @@ pub enum Command {
     /// Read and post inter-agent board messages.
     Board(BoardArgs),
     /// Run the JSON-RPC app server over stdio.
-    AppServer,
+    AppServer(AppServerArgs),
     /// Replay persisted rollout events for a thread.
     Trace(TraceArgs),
     /// Inspect persisted threads.
@@ -165,6 +165,14 @@ pub struct ModelsListArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct AppServerArgs {
+    /// Validate the configuration and print the startup requirements as JSON, without
+    /// starting the server.
+    #[arg(long = "print-startup-config")]
+    pub print_startup_config: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct TraceArgs {
     /// Thread id to replay.
     pub thread_id: String,
@@ -227,8 +235,16 @@ pub struct McpArgs {
 pub enum McpSubcommand {
     /// List configured MCP servers.
     List(McpListArgs),
+    /// Re-list every server's tools and report the catalog.
+    Refresh(McpRefreshArgs),
     /// Call a tool on a configured MCP server.
     Call(McpCallArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct McpRefreshArgs {
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -478,6 +494,10 @@ pub struct ExecArgs {
     /// Model to use (must name a configured `[[models]]` id).
     #[arg(short = 'm', long = "model", global = true)]
     pub model: Option<String>,
+
+    /// Reasoning effort for this run: minimal, low, medium or high.
+    #[arg(long = "reasoning-effort", value_name = "LEVEL", global = true)]
+    pub reasoning_effort: Option<String>,
 
     /// Use this directory as the working root before loading configuration.
     #[arg(short = 'C', long = "cd", value_name = "DIR", global = true)]
@@ -821,7 +841,15 @@ mod tests {
             Cli::try_parse_from(["phoenix", "app-server"])
                 .unwrap()
                 .command,
-            Some(Command::AppServer)
+            Some(Command::AppServer(_))
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "app-server", "--print-startup-config"])
+                .unwrap()
+                .command,
+            Some(Command::AppServer(AppServerArgs {
+                print_startup_config: true
+            }))
         ));
         assert!(matches!(
             Cli::try_parse_from(["phoenix", "login", "--provider", "openai"])
