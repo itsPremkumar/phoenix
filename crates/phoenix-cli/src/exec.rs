@@ -1,20 +1,24 @@
 //! `phoenix exec` — one non-interactive agent turn with Codex-style behavior.
 //!
 //! Prompt intake, JSONL event names, and the `<stdin>` block follow the Codex CLI semantics;
-//! persistence, policy, and provider routing reuse Phoenix's persisted run lifecycle.
+//! persistence, policy, and provider routing reuse Phoenix's persisted run lifecycle. Sessions
+//! can be continued (`exec resume`) or branched (`exec fork`) through the thread store, and
+//! `--output-schema` validates the final message against a bounded JSON Schema subset.
 
+use std::collections::HashMap;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent};
 use phoenix_config::{Config, ConfigLoadOptions};
-use phoenix_core::{ContentPart, RunId, ThreadId};
-use phoenix_storage::{MessageRow, Store, UsageTotals};
+use phoenix_core::{ContentPart, EventId, MessageId, RunId, Severity, ThreadId};
+use phoenix_storage::{EventRow, MessageRow, Store, ThreadRow, UsageTotals};
 use serde::Serialize;
+use serde_json::{json, Value};
 
-use crate::cli::{ColorChoice, ExecArgs, SandboxMode};
+use crate::cli::{ColorChoice, ExecArgs, ExecSubcommand, ForkArgs, ResumeArgs, SandboxMode};
 use crate::setup;
 use crate::usage::StoreUsageSink;
 
@@ -62,13 +66,42 @@ pub async fn run(args: ExecArgs) -> Result<i32> {
         bail!("configuration is invalid after command-line overrides: {details}");
     }
 
-    let prompt = resolve_prompt(args.prompt.as_deref())?;
+    // Fail fast on a broken schema before any session state changes.
+    let output_schema = load_output_schema(args.output_schema.as_deref())?;
+    let audit = security_overrides(&args);
+
     let (store, ephemeral_path) = open_store(&config, args.ephemeral)?;
-    let result = execute(&args, &config, store, prompt).await;
+    let result = dispatch(&args, &config, store, output_schema, audit).await;
     if let Some(path) = ephemeral_path {
         remove_database_files(&path);
     }
     result
+}
+
+async fn dispatch(
+    args: &ExecArgs,
+    config: &Config,
+    store: Store,
+    output_schema: Option<Value>,
+    audit: Vec<String>,
+) -> Result<i32> {
+    match &args.command {
+        None => {
+            let prompt = resolve_prompt(args.prompt.as_deref())?;
+            let thread_id = ThreadId::new();
+            let title = thread_title(&prompt);
+            store
+                .create_thread(thread_id, Some(&title), current_workspace().as_deref())
+                .await?;
+            execute_turn(args, config, store, thread_id, prompt, output_schema, audit).await
+        }
+        Some(ExecSubcommand::Resume(resume)) => {
+            resume_session(args, config, store, resume, output_schema, audit).await
+        }
+        Some(ExecSubcommand::Fork(fork)) => {
+            fork_session(args, config, store, fork, output_schema, audit).await
+        }
+    }
 }
 
 /// Flags that Phoenix parses for CLI compatibility but cannot honor yet must fail loudly instead
@@ -79,9 +112,6 @@ fn reject_unsupported(args: &ExecArgs) -> Result<()> {
     }
     if !args.config_overrides.is_empty() {
         bail!("-c/--config overrides are not supported yet");
-    }
-    if args.output_schema.is_some() {
-        bail!("--output-schema is not supported yet");
     }
     Ok(())
 }
@@ -128,6 +158,18 @@ fn apply_security_flags(config: &mut Config, args: &ExecArgs) {
     }
 }
 
+/// Security-relevant CLI overrides that must leave a per-run audit trail.
+fn security_overrides(args: &ExecArgs) -> Vec<String> {
+    let mut overrides = Vec::new();
+    if matches!(args.sandbox, Some(SandboxMode::DangerFullAccess)) {
+        overrides.push("sandbox=danger-full-access".to_string());
+    }
+    if args.bypass_approvals_and_sandbox {
+        overrides.push("dangerously-bypass-approvals-and-sandbox".to_string());
+    }
+    overrides
+}
+
 fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
     if ephemeral {
         let path = std::env::temp_dir().join(format!("phoenix-exec-{}.db", RunId::new().simple()));
@@ -166,7 +208,223 @@ fn remove_database_files(path: &Path) {
     }
 }
 
-async fn execute(args: &ExecArgs, config: &Config, store: Store, prompt: String) -> Result<i32> {
+fn current_workspace() -> Option<String> {
+    std::env::current_dir()
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+async fn resume_session(
+    args: &ExecArgs,
+    config: &Config,
+    store: Store,
+    resume: &ResumeArgs,
+    output_schema: Option<Value>,
+    audit: Vec<String>,
+) -> Result<i32> {
+    let (session, prompt_arg) = split_resume_positionals(resume);
+    let thread = resolve_thread(&store, session.as_deref(), resume.last, resume.all).await?;
+    let prompt = match prompt_arg {
+        Some(prompt) => Some(resolve_prompt(Some(&prompt))?),
+        None if !std::io::stdin().is_terminal() => Some(resolve_prompt(None)?),
+        None => None,
+    };
+    let thread_id = parse_thread_id(&thread)?;
+    match prompt {
+        Some(prompt) => {
+            execute_turn(args, config, store, thread_id, prompt, output_schema, audit).await
+        }
+        None => {
+            print_session_summary(args, &store, &thread).await?;
+            Ok(0)
+        }
+    }
+}
+
+async fn fork_session(
+    args: &ExecArgs,
+    config: &Config,
+    store: Store,
+    fork: &ForkArgs,
+    output_schema: Option<Value>,
+    audit: Vec<String>,
+) -> Result<i32> {
+    let source = resolve_thread(&store, Some(&fork.session_id), false, true).await?;
+    let source_id = parse_thread_id(&source)?;
+    let prompt = match &fork.prompt {
+        Some(prompt) => Some(resolve_prompt(Some(prompt))?),
+        None if !std::io::stdin().is_terminal() => Some(resolve_prompt(None)?),
+        None => None,
+    };
+    let title = fork_title(source.title.as_deref());
+    let new_id = ThreadId::new();
+    store
+        .create_thread(new_id, Some(&title), current_workspace().as_deref())
+        .await?;
+    let copied = copy_thread_messages(&store, source_id, new_id).await?;
+    match prompt {
+        Some(prompt) => {
+            execute_turn(args, config, store, new_id, prompt, output_schema, audit).await
+        }
+        None => {
+            let mut output = ExecOutput::new(args);
+            output.thread_started(&new_id.to_string());
+            if !args.json {
+                eprintln!("forked {copied} message(s) from {}", source.id);
+            }
+            Ok(0)
+        }
+    }
+}
+
+/// Codex interprets the first positional of `resume` as the prompt when `--last` is present and
+/// no second positional was given. clap cannot express that conditional meaning, so it is
+/// reinterpreted here.
+fn split_resume_positionals(resume: &ResumeArgs) -> (Option<String>, Option<String>) {
+    if resume.last && resume.prompt.is_none() {
+        (None, resume.session_id.clone())
+    } else {
+        (resume.session_id.clone(), resume.prompt.clone())
+    }
+}
+
+async fn resolve_thread(
+    store: &Store,
+    reference: Option<&str>,
+    last: bool,
+    all: bool,
+) -> Result<ThreadRow> {
+    let workspace = current_workspace();
+    match reference {
+        Some(reference) => {
+            if let Ok(id) = reference.parse::<ThreadId>() {
+                if let Some(thread) = store.get_thread(id).await? {
+                    return Ok(thread);
+                }
+                bail!("no recorded session with id `{reference}`");
+            }
+            let threads = store.list_threads(500).await?;
+            let mut named: Vec<ThreadRow> = threads
+                .into_iter()
+                .filter(|thread| all || workspace_matches(thread, workspace.as_deref()))
+                .filter(|thread| thread.title.as_deref() == Some(reference))
+                .collect();
+            if named.is_empty() {
+                bail!(
+                    "no recorded session named `{reference}` in this workspace; \
+                     pass --all to search every workspace"
+                );
+            }
+            Ok(named.remove(0))
+        }
+        None => {
+            if !last {
+                bail!(
+                    "provide a session id or title, or use --last to pick the most recent session"
+                );
+            }
+            let threads = store.list_threads(500).await?;
+            threads
+                .into_iter()
+                .find(|thread| all || workspace_matches(thread, workspace.as_deref()))
+                .ok_or_else(|| {
+                    anyhow!("no recorded sessions for this workspace; pass --all to search every workspace")
+                })
+        }
+    }
+}
+
+fn workspace_matches(thread: &ThreadRow, workspace: Option<&str>) -> bool {
+    let (Some(stored), Some(current)) = (thread.workspace.as_deref(), workspace) else {
+        // Sessions without a recorded workspace stay visible everywhere.
+        return true;
+    };
+    let stored = normalize_workspace(stored);
+    let current = normalize_workspace(current);
+    #[cfg(windows)]
+    {
+        stored.to_lowercase() == current.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        stored == current
+    }
+}
+
+fn normalize_workspace(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .map(|canonical| canonical.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
+}
+
+fn parse_thread_id(thread: &ThreadRow) -> Result<ThreadId> {
+    thread
+        .id
+        .parse()
+        .with_context(|| format!("stored thread id `{}` is invalid", thread.id))
+}
+
+/// Copy every persisted message into a fresh thread. Copies receive new ids and drop the run
+/// link; the source thread is never touched.
+async fn copy_thread_messages(store: &Store, source: ThreadId, target: ThreadId) -> Result<usize> {
+    let rows = store.list_messages(source, 500).await?;
+    let count = rows.len();
+    for row in rows {
+        store
+            .insert_message(&MessageRow {
+                id: MessageId::new().to_string(),
+                thread_id: target.to_string(),
+                role: row.role,
+                parts: row.parts,
+                tool_calls: row.tool_calls,
+                tool_call_id: row.tool_call_id,
+                name: row.name,
+                created_at: row.created_at,
+                run_id: None,
+            })
+            .await?;
+    }
+    Ok(count)
+}
+
+async fn print_session_summary(args: &ExecArgs, store: &Store, thread: &ThreadRow) -> Result<()> {
+    let mut output = ExecOutput::new(args);
+    output.thread_started(&thread.id);
+    if args.json {
+        return Ok(());
+    }
+    if let Some(title) = thread.title.as_deref() {
+        eprintln!("title: {title}");
+    }
+    if let Some(workspace) = thread.workspace.as_deref() {
+        eprintln!("workspace: {workspace}");
+    }
+    let messages = store.list_messages(parse_thread_id(thread)?, 500).await?;
+    if let Some(text) = messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .map(message_text)
+    {
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(text.as_bytes());
+        if !text.ends_with('\n') {
+            let _ = stdout.write_all(b"\n");
+        }
+        let _ = stdout.flush();
+    }
+    Ok(())
+}
+
+async fn execute_turn(
+    args: &ExecArgs,
+    config: &Config,
+    store: Store,
+    thread_id: ThreadId,
+    prompt: String,
+    output_schema: Option<Value>,
+    audit: Vec<String>,
+) -> Result<i32> {
     let usage_sink = Arc::new(StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(config, Some(usage_sink), None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
@@ -175,14 +433,10 @@ async fn execute(args: &ExecArgs, config: &Config, store: Store, prompt: String)
         .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
     let agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
 
-    let thread_id = ThreadId::new();
-    let title = thread_title(&prompt);
-    let workspace = std::env::current_dir()
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned());
-    store
-        .create_thread(thread_id, Some(&title), workspace.as_deref())
-        .await?;
+    let prompt = match &output_schema {
+        Some(schema) => prompt_with_output_schema(prompt, schema),
+        None => prompt,
+    };
 
     let mut output = ExecOutput::new(args);
     output.thread_started(&thread_id.to_string());
@@ -193,11 +447,15 @@ async fn execute(args: &ExecArgs, config: &Config, store: Store, prompt: String)
     let mut streamed = String::new();
     let mut streamed_any = false;
     let mut final_text: Option<String> = None;
+    let mut tool_arguments: HashMap<String, Value> = HashMap::new();
 
     while let Some(event) = receiver.recv().await {
         match event {
             AgentStreamEvent::Started { run_id } => {
                 item_id = Some(format!("msg_{run_id}_0"));
+                if !audit.is_empty() {
+                    append_audit_event(&store, &run_id, &audit).await?;
+                }
             }
             AgentStreamEvent::TextDelta { text, .. } => {
                 if text.is_empty() {
@@ -214,6 +472,38 @@ async fn execute(args: &ExecArgs, config: &Config, store: Store, prompt: String)
                     output.item_updated(id, &streamed);
                 }
             }
+            AgentStreamEvent::ToolCallStarted {
+                call_id,
+                tool,
+                arguments,
+                ..
+            } => {
+                // Codex emits file changes only once they complete.
+                if tool != "fs_write" {
+                    let item = tool_item(&call_id, &tool, &arguments, None);
+                    output.tool_started(&item);
+                }
+                tool_arguments.insert(call_id, arguments);
+            }
+            AgentStreamEvent::ToolCallCompleted {
+                call_id,
+                tool,
+                is_error,
+                output: tool_output,
+                structured,
+                ..
+            } => {
+                let completion = ToolCompletion {
+                    is_error,
+                    output: tool_output,
+                    structured,
+                };
+                let arguments = tool_arguments
+                    .remove(&call_id)
+                    .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+                let item = tool_item(&call_id, &tool, &arguments, Some(&completion));
+                output.tool_completed(&item);
+            }
             AgentStreamEvent::Completed { message_id, run_id } => {
                 // The final assistant message is the source of truth; streamed deltas can span
                 // intermediate tool-call steps and are only a live approximation.
@@ -221,6 +511,12 @@ async fn execute(args: &ExecArgs, config: &Config, store: Store, prompt: String)
                     Some(text) if !text.is_empty() => text,
                     _ => std::mem::take(&mut streamed),
                 };
+                if let Some(schema) = &output_schema {
+                    if let Err(message) = validate_final_json(&text, schema) {
+                        output.failure(&message);
+                        return Ok(1);
+                    }
+                }
                 let id = item_id.clone().unwrap_or_else(|| format!("msg_{run_id}_0"));
                 if !streamed_any {
                     output.item_started(&id);
@@ -256,6 +552,69 @@ async fn execute(args: &ExecArgs, config: &Config, store: Store, prompt: String)
     }
 }
 
+/// Persist the CLI overrides that shaped this run. Audit failures abort the turn: a security
+/// override without its record must not silently pass.
+async fn append_audit_event(store: &Store, run_id: &str, overrides: &[String]) -> Result<()> {
+    store
+        .append_event(&EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: "security.override".into(),
+            severity: Severity::Warn.as_str().into(),
+            message: format!(
+                "CLI security overrides active for this run: {}",
+                overrides.join(", ")
+            ),
+            payload: json!({"overrides": overrides}).to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await?;
+    Ok(())
+}
+
+const MAX_OUTPUT_SCHEMA_BYTES: u64 = 256 * 1024;
+
+fn load_output_schema(path: Option<&Path>) -> Result<Option<Value>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let metadata = std::fs::metadata(path)
+        .with_context(|| format!("cannot read output schema `{}`", path.display()))?;
+    if metadata.len() > MAX_OUTPUT_SCHEMA_BYTES {
+        bail!(
+            "output schema `{}` exceeds the {MAX_OUTPUT_SCHEMA_BYTES}-byte limit",
+            path.display()
+        );
+    }
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("cannot read output schema `{}`", path.display()))?;
+    let schema: Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("output schema `{}` is not valid JSON", path.display()))?;
+    if !schema.is_object() {
+        bail!(
+            "output schema `{}` must be a JSON object (a schema document)",
+            path.display()
+        );
+    }
+    Ok(Some(schema))
+}
+
+fn prompt_with_output_schema(prompt: String, schema: &Value) -> String {
+    let schema_text = serde_json::to_string_pretty(schema).unwrap_or_else(|_| schema.to_string());
+    format!(
+        "{prompt}\n\n<output_schema>\n{schema_text}\n</output_schema>\n\
+         Your final response must be a single JSON value that conforms to this schema. \
+         Respond with JSON only."
+    )
+}
+
+fn validate_final_json(text: &str, schema: &Value) -> Result<(), String> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|error| format!("final response is not valid JSON: {error}"))?;
+    phoenix_tools::validate_json_schema(schema, &value)
+}
+
 fn thread_title(prompt: &str) -> String {
     let first_line = prompt.lines().next().unwrap_or("").trim();
     let title: String = first_line.chars().take(80).collect();
@@ -264,6 +623,12 @@ fn thread_title(prompt: &str) -> String {
     } else {
         title
     }
+}
+
+fn fork_title(source: Option<&str>) -> String {
+    let base = source.unwrap_or("exec session");
+    let title: String = format!("{base} (fork)").chars().take(80).collect();
+    title
 }
 
 async fn final_message_text(
@@ -419,17 +784,73 @@ enum ExecEvent {
     Error { message: String },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct ExecItem {
     id: String,
     #[serde(flatten)]
     details: ExecItemDetails,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ExecItemDetails {
-    AgentMessage { text: String },
+    AgentMessage {
+        text: String,
+    },
+    CommandExecution {
+        command: String,
+        aggregated_output: String,
+        exit_code: Option<i64>,
+        status: CommandExecutionStatus,
+    },
+    FileChange {
+        changes: Vec<FileUpdateChange>,
+        status: PatchApplyStatus,
+    },
+    McpToolCall {
+        server: String,
+        tool: String,
+        arguments: Value,
+        result: Option<McpToolCallResult>,
+        error: Option<ExecErrorBody>,
+        status: McpToolCallStatus,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CommandExecutionStatus {
+    InProgress,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PatchApplyStatus {
+    InProgress,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum McpToolCallStatus {
+    InProgress,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct FileUpdateChange {
+    path: String,
+    kind: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct McpToolCallResult {
+    content: Vec<Value>,
+    structured_content: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -453,9 +874,155 @@ impl From<UsageTotals> for ExecUsage {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 struct ExecErrorBody {
     message: String,
+}
+
+/// One tool completion, carrying the machine-readable payload when the tool produced one.
+struct ToolCompletion {
+    is_error: bool,
+    output: String,
+    structured: Option<Value>,
+}
+
+fn tool_item(
+    call_id: &str,
+    tool: &str,
+    arguments: &Value,
+    completion: Option<&ToolCompletion>,
+) -> ExecItem {
+    let id = if call_id.is_empty() {
+        format!("tool_{tool}")
+    } else {
+        call_id.to_string()
+    };
+    let details = match tool {
+        "shell_exec" => ExecItemDetails::CommandExecution {
+            command: shell_command_display(arguments, completion),
+            aggregated_output: completion.map(command_output_text).unwrap_or_default(),
+            exit_code: completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("exit_code"))
+                .and_then(Value::as_i64),
+            status: match completion {
+                None => CommandExecutionStatus::InProgress,
+                Some(completion) if completion.is_error => CommandExecutionStatus::Failed,
+                Some(_) => CommandExecutionStatus::Completed,
+            },
+        },
+        "fs_write" => {
+            let path = completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("path"))
+                .and_then(Value::as_str)
+                .or_else(|| arguments.get("path").and_then(Value::as_str))
+                .unwrap_or("(unknown)")
+                .to_string();
+            let kind = completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("created"))
+                .and_then(Value::as_bool)
+                .map(|created| if created { "add" } else { "update" })
+                .unwrap_or("update");
+            ExecItemDetails::FileChange {
+                changes: vec![FileUpdateChange { path, kind }],
+                status: match completion {
+                    None => PatchApplyStatus::InProgress,
+                    Some(completion) if completion.is_error => PatchApplyStatus::Failed,
+                    Some(_) => PatchApplyStatus::Completed,
+                },
+            }
+        }
+        _ => {
+            let (result, error, status) = match completion {
+                None => (None, None, McpToolCallStatus::InProgress),
+                Some(completion) if completion.is_error => (
+                    None,
+                    Some(ExecErrorBody {
+                        message: completion.output.clone(),
+                    }),
+                    McpToolCallStatus::Failed,
+                ),
+                Some(completion) => (
+                    Some(McpToolCallResult {
+                        content: vec![json!({"type": "text", "text": completion.output})],
+                        structured_content: completion.structured.clone(),
+                    }),
+                    None,
+                    McpToolCallStatus::Completed,
+                ),
+            };
+            ExecItemDetails::McpToolCall {
+                server: "phoenix".into(),
+                tool: tool.to_string(),
+                arguments: arguments.clone(),
+                result,
+                error,
+                status,
+            }
+        }
+    };
+    ExecItem { id, details }
+}
+
+fn shell_command_display(arguments: &Value, completion: Option<&ToolCompletion>) -> String {
+    let program = arguments
+        .get("program")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("program"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    let empty = Vec::new();
+    let args = arguments
+        .get("args")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    let mut parts = vec![program.to_string()];
+    for argument in args {
+        if let Some(argument) = argument.as_str() {
+            parts.push(quote_argument(argument));
+        }
+    }
+    parts.join(" ").trim().to_string()
+}
+
+fn quote_argument(argument: &str) -> String {
+    if argument.chars().any(char::is_whitespace) {
+        format!("\"{argument}\"")
+    } else {
+        argument.to_string()
+    }
+}
+
+fn command_output_text(completion: &ToolCompletion) -> String {
+    let Some(structured) = &completion.structured else {
+        return completion.output.clone();
+    };
+    let stdout = structured
+        .get("stdout")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let stderr = structured
+        .get("stderr")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mut text = stdout.to_string();
+    if !stderr.is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(stderr);
+    }
+    if text.is_empty() {
+        completion.output.clone()
+    } else {
+        text
+    }
 }
 
 /// Human-readable vs JSONL output for one exec run.
@@ -520,6 +1087,91 @@ impl ExecOutput {
             emit_json(&ExecEvent::ItemCompleted {
                 item: agent_message_item(id, text),
             });
+        }
+    }
+
+    fn tool_started(&mut self, item: &ExecItem) {
+        if self.json {
+            emit_json(&ExecEvent::ItemStarted { item: item.clone() });
+        } else {
+            self.human_tool(item, false);
+        }
+    }
+
+    fn tool_completed(&mut self, item: &ExecItem) {
+        if self.json {
+            emit_json(&ExecEvent::ItemCompleted { item: item.clone() });
+        } else {
+            self.human_tool(item, true);
+        }
+    }
+
+    fn human_tool(&mut self, item: &ExecItem, completed: bool) {
+        match &item.details {
+            ExecItemDetails::AgentMessage { .. } => {}
+            ExecItemDetails::CommandExecution {
+                command,
+                aggregated_output,
+                exit_code,
+                status,
+            } => {
+                if !completed {
+                    self.dim_line(&format!("tool: shell_exec {command}"));
+                    return;
+                }
+                if !aggregated_output.is_empty() {
+                    let mut stdout = std::io::stdout().lock();
+                    let _ = stdout.write_all(aggregated_output.as_bytes());
+                    if !aggregated_output.ends_with('\n') {
+                        let _ = stdout.write_all(b"\n");
+                    }
+                    let _ = stdout.flush();
+                    self.trailing_newline = true;
+                }
+                let detail = exit_code
+                    .map(|code| format!("exit code {code}"))
+                    .unwrap_or_else(|| "signal or timeout".to_string());
+                let failed = matches!(status, CommandExecutionStatus::Failed);
+                self.dim_line(&format!(
+                    "tool: shell_exec finished ({detail}){}",
+                    if failed { " [failed]" } else { "" }
+                ));
+            }
+            ExecItemDetails::FileChange { changes, status } => {
+                let failed = matches!(status, PatchApplyStatus::Failed);
+                let list = changes
+                    .iter()
+                    .map(|change| format!("{} ({})", change.path, change.kind))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.dim_line(&format!(
+                    "tool: write {list}{}",
+                    if failed { " [failed]" } else { "" }
+                ));
+            }
+            ExecItemDetails::McpToolCall {
+                tool,
+                status,
+                error,
+                ..
+            } => match (completed, error) {
+                (false, _) => self.dim_line(&format!("tool: {tool}")),
+                (true, Some(error)) => {
+                    self.dim_line(&format!("tool: {tool} failed: {}", error.message))
+                }
+                (true, None) => {
+                    let _ = status;
+                    self.dim_line(&format!("tool: {tool} finished"));
+                }
+            },
+        }
+    }
+
+    fn dim_line(&self, text: &str) {
+        if self.color {
+            eprintln!("\x1b[2m{text}\x1b[0m");
+        } else {
+            eprintln!("{text}");
         }
     }
 
@@ -621,6 +1273,9 @@ mod tests {
         assert_eq!(thread_title("   "), "exec session");
         let long = "x".repeat(200);
         assert_eq!(thread_title(&long).chars().count(), 80);
+        assert_eq!(fork_title(Some("fix the build")), "fix the build (fork)");
+        assert_eq!(fork_title(None), "exec session (fork)");
+        assert!(fork_title(Some(&long)).chars().count() <= 80);
     }
 
     #[test]
@@ -687,6 +1342,60 @@ mod tests {
     }
 
     #[test]
+    fn tool_items_follow_codex_shapes() {
+        let arguments = json!({"program": "cargo", "args": ["test", "--workspace"]});
+        let started = tool_item("call_1", "shell_exec", &arguments, None);
+        let json = serde_json::to_string(&ExecEvent::ItemStarted { item: started }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.started","item":{"id":"call_1","type":"command_execution","command":"cargo test --workspace","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#
+        );
+
+        let completion = ToolCompletion {
+            is_error: false,
+            output: "`cargo` exited with code 0".into(),
+            structured: Some(
+                json!({"program": "cargo", "exit_code": 0, "stdout": "ok\n", "stderr": ""}),
+            ),
+        };
+        let completed = tool_item("call_1", "shell_exec", &arguments, Some(&completion));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item: completed }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_1","type":"command_execution","command":"cargo test --workspace","aggregated_output":"ok\n","exit_code":0,"status":"completed"}}"#
+        );
+
+        let failed = ToolCompletion {
+            is_error: true,
+            output: "no such file".into(),
+            structured: None,
+        };
+        let item = tool_item("call_2", "fs_read", &json!({"path": "x"}), Some(&failed));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_2","type":"mcp_tool_call","server":"phoenix","tool":"fs_read","arguments":{"path":"x"},"result":null,"error":{"message":"no such file"},"status":"failed"}}"#
+        );
+
+        let written = ToolCompletion {
+            is_error: false,
+            output: "created sub/a.txt".into(),
+            structured: Some(json!({"path": "sub/a.txt", "created": true})),
+        };
+        let item = tool_item(
+            "call_3",
+            "fs_write",
+            &json!({"path": "sub/a.txt", "content": "x"}),
+            Some(&written),
+        );
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_3","type":"file_change","changes":[{"path":"sub/a.txt","kind":"add"}],"status":"completed"}}"#
+        );
+    }
+
+    #[test]
     fn message_text_joins_text_parts_like_the_core_message() {
         let row = MessageRow {
             id: "msg_1".into(),
@@ -704,6 +1413,7 @@ mod tests {
 
     fn exec_args(sandbox: Option<SandboxMode>, bypass: bool) -> ExecArgs {
         ExecArgs {
+            command: None,
             prompt: Some("hi".into()),
             json: false,
             color: ColorChoice::Never,
@@ -757,6 +1467,55 @@ mod tests {
     }
 
     #[test]
+    fn security_overrides_are_listed_for_audit() {
+        assert!(security_overrides(&exec_args(None, false)).is_empty());
+        assert_eq!(
+            security_overrides(&exec_args(None, true)),
+            vec!["dangerously-bypass-approvals-and-sandbox"]
+        );
+        assert_eq!(
+            security_overrides(&exec_args(Some(SandboxMode::DangerFullAccess), true)),
+            vec![
+                "sandbox=danger-full-access",
+                "dangerously-bypass-approvals-and-sandbox"
+            ]
+        );
+        assert!(
+            security_overrides(&exec_args(Some(SandboxMode::WorkspaceWrite), false)).is_empty()
+        );
+    }
+
+    #[test]
+    fn resume_positionals_follow_codex_reinterpretation() {
+        let resume = |session_id: Option<&str>, last: bool, prompt: Option<&str>| ResumeArgs {
+            session_id: session_id.map(str::to_string),
+            last,
+            all: false,
+            prompt: prompt.map(str::to_string),
+        };
+
+        // `resume --last "fix this"` treats the positional as the prompt.
+        let (session, prompt) = split_resume_positionals(&resume(Some("fix this"), true, None));
+        assert_eq!(session, None);
+        assert_eq!(prompt.as_deref(), Some("fix this"));
+
+        // `resume --last` alone has neither.
+        let (session, prompt) = split_resume_positionals(&resume(None, true, None));
+        assert_eq!(session, None);
+        assert_eq!(prompt, None);
+
+        // Explicit session id plus prompt is untouched.
+        let (session, prompt) = split_resume_positionals(&resume(Some("thr_1"), false, Some("go")));
+        assert_eq!(session.as_deref(), Some("thr_1"));
+        assert_eq!(prompt.as_deref(), Some("go"));
+
+        // `resume --last thr_1` keeps the id when a second positional follows.
+        let (session, prompt) = split_resume_positionals(&resume(Some("thr_1"), true, Some("go")));
+        assert_eq!(session.as_deref(), Some("thr_1"));
+        assert_eq!(prompt.as_deref(), Some("go"));
+    }
+
+    #[test]
     fn unsupported_flags_fail_loudly() {
         let mut args = exec_args(None, false);
         args.images.push(PathBuf::from("shot.png"));
@@ -764,9 +1523,126 @@ mod tests {
         let mut args = exec_args(None, false);
         args.config_overrides.push("model=x".into());
         assert!(reject_unsupported(&args).is_err());
-        let mut args = exec_args(None, false);
-        args.output_schema = Some(PathBuf::from("schema.json"));
-        assert!(reject_unsupported(&args).is_err());
+        // --output-schema is implemented and must no longer be rejected.
         assert!(reject_unsupported(&exec_args(None, false)).is_ok());
+    }
+
+    #[test]
+    fn output_schema_validation_and_prompt_annotation() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"summary": {"type": "string"}},
+            "required": ["summary"],
+            "additionalProperties": false,
+        });
+        assert!(validate_final_json(r#"{"summary":"ok"}"#, &schema).is_ok());
+        let error = validate_final_json(r#"{"other":1}"#, &schema).unwrap_err();
+        assert!(error.contains("required property `summary`"), "{error}");
+        let error = validate_final_json("plain prose", &schema).unwrap_err();
+        assert!(error.contains("not valid JSON"), "{error}");
+
+        let prompt = prompt_with_output_schema("summarize the file".into(), &schema);
+        assert!(prompt.starts_with("summarize the file\n\n<output_schema>\n"));
+        assert!(prompt.contains("\"summary\""));
+        assert!(prompt.contains("Respond with JSON only."));
+    }
+
+    fn message_row(thread: ThreadId, role: &str, text: &str) -> MessageRow {
+        MessageRow {
+            id: MessageId::new().to_string(),
+            thread_id: thread.to_string(),
+            role: role.into(),
+            parts: serde_json::to_string(&vec![ContentPart::Text { text: text.into() }]).unwrap(),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            run_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn forked_threads_copy_messages_without_mutating_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let source = ThreadId::new();
+        store
+            .create_thread(source, Some("original"), None)
+            .await
+            .unwrap();
+        store
+            .insert_message(&message_row(source, "user", "hello"))
+            .await
+            .unwrap();
+        store
+            .insert_message(&message_row(source, "assistant", "hi"))
+            .await
+            .unwrap();
+
+        let target = ThreadId::new();
+        store
+            .create_thread(target, Some("original (fork)"), None)
+            .await
+            .unwrap();
+        let copied = copy_thread_messages(&store, source, target).await.unwrap();
+        assert_eq!(copied, 2);
+
+        let original = store.list_messages(source, 10).await.unwrap();
+        let fork = store.list_messages(target, 10).await.unwrap();
+        assert_eq!(original.len(), 2);
+        assert_eq!(fork.len(), 2);
+        assert!(fork
+            .iter()
+            .all(|message| original.iter().all(|original| original.id != message.id)));
+        assert_eq!(message_text(&fork[0]), "hello");
+        assert_eq!(message_text(&fork[1]), "hi");
+        assert!(fork.iter().all(|message| message.run_id.is_none()));
+    }
+
+    #[tokio::test]
+    async fn resolve_thread_supports_ids_titles_and_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let alpha = ThreadId::new();
+        store
+            .create_thread(alpha, Some("alpha work"), Some("C:\\workspace\\a"))
+            .await
+            .unwrap();
+        // datetime('now') has second precision; separate the threads so --last is deterministic.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let beta = ThreadId::new();
+        store
+            .create_thread(beta, Some("beta work"), Some("C:\\workspace\\b"))
+            .await
+            .unwrap();
+
+        // Prefixed id and bare uuid both resolve.
+        let by_id = resolve_thread(&store, Some(&alpha.to_string()), false, true)
+            .await
+            .unwrap();
+        assert_eq!(by_id.id, alpha.to_string());
+        let by_uuid = resolve_thread(&store, Some(&alpha.as_uuid().to_string()), false, true)
+            .await
+            .unwrap();
+        assert_eq!(by_uuid.id, alpha.to_string());
+
+        // Title lookup.
+        let by_title = resolve_thread(&store, Some("beta work"), false, true)
+            .await
+            .unwrap();
+        assert_eq!(by_title.id, beta.to_string());
+
+        // --last with --all picks the newest session.
+        let last = resolve_thread(&store, None, true, true).await.unwrap();
+        assert_eq!(last.id, beta.to_string());
+
+        // Without --all, sessions are filtered to this workspace, which matches neither.
+        assert!(resolve_thread(&store, None, true, false).await.is_err());
+
+        // Unknown references fail with a clear error.
+        assert!(resolve_thread(&store, Some("missing"), false, true)
+            .await
+            .is_err());
+        assert!(resolve_thread(&store, None, false, false).await.is_err());
     }
 }

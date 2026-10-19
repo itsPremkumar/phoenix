@@ -532,11 +532,26 @@ impl ToolRegistry {
     }
 }
 
+/// Validate a JSON value against the same bounded schema subset used for tool arguments.
+/// Unlike tool dispatch, the root value may be of any JSON type.
+pub fn validate_json_schema(schema: &Value, value: &Value) -> Result<(), String> {
+    validate_schema_value(schema, value, 0, false)
+}
+
 /// Validate the JSON Schema subset emitted by Phoenix tools before dispatch. Unknown schema
 /// keywords remain annotations/extensions; executable structural constraints (types, required
 /// object members, additionalProperties, items, enums and common size/range limits) are enforced.
 fn validate_tool_arguments(schema: &Value, value: &Value, depth: usize) -> Result<(), String> {
-    if depth == 0 && !value.is_object() {
+    validate_schema_value(schema, value, depth, depth == 0)
+}
+
+fn validate_schema_value(
+    schema: &Value,
+    value: &Value,
+    depth: usize,
+    require_object: bool,
+) -> Result<(), String> {
+    if require_object && !value.is_object() {
         return Err("tool arguments must be a JSON object".into());
     }
     if depth > MAX_TOOL_SCHEMA_DEPTH {
@@ -641,12 +656,12 @@ fn validate_tool_arguments(schema: &Value, value: &Value, depth: usize) -> Resul
         }
         for (key, child) in object {
             match properties.and_then(|properties| properties.get(key)) {
-                Some(child_schema) => validate_tool_arguments(child_schema, child, depth + 1)
+                Some(child_schema) => validate_schema_value(child_schema, child, depth + 1, false)
                     .map_err(|reason| format!("property `{key}`: {reason}"))?,
                 None => match schema.get("additionalProperties") {
                     Some(Value::Bool(false)) => return Err(format!("unexpected property `{key}`")),
                     Some(additional_schema) if additional_schema.is_object() => {
-                        validate_tool_arguments(additional_schema, child, depth + 1)
+                        validate_schema_value(additional_schema, child, depth + 1, false)
                             .map_err(|reason| format!("property `{key}`: {reason}"))?;
                     }
                     _ => {}
@@ -671,7 +686,7 @@ fn validate_tool_arguments(schema: &Value, value: &Value, depth: usize) -> Resul
         }
         if let Some(items_schema) = schema.get("items") {
             for (index, item) in array.iter().enumerate() {
-                validate_tool_arguments(items_schema, item, depth + 1)
+                validate_schema_value(items_schema, item, depth + 1, false)
                     .map_err(|reason| format!("array item {index}: {reason}"))?;
             }
         }
@@ -1107,6 +1122,31 @@ mod tests {
         assert!(oversized.is_error);
         assert!(oversized.content.contains("byte limit"));
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn standalone_schema_validation_accepts_non_object_roots() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string", "minLength": 1},
+                "steps": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["summary"],
+            "additionalProperties": false,
+        });
+        assert!(
+            validate_json_schema(&schema, &json!({"summary": "ok", "steps": ["a", "b"]})).is_ok()
+        );
+        let error = validate_json_schema(&schema, &json!({"steps": ["a"]})).unwrap_err();
+        assert!(error.contains("required property `summary`"), "{error}");
+
+        // Non-object roots are allowed for structured final responses.
+        let array_schema = json!({"type": "array", "items": {"type": "integer"}, "maxItems": 2});
+        assert!(validate_json_schema(&array_schema, &json!([1, 2])).is_ok());
+        assert!(validate_json_schema(&array_schema, &json!([1, 2, 3]))
+            .unwrap_err()
+            .contains("maxItems"));
     }
 
     #[tokio::test]

@@ -2,7 +2,8 @@
 //!
 //! The command tree mirrors the Codex CLI where a Phoenix equivalent exists: `exec` is the
 //! non-interactive entry point, and flags that Phoenix cannot honor yet fail loudly instead of
-//! being silently ignored.
+//! being silently ignored. Shared exec flags are `global` so they may appear before or after an
+//! `exec` subcommand, matching Codex's argument handling.
 
 use std::path::PathBuf;
 
@@ -36,71 +37,130 @@ pub struct ServeArgs {}
 
 #[derive(Debug, Args)]
 pub struct ExecArgs {
+    /// Action to perform. If omitted, runs a new non-interactive session.
+    #[command(subcommand)]
+    pub command: Option<ExecSubcommand>,
+
     /// Initial instructions for the agent. `-` forces reading the prompt from stdin. When stdin
     /// is piped alongside a prompt, stdin is appended as a `<stdin>` block.
     #[arg(value_name = "PROMPT")]
     pub prompt: Option<String>,
 
     /// Print the run as a JSONL event stream on stdout.
-    #[arg(long = "json", alias = "experimental-json")]
+    #[arg(long = "json", alias = "experimental-json", global = true)]
     pub json: bool,
 
     /// Color settings for human-readable output.
-    #[arg(long = "color", value_enum, default_value_t = ColorChoice::Auto)]
+    #[arg(long = "color", value_enum, default_value_t = ColorChoice::Auto, global = true)]
     pub color: ColorChoice,
 
     /// Write the final assistant message to this file.
-    #[arg(short = 'o', long = "output-last-message", value_name = "FILE")]
+    #[arg(
+        short = 'o',
+        long = "output-last-message",
+        value_name = "FILE",
+        global = true
+    )]
     pub output_last_message: Option<PathBuf>,
 
     /// Run without persisting the session to the configured database.
-    #[arg(long = "ephemeral")]
+    #[arg(long = "ephemeral", global = true)]
     pub ephemeral: bool,
 
     /// Accepted for Codex CLI compatibility; Phoenix never requires a Git repository.
-    #[arg(long = "skip-git-repo-check")]
+    #[arg(long = "skip-git-repo-check", global = true)]
     pub skip_git_repo_check: bool,
 
     /// Model to use (must name a configured `[[models]]` id).
-    #[arg(short = 'm', long = "model")]
+    #[arg(short = 'm', long = "model", global = true)]
     pub model: Option<String>,
 
     /// Use this directory as the working root before loading configuration.
-    #[arg(short = 'C', long = "cd", value_name = "DIR")]
+    #[arg(short = 'C', long = "cd", value_name = "DIR", global = true)]
     pub cd: Option<PathBuf>,
 
     /// Do not load the on-disk configuration; use built-in defaults only.
-    #[arg(long = "ignore-user-config")]
+    #[arg(long = "ignore-user-config", global = true)]
     pub ignore_user_config: bool,
 
     /// Reject unrecognized top-level configuration keys.
-    #[arg(long = "strict-config")]
+    #[arg(long = "strict-config", global = true)]
     pub strict_config: bool,
 
     /// Accepted for compatibility; execpolicy rule files are not implemented yet.
-    #[arg(long = "ignore-rules")]
+    #[arg(long = "ignore-rules", global = true)]
     pub ignore_rules: bool,
 
     /// Sandbox mode for the turn: read-only, workspace-write, or danger-full-access.
-    #[arg(short = 's', long = "sandbox", value_enum, value_name = "MODE")]
+    #[arg(
+        short = 's',
+        long = "sandbox",
+        value_enum,
+        value_name = "MODE",
+        global = true
+    )]
     pub sandbox: Option<SandboxMode>,
 
     /// Skip all confirmation prompts and sandboxing. EXTREMELY DANGEROUS; intended for
     /// externally sandboxed environments only. Tool policy and allowlists still apply.
-    #[arg(long = "dangerously-bypass-approvals-and-sandbox", alias = "yolo")]
+    #[arg(
+        long = "dangerously-bypass-approvals-and-sandbox",
+        alias = "yolo",
+        global = true
+    )]
     pub bypass_approvals_and_sandbox: bool,
 
     /// Image attachment(s) for the prompt (not supported yet).
-    #[arg(short = 'i', long = "image", value_name = "FILE")]
+    #[arg(short = 'i', long = "image", value_name = "FILE", global = true)]
     pub images: Vec<PathBuf>,
 
     /// Configuration overrides as `key=value` (not supported yet).
-    #[arg(short = 'c', long = "config", value_name = "KEY=VALUE")]
+    #[arg(short = 'c', long = "config", value_name = "KEY=VALUE", global = true)]
     pub config_overrides: Vec<String>,
 
-    /// JSON Schema describing the final response shape (not supported yet).
-    #[arg(long = "output-schema", value_name = "FILE")]
+    /// JSON Schema file describing the final response shape. The final message is validated
+    /// against the schema before the run is reported as completed.
+    #[arg(long = "output-schema", value_name = "FILE", global = true)]
     pub output_schema: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ExecSubcommand {
+    /// Resume a recorded session by id or title, or the most recent one with `--last`.
+    Resume(ResumeArgs),
+    /// Fork a recorded session into a new session, optionally sending a prompt.
+    Fork(ForkArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ResumeArgs {
+    /// Session id (UUID) or thread title. When `--last` is set and no second positional is
+    /// given, this positional is interpreted as the prompt instead.
+    #[arg(value_name = "SESSION_ID")]
+    pub session_id: Option<String>,
+
+    /// Resume the most recent recorded session instead of naming one.
+    #[arg(long = "last")]
+    pub last: bool,
+
+    /// Consider sessions from every workspace, not only this directory.
+    #[arg(long = "all")]
+    pub all: bool,
+
+    /// Prompt to send after resuming. `-` forces reading the prompt from stdin.
+    #[arg(value_name = "PROMPT")]
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ForkArgs {
+    /// Session id (UUID) or thread title to fork.
+    #[arg(value_name = "SESSION_ID")]
+    pub session_id: String,
+
+    /// Prompt to send after forking. `-` forces reading the prompt from stdin.
+    #[arg(value_name = "PROMPT")]
+    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -188,5 +248,60 @@ mod tests {
     fn no_subcommand_means_server_default() {
         let cli = Cli::try_parse_from(["phoenix"]).unwrap();
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn resume_parses_ids_prompts_and_last_all() {
+        let cli = Cli::try_parse_from([
+            "phoenix", "exec", "--json", "resume", "thr_1", "continue", "--all",
+        ])
+        .unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert!(args.json);
+        let Some(ExecSubcommand::Resume(resume)) = args.command else {
+            panic!("expected resume");
+        };
+        assert_eq!(resume.session_id.as_deref(), Some("thr_1"));
+        assert_eq!(resume.prompt.as_deref(), Some("continue"));
+        assert!(resume.all);
+        assert!(!resume.last);
+
+        // Flags after the subcommand land on the same globals.
+        let cli = Cli::try_parse_from(["phoenix", "exec", "resume", "--last", "--json"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert!(args.json);
+        let Some(ExecSubcommand::Resume(resume)) = args.command else {
+            panic!("expected resume");
+        };
+        assert!(resume.last);
+    }
+
+    #[test]
+    fn fork_requires_a_session_id() {
+        let cli = Cli::try_parse_from(["phoenix", "exec", "fork", "thr_1", "polish it"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        let Some(ExecSubcommand::Fork(fork)) = args.command else {
+            panic!("expected fork");
+        };
+        assert_eq!(fork.session_id, "thr_1");
+        assert_eq!(fork.prompt.as_deref(), Some("polish it"));
+
+        assert!(Cli::try_parse_from(["phoenix", "exec", "fork"]).is_err());
+    }
+
+    #[test]
+    fn prompts_that_look_like_subcommands_still_parse_as_prompts_after_double_dash() {
+        let cli = Cli::try_parse_from(["phoenix", "exec", "--", "resume"]).unwrap();
+        let Some(Command::Exec(args)) = cli.command else {
+            panic!("expected exec");
+        };
+        assert!(args.command.is_none());
+        assert_eq!(args.prompt.as_deref(), Some("resume"));
     }
 }

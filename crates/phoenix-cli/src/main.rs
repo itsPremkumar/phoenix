@@ -53,7 +53,7 @@ fn print_features() {
         (
             "exec",
             "in_progress",
-            "non-interactive turn with JSONL events and output-last-message",
+            "non-interactive turn: JSONL events incl. tool items, resume/fork, output-schema",
         ),
         (
             "providers",

@@ -996,6 +996,20 @@ impl AgentRunner {
                         approval_id: approval_id.to_string(),
                     });
                 }
+                if let Some(events) = events.as_ref() {
+                    if events
+                        .send(AgentStreamEvent::ToolCallStarted {
+                            run_id: run_id.to_string(),
+                            call_id: call.id.clone(),
+                            tool: call.name.clone(),
+                            arguments: call.arguments.clone(),
+                        })
+                        .await
+                        .is_err()
+                    {
+                        return Err(PhoenixError::Cancelled);
+                    }
+                }
                 let output = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     output = self.dispatch_tool(&call) => output,
@@ -1014,6 +1028,22 @@ impl AgentRunner {
                 };
                 record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
                     .await?;
+                if let Some(events) = events.as_ref() {
+                    if events
+                        .send(AgentStreamEvent::ToolCallCompleted {
+                            run_id: run_id.to_string(),
+                            call_id: call.id.clone(),
+                            tool: call.name.clone(),
+                            is_error: output.is_error,
+                            output: output.content.clone(),
+                            structured: output.structured.clone(),
+                        })
+                        .await
+                        .is_err()
+                    {
+                        return Err(PhoenixError::Cancelled);
+                    }
+                }
                 let result_message =
                     Message::tool_result(call.id.clone(), call.name.clone(), output.content);
                 self.store
@@ -1042,10 +1072,34 @@ fn truncate_text_bytes(value: &str, max_bytes: usize) -> &str {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentStreamEvent {
-    Started { run_id: String },
-    TextDelta { run_id: String, text: String },
-    Completed { message_id: String, run_id: String },
-    Error { message: String },
+    Started {
+        run_id: String,
+    },
+    TextDelta {
+        run_id: String,
+        text: String,
+    },
+    ToolCallStarted {
+        run_id: String,
+        call_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+    },
+    ToolCallCompleted {
+        run_id: String,
+        call_id: String,
+        tool: String,
+        is_error: bool,
+        output: String,
+        structured: Option<serde_json::Value>,
+    },
+    Completed {
+        message_id: String,
+        run_id: String,
+    },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Default)]
@@ -1375,6 +1429,47 @@ mod tests {
         }
     }
 
+    /// Streams pre-scripted chunk sequences in order, one sequence per provider request.
+    struct ScriptedStreamingProvider {
+        responses: Mutex<VecDeque<Vec<ChatChunk>>>,
+    }
+
+    #[async_trait]
+    impl ChatProvider for ScriptedStreamingProvider {
+        fn id(&self) -> &str {
+            "streaming"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            Err(PhoenixError::Internal(
+                "stream path should not call complete".into(),
+            ))
+        }
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            let chunks = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default();
+            Ok(Box::pin(futures_util::stream::iter(
+                chunks.into_iter().map(Ok),
+            )))
+        }
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(Vec::new())
+        }
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
     #[test]
     fn streamed_tool_arguments_are_reassembled_before_json_validation() {
         let mut calls = std::collections::BTreeMap::new();
@@ -1433,6 +1528,8 @@ mod tests {
             match event {
                 AgentStreamEvent::Started { .. } => {}
                 AgentStreamEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
+                AgentStreamEvent::ToolCallStarted { .. }
+                | AgentStreamEvent::ToolCallCompleted { .. } => {}
                 AgentStreamEvent::Completed { run_id, .. } => completed_run = Some(run_id),
                 AgentStreamEvent::Error { message } => {
                     panic!("unexpected stream failure: {message}")
@@ -1760,6 +1857,85 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event.kind == "run.state_changed" && event.payload.contains("cancelled")));
+    }
+
+    #[tokio::test]
+    async fn streaming_runs_forward_tool_call_lifecycle_events() {
+        let dir = tempdir().unwrap();
+        let database = dir.path().join("phoenix.db");
+        let store = Store::new(&database).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        std::fs::write(dir.path().join("note.txt"), "project fact").unwrap();
+
+        let mut config = Config::default();
+        config.default_model = Some("mock-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "streaming".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "mock-model-id".into(),
+            provider: "streaming".into(),
+            model: "mock-model".into(),
+            ..Default::default()
+        });
+        let call = ToolCall::new("fs_read", json!({"path":"note.txt"}));
+        let provider = Arc::new(ScriptedStreamingProvider {
+            responses: Mutex::new(VecDeque::from([
+                vec![ChatChunk {
+                    tool_call_index: Some(0),
+                    tool_call_id: Some(call.id.clone()),
+                    tool_call_name: Some("fs_read".into()),
+                    tool_call_arguments_delta: Some(r#"{"path":"note.txt"}"#.into()),
+                    finish_reason: Some(FinishReason::ToolCalls),
+                    ..Default::default()
+                }],
+                vec![ChatChunk {
+                    delta_text: "done".into(),
+                    finish_reason: Some(FinishReason::Stop),
+                    ..Default::default()
+                }],
+            ])),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let mut events = runner.execute_turn_stream(thread, "Read note.txt".into());
+        let mut started = Vec::new();
+        let mut completed = Vec::new();
+        while let Some(event) = events.recv().await {
+            match event {
+                AgentStreamEvent::ToolCallStarted {
+                    call_id,
+                    tool,
+                    arguments,
+                    ..
+                } => started.push((call_id, tool, arguments)),
+                AgentStreamEvent::ToolCallCompleted {
+                    call_id,
+                    tool,
+                    is_error,
+                    output,
+                    ..
+                } => completed.push((call_id, tool, is_error, output)),
+                AgentStreamEvent::Error { message } => {
+                    panic!("unexpected stream failure: {message}")
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].0, call.id);
+        assert_eq!(started[0].1, "fs_read");
+        assert_eq!(started[0].2, json!({"path":"note.txt"}));
+        assert_eq!(completed.len(), 1);
+        assert_eq!(completed[0].0, call.id);
+        assert!(!completed[0].2);
+        assert!(completed[0].3.contains("project fact"));
     }
 
     #[tokio::test]
