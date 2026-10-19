@@ -10,6 +10,7 @@ license.workspace = true
 phoenix-core.workspace = true
 phoenix-config.workspace = true
 phoenix-apply-patch.workspace = true
+phoenix-skills.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
 phoenix-runtime.workspace = true

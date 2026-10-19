@@ -86,6 +86,8 @@ pub struct ToolPolicyConfig {
     /// Execpolicy `.rules` loaded for this process. When a rule matches a `shell_exec` command
     /// its decision replaces the tool-policy heuristic (operator denials stay terminal).
     pub rules: phoenix_execpolicy::Policy,
+    /// MCP server configurations. Each enabled server's tools are exposed as `mcp.<server>.<tool>`.
+    pub mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
 }
 
 impl ToolPolicyConfig {
@@ -301,6 +303,14 @@ impl ToolRegistry {
                     json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory path"}},"required":["path"],"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "skill",
+                    "Load the full instructions for a named skill from the configured skill directories. The system prompt lists available skills; pass the skill name from that index.",
+                    json!({"type":"object","properties":{"name":{"type":"string","description":"Skill name from the index"}},"required":["name"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(5_000).with_max_output_bytes(64 * 1024).with_categories(&["skills"]).with_idempotent(true),
             );
         }
         if jail.is_some() && !config.read_only {
@@ -710,6 +720,7 @@ impl ToolRegistry {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments).await,
             "apply_patch" => self.execute_apply_patch(arguments, patch_delta).await,
+            "skill" => self.execute_skill(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -774,6 +785,44 @@ impl ToolRegistry {
                     .with_structured(json!({"entries":rows,"truncated":truncated}))
             }
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
+        }
+    }
+
+    async fn execute_skill(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let name = match object.get("name").and_then(Value::as_str) {
+            Some(name) if !name.trim().is_empty() => name.trim(),
+            _ => return ToolOutput::error("`name` must be a non-empty string"),
+        };
+        let roots: Vec<std::path::PathBuf> = self
+            .jail
+            .as_ref()
+            .map(|jail| jail.roots().to_vec())
+            .unwrap_or_default();
+        let roots = if roots.is_empty() {
+            vec![std::path::PathBuf::from(".")]
+        } else {
+            roots
+        };
+        let mut skill_dirs = Vec::new();
+        for root in &roots {
+            skill_dirs.extend(phoenix_skills::default_skill_dirs(Some(root)));
+        }
+        let skills = phoenix_skills::discover_skills(&skill_dirs);
+        match phoenix_skills::load_skill(&skills, name) {
+            Ok(skill) => ToolOutput::ok(format!(
+                "Skill: {}\nSource: {}\nPath: {}\n\n{}",
+                skill.name,
+                match skill.source {
+                    phoenix_skills::SkillSource::User => "user",
+                    phoenix_skills::SkillSource::Project => "project",
+                },
+                skill.path.display(),
+                skill.body
+            )),
+            Err(error) => ToolOutput::error(error.to_string()),
         }
     }
 
@@ -2334,7 +2383,7 @@ mod tests {
                 .iter()
                 .map(|s| s.name.as_str())
                 .collect::<Vec<_>>(),
-            ["fs_read", "fs_list_dir", "fs_write", "apply_patch"]
+            ["fs_read", "fs_list_dir", "skill", "fs_write", "apply_patch"]
         );
         let output = registry
             .execute("fs_read", &json!({"path":"note.txt"}))
@@ -2404,7 +2453,7 @@ mod tests {
             .iter()
             .map(|spec| spec.name.clone())
             .collect::<Vec<_>>();
-        assert_eq!(names, ["fs_read", "fs_list_dir"]);
+        assert_eq!(names, ["fs_read", "fs_list_dir", "skill"]);
         assert!(
             registry
                 .execute("fs_write", &json!({"path":"x.txt","content":"x"}))

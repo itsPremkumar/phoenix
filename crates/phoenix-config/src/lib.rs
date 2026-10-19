@@ -410,6 +410,15 @@ impl Config {
                 message: "must be between 1 and 128".into(),
             });
         }
+        match self.orchestrator.collaboration.as_str() {
+            "single" | "pair" | "swarm" => {}
+            other => errs.push(ValidationError {
+                path: "orchestrator.collaboration".into(),
+                message: format!(
+                    "unknown collaboration mode `{other}`; expected single, pair or swarm"
+                ),
+            }),
+        }
         if self.orchestrator.max_delegation_depth > 4 {
             errs.push(ValidationError {
                 path: "orchestrator.max_delegation_depth".into(),
@@ -628,7 +637,7 @@ fn apply_override(root: &mut toml::Value, raw: &str) -> Result<(), String> {
 /// Local provider presets used by `--oss`/`--local-provider` (Codex uses the same defaults).
 pub const OLLAMA_ID: &str = "ollama";
 /// Keyless Ollama OpenAI-compatible endpoint.
-pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
+pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434";
 /// Codex's default OSS model for Ollama.
 pub const OLLAMA_DEFAULT_MODEL: &str = "gpt-oss:20b";
 /// LM Studio provider id.
@@ -652,9 +661,19 @@ impl Config {
 
     /// Ensure the named local provider and its default OSS model exist, returning the model id.
     pub fn apply_local_provider(&mut self, provider: &str) -> Result<String, ConfigError> {
-        let (id, base_url, default_model) = match provider {
-            OLLAMA_ID => (OLLAMA_ID, OLLAMA_BASE_URL, OLLAMA_DEFAULT_MODEL),
-            LMSTUDIO_ID => (LMSTUDIO_ID, LMSTUDIO_BASE_URL, LMSTUDIO_DEFAULT_MODEL),
+        let (id, base_url, default_model, kind) = match provider {
+            OLLAMA_ID => (
+                OLLAMA_ID,
+                OLLAMA_BASE_URL,
+                OLLAMA_DEFAULT_MODEL,
+                ProviderKind::Ollama,
+            ),
+            LMSTUDIO_ID => (
+                LMSTUDIO_ID,
+                LMSTUDIO_BASE_URL,
+                LMSTUDIO_DEFAULT_MODEL,
+                ProviderKind::OpenAiCompatible,
+            ),
             other => {
                 return Err(ConfigError::Validation(vec![ValidationError {
                     path: "--local-provider".into(),
@@ -669,11 +688,12 @@ impl Config {
             if provider.base_url.trim().is_empty() {
                 provider.base_url = base_url.to_string();
             }
+            provider.kind = kind;
         } else {
             self.providers.push(ProviderConfig {
                 id: id.to_string(),
                 enabled: true,
-                kind: ProviderKind::OpenAiCompatible,
+                kind,
                 base_url: base_url.to_string(),
                 ..ProviderConfig::default()
             });
@@ -1034,6 +1054,12 @@ pub struct OrchestratorConfig {
     /// Maximum nested model-invoked delegation edges. Zero disables delegation tools.
     #[serde(default = "default_delegation_depth")]
     pub max_delegation_depth: u8,
+    /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
+    #[serde(default = "default_collaboration_mode")]
+    pub collaboration: String,
+    /// Run a guardian review before a task is marked complete.
+    #[serde(default)]
+    pub guardian: bool,
 }
 
 impl Default for OrchestratorConfig {
@@ -1042,6 +1068,8 @@ impl Default for OrchestratorConfig {
             max_concurrency: default_concurrency(),
             enable_subagents: false,
             max_delegation_depth: default_delegation_depth(),
+            collaboration: default_collaboration_mode(),
+            guardian: false,
         }
     }
 }
@@ -1106,6 +1134,10 @@ fn default_concurrency() -> usize {
 }
 fn default_delegation_depth() -> u8 {
     2
+}
+
+fn default_collaboration_mode() -> String {
+    "single".into()
 }
 
 /// Errors raised during configuration loading.

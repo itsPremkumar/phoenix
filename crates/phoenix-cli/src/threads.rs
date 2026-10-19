@@ -1,0 +1,51 @@
+//! `phoenix threads` — inspect persisted threads.
+
+use anyhow::{Context, Result};
+use phoenix_config::Config;
+use phoenix_core::ThreadId;
+use phoenix_storage::Store;
+
+pub async fn list(json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _) = crate::exec::open_store(&config, false)?;
+    let threads = store.list_threads(100).await?;
+    if json {
+        let payload: Vec<_> = threads
+            .iter()
+            .map(|thread| {
+                serde_json::json!({
+                    "id": thread.id,
+                    "title": thread.title,
+                    "updated_at": thread.updated_at,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    println!("{:<40} {:<24} {}", "ID", "TITLE", "UPDATED");
+    for thread in threads {
+        println!(
+            "{:<40} {:<24} {}",
+            thread.id,
+            thread.title.unwrap_or_default(),
+            thread.updated_at
+        );
+    }
+    Ok(())
+}
+
+pub async fn show(id: &str) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _) = crate::exec::open_store(&config, false)?;
+    let thread: ThreadId = id.parse().with_context(|| format!("`{id}` is not a thread id"))?;
+    let thread_row = store.get_thread(thread).await?.ok_or_else(|| anyhow::anyhow!("thread not found"))?;
+    println!("thread: {}", thread_row.id);
+    println!("title:  {}", thread_row.title.unwrap_or_default());
+    let runs = store.list_runs_for_thread(thread, 100).await?;
+    println!("runs:   {}", runs.len());
+    for run in runs {
+        println!("  {} ({}) {}", run.id, run.state, run.model.unwrap_or_default());
+    }
+    Ok(())
+}

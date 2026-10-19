@@ -8,10 +8,16 @@ mod cli;
 mod doctor;
 mod exec;
 mod execpolicy;
+mod login;
+mod models;
 mod sandbox;
 mod serve;
 mod setup;
+mod threads;
+mod trace;
+mod tui;
 mod usage;
+mod worktree;
 
 use clap::{CommandFactory, Parser};
 
@@ -77,6 +83,74 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Login(args)) => match login::login(&args.provider, args.api_key) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Logout(args)) => match login::logout(&args.provider) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Models(args)) => {
+            let json = matches!(
+                args.command,
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json: true }))
+            );
+            match models::list(json) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Trace(args)) => match trace::run(&args.thread_id, args.json).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+        Some(cli::Command::Threads(args)) => {
+            let result = match args.command.unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs { json: false })) {
+                cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
+                cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Worktree(args)) => {
+            let result = match args.command {
+                cli::WorktreeSubcommand::Create(a) => worktree::create(&a.name, a.path),
+                cli::WorktreeSubcommand::List => worktree::list(),
+                cli::WorktreeSubcommand::Remove(a) => worktree::remove(&a.name, a.force),
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Tui) => match tui::run() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
     }
 }
 

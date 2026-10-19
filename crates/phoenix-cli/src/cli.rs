@@ -41,6 +41,20 @@ pub enum Command {
     Execpolicy(ExecpolicyArgs),
     /// Run and inspect the OS-enforced process sandbox.
     Sandbox(SandboxArgs),
+    /// Store a provider API key in the local credential store.
+    Login(LoginArgs),
+    /// Remove a stored provider API key from the local credential store.
+    Logout(LogoutArgs),
+    /// Inspect the configured model catalog.
+    Models(ModelsArgs),
+    /// Replay persisted rollout events for a thread.
+    Trace(TraceArgs),
+    /// Inspect persisted threads.
+    Threads(ThreadsArgs),
+    /// Manage git worktrees for isolated runs.
+    Worktree(WorktreeArgs),
+    /// Run the lightweight terminal interface.
+    Tui,
 }
 
 #[derive(Debug, Args)]
@@ -59,6 +73,106 @@ pub enum SandboxSubcommand {
     Uninstall,
     /// Run one command inside the sandbox under the configured policy.
     Run(SandboxRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct LoginArgs {
+    /// Provider id the credential belongs to.
+    #[arg(long = "provider", default_value = "default")]
+    pub provider: String,
+    /// API key value. If omitted, read from stdin.
+    #[arg(long = "api-key")]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct LogoutArgs {
+    /// Provider id to remove.
+    #[arg(long = "provider", default_value = "default")]
+    pub provider: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ModelsListArgs {
+    /// Emit the catalog as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct TraceArgs {
+    /// Thread id to replay.
+    pub thread_id: String,
+    /// Emit events as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsArgs {
+    #[command(subcommand)]
+    pub command: Option<ThreadsSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ThreadsSubcommand {
+    /// List persisted threads.
+    List(ThreadsListArgs),
+    /// Show a thread and its runs.
+    Show(ThreadsShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsListArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsShowArgs {
+    pub thread_id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct WorktreeArgs {
+    #[command(subcommand)]
+    pub command: WorktreeSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorktreeSubcommand {
+    /// Create a new worktree.
+    Create(WorktreeCreateArgs),
+    /// List worktrees.
+    List,
+    /// Remove a worktree.
+    Remove(WorktreeRemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WorktreeCreateArgs {
+    pub name: String,
+    #[arg(long = "path")]
+    pub path: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct WorktreeRemoveArgs {
+    pub name: String,
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ModelsArgs {
+    #[command(subcommand)]
+    pub command: Option<ModelsSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ModelsSubcommand {
+    /// List configured models.
+    List(ModelsListArgs),
 }
 
 #[derive(Debug, Args)]

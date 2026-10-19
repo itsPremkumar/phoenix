@@ -51,6 +51,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         default_max_output_bytes: config.tools.default_max_output_bytes,
         max_auto_risk,
         rules: phoenix_execpolicy::Policy::empty(),
+        mcp_servers: Vec::new(),
     })
 }
 

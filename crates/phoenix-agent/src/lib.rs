@@ -1934,6 +1934,17 @@ impl AgentRunner {
                 system_text.push_str("\n\n");
                 system_text.push_str(&memory_context);
             }
+            // Skill index (Codex-style): names + descriptions only; full text loads via the
+            // `skill` tool so the prompt stays bounded.
+            let skill_dirs = phoenix_skills::default_skill_dirs(
+                self.config.security.workspace_roots.first().map(|p| p.as_path()),
+            );
+            let skills = phoenix_skills::discover_skills(&skill_dirs);
+            let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
+            if !skill_index.is_empty() {
+                system_text.push_str("\n\n");
+                system_text.push_str(&skill_index);
+            }
             request_messages.push(Message::system(system_text));
             request_messages.extend(history.iter().cloned());
             let mut request =

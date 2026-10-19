@@ -12,5 +12,5 @@ pub mod ssrf;
 pub use path::{JailError, PathJail};
 pub use policy::{PermissionPolicy, PolicyAction, Rule};
 pub use redact::{Redactor, REDACTED};
-pub use secret::{Secret, SecretError};
+pub use secret::{Secret, SecretError, auth_store_path};
 pub use ssrf::{EgressError, EgressPolicy};

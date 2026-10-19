@@ -1,6 +1,6 @@
 # Swarms-RS to Phoenix Integration Plan
 
-**Status:** Core workflow composition, branch routing, prerequisite-result handoff, model-invoked delegation/transfer, selectable workflow strategies, and bounded swarm-result reporting are integrated with Phoenix persistence. Generic analysis/visualization for arbitrary persisted plans and richer router heuristics remain open.
+**Status:** Core workflow composition, branch routing, prerequisite-result handoff, model-invoked delegation/transfer, selectable workflow strategies, bounded swarm-result reporting, exact task-to-swarm ownership, and shared live swarm budget checks are integrated with Phoenix persistence. Generic analysis/visualization for arbitrary persisted plans and richer router heuristics remain open. A provider request already admitted may finish after a limit is crossed; cross-process live budget coordination remains unverified.
 
 **Reference repository:** <https://github.com/The-Swarm-Corporation/swarms-rs>
 

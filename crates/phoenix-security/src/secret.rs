@@ -36,6 +36,7 @@ impl Secret {
     /// Supported forms:
     /// - `env:NAME` or `$NAME` or `${NAME}` — read the environment variable, error if unset
     /// - `file:/path/to/secret` — read a file and trim trailing whitespace
+    /// - `phoenix-auth:PROVIDER` — read a credential stored by `phoenix login`
     /// - anything else — treated as a literal value
     pub fn resolve(reference: &str) -> Result<Self, SecretError> {
         let reference = reference.trim();
@@ -57,6 +58,26 @@ impl Secret {
                 message: e.to_string(),
             })?;
             return Ok(Self(value.trim().to_string()));
+        }
+        if let Some(provider) = reference.strip_prefix("phoenix-auth:") {
+            let path = auth_store_path();
+            let value = std::fs::read_to_string(&path).map_err(|e| SecretError::File {
+                path: path.display().to_string(),
+                message: e.to_string(),
+            })?;
+            let parsed: serde_json::Value =
+                serde_json::from_str(&value).map_err(|e| SecretError::File {
+                    path: path.display().to_string(),
+                    message: e.to_string(),
+                })?;
+            if let Some(secret) = parsed
+                .get("providers")
+                .and_then(|providers| providers.get(provider))
+                .and_then(|value| value.as_str())
+            {
+                return Ok(Self(secret.to_string()));
+            }
+            return Err(SecretError::MissingEnv(provider.to_string()));
         }
         Ok(Self(reference.to_string()))
     }
@@ -175,4 +196,29 @@ mod tests {
         let secret = Secret::resolve("sk-literal").unwrap();
         assert_eq!(secret.expose(), "sk-literal");
     }
+}
+
+/// Where `phoenix login` stores credentials. Mirrors `phoenix-sandbox::phoenix_home()` without
+/// taking a dependency on that crate.
+pub fn auth_store_path() -> std::path::PathBuf {
+    if let Ok(home) = std::env::var("PHOENIX_HOME") {
+        return std::path::PathBuf::from(home).join("auth.json");
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return std::path::PathBuf::from(appdata)
+            .join("phoenix")
+            .join("auth.json");
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        return std::path::PathBuf::from(xdg)
+            .join("phoenix")
+            .join("auth.json");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return std::path::PathBuf::from(home)
+            .join(".config")
+            .join("phoenix")
+            .join("auth.json");
+    }
+    std::path::PathBuf::from("phoenix").join("auth.json")
 }

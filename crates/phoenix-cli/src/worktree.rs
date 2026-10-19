@@ -1,0 +1,51 @@
+//! `phoenix worktree` — thin wrapper over `git worktree`.
+
+use anyhow::{bail, Context, Result};
+use std::path::PathBuf;
+use std::process::Command;
+
+pub fn create(name: &str, path: Option<PathBuf>) -> Result<()> {
+    if name.is_empty() || name.contains(['/', '\\']) {
+        bail!("worktree name must be a simple identifier");
+    }
+    let target = path.unwrap_or_else(|| PathBuf::from(format!(".phoenix-worktrees/{name}")));
+    let status = Command::new("git")
+        .args(["worktree", "add", "-b", name])
+        .arg(&target)
+        .status()
+        .context("cannot invoke git")?;
+    if !status.success() {
+        bail!("git worktree add failed");
+    }
+    println!("created worktree `{name}` at {}", target.display());
+    Ok(())
+}
+
+pub fn list() -> Result<()> {
+    let output = Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .context("cannot invoke git")?;
+    if !output.status.success() {
+        bail!("git worktree list failed");
+    }
+    print!("{}", String::from_utf8_lossy(&output.stdout));
+    Ok(())
+}
+
+pub fn remove(name: &str, force: bool) -> Result<()> {
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(name);
+    let status = Command::new("git")
+        .args(&args)
+        .status()
+        .context("cannot invoke git")?;
+    if !status.success() {
+        bail!("git worktree remove failed (try --force)");
+    }
+    println!("removed worktree `{name}`");
+    Ok(())
+}
