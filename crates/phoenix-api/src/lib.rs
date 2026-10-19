@@ -233,7 +233,6 @@ pub fn router_with_plugin_status(
         )
         .route("/api/tasks", get(list_tasks))
         .route("/api/threads", get(list_threads).post(create_thread))
-        .route("/api/threads/{thread_id}", get(get_thread))
         .route(
             "/api/threads/{thread_id}/messages",
             get(list_messages).post(add_message),
@@ -248,6 +247,9 @@ pub fn router_with_plugin_status(
         .merge(routes::capability_mesh::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
+        .merge(routes::memory::router())
+        .merge(routes::skills::router())
+        .merge(routes::threads::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
@@ -1833,18 +1835,6 @@ async fn create_thread(
                 Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             }
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    }
-}
-
-async fn get_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
-    let id = match ThreadId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
-    };
-    match state.store.get_thread(id).await {
-        Ok(Some(row)) => Json(thread_json(row)).into_response(),
-        Ok(None) => api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
 }

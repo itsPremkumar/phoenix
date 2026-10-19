@@ -14,6 +14,7 @@ phoenix-config.workspace = true
 phoenix-identity.workspace = true
 phoenix-models.workspace = true
 phoenix-plugins.workspace = true
+phoenix-skills.workspace = true
 phoenix-memory.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-runtime.workspace = true

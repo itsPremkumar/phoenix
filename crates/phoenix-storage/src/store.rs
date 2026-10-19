@@ -84,6 +84,18 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0016_workflows_and_projects",
         include_str!("../../../migrations/0016_workflows_and_projects.sql"),
     ),
+    (
+        "0017_cognitive_memory",
+        include_str!("../../../migrations/0017_cognitive_memory.sql"),
+    ),
+    (
+        "0018_skills_surface",
+        include_str!("../../../migrations/0018_skills_surface.sql"),
+    ),
+    (
+        "0019_thread_surface",
+        include_str!("../../../migrations/0019_thread_surface.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

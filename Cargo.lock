@@ -1529,6 +1529,7 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-runtime",
  "phoenix-security",
+ "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
  "serde",

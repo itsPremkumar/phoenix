@@ -486,33 +486,33 @@
 - DELETE | /api/mcp/config/servers/{server_name:path} | B | pending | 
 - DELETE | /api/memory | A | pending | 1
 - GET | /api/memory | A | covered | 
-- POST | /api/memory/cognitive/consolidate | A | pending | 1
-- GET | /api/memory/cognitive/episodic | A | pending | 1
-- POST | /api/memory/cognitive/episodic | A | pending | 1
-- DELETE | /api/memory/cognitive/episodic/{trace_id} | A | pending | 1
-- GET | /api/memory/cognitive/overview | A | pending | 1
-- GET | /api/memory/cognitive/procedural | A | pending | 1
-- POST | /api/memory/cognitive/procedural | A | pending | 1
-- DELETE | /api/memory/cognitive/procedural/{skill_id} | A | pending | 1
-- POST | /api/memory/cognitive/recall | A | pending | 1
-- POST | /api/memory/cognitive/reconcile | A | pending | 1
-- GET | /api/memory/cognitive/semantic | A | pending | 1
-- POST | /api/memory/cognitive/semantic | A | pending | 1
-- DELETE | /api/memory/cognitive/semantic/{node_id} | A | pending | 1
-- DELETE | /api/memory/cognitive/working | A | pending | 1
-- GET | /api/memory/cognitive/working | A | pending | 1
-- POST | /api/memory/cognitive/working | A | pending | 1
-- GET | /api/memory/config | A | pending | 1
-- GET | /api/memory/export | A | pending | 1
+- POST | /api/memory/cognitive/consolidate | A | covered | 
+- GET | /api/memory/cognitive/episodic | A | covered | 
+- POST | /api/memory/cognitive/episodic | A | covered | 
+- DELETE | /api/memory/cognitive/episodic/{trace_id} | A | covered | 
+- GET | /api/memory/cognitive/overview | A | covered | 
+- GET | /api/memory/cognitive/procedural | A | covered | 
+- POST | /api/memory/cognitive/procedural | A | covered | 
+- DELETE | /api/memory/cognitive/procedural/{skill_id} | A | covered | 
+- POST | /api/memory/cognitive/recall | A | covered | 
+- POST | /api/memory/cognitive/reconcile | A | covered | 
+- GET | /api/memory/cognitive/semantic | A | covered | 
+- POST | /api/memory/cognitive/semantic | A | covered | 
+- DELETE | /api/memory/cognitive/semantic/{node_id} | A | covered | 
+- DELETE | /api/memory/cognitive/working | A | covered | 
+- GET | /api/memory/cognitive/working | A | covered | 
+- POST | /api/memory/cognitive/working | A | covered | 
+- GET | /api/memory/config | A | covered | 
+- GET | /api/memory/export | A | covered | 
 - POST | /api/memory/facts | A | pending | 1
-- DELETE | /api/memory/facts/{fact_id} | A | pending | 1
-- PATCH | /api/memory/facts/{fact_id} | A | pending | 1
-- POST | /api/memory/import | A | pending | 1
-- GET | /api/memory/prospective | A | pending | 1
-- POST | /api/memory/prospective/{item_id}/cancel | A | pending | 1
-- POST | /api/memory/prospective/{item_id}/complete | A | pending | 1
-- POST | /api/memory/reload | A | pending | 1
-- GET | /api/memory/status | A | pending | 1
+- DELETE | /api/memory/facts/{fact_id} | A | covered | 
+- PATCH | /api/memory/facts/{fact_id} | A | covered | 
+- POST | /api/memory/import | A | covered | 
+- GET | /api/memory/prospective | A | covered | 
+- POST | /api/memory/prospective/{item_id}/cancel | A | covered | 
+- POST | /api/memory/prospective/{item_id}/complete | A | covered | 
+- POST | /api/memory/reload | A | covered | 
+- GET | /api/memory/status | A | covered | 
 - GET | /api/missions | B | pending | 
 - POST | /api/missions | B | pending | 
 - GET | /api/missions/{mission_id} | B | pending | 
@@ -728,43 +728,43 @@
 - GET | /api/side-effects/summary | B | pending | 
 - GET | /api/side-effects/{tool_call_id} | B | pending | 
 - POST | /api/side-effects/{tool_call_id}/reconcile | B | pending | 
-- GET | /api/skills | A | pending | 1
-- GET | /api/skills/curator | A | pending | 1
-- POST | /api/skills/curator/run | A | pending | 1
-- GET | /api/skills/custom | A | pending | 1
-- DELETE | /api/skills/custom/{skill_name} | A | pending | 1
-- GET | /api/skills/custom/{skill_name} | A | pending | 1
-- PUT | /api/skills/custom/{skill_name} | A | pending | 1
-- GET | /api/skills/custom/{skill_name}/export | A | pending | 1
-- GET | /api/skills/custom/{skill_name}/export-manifest | A | pending | 1
-- GET | /api/skills/custom/{skill_name}/history | A | pending | 1
-- POST | /api/skills/custom/{skill_name}/rollback | A | pending | 1
-- GET | /api/skills/graph | A | pending | 1
-- POST | /api/skills/install | A | pending | 1
-- POST | /api/skills/install/upload | A | pending | 1
-- GET | /api/skills/proposals | A | pending | 1
-- POST | /api/skills/proposals | A | pending | 1
-- POST | /api/skills/proposals/{proposal_id}/approve | A | pending | 1
-- POST | /api/skills/proposals/{proposal_id}/reject | A | pending | 1
-- POST | /api/skills/reload | A | pending | 1
-- GET | /api/skills/retrieve | A | pending | 1
-- GET | /api/skills/tiers | A | pending | 1
+- GET | /api/skills | A | covered | 
+- GET | /api/skills/curator | A | covered | 
+- POST | /api/skills/curator/run | A | covered | 
+- GET | /api/skills/custom | A | covered | 
+- DELETE | /api/skills/custom/{skill_name} | A | covered | 
+- GET | /api/skills/custom/{skill_name} | A | covered | 
+- PUT | /api/skills/custom/{skill_name} | A | covered | 
+- GET | /api/skills/custom/{skill_name}/export | A | covered | 
+- GET | /api/skills/custom/{skill_name}/export-manifest | A | covered | 
+- GET | /api/skills/custom/{skill_name}/history | A | covered | 
+- POST | /api/skills/custom/{skill_name}/rollback | A | covered | 
+- GET | /api/skills/graph | A | covered | 
+- POST | /api/skills/install | A | covered | 
+- POST | /api/skills/install/upload | A | covered | 
+- GET | /api/skills/proposals | A | covered | 
+- POST | /api/skills/proposals | A | covered | 
+- POST | /api/skills/proposals/{proposal_id}/approve | A | covered | 
+- POST | /api/skills/proposals/{proposal_id}/reject | A | covered | 
+- POST | /api/skills/reload | A | covered | 
+- GET | /api/skills/retrieve | A | covered | 
+- GET | /api/skills/tiers | A | covered | 
 - POST | /api/skills/tiers/quarantine | A | pending | 1
-- POST | /api/skills/tiers/{skill_name}/graduate | A | pending | 1
-- GET | /api/skills/tiers/{skill_name}/loadable | A | pending | 1
-- GET | /api/skills/usage | A | pending | 1
+- POST | /api/skills/tiers/{skill_name}/graduate | A | covered | 
+- GET | /api/skills/tiers/{skill_name}/loadable | A | covered | 
+- GET | /api/skills/usage | A | covered | 
 - POST | /api/skills/workshop/distill | A | pending | 1
-- GET | /api/skills/workshop/evolution | A | pending | 1
-- POST | /api/skills/workshop/evolution | A | pending | 1
-- GET | /api/skills/workshop/evolution/{proposal_id} | A | pending | 1
-- POST | /api/skills/workshop/evolution/{proposal_id}/evaluate | A | pending | 1
-- POST | /api/skills/workshop/evolution/{proposal_id}/promote | A | pending | 1
-- POST | /api/skills/workshop/evolution/{proposal_id}/rollback | A | pending | 1
-- POST | /api/skills/workshop/publish | A | pending | 1
-- GET | /api/skills/{skill_name} | A | pending | 1
-- PUT | /api/skills/{skill_name} | A | pending | 1
-- POST | /api/skills/{skill_name}/pin | A | pending | 1
-- POST | /api/skills/{skill_name}/restore | A | pending | 1
+- GET | /api/skills/workshop/evolution | A | covered | 
+- POST | /api/skills/workshop/evolution | A | covered | 
+- GET | /api/skills/workshop/evolution/{proposal_id} | A | covered | 
+- POST | /api/skills/workshop/evolution/{proposal_id}/evaluate | A | covered | 
+- POST | /api/skills/workshop/evolution/{proposal_id}/promote | A | covered | 
+- POST | /api/skills/workshop/evolution/{proposal_id}/rollback | A | covered | 
+- POST | /api/skills/workshop/publish | A | covered | 
+- GET | /api/skills/{skill_name} | A | covered | 
+- PUT | /api/skills/{skill_name} | A | covered | 
+- POST | /api/skills/{skill_name}/pin | A | covered | 
+- POST | /api/skills/{skill_name}/restore | A | covered | 
 - GET | /api/subagents | B | pending | 
 - POST | /api/subagents | B | pending | 
 - GET | /api/subagents/control | B | pending | 
@@ -823,37 +823,37 @@
 - GET | /api/teams/{swarm_id}/report.md | B | pending | 
 - GET | /api/teams/{swarm_id}/roster | B | pending | 
 - POST | /api/threads | A | covered | 
-- POST | /api/threads/search | A | pending | 1
-- POST | /api/threads/search/content | A | pending | 1
-- DELETE | /api/threads/{thread_id} | A | pending | 1
+- POST | /api/threads/search | A | covered | 
+- POST | /api/threads/search/content | A | covered | 
+- DELETE | /api/threads/{thread_id} | A | covered | 
 - GET | /api/threads/{thread_id} | A | covered | 
-- PATCH | /api/threads/{thread_id} | A | pending | 1
-- GET | /api/threads/{thread_id}/agent-messages/inbox | A | pending | 1
-- POST | /api/threads/{thread_id}/agent-messages/messages | A | pending | 1
-- POST | /api/threads/{thread_id}/agent-messages/register | A | pending | 1
-- GET | /api/threads/{thread_id}/agent-messages/roster | A | pending | 1
+- PATCH | /api/threads/{thread_id} | A | covered | 
+- GET | /api/threads/{thread_id}/agent-messages/inbox | A | covered | 
+- POST | /api/threads/{thread_id}/agent-messages/messages | A | covered | 
+- POST | /api/threads/{thread_id}/agent-messages/register | A | covered | 
+- GET | /api/threads/{thread_id}/agent-messages/roster | A | covered | 
 - PATCH | /api/threads/{thread_id}/agent-messages/{agent_name}/status | A | pending | 1
-- GET | /api/threads/{thread_id}/artifacts/{path:path} | A | pending | 1
-- PUT | /api/threads/{thread_id}/artifacts/{path:path} | A | pending | 1
-- POST | /api/threads/{thread_id}/branches | A | pending | 1
+- GET | /api/threads/{thread_id}/artifacts/{path:path} | A | covered | 
+- PUT | /api/threads/{thread_id}/artifacts/{path:path} | A | covered | 
+- POST | /api/threads/{thread_id}/branches | A | covered | 
 - POST | /api/threads/{thread_id}/browser/navigate | A | pending | 1
 - WS | /api/threads/{thread_id}/browser/stream | A | pending | 1
-- POST | /api/threads/{thread_id}/compact | A | pending | 1
-- DELETE | /api/threads/{thread_id}/goal | A | pending | 1
-- GET | /api/threads/{thread_id}/goal | A | pending | 1
-- PUT | /api/threads/{thread_id}/goal | A | pending | 1
-- POST | /api/threads/{thread_id}/history | A | pending | 1
+- POST | /api/threads/{thread_id}/compact | A | covered | 
+- DELETE | /api/threads/{thread_id}/goal | A | covered | 
+- GET | /api/threads/{thread_id}/goal | A | covered | 
+- PUT | /api/threads/{thread_id}/goal | A | covered | 
+- POST | /api/threads/{thread_id}/history | A | covered | 
 - GET | /api/threads/{thread_id}/mcp-tasks | A | pending | 1
 - GET | /api/threads/{thread_id}/mcp-tasks/{task_id} | A | pending | 1
 - POST | /api/threads/{thread_id}/mcp-tasks/{task_id}/cancel | A | pending | 1
 - GET | /api/threads/{thread_id}/messages | A | covered | 
-- GET | /api/threads/{thread_id}/messages/page | A | pending | 1
-- POST | /api/threads/{thread_id}/move | A | pending | 1
-- GET | /api/threads/{thread_id}/network-waits | A | pending | 1
+- GET | /api/threads/{thread_id}/messages/page | A | covered | 
+- POST | /api/threads/{thread_id}/move | A | covered | 
+- GET | /api/threads/{thread_id}/network-waits | A | covered | 
 - GET | /api/threads/{thread_id}/runs | A | covered | 
 - POST | /api/threads/{thread_id}/runs | A | pending | 1
 - POST | /api/threads/{thread_id}/runs/edit-regenerate/prepare | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/page | A | pending | 1
+- GET | /api/threads/{thread_id}/runs/page | A | covered | 
 - POST | /api/threads/{thread_id}/runs/regenerate/prepare | A | pending | 1
 - POST | /api/threads/{thread_id}/runs/stream | A | covered | 
 - POST | /api/threads/{thread_id}/runs/wait | A | pending | 1
@@ -862,25 +862,25 @@
 - POST | /api/threads/{thread_id}/runs/{run_id}/artifacts/archive | A | pending | 1
 - POST | /api/threads/{thread_id}/runs/{run_id}/cancel | A | pending | 1
 - GET | /api/threads/{thread_id}/runs/{run_id}/events | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/events/summary | A | pending | 1
+- GET | /api/threads/{thread_id}/runs/{run_id}/events/summary | A | covered | 
 - DELETE | /api/threads/{thread_id}/runs/{run_id}/feedback | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/feedback | A | pending | 1
-- POST | /api/threads/{thread_id}/runs/{run_id}/feedback | A | pending | 1
+- GET | /api/threads/{thread_id}/runs/{run_id}/feedback | A | covered | 
+- POST | /api/threads/{thread_id}/runs/{run_id}/feedback | A | covered | 
 - PUT | /api/threads/{thread_id}/runs/{run_id}/feedback | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/feedback/stats | A | pending | 1
-- DELETE | /api/threads/{thread_id}/runs/{run_id}/feedback/{feedback_id} | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/join | A | pending | 1
+- GET | /api/threads/{thread_id}/runs/{run_id}/feedback/stats | A | covered | 
+- DELETE | /api/threads/{thread_id}/runs/{run_id}/feedback/{feedback_id} | A | covered | 
+- GET | /api/threads/{thread_id}/runs/{run_id}/join | A | covered | 
 - GET | /api/threads/{thread_id}/runs/{run_id}/messages | A | pending | 1
 - POST | /api/threads/{thread_id}/runs/{run_id}/resume | A | pending | 1
 - GET | /api/threads/{thread_id}/runs/{run_id}/stream | A | pending | 1
 - POST | /api/threads/{thread_id}/runs/{run_id}/stream | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/usage | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/verification | A | pending | 1
-- POST | /api/threads/{thread_id}/runs/{run_id}/verification/recheck | A | pending | 1
-- GET | /api/threads/{thread_id}/runs/{run_id}/workspace-changes | A | pending | 1
-- GET | /api/threads/{thread_id}/scheduled-tasks | A | pending | 1
-- GET | /api/threads/{thread_id}/state | A | pending | 1
-- POST | /api/threads/{thread_id}/state | A | pending | 1
+- GET | /api/threads/{thread_id}/runs/{run_id}/usage | A | covered | 
+- GET | /api/threads/{thread_id}/runs/{run_id}/verification | A | covered | 
+- POST | /api/threads/{thread_id}/runs/{run_id}/verification/recheck | A | covered | 
+- GET | /api/threads/{thread_id}/runs/{run_id}/workspace-changes | A | covered | 
+- GET | /api/threads/{thread_id}/scheduled-tasks | A | covered | 
+- GET | /api/threads/{thread_id}/state | A | covered | 
+- POST | /api/threads/{thread_id}/state | A | covered | 
 - GET | /api/threads/{thread_id}/subagent-batches | A | pending | 1
 - GET | /api/threads/{thread_id}/subagent-batches/{batch_id} | A | pending | 1
 - POST | /api/threads/{thread_id}/subagent-batches/{batch_id}/cancel | A | pending | 1
@@ -890,12 +890,12 @@
 - GET | /api/threads/{thread_id}/subagent-batches/{batch_id}/results.jsonl | A | pending | 1
 - POST | /api/threads/{thread_id}/subagent-batches/{batch_id}/resume | A | pending | 1
 - POST | /api/threads/{thread_id}/suggestions | A | pending | 1
-- GET | /api/threads/{thread_id}/token-usage | A | pending | 1
-- POST | /api/threads/{thread_id}/undo | A | pending | 1
-- POST | /api/threads/{thread_id}/uploads | A | pending | 1
-- GET | /api/threads/{thread_id}/uploads/limits | A | pending | 1
-- GET | /api/threads/{thread_id}/uploads/list | A | pending | 1
-- DELETE | /api/threads/{thread_id}/uploads/{filename} | A | pending | 1
+- GET | /api/threads/{thread_id}/token-usage | A | covered | 
+- POST | /api/threads/{thread_id}/undo | A | covered | 
+- POST | /api/threads/{thread_id}/uploads | A | covered | 
+- GET | /api/threads/{thread_id}/uploads/limits | A | covered | 
+- GET | /api/threads/{thread_id}/uploads/list | A | covered | 
+- DELETE | /api/threads/{thread_id}/uploads/{filename} | A | covered | 
 - GET | /api/user-profile | A | covered | 
 - PUT | /api/user-profile | A | covered | 
 - GET | /api/v1/auth/callback/{provider} | A | pending | 1
@@ -971,6 +971,6 @@
 - GET | /health/ready | B | pending | 
 
 # Totals
-# tier A: 550 routes, 204 covered
+# tier A: 550 routes, 304 covered
 # tier B: 381 routes, 10 covered
 # tier retired: 31 routes, 0 covered

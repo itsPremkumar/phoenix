@@ -1,13 +1,17 @@
 pub mod capability;
+pub mod cognitive;
 pub mod groups;
 pub mod identity;
 pub mod ownership;
 pub mod projects;
+pub mod skills;
 pub mod store;
+pub mod threads;
 pub mod workflow;
 pub mod workforce;
 
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
+pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
@@ -19,11 +23,20 @@ pub use projects::{
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
+pub use skills::{
+    SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
+    SkillTierRow, SkillUsageRow,
+};
 pub use store::{
     ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow, Pool,
     RunRecoverySummary, RunRow, Store, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
     TaskEventRow, TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRow, ThreadRow,
     UsageRecord, UsageTotals,
+};
+pub use threads::{
+    ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
+    ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
+    ThreadSuggestionRow, ThreadUploadRow,
 };
 pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
