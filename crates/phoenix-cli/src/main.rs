@@ -137,6 +137,11 @@ fn print_features() {
             "session-scoped grants, model auto-review (--approve-for-me), escalation requests, request_permissions, multi-call batches",
         ),
         (
+            "interrupts",
+            "implemented",
+            "Ctrl-C cancels the active run; aborted tool outputs, declined command items, interrupted-turn markers",
+        ),
+        (
             "memory",
             "in_progress",
             "scoped SQLite memory with bounded retrieval",

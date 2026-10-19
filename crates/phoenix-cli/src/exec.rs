@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
-use phoenix_agent::{AgentRunner, AgentStreamEvent};
+use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
 use phoenix_config::{Config, ConfigLoadOptions};
 use phoenix_core::{ContentPart, EventId, MessageId, RunId, Severity, ThreadId};
 use phoenix_runtime::review::ReviewTarget;
@@ -518,10 +518,49 @@ async fn execute_turn(
     let mut final_text: Option<String> = None;
     let mut tool_arguments: HashMap<String, Value> = HashMap::new();
 
-    while let Some(event) = receiver.recv().await {
+    // Codex parity: Ctrl-C interrupts the active turn (repeated signals are idempotent), and
+    // background exec sessions survive the interruption.
+    let (interrupt_tx, mut interrupt_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = interrupt_tx.send(());
+        }
+    });
+    let mut interrupt_open = true;
+    let mut interrupt_pending = false;
+    let mut active_run: Option<String> = None;
+
+    loop {
+        let event = tokio::select! {
+            maybe_interrupt = interrupt_rx.recv(), if interrupt_open => {
+                if maybe_interrupt.is_some() {
+                    match active_run.as_deref().map(str::parse::<RunId>) {
+                        Some(Ok(run_id)) => {
+                            let _ = agent.request_run_cancellation(run_id).await;
+                        }
+                        // The run has not started yet; cancel it as soon as it does.
+                        _ => interrupt_pending = true,
+                    }
+                } else {
+                    interrupt_open = false;
+                }
+                continue;
+            }
+            event = receiver.recv() => match event {
+                Some(event) => event,
+                None => break,
+            },
+        };
         match event {
             AgentStreamEvent::Started { run_id } => {
                 item_id = Some(format!("msg_{run_id}_0"));
+                active_run = Some(run_id.clone());
+                if interrupt_pending {
+                    interrupt_pending = false;
+                    if let Ok(run_id) = run_id.parse::<RunId>() {
+                        let _ = agent.request_run_cancellation(run_id).await;
+                    }
+                }
                 if !audit.is_empty() {
                     append_audit_event(&store, &run_id, &audit).await?;
                 }
@@ -558,12 +597,14 @@ async fn execute_turn(
                 call_id,
                 tool,
                 is_error,
+                status,
                 output: tool_output,
                 structured,
                 ..
             } => {
                 let completion = ToolCompletion {
                     is_error,
+                    status,
                     output: tool_output,
                     structured,
                 };
@@ -601,7 +642,13 @@ async fn execute_turn(
                 output.turn_completed(usage);
                 final_text = Some(text);
             }
-            AgentStreamEvent::Error { message } => {
+            AgentStreamEvent::Error { message, cancelled } => {
+                if cancelled {
+                    // Codex parity: an interrupted turn prints `turn interrupted`, emits no
+                    // turn event, and exits 0.
+                    output.cancelled();
+                    return Ok(0);
+                }
                 output.failure(&message);
                 return Ok(1);
             }
@@ -895,6 +942,8 @@ enum CommandExecutionStatus {
     InProgress,
     Completed,
     Failed,
+    /// The call was rejected before running (policy or operator denial), matching Codex.
+    Declined,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -954,8 +1003,30 @@ struct ExecErrorBody {
 /// One tool completion, carrying the machine-readable payload when the tool produced one.
 struct ToolCompletion {
     is_error: bool,
+    status: ToolCallStatus,
     output: String,
     structured: Option<Value>,
+}
+
+/// Codex's command-execution item statuses: a call rejected before running is `declined`, and
+/// the item schema has no aborted state, so an interrupted call reports failed with its aborted
+/// output.
+fn command_execution_status(status: ToolCallStatus) -> CommandExecutionStatus {
+    match status {
+        ToolCallStatus::Completed => CommandExecutionStatus::Completed,
+        ToolCallStatus::Declined => CommandExecutionStatus::Declined,
+        ToolCallStatus::Failed | ToolCallStatus::Aborted => CommandExecutionStatus::Failed,
+    }
+}
+
+/// Patch items follow Codex's `PatchApplyStatus`, which only has completed/failed.
+fn patch_apply_status(status: ToolCallStatus) -> PatchApplyStatus {
+    match status {
+        ToolCallStatus::Completed => PatchApplyStatus::Completed,
+        ToolCallStatus::Failed | ToolCallStatus::Declined | ToolCallStatus::Aborted => {
+            PatchApplyStatus::Failed
+        }
+    }
 }
 
 fn tool_item(
@@ -977,11 +1048,9 @@ fn tool_item(
                 .and_then(|completion| completion.structured.as_ref())
                 .and_then(|structured| structured.get("exit_code"))
                 .and_then(Value::as_i64),
-            status: match completion {
-                None => CommandExecutionStatus::InProgress,
-                Some(completion) if completion.is_error => CommandExecutionStatus::Failed,
-                Some(_) => CommandExecutionStatus::Completed,
-            },
+            status: completion.map_or(CommandExecutionStatus::InProgress, |completion| {
+                command_execution_status(completion.status)
+            }),
         },
         "write_stdin" => ExecItemDetails::CommandExecution {
             command: write_stdin_display(arguments),
@@ -990,11 +1059,9 @@ fn tool_item(
                 .and_then(|completion| completion.structured.as_ref())
                 .and_then(|structured| structured.get("exit_code"))
                 .and_then(Value::as_i64),
-            status: match completion {
-                None => CommandExecutionStatus::InProgress,
-                Some(completion) if completion.is_error => CommandExecutionStatus::Failed,
-                Some(_) => CommandExecutionStatus::Completed,
-            },
+            status: completion.map_or(CommandExecutionStatus::InProgress, |completion| {
+                command_execution_status(completion.status)
+            }),
         },
         "fs_write" => {
             let path = completion
@@ -1012,11 +1079,9 @@ fn tool_item(
                 .unwrap_or("update");
             ExecItemDetails::FileChange {
                 changes: vec![FileUpdateChange { path, kind }],
-                status: match completion {
-                    None => PatchApplyStatus::InProgress,
-                    Some(completion) if completion.is_error => PatchApplyStatus::Failed,
-                    Some(_) => PatchApplyStatus::Completed,
-                },
+                status: completion.map_or(PatchApplyStatus::InProgress, |completion| {
+                    patch_apply_status(completion.status)
+                }),
             }
         }
         "apply_patch" => {
@@ -1049,11 +1114,9 @@ fn tool_item(
                 .unwrap_or(planned);
             ExecItemDetails::FileChange {
                 changes,
-                status: match completion {
-                    None => PatchApplyStatus::InProgress,
-                    Some(completion) if completion.is_error => PatchApplyStatus::Failed,
-                    Some(_) => PatchApplyStatus::Completed,
-                },
+                status: completion.map_or(PatchApplyStatus::InProgress, |completion| {
+                    patch_apply_status(completion.status)
+                }),
             }
         }
         _ => {
@@ -1385,6 +1448,20 @@ impl ExecOutput {
         self.human_error(message);
     }
 
+    /// An interrupted turn: Codex prints `turn interrupted`, emits no turn event, and exits 0.
+    fn cancelled(&mut self) {
+        if self.json {
+            return;
+        }
+        if self.streamed_any && !self.trailing_newline {
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout);
+            let _ = stdout.flush();
+            self.trailing_newline = true;
+        }
+        self.dim_line("turn interrupted");
+    }
+
     /// Stream-level unrecoverable error (no turn context), matching Codex's `error` event.
     fn stream_error(&mut self, message: &str) {
         if self.json {
@@ -1532,6 +1609,7 @@ mod tests {
 
         let completion = ToolCompletion {
             is_error: false,
+            status: ToolCallStatus::Completed,
             output: "`cargo` exited with code 0".into(),
             structured: Some(
                 json!({"program": "cargo", "exit_code": 0, "stdout": "ok\n", "stderr": ""}),
@@ -1546,6 +1624,7 @@ mod tests {
 
         let failed = ToolCompletion {
             is_error: true,
+            status: ToolCallStatus::Failed,
             output: "no such file".into(),
             structured: None,
         };
@@ -1558,6 +1637,7 @@ mod tests {
 
         let written = ToolCompletion {
             is_error: false,
+            status: ToolCallStatus::Completed,
             output: "created sub/a.txt".into(),
             structured: Some(json!({"path": "sub/a.txt", "created": true})),
         };
@@ -1597,6 +1677,7 @@ mod tests {
 
         let patched = ToolCompletion {
             is_error: false,
+            status: ToolCallStatus::Completed,
             output: "Success. Updated the following files:\nA sub/new.txt\nM moved-from.txt\nD gone.txt\n"
                 .into(),
             structured: Some(json!({
@@ -1624,6 +1705,7 @@ mod tests {
             "*** Begin Patch\n*** Update File: note.txt\n@@\n-missing\n+never\n*** End Patch";
         let patch_failed = ToolCompletion {
             is_error: true,
+            status: ToolCallStatus::Failed,
             output: "Failed to find expected lines in note.txt:\nmissing".into(),
             structured: None,
         };
@@ -1642,6 +1724,7 @@ mod tests {
         // A partially applied patch reports only the changes that landed.
         let partial = ToolCompletion {
             is_error: true,
+            status: ToolCallStatus::Failed,
             output: "Failed to find expected lines in note.txt:\nmissing\n\nPartially applied changes:\nA sub/new.txt\n".into(),
             structured: Some(json!({
                 "changes": [{"path": "sub/new.txt", "kind": "add"}],
@@ -1670,6 +1753,36 @@ mod tests {
         assert_eq!(
             json,
             r#"{"type":"item.started","item":{"id":"call_7","type":"file_change","changes":[],"status":"in_progress"}}"#
+        );
+
+        // A command rejected before running reports Codex's `declined` status.
+        let command_args = json!({"program": "cargo", "args": ["test", "--workspace"]});
+        let denied = ToolCompletion {
+            is_error: true,
+            status: ToolCallStatus::Declined,
+            output: "tool call was denied by the operator".into(),
+            structured: None,
+        };
+        let item = tool_item("call_8", "exec_command", &command_args, Some(&denied));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_8","type":"command_execution","command":"cargo test --workspace","aggregated_output":"tool call was denied by the operator","exit_code":null,"status":"declined"}}"#
+        );
+
+        // Codex's item schema has no aborted state: an interrupted call reports failed with the
+        // Codex abort output.
+        let aborted = ToolCompletion {
+            is_error: true,
+            status: ToolCallStatus::Aborted,
+            output: "Wall time: 1.2 seconds\naborted by user".into(),
+            structured: None,
+        };
+        let item = tool_item("call_9", "exec_command", &command_args, Some(&aborted));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_9","type":"command_execution","command":"cargo test --workspace","aggregated_output":"Wall time: 1.2 seconds\naborted by user","exit_code":null,"status":"failed"}}"#
         );
     }
 

@@ -145,9 +145,15 @@ impl ToolOutcome {
     }
 }
 
-/// Codex parity: an aborted call reports `aborted by user after {secs}s` with the elapsed time
-/// floored at 0.1 s and one decimal place.
-pub(crate) fn aborted_output(started: Instant) -> ToolOutput {
+/// Codex parity: an aborted call reports its elapsed time floored at 0.1 s with one decimal
+/// place. `exec_command` uses the unified-exec wording
+/// (`Wall time: {secs} seconds\naborted by user`); every other tool uses
+/// `aborted by user after {secs}s`.
+pub(crate) fn aborted_output(started: Instant, tool: &str) -> ToolOutput {
     let secs = started.elapsed().as_secs_f32().max(0.1);
-    ToolOutput::error(format!("aborted by user after {secs:.1}s"))
+    if tool == "exec_command" {
+        ToolOutput::error(format!("Wall time: {secs:.1} seconds\naborted by user"))
+    } else {
+        ToolOutput::error(format!("aborted by user after {secs:.1}s"))
+    }
 }

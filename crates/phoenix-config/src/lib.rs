@@ -485,6 +485,10 @@ pub struct AgentConfig {
     pub max_steps: u64,
     #[serde(default)]
     pub verifier_enabled: bool,
+    /// Record Codex's `<turn_aborted>` marker in the thread when the operator interrupts a run,
+    /// so the next model request learns the previous turn was interrupted.
+    #[serde(default = "default_interrupt_message")]
+    pub interrupt_message: bool,
     #[serde(default)]
     pub temperature: Option<f32>,
     /// Resource budget enforced before every model and tool call. Unset fields are unlimited.
@@ -498,6 +502,7 @@ impl Default for AgentConfig {
             system_prompt: None,
             max_steps: default_max_steps(),
             verifier_enabled: false,
+            interrupt_message: default_interrupt_message(),
             temperature: None,
             budget: Budget::default(),
         }
@@ -642,6 +647,9 @@ fn default_max_output_bytes() -> usize {
 fn default_max_steps() -> u64 {
     60
 }
+fn default_interrupt_message() -> bool {
+    true
+}
 fn default_retention_days() -> u64 {
     90
 }
@@ -728,6 +736,7 @@ mod tests {
             defaults.tools.default_max_output_bytes
         );
         assert_eq!(config.agent.max_steps, defaults.agent.max_steps);
+        assert!(config.agent.interrupt_message);
         assert_eq!(
             config.observability.log_level,
             defaults.observability.log_level
@@ -753,6 +762,10 @@ mod tests {
             empty_sections.tools.default_timeout_ms
         );
         assert_eq!(config.agent.max_steps, empty_sections.agent.max_steps);
+        assert_eq!(
+            config.agent.interrupt_message,
+            empty_sections.agent.interrupt_message
+        );
         assert_eq!(
             config.observability.log_level,
             empty_sections.observability.log_level

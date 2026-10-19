@@ -622,7 +622,7 @@ impl ToolRegistry {
         let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         let result = match raced {
             None => ToolCallResult::Aborted {
-                output: lifecycle::aborted_output(started).with_duration(elapsed_ms),
+                output: lifecycle::aborted_output(started, &tool).with_duration(elapsed_ms),
             },
             Some(Ok(output)) => ToolCallResult::Output {
                 output: output
@@ -3138,6 +3138,43 @@ mod tests {
             }
             other => panic!("expected an approval-required result, got {other:?}"),
         }
+    }
+
+    /// Codex parity: an interrupted `exec_command` reports `Wall time: {secs} seconds\naborted
+    /// by user` instead of the generic `aborted by user after {secs}s` every other tool uses.
+    #[tokio::test]
+    async fn cancelled_exec_command_reports_the_codex_wall_time_abort() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) {
+            ("cmd", vec!["/C".into(), "echo".into(), "never".into()])
+        } else {
+            ("echo", vec!["never".into()])
+        };
+        let registry = managed_shell_registry(dir.path(), program);
+        let token = CancellationToken::new();
+        token.cancel();
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new(
+                    "call-abort",
+                    "exec_command",
+                    json!({"program": program, "args": args}),
+                )
+                .with_cancellation(token),
+            )
+            .await;
+        assert!(outcome.is_aborted());
+        let output = outcome.output();
+        assert!(output.is_error);
+        let mut lines = output.content.splitn(2, '\n');
+        let wall_time = lines.next().unwrap();
+        let secs = wall_time
+            .strip_prefix("Wall time: ")
+            .and_then(|rest| rest.strip_suffix(" seconds"))
+            .and_then(|rest| rest.parse::<f32>().ok())
+            .unwrap_or_else(|| panic!("unexpected abort line: {wall_time}"));
+        assert!(secs >= 0.1, "elapsed time is floored at 0.1 s: {secs}");
+        assert_eq!(lines.next(), Some("aborted by user"));
     }
 
     #[tokio::test]

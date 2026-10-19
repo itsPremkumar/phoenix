@@ -47,6 +47,15 @@ fn bounded_text(limit: usize, text: &str) -> &str {
     &text[..end]
 }
 
+/// Codex parity: an operator-interrupted turn leaves this marker in the transcript so the next
+/// model request learns the previous turn was interrupted and that aborted work may be partial.
+pub const TURN_ABORTED_MARKER: &str = "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>";
+
+/// Whether a transcript message is the interrupted-turn marker rather than operator input.
+pub fn is_turn_aborted_marker(message: &Message) -> bool {
+    message.text().contains("<turn_aborted>")
+}
+
 /// The result of resolving one call in a model-issued batch.
 enum CallResolution {
     /// The call reached a terminal outcome and is recorded as usual.
@@ -619,10 +628,11 @@ impl AgentRunner {
                     .record_session_grant(&thread_id.to_string(), &keys);
             }
         }
+        let cancellation = CancellationToken::new();
         let _active_run = ActiveRunGuard::register(
             self.active_runs.clone(),
             run_id.to_string(),
-            CancellationToken::new(),
+            cancellation.clone(),
         );
         let approval = if consumed.state == "denied" {
             ApprovalState::Denied
@@ -636,7 +646,7 @@ impl AgentRunner {
                 tool: call.name.clone(),
                 arguments: consumed_args,
                 approval,
-                cancellation: CancellationToken::new(),
+                cancellation: cancellation.clone(),
             })
             .await;
         let (output, patch_delta) = outcome.into_parts();
@@ -672,7 +682,7 @@ impl AgentRunner {
         let user = history
             .iter()
             .rev()
-            .find(|message| message.role == Role::User)
+            .find(|message| message.role == Role::User && !is_turn_aborted_marker(message))
             .cloned()
             .ok_or_else(|| PhoenixError::Storage("resumed turn has no user message".into()))?;
         // Resume the saved assistant tool-call group and the approved result. Any remaining calls
@@ -686,7 +696,7 @@ impl AgentRunner {
                     .clone()
                     .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?,
                 user,
-                CancellationToken::new(),
+                cancellation.clone(),
                 None,
                 true,
                 Some(budget_snapshot),
@@ -701,6 +711,12 @@ impl AgentRunner {
                 Ok(row)
             }
             Err(error) => {
+                if matches!(&error, PhoenixError::Cancelled)
+                    && cancellation.is_cancelled()
+                    && self.config.agent.interrupt_message
+                {
+                    self.record_turn_aborted(thread_id, run_id).await;
+                }
                 let terminal = if matches!(error, PhoenixError::Cancelled) {
                     RunState::Cancelled
                 } else {
@@ -737,9 +753,11 @@ impl AgentRunner {
                         .await;
                 }
                 Err(error) => {
+                    let cancelled = matches!(&error, PhoenixError::Cancelled);
                     let _ = tx
                         .send(AgentStreamEvent::Error {
                             message: error.public_message(),
+                            cancelled,
                         })
                         .await;
                 }
@@ -914,6 +932,7 @@ impl AgentRunner {
             cancellation.cancel();
         }
         let approval_allowed = task_link.is_none();
+        let is_task_run = task_link.is_some();
         if let Some((task_id, worker_id)) = task_link {
             if let Err(error) = self
                 .store
@@ -958,7 +977,7 @@ impl AgentRunner {
                 run_id,
                 model_id,
                 user_message,
-                cancellation,
+                cancellation.clone(),
                 events,
                 approval_allowed,
                 None,
@@ -975,6 +994,15 @@ impl AgentRunner {
             Err(error) => {
                 if matches!(&error, PhoenixError::ApprovalRequired { .. }) {
                     return Err(error);
+                }
+                let interrupted = matches!(&error, PhoenixError::Cancelled)
+                    && cancellation.is_cancelled()
+                    && !is_task_run
+                    && self.config.agent.interrupt_message;
+                if interrupted {
+                    // Codex parity: the marker is flushed before the terminal turn event so the
+                    // next request learns this turn was interrupted on purpose.
+                    self.record_turn_aborted(thread_id, run_id).await;
                 }
                 let terminal = if matches!(&error, PhoenixError::Cancelled) {
                     RunState::Cancelled
@@ -1001,6 +1029,22 @@ impl AgentRunner {
                     .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
                     .await;
                 Err(error)
+            }
+        }
+    }
+
+    /// Record Codex's interrupted-turn marker as a user-role transcript entry. The marker is
+    /// model-visible context; a persistence failure must not mask the interruption itself.
+    async fn record_turn_aborted(&self, thread_id: ThreadId, run_id: RunId) {
+        let marker = Message::user(TURN_ABORTED_MARKER);
+        match message_row(thread_id, Some(run_id), &marker) {
+            Ok(row) => {
+                if let Err(error) = self.store.insert_message(&row).await {
+                    tracing::warn!(%error, "could not persist the interrupted-turn marker");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not build the interrupted-turn marker row");
             }
         }
     }
@@ -1333,6 +1377,16 @@ impl AgentRunner {
                 } else {
                     EventKind::ToolCallCompleted
                 };
+                let status = match &outcome.result {
+                    ToolCallResult::Output { output, .. } if output.is_error => {
+                        ToolCallStatus::Failed
+                    }
+                    ToolCallResult::Output { .. } => ToolCallStatus::Completed,
+                    ToolCallResult::Aborted { .. } => ToolCallStatus::Aborted,
+                    ToolCallResult::Denied { .. }
+                    | ToolCallResult::ApprovalDenied
+                    | ToolCallResult::ApprovalRequired { .. } => ToolCallStatus::Declined,
+                };
                 let severity = if output.is_error {
                     Severity::Warn
                 } else {
@@ -1364,6 +1418,7 @@ impl AgentRunner {
                             call_id: call.id.clone(),
                             tool: call.name.clone(),
                             is_error: output.is_error,
+                            status,
                             output: output.content.clone(),
                             structured: output.structured.clone(),
                         })
@@ -1413,6 +1468,19 @@ fn truncate_text_bytes(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCallStatus {
+    Completed,
+    Failed,
+    /// The call was rejected before running (policy denial or an operator denial), which Codex
+    /// reports as a `declined` command-execution item.
+    Declined,
+    /// Cancellation dropped the call before it finished; Codex's item schema has no aborted
+    /// state, so renderers report it as failed with the aborted output.
+    Aborted,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentStreamEvent {
@@ -1434,6 +1502,8 @@ pub enum AgentStreamEvent {
         call_id: String,
         tool: String,
         is_error: bool,
+        /// Item-level terminal status, mirroring Codex's item statuses.
+        status: ToolCallStatus,
         output: String,
         structured: Option<serde_json::Value>,
     },
@@ -1449,6 +1519,9 @@ pub enum AgentStreamEvent {
     },
     Error {
         message: String,
+        /// True when the run was cancelled before reaching a terminal turn event. Codex renders
+        /// an interrupted turn as `turn interrupted` rather than an error.
+        cancelled: bool,
     },
 }
 
@@ -1944,7 +2017,7 @@ mod tests {
                 | AgentStreamEvent::ToolCallCompleted { .. }
                 | AgentStreamEvent::TurnDiff { .. } => {}
                 AgentStreamEvent::Completed { run_id, .. } => completed_run = Some(run_id),
-                AgentStreamEvent::Error { message } => {
+                AgentStreamEvent::Error { message, .. } => {
                     panic!("unexpected stream failure: {message}")
                 }
             }
@@ -2595,10 +2668,54 @@ mod tests {
             }),
             "expected the aborted tool result in the transcript: {messages:?}"
         );
+        // Codex parity: the interrupted turn leaves its marker so the next request knows the
+        // previous turn was interrupted on purpose.
+        let marker = messages
+            .iter()
+            .find(|message| message.role == "user" && message.parts.contains("<turn_aborted>"))
+            .expect("expected the interrupted-turn marker in the transcript");
+        let parts: Vec<ContentPart> = serde_json::from_str(&marker.parts).unwrap();
+        assert_eq!(parts[0].as_text(), Some(TURN_ABORTED_MARKER));
         let events = store.list_events(run_id, 50).await.unwrap();
         assert!(events.iter().any(|event| {
             event.kind == "tool.failed" && event.payload.contains("provider-abort-1")
         }));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_stream_cancels_without_writing_the_interrupted_turn_marker() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(vec![mock_response("unused", vec![])].into()),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        // A dropped receiver is a client disconnect, not an operator interrupt: the run stops
+        // but the transcript keeps no interrupted-turn marker.
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let error = runner
+            .execute_turn_with_task_link_stream(thread, "hello", tx)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, PhoenixError::Cancelled));
+        let run = store.list_active_runs().await.unwrap().into_iter().next();
+        assert!(run.is_none(), "the run should reach a terminal state");
+        let messages = store.list_messages(thread, 50).await.unwrap();
+        assert!(
+            !messages
+                .iter()
+                .any(|message| message.parts.contains("<turn_aborted>")),
+            "a client disconnect must not write the marker: {messages:?}"
+        );
     }
 
     #[tokio::test]
@@ -2889,7 +3006,7 @@ mod tests {
                     output,
                     ..
                 } => completed.push((call_id, tool, is_error, output)),
-                AgentStreamEvent::Error { message } => {
+                AgentStreamEvent::Error { message, .. } => {
                     panic!("unexpected stream failure: {message}")
                 }
                 _ => {}
@@ -3518,7 +3635,7 @@ mod tests {
             match event {
                 AgentStreamEvent::TurnDiff { unified_diff, .. } => diffs.push(unified_diff),
                 AgentStreamEvent::Completed { .. } => completed = true,
-                AgentStreamEvent::Error { message } => {
+                AgentStreamEvent::Error { message, .. } => {
                     panic!("unexpected stream failure: {message}")
                 }
                 _ => {}
