@@ -260,6 +260,21 @@ pub fn report(config: &Config) -> Vec<Feature> {
         note: "the scheduled worker that runs the goal's tasks".into(),
     });
 
+    // The automation scheduler.
+    features.push(Feature {
+        name: "automations",
+        state: if config.automations.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "automations.enabled",
+        note: format!(
+            "the scheduler wakes every {} second(s) and runs the automations that are due",
+            config.automations.tick_seconds
+        ),
+    });
+
     features
 }
 

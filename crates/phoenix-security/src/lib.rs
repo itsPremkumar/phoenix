@@ -3,6 +3,7 @@
 //! All crates that perform I/O should import `phoenix_security` and route their untrusted
 //! inputs through the appropriate guard before a network request or filesystem write.
 
+pub mod capture;
 pub mod consequence;
 pub mod path;
 pub mod policy;
@@ -12,6 +13,7 @@ pub mod secret;
 pub mod ssrf;
 pub mod taint;
 
+pub use capture::{is_sensitive_header, redact_headers, redact_json, redact_url};
 pub use consequence::{analyze, Consequence};
 pub use path::{JailError, PathJail};
 pub use policy::{PermissionPolicy, PolicyAction, Rule};

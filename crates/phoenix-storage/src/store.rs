@@ -145,8 +145,17 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0030_memory_engines.sql"),
     ),
     (
-        "0031_rsi_predictions",
-        include_str!("../../../migrations/0031_rsi_predictions.sql"),
+    (
+        "0031_automations",
+        include_str!("../../../migrations/0031_automations.sql"),
+    ),
+    (
+        "0032_audit",
+        include_str!("../../../migrations/0032_audit.sql"),
+    ),
+    (
+        "0033_rsi_predictions",
+        include_str!("../../../migrations/0033_rsi_predictions.sql"),
     ),
 ];
 
@@ -213,25 +222,34 @@ impl Pool {
             [],
         )
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let applied: std::collections::HashSet<i64> = {
+        // A migration is identified by its *name*, not by its position in the list. A position
+        // changes whenever a migration is inserted, which would re-apply every later
+        // migration on an existing database. The name is stable, so an inserted migration is
+        // applied once and the others are left alone.
+        let applied: std::collections::HashSet<String> = {
             let mut stmt = conn
-                .prepare("SELECT version FROM schema_migrations")
+                .prepare("SELECT name FROM schema_migrations")
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| row.get::<_, i64>(0))
+                .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
             rows.filter_map(|r| r.ok()).collect()
         };
-        for (idx, (name, sql)) in MIGRATIONS.iter().enumerate() {
-            let version = (idx + 1) as i64;
-            if applied.contains(&version) {
+        let mut next_version: i64 = conn
+            .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        for (name, sql) in MIGRATIONS.iter() {
+            if applied.contains(*name) {
                 continue;
             }
             conn.execute_batch(sql)
                 .map_err(|e| PhoenixError::Storage(format!("migration {} failed: {}", name, e)))?;
+            next_version += 1;
             conn.execute(
                 "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
-                params![version, name],
+                params![next_version, name],
             )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         }
@@ -4154,6 +4172,157 @@ mod tests {
     use chrono::Utc;
     use phoenix_core::{EventId, MemoryId};
     use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn the_automations_and_audit_schema_is_complete() {
+        // The scheduler, its run history, its receipts and the audit stream are one migration
+        // family. A missing column here is a runtime failure, so the shape is pinned.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("schema.db");
+        let store = Store::new(&path).unwrap();
+        let columns = |table: &str| -> Vec<String> {
+            store
+                .pool
+                .with_conn(|connection| {
+                    let mut statement = connection
+                        .prepare(&format!("PRAGMA table_info({table})"))
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let rows = statement
+                        .query_map([], |row| row.get::<_, String>(1))
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    rows.collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))
+                })
+                .unwrap()
+        };
+        let automations = columns("automations");
+        for column in [
+            "id",
+            "schedule_json",
+            "payload_json",
+            "enabled",
+            "next_run_at",
+            "state_json",
+            "pacing_json",
+            "owner_id",
+        ] {
+            assert!(
+                automations.iter().any(|name| name == column),
+                "the automations table is missing `{column}`"
+            );
+        }
+        let runs = columns("automation_runs");
+        for column in ["id", "job_id", "status", "output", "silent"] {
+            assert!(
+                runs.iter().any(|name| name == column),
+                "the automation_runs table is missing `{column}`"
+            );
+        }
+        let receipts = columns("automation_receipts");
+        for column in ["id", "job_id", "occurrence_at", "status"] {
+            assert!(
+                receipts.iter().any(|name| name == column),
+                "the automation_receipts table is missing `{column}`"
+            );
+        }
+        let audit = columns("audit_events");
+        for column in [
+            "seq",
+            "kind",
+            "outcome",
+            "action",
+            "summary",
+            "source_id",
+            "source_sequence",
+        ] {
+            assert!(
+                audit.iter().any(|name| name == column),
+                "the audit_events table is missing `{column}`"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_migration_is_identified_by_its_name_not_its_position() {
+        // A migration that is inserted into the list shifts every later migration's position.
+        // With a positional identity the shifted migrations would be skipped on a database
+        // that already has them, and the inserted one would be applied twice. The identity is
+        // the name, so neither happens.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("migrations.db");
+        let store = Store::new(&path).unwrap();
+        // Simulate a shifted history: one recorded migration is renamed.
+        store
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .execute(
+                        "UPDATE schema_migrations SET name = 'renamed_by_a_shift' WHERE name = '0002_atomic_run_events'",
+                        [],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+            .unwrap();
+
+        // Opening the store again must apply the missing migration and leave the rest alone.
+        let store = Store::new(&path).unwrap();
+        let recorded: Vec<String> = store
+            .pool
+            .with_conn(|connection| {
+                let mut statement = connection
+                    .prepare("SELECT name FROM schema_migrations")
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .unwrap();
+        for (name, _) in MIGRATIONS.iter() {
+            assert!(
+                recorded.contains(&name.to_string()),
+                "the migration {name} was not applied"
+            );
+        }
+        // Every migration is recorded exactly once.
+        let mut unique = recorded.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), recorded.len(), "a migration was applied twice");
+    }
+
+    #[tokio::test]
+    async fn opening_a_store_twice_applies_nothing_new() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("twice.db");
+        Store::new(&path).unwrap();
+        let before = Store::new(&path).unwrap();
+        let count = before
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .unwrap();
+        let after = Store::new(&path).unwrap();
+        let count_after = after
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .unwrap();
+        assert_eq!(count, count_after);
+        assert_eq!(count, MIGRATIONS.len() as i64);
+    }
 
     #[tokio::test]
     async fn approval_is_call_bound_one_shot_and_erases_arguments() {

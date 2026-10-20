@@ -242,9 +242,15 @@ max_output_tokens = 16384
 tags = ["chat"]
 
 
+# The automation scheduler. It runs inside the Phoenix process, so the schedules fire only
+# while Phoenix is running. A job that fails ten times in a row is disabled automatically.
+[automations]
+enabled = true
+# How often the scheduler looks for due automations, in seconds.
+tick_seconds = 5
+
 # Self-evolution: measure a skill, a prompt or a tool description against a fixed dataset
 # and promote a candidate only when it measurably beats the current version.
-#
 # The subsystem is inert until a run is launched. Its bounds are always validated at load
 # time: a run that cannot be bounded is refused before it starts.
 [evolution]

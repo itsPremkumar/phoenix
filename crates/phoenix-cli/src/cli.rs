@@ -81,8 +81,236 @@ pub enum Command {
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Manage scheduled automations.
+    #[command(visible_alias = "cron")]
+    Automations(AutomationsArgs),
+    /// Inspect the recorded provider traffic.
+    Captures(CapturesArgs),
+    /// Read the durable audit stream.
+    Audit(AuditArgs),
+    /// Manage credential plans.
+    Secrets(SecretsArgs),
+    /// Detect the AI access this machine already has and write a working configuration.
+    Onboard(OnboardArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix secrets`.
+#[derive(Debug, Args)]
+pub struct SecretsArgs {
+    #[command(subcommand)]
+    pub command: SecretsSubcommand,
+}
+
+/// The `phoenix secrets` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum SecretsSubcommand {
+    /// Check a plan and report what it would change.
+    Validate {
+        /// The plan file.
+        path: PathBuf,
+    },
+    /// Apply a plan.
+    Apply {
+        /// The plan file.
+        path: PathBuf,
+        /// Remove the plaintext from the file the credential came from.
+        #[arg(long)]
+        scrub: bool,
+        /// Check the plan and report what it would change, without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Write a plan that stores one provider key in the local credential store.
+    Plan {
+        /// The provider id.
+        provider: String,
+        /// The environment variable the key comes from.
+        #[arg(long)]
+        from_env: String,
+        /// The plan file to write.
+        #[arg(long, default_value = "phoenix-secrets.plan.json")]
+        output: PathBuf,
+    },
+}
+
+/// Arguments for `phoenix audit`.
+#[derive(Debug, Args)]
+pub struct AuditArgs {
+    #[command(subcommand)]
+    pub command: AuditSubcommand,
+}
+
+/// The `phoenix audit` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AuditSubcommand {
+    /// List the recorded events, newest first.
+    List {
+        /// The largest number of events to show.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Only the events of this kind: agent_run, tool_action or message.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recorded event.
+    Show {
+        /// The event id.
+        id: String,
+    },
+}
+
+/// Arguments for `phoenix captures`.
+#[derive(Debug, Args)]
+pub struct CapturesArgs {
+    #[command(subcommand)]
+    pub command: CapturesSubcommand,
+}
+
+/// The `phoenix captures` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum CapturesSubcommand {
+    /// List the recorded exchanges.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recorded exchange.
+    Show {
+        /// The capture id.
+        id: String,
+    },
+    /// Report which transport seams are recorded.
+    Coverage,
+    /// Delete every recorded exchange.
+    Clear,
+}
+
+/// Arguments for `phoenix automations`.
+#[derive(Debug, Args)]
+pub struct AutomationsArgs {
+    #[command(subcommand)]
+    pub command: AutomationsSubcommand,
+}
+
+/// The `phoenix automations` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AutomationsSubcommand {
+    /// List the scheduled automations.
+    List {
+        /// Include disabled automations.
+        #[arg(long)]
+        all: bool,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a scheduled automation.
+    Add(AutomationAddArgs),
+    /// Show one automation.
+    Show {
+        /// The automation id.
+        id: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable a disabled automation.
+    Enable {
+        /// The automation id.
+        id: String,
+    },
+    /// Disable an automation without deleting it.
+    Disable {
+        /// The automation id.
+        id: String,
+    },
+    /// Delete an automation and its run history.
+    Remove {
+        /// The automation id.
+        id: String,
+    },
+    /// Run an automation now, regardless of its schedule.
+    Run {
+        /// The automation id.
+        id: String,
+    },
+    /// Show the recorded runs of an automation.
+    Runs {
+        /// The automation id.
+        id: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Arguments for `phoenix automations add`.
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("schedule").required(true).multiple(false))]
+#[command(group = clap::ArgGroup::new("payload").required(true).multiple(false))]
+pub struct AutomationAddArgs {
+    /// The operator-facing name.
+    #[arg(long)]
+    pub name: String,
+    /// A cron expression, evaluated in UTC.
+    #[arg(long, group = "schedule")]
+    pub cron: Option<String>,
+    /// A one-shot timestamp, RFC 3339, or a relative duration such as `20m`.
+    #[arg(long, group = "schedule")]
+    pub at: Option<String>,
+    /// A fixed interval such as `10m`, `1h` or `1d`.
+    #[arg(long, group = "schedule")]
+    pub every: Option<String>,
+    /// The text of a system event.
+    #[arg(long, group = "payload")]
+    pub system_event: Option<String>,
+    /// The prompt of a model-backed turn.
+    #[arg(long, group = "payload")]
+    pub message: Option<String>,
+    /// A command to run, as separate argv entries.
+    #[arg(long, num_args = 1.., group = "payload")]
+    pub command: Vec<String>,
+    /// Where the work happens: `main`, `isolated` or `custom`.
+    #[arg(long, default_value = "isolated")]
+    pub session: String,
+    /// The thread a `main` or `custom` automation is bound to.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// The tools the automation may use.
+    #[arg(long, value_delimiter = ',')]
+    pub tools: Vec<String>,
+    /// The model override for a model-backed turn.
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Keep a one-shot automation after a successful run.
+    #[arg(long)]
+    pub keep_after_run: bool,
+}
+
+/// Arguments for `phoenix onboard`.
+#[derive(Debug, Args)]
+pub struct OnboardArgs {
+    /// Write the configuration even when a configuration already exists.
+    #[arg(long)]
+    pub force: bool,
+    /// Only report what was found; do not write a configuration.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// The configuration file to write.
+    #[arg(long, default_value = "phoenix.toml")]
+    pub output: PathBuf,
+    /// Skip the live verification of the chosen model.
+    #[arg(long)]
+    pub no_verify: bool,
+    /// Walk through the setup one question at a time.
+    #[arg(long)]
+    pub wizard: bool,
 }
 
 /// Arguments for `phoenix evolution`.
@@ -262,6 +490,34 @@ pub enum MemorySubcommand {
     Approve(MemoryProposalArgs),
     /// Reject a pending proposal.
     Reject(MemoryProposalArgs),
+    /// Write the workspace memories to a file as JSON lines.
+    Export(MemoryExportArgs),
+    /// Read memories from a JSON-lines file and store them.
+    Import(MemoryImportArgs),
+}
+
+/// Arguments for `phoenix memory export`.
+#[derive(Debug, Args)]
+pub struct MemoryExportArgs {
+    /// The memory scope to export.
+    #[arg(long, default_value = "workspace")]
+    pub scope: String,
+    /// The file to write. Without it the export goes to standard output.
+    #[arg(long)]
+    pub file: Option<PathBuf>,
+    /// The largest number of memories to export.
+    #[arg(long, default_value_t = 1000)]
+    pub limit: usize,
+}
+
+/// Arguments for `phoenix memory import`.
+#[derive(Debug, Args)]
+pub struct MemoryImportArgs {
+    /// The JSON-lines file to read. `-` reads standard input.
+    pub file: String,
+    /// The memory scope to import into.
+    #[arg(long, default_value = "workspace")]
+    pub scope: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -540,6 +796,40 @@ pub struct PluginsArgs {
 pub enum PluginsSubcommand {
     /// List the linked plugins and their grants.
     List(PluginsListArgs),
+    /// List the installed plugin packages.
+    Packages {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search the installed plugin packages.
+    Search {
+        /// The text to search for.
+        query: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a plugin package from a directory.
+    Install {
+        /// The package directory, which must hold a `phoenix-plugin.json` manifest.
+        path: PathBuf,
+    },
+    /// Enable an installed plugin package.
+    Enable {
+        /// The plugin id.
+        id: String,
+    },
+    /// Disable an installed plugin package.
+    Disable {
+        /// The plugin id.
+        id: String,
+    },
+    /// Remove an installed plugin package.
+    Remove {
+        /// The plugin id.
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]

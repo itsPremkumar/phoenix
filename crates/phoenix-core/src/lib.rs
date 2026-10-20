@@ -6,6 +6,7 @@
 //! the domain testable in isolation.
 
 pub mod agent;
+pub mod audit;
 pub mod budget;
 pub mod error;
 pub mod event;
@@ -19,13 +20,14 @@ pub mod tool;
 pub mod workforce;
 
 pub use agent::SpecialistRole;
+pub use audit::{AuditActor, AuditEvent, AuditKind, AuditOutcome, AUDIT_SCHEMA_VERSION};
 pub use budget::{Budget, BudgetSnapshot, BudgetTracker};
 pub use error::{ErrorClass, PhoenixError, Result};
 pub use event::{EventKind, PhoenixEvent, Severity};
 pub use failure::{classify, NodeFailureClass};
 pub use ids::{
-    AgentId, AgentMessageId, ApprovalId, ArtifactId, EventId, GoalId, MemoryId, MessageId, RunId,
-    SwarmId, TaskId, ThreadId,
+    AgentId, AgentMessageId, ApprovalId, ArtifactId, AutomationId, EventId, GoalId, MemoryId,
+    MessageId, RunId, SwarmId, TaskId, ThreadId,
 };
 pub use message::{ContentPart, Message, Role, ToolCall};
 pub use redact::redact;

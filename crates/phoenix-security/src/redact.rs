@@ -15,6 +15,7 @@ use serde_json::Value;
 pub const REDACTED: &str = "[REDACTED]";
 
 /// A reusable redactor. Cheap to clone-by-reference; build once per process.
+#[derive(Clone)]
 pub struct Redactor {
     secrets: Vec<String>,
     patterns: Vec<Regex>,

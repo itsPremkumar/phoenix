@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+mod interim;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -102,6 +103,8 @@ pub struct AgentRunner {
     delegated_child: bool,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
+    /// The durable audit stream.
+    audit: phoenix_storage::AuditRecorder,
 }
 
 impl AgentRunner {
@@ -109,6 +112,7 @@ impl AgentRunner {
         let memory = MemoryService::new(Arc::new(store.clone()))
             .with_retention_days(config.memory.retention_days);
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
+        let audit = phoenix_storage::AuditRecorder::new(store.clone());
         Self {
             store,
             config,
@@ -125,6 +129,7 @@ impl AgentRunner {
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
             budget_observers: Vec::new(),
+            audit,
         }
     }
 
@@ -1710,6 +1715,14 @@ impl AgentRunner {
                         ),
                     )
                     .await?;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        phoenix_core::AuditOutcome::Succeeded,
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run finished",
+                    )
+                    .await;
                 Ok(row)
             }
             Err(error) => {
@@ -1734,6 +1747,18 @@ impl AgentRunner {
                 let _ = self
                     .store
                     .set_run_failure_class(run_id, class.as_str())
+                    .await;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        if terminal == RunState::Cancelled {
+                            phoenix_core::AuditOutcome::Cancelled
+                        } else {
+                            phoenix_core::AuditOutcome::Failed
+                        },
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run did not finish",
+                    )
                     .await;
                 Err(error)
             }
@@ -2061,6 +2086,12 @@ impl AgentRunner {
             run_id.to_string(),
             cancellation.clone(),
         );
+        self.audit
+            .run_started(
+                &run_id.to_string(),
+                self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+            )
+            .await;
         if self
             .store
             .get_run(run_id)
@@ -2133,6 +2164,14 @@ impl AgentRunner {
                         ),
                     )
                     .await?;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        phoenix_core::AuditOutcome::Succeeded,
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run finished",
+                    )
+                    .await;
                 Ok(row)
             }
             Err(error) => {
@@ -2171,6 +2210,18 @@ impl AgentRunner {
                 let _ = self
                     .store
                     .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
+                    .await;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        if terminal == RunState::Cancelled {
+                            phoenix_core::AuditOutcome::Cancelled
+                        } else {
+                            phoenix_core::AuditOutcome::Failed
+                        },
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run did not finish",
+                    )
                     .await;
                 Err(error)
             }
@@ -2423,6 +2474,8 @@ impl AgentRunner {
             );
         }
         let step_limit = self.config.agent.max_steps.clamp(1, 8) as usize;
+        // Whether the model has already been asked again for a real result.
+        let mut interim_retried = false;
         // Budgets are checked *before* each model and tool call; accounting is updated as soon
         // as a provider reports usage.
         let budget = Arc::new(initial_budget.map_or_else(
@@ -2435,8 +2488,7 @@ impl AgentRunner {
         for step in 0..=step_limit {
             if cancellation.is_cancelled() {
                 return Err(PhoenixError::Cancelled);
-            }
-            self.check_budget_hierarchy(&budget)?;
+            }            self.check_budget_hierarchy(&budget)?;
             let mut request_messages = Vec::with_capacity(history.len() + 1);
             let mut system_text = self.config.agent.system_prompt.clone().unwrap_or_default();
             if !system_text.is_empty() {
@@ -2599,6 +2651,28 @@ impl AgentRunner {
                 tracing::info!(%note, "model response hook");
             }
             if response.tool_calls.is_empty() {
+                // A reply that is only an acknowledgement is not a result. The model is asked
+                // once more for the actual answer, and the acknowledgement is not persisted
+                // as the turn's answer.
+                if !interim_retried
+                    && interim::is_interim_acknowledgement(&response.content)
+                    && step < step_limit
+                {
+                    interim_retried = true;
+                    let acknowledgement = Message::assistant(response.content.clone());
+                    history.push(acknowledgement);
+                    let follow_up = Message::user(
+                        "Your previous reply was only an acknowledgement. Give the actual \
+                         result of the task now: what was found, what was changed and what is \
+                         still outstanding. Do not acknowledge again; report the result.",
+                    );
+                    history.push(follow_up.clone());
+                    self.store
+                        .insert_message(&message_row(thread_id, Some(run_id), &follow_up)?)
+                        .await?;
+                    tracing::info!("the model acknowledged without a result; asking again");
+                    continue;
+                }
                 let assistant = Message::assistant(response.content);
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;
@@ -2657,6 +2731,14 @@ impl AgentRunner {
                     None,
                 )
                 .await?;
+                self.audit
+                    .tool_started(
+                        &run_id.to_string(),
+                        &call.name,
+                        &call.id,
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                    )
+                    .await;
                 if let Some(events) = events.as_ref() {
                     if events
                         .send(AgentStreamEvent::ToolCallStarted {
@@ -2751,6 +2833,15 @@ impl AgentRunner {
                 };
                 record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
                     .await?;
+                self.audit
+                    .tool_finished(
+                        &run_id.to_string(),
+                        &call.name,
+                        &call.id,
+                        audit_outcome_for(&kind),
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                    )
+                    .await;
                 if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
                         append_turn_diff_event(&self.store, run_id, &unified).await?;
@@ -3286,6 +3377,17 @@ fn stored_message(row: MessageRow) -> Option<Message> {
             .map(|value| value.with_timezone(&chrono::Utc))
             .unwrap_or_else(|_| chrono::Utc::now()),
     })
+}
+
+/// Map a tool event kind onto the audit outcome vocabulary.
+fn audit_outcome_for(kind: &EventKind) -> phoenix_core::AuditOutcome {
+    use phoenix_core::AuditOutcome;
+    match kind {
+        EventKind::ToolCallCompleted => AuditOutcome::Succeeded,
+        EventKind::ToolCallDenied => AuditOutcome::Blocked,
+        EventKind::ToolCallFailed => AuditOutcome::Failed,
+        _ => AuditOutcome::Unknown,
+    }
 }
 
 async fn record_tool_event(

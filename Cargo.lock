@@ -1522,6 +1522,7 @@ dependencies = [
  "http",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
@@ -1558,6 +1559,25 @@ name = "phoenix-apply-patch"
 version = "0.1.0"
 
 [[package]]
+name = "phoenix-automations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "phoenix-checkpoint"
 version = "0.1.0"
 dependencies = [
@@ -1582,6 +1602,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-api",
  "phoenix-apply-patch",
+ "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
@@ -1597,11 +1618,13 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-runtime",
  "phoenix-sandbox",
+ "phoenix-secrets",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
  "ratatui",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -1609,6 +1632,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -1817,10 +1841,14 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "phoenix-core",
+ "phoenix-security",
+ "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -1897,6 +1925,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-secrets"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-security"
 version = "0.1.0"
 dependencies = [
@@ -1945,6 +1987,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1956,6 +1999,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "phoenix-apply-patch",
+ "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
