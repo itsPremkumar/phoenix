@@ -118,6 +118,9 @@ process_sandbox = "disabled"
 # sandbox_allow_local_binding = false
 # Keep the system temp directory out of the writable roots.
 # sandbox_exclude_tmpdir = false
+# Apply the backend's syscall filter (Linux: bwrap --seccomp). On by default: it is the
+# last line of defence when a namespace is escaped or a bind is misconfigured.
+# sandbox_seccomp = true
 
 [tools]
 # Global upper bounds applied to every built-in tool.

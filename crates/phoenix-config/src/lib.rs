@@ -1138,6 +1138,10 @@ pub struct SecurityConfig {
     /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
+    /// Apply the backend's syscall filter (Linux: `bwrap --seccomp`). On by default: it is
+    /// the last line of defence when a namespace is escaped or a bind is misconfigured.
+    #[serde(default = "default_true")]
+    pub sandbox_seccomp: bool,
     #[serde(default)]
     pub allow_network: bool,
     #[serde(default)]
@@ -1168,6 +1172,7 @@ impl Default for SecurityConfig {
             sandbox_allowed_hosts: Vec::new(),
             sandbox_allow_local_binding: false,
             sandbox_exclude_tmpdir: false,
+            sandbox_seccomp: true,
             allow_network: false,
             egress_allow_private: false,
             egress_allowed_hosts: None,

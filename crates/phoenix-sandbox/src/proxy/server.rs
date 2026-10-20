@@ -4,11 +4,12 @@
 //!
 //! * `CONNECT host:port` tunnels for TLS (policy-checked, `200` with an empty body).
 //! * Absolute-form `METHOD http://host[:port]/path` requests, rewritten to origin-form upstream.
+//! * SOCKS5 (`0x05`) connections: the greeting, the `CONNECT` command and the reply.
 //! * Default deny with a host allowlist; denials are `403` with an `x-proxy-error` reason header
 //!   and the Codex-shaped JSON or text body.
 //! * A `503 network proxy is disabled` response when the proxy is configured but off.
 //!
-//! Not implemented yet (recorded as divergences): SOCKS5, limited-mode method policy, MITM
+//! Not implemented yet (recorded as divergences): limited-mode method policy, MITM
 //! interception, Unix-socket proxying and DNS-result re-checking.
 
 use std::net::{IpAddr, SocketAddr};
@@ -21,6 +22,24 @@ use super::matcher::{normalize_host, HostMatcher};
 
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The SOCKS5 version byte.
+const SOCKS5_VERSION: u8 = 0x05;
+/// The SOCKS5 "no authentication" method.
+const SOCKS5_NO_AUTH: u8 = 0x00;
+/// The SOCKS5 `CONNECT` command.
+const SOCKS5_CONNECT: u8 = 0x01;
+/// The SOCKS5 address type: a domain name.
+const SOCKS5_DOMAIN: u8 = 0x03;
+/// The SOCKS5 address type: an IPv4 literal.
+const SOCKS5_IPV4: u8 = 0x01;
+/// The SOCKS5 reply code: the request was granted.
+const SOCKS5_GRANTED: u8 = 0x00;
+/// The SOCKS5 reply code: the request was rejected by the policy.
+const SOCKS5_REJECTED: u8 = 0x02;
+/// The SOCKS5 reply code: the host is not allowed.
+const SOCKS5_NOT_ALLOWED: u8 = 0x02;
+/// The SOCKS5 reply code: the command is not supported.
+const SOCKS5_COMMAND_NOT_SUPPORTED: u8 = 0x07;
 
 /// Proxy behavior for one listener.
 #[derive(Debug, Clone)]
@@ -154,7 +173,15 @@ async fn handle_connection(
     config: &ProxyConfig,
     matcher: &HostMatcher,
 ) -> std::io::Result<()> {
-    let Some((head, leftover)) = read_head(&mut stream).await? else {
+    // A SOCKS5 client starts with the version byte; an HTTP client starts with a method.
+    let mut first = [0u8; 1];
+    if stream.read_exact(&mut first).await.is_err() {
+        return Ok(());
+    }
+    if first[0] == SOCKS5_VERSION {
+        return handle_socks5(stream, config, matcher).await;
+    }
+    let Some((head, leftover)) = read_head_with_first(&mut stream, first[0]).await? else {
         return Ok(());
     };
     if !config.enabled {
@@ -410,8 +437,12 @@ async fn respond_text(
     stream.flush().await
 }
 
-async fn read_head(stream: &mut TcpStream) -> std::io::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    let mut buffer = Vec::with_capacity(1024);
+/// Read the HTTP head, starting from the first byte that was already consumed.
+async fn read_head_with_first(
+    stream: &mut TcpStream,
+    first: u8,
+) -> std::io::Result<Option<(Vec<u8>, Vec<u8>)>> {
+    let mut buffer = vec![first];
     let mut chunk = [0u8; 512];
     loop {
         let read = stream.read(&mut chunk).await?;
@@ -427,6 +458,113 @@ async fn read_head(stream: &mut TcpStream) -> std::io::Result<Option<(Vec<u8>, V
             return Ok(None);
         }
     }
+}
+
+/// Handle a SOCKS5 connection: the greeting, the `CONNECT` command and the reply.
+///
+/// The policy is the same as for HTTP: the destination host must be allowlisted, and a
+/// loopback or private destination needs `allow_local_binding`.
+async fn handle_socks5(
+    mut stream: TcpStream,
+    config: &ProxyConfig,
+    matcher: &HostMatcher,
+) -> std::io::Result<()> {
+    if !config.enabled {
+        // A disabled proxy answers the SOCKS5 greeting with "no acceptable methods".
+        stream.write_all(&[SOCKS5_VERSION, 0x00]).await?;
+        return stream.flush().await;
+    }
+    // The greeting: the version byte was already consumed, so the next byte is the method
+    // count and the bytes after it are the offered methods.
+    let mut count_byte = [0u8; 1];
+    if stream.read_exact(&mut count_byte).await.is_err() {
+        eprintln!("socks5: no greeting");
+        return Ok(());
+    }
+    let method_count = count_byte[0] as usize;
+    let mut methods = vec![0u8; method_count.min(16)];
+    if !methods.is_empty() && stream.read_exact(&mut methods).await.is_err() {
+        eprintln!("socks5: truncated methods");
+        return Ok(());
+    }
+    if !methods.contains(&SOCKS5_NO_AUTH) {
+        stream.write_all(&[SOCKS5_VERSION, 0xFF]).await?;
+        return stream.flush().await;
+    }
+    stream.write_all(&[SOCKS5_VERSION, SOCKS5_NO_AUTH]).await?;
+    stream.flush().await?;
+
+    // The request: version, command, reserved, address type, address, port.
+    let mut request = [0u8; 4];
+    if stream.read_exact(&mut request).await.is_err() {
+        return Ok(());
+    }
+    if request[0] != SOCKS5_VERSION {
+        return Ok(());
+    }
+    let command = request[1];
+    let address_type = request[3];
+    let host = match address_type {
+        SOCKS5_DOMAIN => {
+            let mut length = [0u8; 1];
+            if stream.read_exact(&mut length).await.is_err() {
+                return Ok(());
+            }
+            let mut buffer = vec![0u8; length[0] as usize];
+            if stream.read_exact(&mut buffer).await.is_err() {
+                return Ok(());
+            }
+            String::from_utf8_lossy(&buffer).into_owned()
+        }
+        SOCKS5_IPV4 => {
+            let mut buffer = [0u8; 4];
+            if stream.read_exact(&mut buffer).await.is_err() {
+                return Ok(());
+            }
+            IpAddr::from([buffer[0], buffer[1], buffer[2], buffer[3]]).to_string()
+        }
+        _ => {
+            socks5_reply(&mut stream, SOCKS5_COMMAND_NOT_SUPPORTED).await?;
+            return Ok(());
+        }
+    };
+    let mut port_bytes = [0u8; 2];
+    if stream.read_exact(&mut port_bytes).await.is_err() {
+        return Ok(());
+    }
+    let port = u16::from_be_bytes(port_bytes);
+
+    if command != SOCKS5_CONNECT {
+        socks5_reply(&mut stream, SOCKS5_COMMAND_NOT_SUPPORTED).await?;
+        return Ok(());
+    }
+    if let Err(denied) = authorize(&host, config, matcher) {
+        tracing::debug!(
+            "socks5 request denied for {host}: {port}: {}",
+            denied.text()
+        );
+        socks5_reply(&mut stream, SOCKS5_NOT_ALLOWED).await?;
+        return Ok(());
+    }
+    let mut upstream = match connect(&host, port).await {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            tracing::debug!("socks5 upstream failure for {host}:{port}: {error}");
+            socks5_reply(&mut stream, SOCKS5_REJECTED).await?;
+            return Ok(());
+        }
+    };
+    socks5_reply(&mut stream, SOCKS5_GRANTED).await?;
+    let mut client = stream;
+    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    Ok(())
+}
+
+/// Answer a SOCKS5 request with a reply code.
+async fn socks5_reply(stream: &mut TcpStream, code: u8) -> std::io::Result<()> {
+    let reply = [SOCKS5_VERSION, code, 0x00, SOCKS5_IPV4, 0, 0, 0, 0, 0, 0];
+    stream.write_all(&reply).await?;
+    stream.flush().await
 }
 
 fn find_head_end(buffer: &[u8]) -> Option<usize> {
@@ -481,6 +619,48 @@ mod tests {
         // The allowlisted host passes the policy check and then fails upstream (no listener);
         // either a 502 or a tunnel attempt is acceptable, as long as it is not a policy denial.
         assert!(!response.contains("403 FORBIDDEN"), "{response}");
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn socks5_denials_use_the_socks_reply_code() {
+        let handle = start_proxy(ProxyConfig {
+            enabled: true,
+            allowed_hosts: vec!["example.com".into()],
+            allow_local_binding: false,
+        })
+        .await
+        .unwrap();
+        let addr = handle.addr;
+
+        let reply = tokio::task::spawn_blocking(move || {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            // Greeting: version 5, one method (no authentication).
+            stream.write_all(&[0x05, 0x01, 0x00]).unwrap();
+            let mut greeting = [0u8; 2];
+            stream.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [0x05, 0x00], "the proxy must accept the greeting");
+
+            // Request: CONNECT a host that is not allowlisted.
+            let host = b"blocked.example";
+            let mut request = vec![0x05, 0x01, 0x00, SOCKS5_DOMAIN, host.len() as u8];
+            request.extend_from_slice(host);
+            request.extend_from_slice(&443u16.to_be_bytes());
+            stream.write_all(&request).unwrap();
+            let mut reply = [0u8; 10];
+            stream.read_exact(&mut reply).unwrap();
+            reply
+        })
+        .await
+        .unwrap();
+        assert_eq!(reply[0], 0x05);
+        assert_ne!(
+            reply[1], SOCKS5_GRANTED,
+            "a host outside the allowlist must not be granted"
+        );
         handle.shutdown().await;
     }
 

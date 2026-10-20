@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use phoenix_agent::{AgentRunner, TaskIdentity};
-use phoenix_core::{AgentId, Budget, GoalId, PhoenixError, Result, TaskId};
+use phoenix_core::{AgentId, Budget, GoalId, PhoenixError, Result, TaskId, ThreadId};
 use phoenix_storage::{MessageRow, Store, TaskClaim};
 use serde_json::Value;
 use tokio::task::JoinSet;
@@ -73,6 +73,8 @@ pub struct AgentTaskExecutor {
             std::collections::HashMap<String, std::sync::Arc<phoenix_core::BudgetTracker>>,
         >,
     >,
+    /// How a task is worked on. `pair` adds a dedicated reviewer over the worker's result.
+    collaboration: CollaborationMode,
 }
 
 impl AgentTaskExecutor {
@@ -86,7 +88,14 @@ impl AgentTaskExecutor {
             verifier,
             store,
             swarm_budgets: std::sync::Arc::default(),
+            collaboration: CollaborationMode::default(),
         }
+    }
+
+    /// Select the collaboration mode.
+    pub fn with_collaboration(mut self, mode: CollaborationMode) -> Self {
+        self.collaboration = mode;
+        self
     }
 
     /// Clone the base runner for the bot assigned to this task, or the base runner unchanged
@@ -203,6 +212,49 @@ impl AgentTaskExecutor {
         ));
         Ok(enriched)
     }
+
+    /// Run a second agent over the worker's result and require it to approve.
+    ///
+    /// The reviewer is a separate turn with the reviewer role: it sees the task, the
+    /// acceptance criteria and the worker's report, and it must answer with an explicit
+    /// approval. An unusable answer is a rejection, so the pair mode never completes a task
+    /// on silence.
+    async fn review_with_second_worker(
+        &self,
+        claim: &TaskClaim,
+        output: &MessageRow,
+        cancellation: CancellationToken,
+    ) -> Result<bool> {
+        let report = truncate_chars(&output_text(output), MAX_PREREQUISITE_RESULT_CHARS);
+        let prompt = format!(
+            "Review the result of a scheduled task against its acceptance criteria. \
+             Answer with exactly one word: APPROVED or REJECTED.\n\n\
+             Task: {title}\nAcceptance criteria:\n{acceptance}\n\n\
+             The worker reported:\n{report}",
+            title = claim.task.title,
+            acceptance = claim
+                .task
+                .acceptance
+                .as_deref()
+                .unwrap_or("(none recorded)"),
+        );
+        let thread_id = ThreadId::new();
+        self.store
+            .create_thread(
+                thread_id,
+                Some(&format!("Review: {}", claim.task.title)),
+                None,
+            )
+            .await?;
+        let review = self
+            .agent
+            .execute_turn(thread_id, &prompt)
+            .await
+            .map(|row| output_text(&row))
+            .unwrap_or_default();
+        let _ = &cancellation;
+        Ok(review.trim().to_ascii_uppercase().starts_with("APPROVED"))
+    }
 }
 
 #[async_trait]
@@ -228,10 +280,41 @@ impl TaskExecutor for AgentTaskExecutor {
         let output = runner
             .execute_claimed_task_cancellable(&enriched_claim, worker_id, cancellation.clone())
             .await?;
+        // In the `pair` mode a second agent reviews the worker's result before the
+        // deterministic verifier runs. The reviewer must approve; anything else parks the
+        // task for an operator.
+        if self.collaboration.needs_reviewer() {
+            let review = self
+                .review_with_second_worker(&enriched_claim, &output, cancellation.clone())
+                .await?;
+            if !review {
+                return Ok(TaskExecutionOutcome::AwaitingVerification {
+                    result: output_text(&output),
+                    report: serde_json::json!({
+                        "collaboration": "pair",
+                        "reviewer": "rejected",
+                    }),
+                });
+            }
+        }
         self.verifier
             .verify(&enriched_claim, &output, cancellation)
             .await
     }
+}
+
+/// The text of an agent message row.
+fn output_text(row: &MessageRow) -> String {
+    let parts: Vec<phoenix_core::ContentPart> =
+        serde_json::from_str(&row.parts).unwrap_or_default();
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            phoenix_core::ContentPart::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

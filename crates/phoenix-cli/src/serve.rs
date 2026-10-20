@@ -103,11 +103,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
         )?;
-        let executor = Arc::new(phoenix_orchestrator::AgentTaskExecutor::new(
-            agent,
-            Arc::new(verifier),
-            store.clone(),
-        ));
+        let executor = Arc::new(
+            phoenix_orchestrator::AgentTaskExecutor::new(agent, Arc::new(verifier), store.clone())
+                .with_collaboration(collaboration),
+        );
         let worker_shutdown = cancellation.clone();
         let concurrency = config.orchestrator.max_concurrency;
         Some(tokio::spawn(async move {

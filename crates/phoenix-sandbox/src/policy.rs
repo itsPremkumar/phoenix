@@ -63,6 +63,16 @@ pub struct SandboxPolicy {
     /// Proxy the child should route through, when one is running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxySettings>,
+    /// Whether the backend applies a syscall filter (Linux: `bwrap --seccomp`).
+    ///
+    /// The filter is on by default: it is the last line of defence when a namespace is
+    /// escaped or a bind is misconfigured.
+    #[serde(default = "default_seccomp")]
+    pub seccomp: bool,
+}
+
+fn default_seccomp() -> bool {
+    true
 }
 
 impl Default for SandboxPolicy {
@@ -83,6 +93,7 @@ impl SandboxPolicy {
             network_access: true,
             allowed_hosts: Vec::new(),
             proxy: None,
+            seccomp: true,
         }
     }
 
@@ -95,6 +106,7 @@ impl SandboxPolicy {
             network_access: true,
             allowed_hosts: Vec::new(),
             proxy: None,
+            seccomp: true,
         }
     }
 
@@ -113,6 +125,7 @@ impl SandboxPolicy {
             network_access: true,
             allowed_hosts: Vec::new(),
             proxy: None,
+            seccomp: true,
         }
     }
 

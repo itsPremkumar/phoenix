@@ -108,6 +108,7 @@ pub fn sandbox_policy(config: &Config) -> Result<phoenix_sandbox::SandboxPolicy,
         .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
         .collect();
     policy.network_access = config.security.sandbox_network_access;
+    policy.seccomp = config.security.sandbox_seccomp;
     policy
         .validate()
         .map_err(|error| format!("sandbox policy: {error}"))?;
