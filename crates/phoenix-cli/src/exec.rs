@@ -636,8 +636,19 @@ async fn execute_turn(
     audit: Vec<String>,
 ) -> Result<i32> {
     let usage_sink = Arc::new(StoreUsageSink::new(store.clone()));
-    let models = phoenix_models::build_router(config, Some(usage_sink), None)
-        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
+    // The provider capture is opt-in and always redacted.
+    let capture = phoenix_models::build_capture(config);
+    let models = match capture.as_ref() {
+        Some((sink, redactor)) => phoenix_models::ModelRouter::build_with_capture(
+            config,
+            Some(usage_sink),
+            None,
+            Some((sink.clone(), redactor.clone())),
+        )
+        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?,
+        None => phoenix_models::build_router(config, Some(usage_sink), None)
+            .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?,
+    };
     let (tools, _plugin_host, _statuses) =
         setup::build_tooling(config, store.clone(), args.ignore_rules)
             .await

@@ -1,5 +1,6 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod automations;
 pub mod capability;
 pub mod code_index;
 pub mod deep_research;

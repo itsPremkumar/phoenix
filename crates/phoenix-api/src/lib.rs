@@ -53,6 +53,10 @@ pub struct AppState {
     pub(crate) models: ModelRouter,
     /// Identity and authorization.
     pub(crate) auth: AuthService,
+    /// The persisted automation scheduler.
+    pub(crate) automations: phoenix_automations::AutomationService,
+    /// The provider traffic capture, when one is enabled.
+    pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
 }
 
 impl AppState {
@@ -149,6 +153,60 @@ pub fn router_with_plugin_status(
     model_router: ModelRouter,
     tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
+) -> Router {
+    router_with_automations(
+        store.clone(),
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        phoenix_automations::AutomationService::new(std::sync::Arc::new(store)),
+    )
+}
+
+/// Construct the local HTTP transport with the automation service the scheduler uses.
+///
+/// The service carries the executor, so `POST /api/automations/{id}/run` really runs the job
+/// instead of recording a skipped run. The server passes the same service the scheduler loop
+/// ticks with, so there is exactly one view of the schedule.
+pub fn router_with_automations(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    automations: phoenix_automations::AutomationService,
+) -> Router {
+    router_with_extras(
+        store,
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        Extras {
+            automations: Some(automations),
+            capture: None,
+        },
+    )
+}
+
+/// The optional services the routes need beyond the core runtime.
+#[derive(Clone, Default)]
+pub struct Extras {
+    /// The automation service the scheduler uses.
+    pub automations: Option<phoenix_automations::AutomationService>,
+    /// The provider traffic capture, when one is enabled.
+    pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+}
+
+/// Construct the local HTTP transport with every optional service.
+pub fn router_with_extras(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    extras: Extras,
 ) -> Router {
     let origins = config
         .server
@@ -264,6 +322,9 @@ pub fn router_with_plugin_status(
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
+        .merge(routes::audit::router())
+        .merge(routes::automations::router())
+        .merge(routes::captures::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
         .merge(routes::operations::router())
@@ -300,6 +361,12 @@ pub fn router_with_plugin_status(
             memory,
             models: model_router,
             auth,
+            automations: extras
+                .automations
+                .unwrap_or_else(|| phoenix_automations::AutomationService::new(std::sync::Arc::new(
+                    store.clone(),
+                ))),
+            capture: extras.capture,
         });
     app
 }

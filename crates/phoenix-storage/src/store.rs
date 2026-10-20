@@ -129,6 +129,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0026_artifact_lineage.sql"),
     ),
     (
+    (
         "0027_side_effects",
         include_str!("../../../migrations/0027_side_effects.sql"),
     ),
@@ -143,6 +144,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0030_memory_engines",
         include_str!("../../../migrations/0030_memory_engines.sql"),
+    ),
+    (
+        "0031_automations",
+        include_str!("../../../migrations/0031_automations.sql"),
+    ),
+    (
+        "0032_audit",
+        include_str!("../../../migrations/0032_audit.sql"),
     ),
 ];
 
@@ -209,25 +218,34 @@ impl Pool {
             [],
         )
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let applied: std::collections::HashSet<i64> = {
+        // A migration is identified by its *name*, not by its position in the list. A position
+        // changes whenever a migration is inserted, which would re-apply every later
+        // migration on an existing database. The name is stable, so an inserted migration is
+        // applied once and the others are left alone.
+        let applied: std::collections::HashSet<String> = {
             let mut stmt = conn
-                .prepare("SELECT version FROM schema_migrations")
+                .prepare("SELECT name FROM schema_migrations")
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| row.get::<_, i64>(0))
+                .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
             rows.filter_map(|r| r.ok()).collect()
         };
-        for (idx, (name, sql)) in MIGRATIONS.iter().enumerate() {
-            let version = (idx + 1) as i64;
-            if applied.contains(&version) {
+        let mut next_version: i64 = conn
+            .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        for (name, sql) in MIGRATIONS.iter() {
+            if applied.contains(*name) {
                 continue;
             }
             conn.execute_batch(sql)
                 .map_err(|e| PhoenixError::Storage(format!("migration {} failed: {}", name, e)))?;
+            next_version += 1;
             conn.execute(
                 "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
-                params![version, name],
+                params![next_version, name],
             )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         }

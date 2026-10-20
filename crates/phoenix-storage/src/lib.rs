@@ -1,4 +1,7 @@
 pub mod artifacts;
+pub mod audit;
+pub mod audit_recorder;
+pub mod automations;
 pub mod board;
 pub mod capability;
 pub mod cognitive;
@@ -19,6 +22,9 @@ pub mod workflow;
 pub mod workforce;
 pub mod workforce_surface;
 
+pub use audit::AuditRow;
+pub use audit_recorder::AuditRecorder;
+pub use automations::{AutomationRow, AutomationRunRow};
 pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};

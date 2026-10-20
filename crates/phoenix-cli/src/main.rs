@@ -6,6 +6,10 @@
 mod app_server;
 mod app_server_client;
 mod artifacts;
+mod audit;
+mod automations;
+mod automation_runtime;
+mod captures;
 mod checkpoint;
 mod effects;
 mod failures;
@@ -23,10 +27,12 @@ mod login;
 mod mcp;
 mod memory;
 mod models;
+mod onboard;
 mod plugins;
 mod queue;
 mod sandbox;
 mod serve;
+mod secrets;
 mod setup;
 mod skills;
 mod threads;
@@ -220,21 +226,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::Plugins(args)) => {
-            let json = matches!(
-                args.command,
-                Some(cli::PluginsSubcommand::List(cli::PluginsListArgs {
-                    json: true
-                }))
-            );
-            match plugins::list(json).await {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
-                }
+        Some(cli::Command::Plugins(args)) => match plugins::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
             }
-        }
+        },
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
@@ -423,6 +421,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Secrets(args)) => match secrets::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Audit(args)) => match audit::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Captures(args)) => match captures::run(args).await {            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Onboard(args)) => match onboard::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

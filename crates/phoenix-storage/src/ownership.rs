@@ -25,6 +25,7 @@ pub enum OwnedResource {
     Bots,
     Swarms,
     Memories,
+    Automations,
 }
 
 impl OwnedResource {
@@ -37,6 +38,7 @@ impl OwnedResource {
             OwnedResource::Bots => "bots",
             OwnedResource::Swarms => "swarms",
             OwnedResource::Memories => "memory_items",
+            OwnedResource::Automations => "automations",
         }
     }
 }
@@ -142,6 +144,7 @@ impl Store {
             OwnedResource::Bots,
             OwnedResource::Swarms,
             OwnedResource::Memories,
+            OwnedResource::Automations,
         ];
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
@@ -173,6 +176,7 @@ impl Store {
             OwnedResource::Bots,
             OwnedResource::Swarms,
             OwnedResource::Memories,
+            OwnedResource::Automations,
         ];
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {

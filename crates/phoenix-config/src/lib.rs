@@ -95,6 +95,9 @@ pub struct Config {
     /// at run time.
     #[serde(default)]
     pub evolution: EvolutionSettings,
+    /// Settings for the automation scheduler.
+    #[serde(default)]
+    pub automations: AutomationsSettings,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
@@ -153,6 +156,35 @@ impl Default for LearningConfig {
             curator_enabled: false,
             curator_interval_hours: default_curator_interval_hours(),
             curator_stale_after_days: default_curator_stale_days(),
+        }
+    }
+}
+
+/// Settings for the automation scheduler.
+///
+/// The scheduler runs inside the Phoenix process. It is on by default because a schedule that
+/// silently does not fire is worse than one that does, but an operator who never wants
+/// scheduled work can turn it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationsSettings {
+    /// Whether the scheduler may run automations.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How often the scheduler looks for due automations, in seconds.
+    #[serde(default = "default_automations_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+fn default_automations_tick_seconds() -> u64 {
+    5
+}
+
+impl Default for AutomationsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: default_automations_tick_seconds(),
         }
     }
 }
@@ -1565,6 +1597,19 @@ pub struct ObservabilityConfig {
     /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
     #[serde(default)]
     pub otlp_endpoint: String,
+    /// Record the provider traffic in a redacted debug capture.
+    ///
+    /// Off by default: a capture writes provider payloads to disk. Everything it writes is
+    /// redacted, so it never holds a credential.
+    #[serde(default)]
+    pub capture_provider_traffic: bool,
+    /// Where the captures are written.
+    #[serde(default = "default_capture_dir")]
+    pub capture_dir: String,
+}
+
+fn default_capture_dir() -> String {
+    ".phoenix/captures".into()
 }
 
 impl Default for ObservabilityConfig {
@@ -1574,6 +1619,8 @@ impl Default for ObservabilityConfig {
             log_format: default_log_format(),
             metrics_interval_sec: default_metrics_interval_sec(),
             otlp_endpoint: String::new(),
+            capture_provider_traffic: false,
+            capture_dir: default_capture_dir(),
         }
     }
 }
