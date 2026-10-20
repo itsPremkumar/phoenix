@@ -6,6 +6,7 @@ pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
+pub mod syntax_guard;
 pub mod web_search;
 pub use lifecycle::{
     ApprovalState, InvocationContext, ToolCallResult, ToolInvocation, ToolOutcome,
@@ -108,6 +109,9 @@ pub struct ToolPolicyConfig {
     pub checkpoints_enabled: bool,
     /// The models the `mixture` tool asks.
     pub mixture_models: Vec<String>,
+    /// Whether a write is checked against the format its path names before it reaches the
+    /// disk.
+    pub syntax_guard: bool,
     /// The repository the checkpoints belong to. Defaults to the first workspace root.
     pub checkpoint_root: Option<PathBuf>,
     /// Whether the `web_search` tool is advertised.
@@ -334,6 +338,8 @@ pub struct ToolRegistry {
     models: Option<std::sync::Arc<phoenix_models::ModelRouter>>,
     /// The models the `mixture` tool asks.
     mixture_models: Vec<String>,
+    /// Whether a write is checked against the format its path names.
+    syntax_guard: bool,
     /// The model used for image generation.
     image_model: Option<String>,
     /// The configured model id used for image generation.
@@ -381,6 +387,7 @@ impl ToolRegistry {
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
+            syntax_guard: config.syntax_guard,
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -614,6 +621,7 @@ impl ToolRegistry {
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
+            syntax_guard: config.syntax_guard,
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -1892,6 +1900,16 @@ impl ToolRegistry {
                 "`content` exceeds the {MAX_WRITE_BYTES}-byte write limit"
             ));
         }
+        // The content is checked against the format its path names before it reaches the
+        // disk: a file that is written with broken syntax is a defect nobody sees.
+        if self.syntax_guard {
+            let verdict = crate::syntax_guard::check(Path::new(path), content);
+            if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
+                return ToolOutput::error(format!(
+                    "the write was refused by the syntax guard: {reason}"
+                ));
+            }
+        }
         let Some(jail) = &self.jail else {
             return ToolOutput::error("no workspace roots are configured");
         };
@@ -1992,7 +2010,10 @@ impl ToolRegistry {
                 "environment-scoped patches are not supported; the patch names environment `{environment_id}`"
             ));
         }
-        let fs = JailPatchFs { jail: jail.clone() };
+        let fs = JailPatchFs {
+            jail: jail.clone(),
+            syntax_guard: self.syntax_guard,
+        };
         let display_jail = jail.clone();
         let result =
             tokio::task::spawn_blocking(move || phoenix_apply_patch::apply_parsed(&parsed, &fs))
@@ -2252,6 +2273,8 @@ impl ToolRegistry {
 /// [`PathJail::write_file`]; deletes require the path to resolve inside a root.
 struct JailPatchFs {
     jail: PathJail,
+    /// Whether a write is checked against the format its path names.
+    syntax_guard: bool,
 }
 
 impl PatchFs for JailPatchFs {
@@ -2278,6 +2301,14 @@ impl PatchFs for JailPatchFs {
                 "patch result is {} bytes, above the {MAX_PATCH_FILE_BYTES}-byte file limit",
                 contents.len()
             ));
+        }
+        // The result is checked before it reaches the disk: a patch that would leave a file
+        // with broken syntax is refused rather than written.
+        if self.syntax_guard {
+            let verdict = crate::syntax_guard::check(Path::new(path), contents);
+            if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
+                return Err(format!("the patch was refused by the syntax guard: {reason}"));
+            }
         }
         let resolved = self
             .jail
@@ -5406,5 +5437,36 @@ mod tests {
             .specs()
             .iter()
             .any(|spec| spec.name == "mixture"));
+    }
+
+    #[tokio::test]
+    async fn the_syntax_guard_refuses_a_write_that_would_break_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            syntax_guard: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let broken = registry
+            .execute("fs_write", &json!({"path": "config.json", "content": "{\"a\": "}))
+            .await;
+        assert!(broken.is_error, "{}", broken.content);
+        assert!(broken.content.contains("syntax guard"));
+        assert!(!dir.path().join("config.json").exists());
+
+        let valid = registry
+            .execute("fs_write", &json!({"path": "config.json", "content": "{\"a\": 1}"}))
+            .await;
+        assert!(!valid.is_error, "{}", valid.content);
+        assert!(dir.path().join("config.json").exists());
+
+        // A format the guardrail cannot parse is written, but it is not claimed to be
+        // valid.
+        let python = registry
+            .execute("fs_write", &json!({"path": "script.py", "content": "def broken(:"}))
+            .await;
+        assert!(!python.is_error, "{}", python.content);
     }
 }

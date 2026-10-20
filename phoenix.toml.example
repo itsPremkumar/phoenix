@@ -200,6 +200,12 @@ shell_allowlist = []
 # The workspace the turn runs in. Defaults to the first workspace root.
 # github_workspace = "."
 
+# The syntax guard. On by default: a write is checked against the format its
+# path names before it reaches the disk, so a file that is written with broken
+# syntax is refused instead of silently landing. JSON and TOML are checked
+# exactly; YAML and Python are reported as not checked rather than as a pass.
+# syntax_guard = true
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the

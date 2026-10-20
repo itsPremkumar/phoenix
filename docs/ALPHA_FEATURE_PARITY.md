@@ -138,7 +138,8 @@ feature that only exists in a test or a migration is not evidence of a working c
 
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
-| Pre-commit AST guardrail | NOT_STARTED | Writes are not syntax-checked before they reach disk. |
+| Pre-commit AST guardrail | PARTIAL | The syntax_guard module checks a write against the format its path names before it reaches the disk: JSON and TOML are parsed exactly and a broken file is refused. YAML and Python are reported as 
+ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Git shadow checkpoints & 1-click rollback | IMPLEMENTED | `crates/phoenix-checkpoint` records the working tree on `refs/phoenix-checkpoints/<id>` without moving a branch or staging anything; `phoenix checkpoint {create,list,diff,restore}`, `/api/checkpoints` and the opt-in `checkpoint` tool drive it. A restore is held for an explicit approval. |
 | Automated test & repair | NOT_STARTED | The agent may run tests through the shell tool; nothing parses the traceback and applies a fix. |
 | Repository map AST generator | NOT_STARTED | No structural dependency map. |
@@ -399,8 +400,8 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Status | Count |
 |---|---|
 | IMPLEMENTED | 55 |
-| PARTIAL | 111 |
-| NOT_STARTED | 127 |
+| PARTIAL | 112 |
+| NOT_STARTED | 126 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
