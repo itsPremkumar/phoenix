@@ -63,7 +63,7 @@ name, a file path, or a recorded run. No exceptions.
 | 3.2 | Prune-before-summarize | `agent/context_compressor_prune.py` | same | NOT_STARTED | — |
 | 3.3 | Deterministic fallback summary | `agent/context_compressor_summary.py` | same | PARTIAL | deterministic extraction exists |
 | 3.4 | Micro-compaction | `agent/micro_compaction.py` | `crates/phoenix-agent/src/micro.rs` | NOT_STARTED | — |
-| 3.5 | Model metadata / context window | `agent/model_metadata.py` | `crates/phoenix-models/src/metadata.rs` | PARTIAL | config-declared `context_window` only |
+| 3.5 | Model metadata / context window | `agent/model_metadata.py` | `crates/phoenix-models/src/metadata.rs` | IMPLEMENTED | a curated table; a model that is not in it keeps an *unknown* window |
 | 3.6 | Usage + cost estimation | `agent/usage_pricing.py` | `crates/phoenix-models/src/pricing.rs` | PARTIAL | `usage_records` rows; no cost model |
 | 3.7 | `/insights` | `agent/insights.py` | `crates/phoenix-cli/src/insights.rs` | NOT_STARTED | — |
 | 3.8 | Context files + injection scan | `agent/prompt_builder.py` | `crates/phoenix-agent/src/context_files.rs` | IMPLEMENTED | 11 tests; CWD only; hostile files refused |
@@ -111,7 +111,7 @@ name, a file path, or a recorded run. No exceptions.
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 6.1 | External plugin loader | `hermes_cli/plugins_loader.py` | `crates/phoenix-plugins/src/loader.rs` | NOT_STARTED | — |
+| 6.1 | External plugin loader | `hermes_cli/plugins_loader.py` | `crates/phoenix-plugins/src/manifest.rs` | PARTIAL | the manifest and the catalog pin; the process host is not written |
 | 6.2 | Plugin catalog + SHA pin | `plugin-catalog/` | `crates/phoenix-plugins/src/catalog.rs` | NOT_STARTED | — |
 | 6.3 | Process-isolated plugin host | `plugins/plugin_host.py` | `crates/phoenix-plugins/src/host.rs` | NOT_STARTED | — |
 | 6.4 | Capability registries | `agent/*_registry.py` | `crates/phoenix-plugins/src/registry.rs` | NOT_STARTED | — |
@@ -168,12 +168,12 @@ name, a file path, or a recorded run. No exceptions.
 |---|---|---|---|---|---|
 | 1. Learning loop | 12 | 10 | 1 | 1 | 0 |
 | 2. Tools and toolsets | 15 | 4 | 4 | 7 | 0 |
-| 3. Context, compaction, tokens | 10 | 3 | 4 | 3 | 0 |
+| 3. Context, compaction, tokens | 10 | 4 | 3 | 3 | 0 |
 | 4. Providers | 9 | 1 | 2 | 4 | 2 |
 | 5. Delegation, scheduling, execution | 20 | 5 | 4 | 8 | 0 |
 | 6. Ecosystem and surfaces | 18 | 5 | 3 | 7 | 3 |
 | 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **92** | **28** | **18** | **41** | **5** |
+| **Total** | **92** | **29** | **17** | **41** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

@@ -4,6 +4,7 @@
 pub mod adapters;
 pub mod circuit;
 pub mod images;
+pub mod metadata;
 pub mod provider;
 pub mod registry;
 pub mod router;
@@ -12,6 +13,7 @@ pub mod types;
 pub use adapters::{AdapterConfig, ProviderAdapter};
 pub use circuit::CircuitBreaker;
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
+pub use metadata::{estimate_chars, estimate_tokens, Lookup, ModelMetadata};
 pub use phoenix_config::{
     AuthType, ProfileWireApi, ProviderProfile, ProviderProfileRegistry, BUILTIN_PROFILES,
 };
