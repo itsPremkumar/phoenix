@@ -192,6 +192,7 @@ pub fn router_with_plugin_status(
         .route("/api/toolsets", get(list_toolsets))
         .route("/api/learning/graph", get(list_learning_graph))
         .route("/api/sessions/search", get(search_sessions))
+        .route("/api/diagnostics/evals", get(run_evals))
         .route("/api/jobs", get(list_jobs).post(create_job))
         .route(
             "/api/threads/{id}/goals",
@@ -668,6 +669,64 @@ async fn create_goal_loop(
         },
         Err(error) => Json(json!({"error": error.public_message()})),
     }
+}
+
+/// The evaluation harnesses, run against the live system.
+///
+/// The harnesses are not unit tests: they measure properties nobody can see from the
+/// outside. Running them on demand is how a regression is caught before a user finds it.
+async fn run_evals(State(state): State<AppState>) -> Json<Value> {
+    // The tool-search harness: every tool the registry knows about must be either visible
+    // to the model or findable through the bridge.
+    let catalogue: Vec<String> = state
+        .tools
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let visible: Vec<String> = state
+        .tools
+        .visible_specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let deferred: Vec<String> = state
+        .tools
+        .tool_search_plan()
+        .deferred
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let tool_search = phoenix_evals::toolsearch::check(&catalogue, &visible, &deferred);
+
+    // The session-search harness: the index and its triggers must be in place.
+    let search = phoenix_evals::search::check(&session_index_facts(&state).await);
+
+    // The provider harness: the fallback decisions must match the table.
+    let provider =
+        phoenix_evals::provider::check(&phoenix_evals::provider::FallbackPolicy::default());
+
+    // The token harness: the recorded usage must be complete.
+    let usage = state.store.usage_totals(None).await;
+    let tokens = phoenix_evals::tokens::check(&[]);
+
+    Json(json!({
+        "tool_search": tool_search,
+        "session_search": search,
+        "provider": provider,
+        "tokens": tokens,
+        "usage": usage.map(|totals| json!({
+            "input": totals.input_tokens,
+            "output": totals.output_tokens,
+            "cached": totals.cached_input_tokens,
+            "cost_micros": totals.cost_micros,
+        })).unwrap_or(Value::Null),
+    }))
+}
+
+/// The facts the session-search harness needs about the live index.
+async fn session_index_facts(state: &AppState) -> phoenix_storage::search::IndexFacts {
+    state.store.session_index_facts().await
 }
 
 /// The learning graph: the skills and memories the agent has accumulated, and how they

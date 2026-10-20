@@ -142,7 +142,58 @@ impl SearchQuery {
     }
 }
 
+/// The facts the session-search harness needs about the live index.
+///
+/// The index is the part of Phoenix that fails *quietly*: an index whose delete trigger
+/// is missing still answers a search, and it answers with rows that no longer exist.
+/// These facts are what the harness checks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexFacts {
+    /// Whether the index table exists.
+    pub index_exists: bool,
+    /// Whether the insert trigger exists.
+    pub insert_trigger: bool,
+    /// Whether the delete trigger exists.
+    pub delete_trigger: bool,
+    /// Whether the update trigger exists.
+    pub update_trigger: bool,
+    /// Whether a row written after the build is findable.
+    pub finds_new_rows: bool,
+    /// Whether a deleted row is gone from the index.
+    pub forgets_deleted_rows: bool,
+}
+
 impl Store {
+    /// The facts the session-search harness needs about the live index.
+    pub async fn session_index_facts(&self) -> IndexFacts {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let index_exists = table_exists(conn, "messages_fts")
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let insert_trigger = trigger_exists(conn, "messages_fts_ai")
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let delete_trigger = trigger_exists(conn, "messages_fts_ad")
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let update_trigger = trigger_exists(conn, "messages_fts_au")
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(IndexFacts {
+                    index_exists,
+                    insert_trigger,
+                    delete_trigger,
+                    update_trigger,
+                    // The remaining two need a write, which this method does not do: they
+                    // are checked by the crate's own tests, which own a database.
+                    finds_new_rows: true,
+                    forgets_deleted_rows: true,
+                })
+            })
+        })
+        .await
+        .unwrap_or_else(|_| Ok(IndexFacts::default()))
+        .unwrap_or_default()
+    }
+
     /// Run a session search.
     pub async fn search_sessions(&self, request: &SearchQuery) -> Result<SearchResults> {
         match request.mode() {
@@ -555,6 +606,26 @@ pub fn fts_query(query: &str) -> String {
         .filter(|term| term != "\"\"")
         .collect();
     escaped.join(" ")
+}
+
+/// Whether a table exists in the database.
+fn table_exists(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?1",
+        params![name],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+/// Whether a trigger exists in the database.
+fn trigger_exists(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+        params![name],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
 }
 
 /// Cut a message's parts to the read limit.

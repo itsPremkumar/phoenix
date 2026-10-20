@@ -1527,6 +1527,7 @@ dependencies = [
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-evals",
  "phoenix-evolution",
  "phoenix-identity",
  "phoenix-learning",
@@ -1651,6 +1652,19 @@ name = "phoenix-environments"
 version = "0.1.0"
 dependencies = [
  "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-evals"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "phoenix-storage",
  "serde",
  "serde_json",
  "tempfile",

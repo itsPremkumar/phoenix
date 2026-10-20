@@ -133,14 +133,14 @@ name, a file path, or a recorded run. No exceptions.
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 7.1 | Batch trajectory runner | `batch_runner.py` | `crates/phoenix-evals/src/batch.rs` | NOT_STARTED | — |
-| 7.2 | Trajectory compressor | `trajectory_compressor.py` | `crates/phoenix-evals/src/compress.rs` | NOT_STARTED | — |
-| 7.3 | Compaction recall harness | `evals/compaction/` | `crates/phoenix-evals/src/compaction.rs` | NOT_STARTED | — |
-| 7.4 | Session-search schema harness | `evals/session_search_schema/` | `crates/phoenix-evals/src/search.rs` | NOT_STARTED | — |
-| 7.5 | Token accounting harness | `evals/token_accounting/` | `crates/phoenix-evals/src/tokens.rs` | NOT_STARTED | — |
-| 7.6 | Provider wire/fallback harness | `evals/provider_wire/` | `crates/phoenix-evals/src/provider.rs` | NOT_STARTED | — |
+| 7.1 | Batch trajectory runner | `batch_runner.py` | `crates/phoenix-evals/src/batch.rs` | IMPLEMENTED | the tool statistics come from the live registry |
+| 7.2 | Trajectory compressor | `trajectory_compressor.py` | `crates/phoenix-evals/src/compress.rs` | IMPLEMENTED | the head and the tail survive; a call and its result stay together |
+| 7.3 | Compaction recall harness | `evals/compaction/` | `crates/phoenix-evals/src/compaction.rs` | IMPLEMENTED | the questions come from the region that is about to be lost |
+| 7.4 | Session-search schema harness | `evals/session_search_schema/` | `crates/phoenix-evals/src/search.rs` | IMPLEMENTED | the index and its triggers are checked against the live database |
+| 7.5 | Token accounting harness | `evals/token_accounting/` | `crates/phoenix-evals/src/tokens.rs` | IMPLEMENTED | an estimate is never recorded as an observation |
+| 7.6 | Provider wire/fallback harness | `evals/provider_wire/` | `crates/phoenix-evals/src/provider.rs` | IMPLEMENTED | a bad request and refused credentials are terminal |
 | 7.7 | Postmortem forensics | `evals/postmortem/forensics/` | `crates/phoenix-evals/src/forensics.rs` | NOT_STARTED | — |
-| 7.8 | Tool-search harness | `evals/tool_search/` | `crates/phoenix-evals/src/toolsearch.rs` | NOT_STARTED | — |
+| 7.8 | Tool-search harness | `evals/tool_search/` | `crates/phoenix-evals/src/toolsearch.rs` | IMPLEMENTED | a tool that is neither visible nor findable is lost |
 
 ---
 
@@ -172,8 +172,8 @@ name, a file path, or a recorded run. No exceptions.
 | 4. Providers | 9 | 1 | 2 | 4 | 2 |
 | 5. Delegation, scheduling, execution | 20 | 5 | 4 | 8 | 0 |
 | 6. Ecosystem and surfaces | 18 | 5 | 3 | 7 | 3 |
-| 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **92** | **29** | **17** | **41** | **5** |
+| 7. Research and evaluation | 8 | 7 | 0 | 1 | 0 |
+| **Total** | **92** | **36** | **17** | **34** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.
