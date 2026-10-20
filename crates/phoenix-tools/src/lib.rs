@@ -5367,11 +5367,15 @@ mod tests {
             ("echo", vec!["managed".into()])
         };
         let registry = managed_shell_registry(dir.path(), program);
+        // The yield is generous on purpose. This test asserts that a *finished* command
+        // reports its output and its exit code, and a process that has not been scheduled
+        // yet produces neither. A tight yield would make the test a race against the
+        // machine's load rather than a test of the behaviour.
         let outcome = registry
             .invoke(ToolInvocation::new(
                 "call-1",
                 "exec_command",
-                json!({"program": program, "args": args, "yield_time_ms": 250}),
+                json!({"program": program, "args": args, "yield_time_ms": 2000}),
             ))
             .await;
         match &outcome.result {
@@ -5406,7 +5410,7 @@ mod tests {
             .invoke(ToolInvocation::new(
                 "call-1",
                 "exec_command",
-                json!({"program": program, "args": args, "yield_time_ms": 250}),
+                json!({"program": program, "args": args, "yield_time_ms": 2000}),
             ))
             .await;
         let session_id = match &outcome.result {
@@ -5499,7 +5503,7 @@ mod tests {
             .invoke(ToolInvocation::new(
                 "call-1",
                 "exec_command",
-                json!({"program": program, "args": args, "tty": true, "yield_time_ms": 250}),
+                json!({"program": program, "args": args, "tty": true, "yield_time_ms": 2000}),
             ))
             .await;
         match &outcome.result {
