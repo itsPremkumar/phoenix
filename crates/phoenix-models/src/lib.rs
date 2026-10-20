@@ -5,6 +5,7 @@ pub mod adapters;
 pub mod circuit;
 pub mod embeddings;
 pub mod images;
+pub mod mixture;
 pub mod provider;
 pub mod registry;
 pub mod router;
@@ -17,6 +18,7 @@ pub use embeddings::{
     OpenAiCompatibleEmbedder,
 };
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
+pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use router::ModelRouter;

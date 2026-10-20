@@ -289,7 +289,12 @@ impl AgentRunner {
                 }
             }
         }
-        self.tools
+        // A call that may have changed something outside the process is recorded in the
+        // side-effect journal before it runs. The record is what makes an interrupted
+        // call reconcilable instead of invisible.
+        let effect = self.begin_side_effect(context, call).await;
+        let outcome = self
+            .tools
             .invoke(ToolInvocation {
                 call_id: call.id.clone(),
                 tool: call.name.clone(),
@@ -299,7 +304,55 @@ impl AgentRunner {
                 thread_id: context.thread_id,
                 run_id: context.run_id,
             })
+            .await;
+        if let Some(effect) = effect {
+            if let Err(error) = self.store.account_side_effect(&effect).await {
+                tracing::warn!(%error, "a side effect could not be accounted for");
+            }
+        }
+        outcome
+    }
+
+    /// Record a side effect before a tool call runs.
+    ///
+    /// Only a call that can change something outside the process is recorded: a read has no
+    /// effect to reconcile.
+    async fn begin_side_effect(
+        &self,
+        context: phoenix_tools::InvocationContext,
+        call: &ToolCall,
+    ) -> Option<String> {
+        let spec = self
+            .tools
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == call.name)?;
+        let level = match spec.risk {
+            phoenix_core::RiskLevel::ReadOnly => return None,
+            phoenix_core::RiskLevel::Mutating => "mutating",
+            phoenix_core::RiskLevel::Destructive => "destructive",
+            phoenix_core::RiskLevel::External => "external",
+            phoenix_core::RiskLevel::Privileged => "privileged",
+        };
+        let digest_source = serde_json::to_string(&call.arguments).unwrap_or_default();
+        match self
+            .store
+            .begin_side_effect(
+                context.run_id,
+                context.thread_id,
+                Some(call.id.as_str()),
+                call.name.as_str(),
+                level,
+                &digest_source,
+            )
             .await
+        {
+            Ok(effect) => Some(effect.id),
+            Err(error) => {
+                tracing::warn!(%error, "a side effect could not be recorded");
+                None
+            }
+        }
     }
 
     /// Execute a model-requested specialist call as a child run. The child gets its own durable
@@ -6386,5 +6439,57 @@ mod tests {
         assert_eq!(diffs.len(), 1);
         assert!(diffs[0].contains("diff --git a/streamed.txt b/streamed.txt"));
         assert!(diffs[0].contains("+hello\n"));
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_is_recorded_in_the_side_effect_journal() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(
+                vec![
+                    mock_response(
+                        "",
+                        vec![ToolCall {
+                            id: "call-1".into(),
+                            name: "fs_write".into(),
+                            arguments: json!({"path":"note.txt","content":"hello"}),
+                        }],
+                    ),
+                    mock_response("done", vec![]),
+                ]
+                .into(),
+            ),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        runner.execute_turn(thread, "write the note").await.unwrap();
+
+        let summary = store.side_effect_summary().await.unwrap();
+        // The write was recorded and accounted for.
+        assert_eq!(summary.unaccounted, 0);
+        let effects = store.list_run_side_effects(
+            store
+                .list_runs_for_thread(thread, 10)
+                .await
+                .unwrap()
+                .first()
+                .map(|run| run.id.parse().unwrap())
+                .unwrap(),
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].tool, "fs_write");
+        assert_eq!(effects[0].level, "mutating");
+        assert_eq!(effects[0].status, "accounted");
     }
 }

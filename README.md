@@ -91,10 +91,61 @@ The runtime tool supports `list`, `create`, `update`, `adopt`, `pin`, `unpin`, `
 
 The bounded, approval-gated skill optimizer is `phoenix evolution` (see [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md)): it runs a fixed JSONL dataset through the configured model, scores outputs with a rubric judge, generates bounded candidates, and stores the experiment in Phoenix's configured SQLite database. Promotion and rollback are explicit commands. Evaluation data must be user-curated JSONL with `task_input`, `expected_behavior`, and `split` (`train`, `validation`, or `holdout`). Candidates must preserve the skill's name and description, satisfy size/path checks, and show a holdout confidence improvement before approval.
 
+## Research, provenance and governance
+
+The tools below are opt-in. Each one reaches outside the process or writes to it, so each one
+is advertised only when the operator enabled it.
+
+- **`deep_research`** answers a question in five bounded stages — discovery, specific
+  evidence, adversarial contradiction, fact verification, synthesis — and reports the gaps
+  it found instead of filling them in. Every source carries a deterministic `[S1]`-style
+  anchor and a status (`verified`, `unsupported`, `unverified`, `not_checked`); a claim whose
+  anchor no source carries is reported as unsupported. The report is written under
+  `.phoenix/outputs/<thread>/`. Enable it with `[tools] deep_research = true`.
+- **`code_index`** answers "where is this defined" without pulling a file into the context
+  window: the name, the kind, the signature, the `path:line` and the one-line documentation
+  above it. A function body is never returned.
+- **`capability`** reports what this runtime holds — the tools, the skills, the MCP servers,
+  the models, the bots, the capabilities, the plugins, the memory and the goals. A registry
+  that could not be read reports a null count, never zero. The same view is over HTTP at
+  `GET /api/intelligence/inventory`.
+- **`mixture`** asks the same question of every model in `[tools] mixture_models` and reports
+  each answer as a perspective. A model that could not answer is reported as a failed
+  perspective with its reason, never dropped, and secrets and private data are redacted
+  before the answers are reported.
+- **`checkpoint`** takes a git shadow checkpoint before a risky change: a commit on
+  `refs/phoenix-checkpoints/<id>` that never moves a branch, never stages anything and never
+  changes the working tree. A restore overwrites the working tree, so it is held for an
+  explicit approval.
+
+The same surfaces are available from the terminal and over HTTP:
+
+```powershell
+phoenix artifacts <path>          # the lineage of a file: every write and its digest
+phoenix checkpoint create <id> --message "before the risky edit"
+phoenix checkpoint list
+phoenix checkpoint diff <id>
+phoenix checkpoint restore <id>
+phoenix effects list               # the side effects that are not accounted for
+phoenix effects reconcile <id> ok --note "checked by hand"
+```
+
+`GET /api/artifacts?path=…`, `GET /api/checkpoints`, `GET /api/side-effects` and
+`GET /api/side-effects/summary` expose the same state over HTTP. The side-effect journal
+records a call that may have changed something outside the process *before* it runs, and a
+call that was in flight when the process stopped stays `unknown` until a human records a
+verdict: it is never retried automatically, because a call whose outcome is unknown may
+already have taken effect.
+
+`POST /api/webhooks/github` starts a turn for a GitHub event. The payload is verified with
+the configured shared secret (HMAC-SHA256) before it is read, the event is narrowed to the
+operator's list, and the endpoint stays closed while no secret is configured.
+
 ## Architecture and research
 
 - [`docs/PHOENIX_ARCHITECTURE.md`](docs/PHOENIX_ARCHITECTURE.md) — crate and service boundaries.
-- [`docs/architecture/agent-memory-system.md`](docs/architecture/agent-memory-system.md) — the agent-memory system: the taxonomy, the record store, hybrid retrieval, context budgeting, consolidation and the privacy controls.
+- [`docs/architecture/agent-memory-system.md`](docs/architecture/agent-memory-system.md) — the agent-memory system: the taxonomy, the record store, hybrid retrieval, context budgeting, forgetting and reinforcement, consolidation and the privacy controls.
+- [`docs/ALPHA_FEATURE_PARITY.md`](docs/ALPHA_FEATURE_PARITY.md) — the ledger that maps every capability in Alpha's own feature list onto Phoenix.
 - [`docs/ALPHA_FEATURE_INVENTORY.md`](docs/ALPHA_FEATURE_INVENTORY.md) — source reference map.
 - [`docs/ALPHA_ARCHITECTURE_AUDIT.md`](docs/ALPHA_ARCHITECTURE_AUDIT.md) — porting findings.
 - [`docs/RUST_VS_PYTHON_DECISIONS.md`](docs/RUST_VS_PYTHON_DECISIONS.md) — language boundaries.

@@ -1,9 +1,12 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod capability;
+pub mod code_index;
 pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
+pub mod syntax_guard;
 pub mod web_search;
 pub use lifecycle::{
     ApprovalState, InvocationContext, ToolCallResult, ToolInvocation, ToolOutcome,
@@ -104,6 +107,11 @@ pub struct ToolPolicyConfig {
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// Whether the `checkpoint` tool is advertised.
     pub checkpoints_enabled: bool,
+    /// The models the `mixture` tool asks.
+    pub mixture_models: Vec<String>,
+    /// Whether a write is checked against the format its path names before it reaches the
+    /// disk.
+    pub syntax_guard: bool,
     /// The repository the checkpoints belong to. Defaults to the first workspace root.
     pub checkpoint_root: Option<PathBuf>,
     /// Whether the `web_search` tool is advertised.
@@ -205,6 +213,11 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             config.deep_research_enabled,
             "deep_research",
             "deep research was explicitly enabled in [tools] deep_research",
+        ),
+        (
+            config.mixture_models.len() >= 2,
+            "mixture",
+            "the mixture of agents was configured with at least two models",
         ),
     ] {
         if !enabled {
@@ -321,8 +334,12 @@ pub struct ToolRegistry {
     checkpoint_root: Option<PathBuf>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
-    /// The model router, used by the `image_generate` tool.
+    /// The model router, used by the `image_generate` and `mixture` tools.
     models: Option<std::sync::Arc<phoenix_models::ModelRouter>>,
+    /// The models the `mixture` tool asks.
+    mixture_models: Vec<String>,
+    /// Whether a write is checked against the format its path names.
+    syntax_guard: bool,
     /// The model used for image generation.
     image_model: Option<String>,
     /// The configured model id used for image generation.
@@ -369,6 +386,8 @@ impl ToolRegistry {
             memory: config.memory.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
+            mixture_models: config.mixture_models.clone(),
+            syntax_guard: config.syntax_guard,
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -527,6 +546,16 @@ impl ToolRegistry {
         if config.checkpoints_enabled {
             specs.push(checkpoint_spec());
         }
+        // The code index reads the workspace's sources, so it needs a workspace.
+        if jail.is_some() {
+            specs.push(code_index_spec());
+            // The capability tool reports what this workspace's runtime holds.
+            specs.push(crate::capability::capability_spec());
+        }
+        // The mixture asks several models, so it needs at least two of them.
+        if config.mixture_models.len() >= 2 {
+            specs.push(mixture_spec());
+        }
         if jail.is_some() && !config.read_only {
             specs.push(
                 ToolSpec::new(
@@ -615,6 +644,8 @@ impl ToolRegistry {
             memory: config.memory.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
+            mixture_models: config.mixture_models.clone(),
+            syntax_guard: config.syntax_guard,
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -1117,6 +1148,9 @@ impl ToolRegistry {
             "image_generate" => self.execute_image_generate(arguments).await,
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
+            "code_index" => self.execute_code_index(arguments).await,
+            "capability" => self.execute_capability(arguments).await,
+            "mixture" => self.execute_mixture(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1464,6 +1498,147 @@ impl ToolRegistry {
                 ToolOutput::ok(rendered.join("\n")).with_structured(structured)
             }
             Err(error) => ToolOutput::error(format!("image generation failed: {error}")),
+        }
+    }
+
+    /// Ask several models the same question and report what each of them said.
+    async fn execute_mixture(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(question) = object.get("question").and_then(Value::as_str) else {
+            return ToolOutput::error("`question` must be a string");
+        };
+        let question = question.trim();
+        if question.is_empty() {
+            return ToolOutput::error("`question` must not be empty");
+        }
+        if question.len() > 4_000 {
+            return ToolOutput::error("`question` must be at most 4000 bytes");
+        }
+        if self.mixture_models.len() < 2 {
+            return ToolOutput::error("the mixture needs at least two configured models");
+        }
+        let Some(models) = &self.models else {
+            return ToolOutput::error("no model router is configured for this run");
+        };
+        let engine = phoenix_models::MixtureEngine::new(self.mixture_models.clone(), models.clone());
+        let mixture = engine.run(question).await;
+        let structured = mixture.to_json();
+        ToolOutput::ok(mixture.to_text()).with_structured(structured)
+    }
+
+    /// Report what this runtime contains.
+    async fn execute_capability(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let action = object
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        let registries = self.capability_registries().await;
+        match action {
+            "list" => {
+                let structured = json!({
+                    "registries": registries.iter().map(|registry| registry.to_json()).collect::<Vec<_>>(),
+                });
+                let rendered = registries
+                    .iter()
+                    .map(|registry| {
+                        let count = match registry.count {
+                            Some(count) => count.to_string(),
+                            None => "unreadable".to_string(),
+                        };
+                        format!("{:<14} {:<12} {count}", registry.name, registry.health.as_str())
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ToolOutput::ok(rendered).with_structured(structured)
+            }
+            "describe" => {
+                let name = object.get("registry").and_then(Value::as_str).unwrap_or("").trim();
+                if name.is_empty() {
+                    return ToolOutput::error("`registry` is required to describe a registry");
+                }
+                match registries.iter().find(|registry| registry.name == name) {
+                    Some(registry) => {
+                        let structured = registry.to_json();
+                        ToolOutput::ok(registry.detail.clone()).with_structured(structured)
+                    }
+                    None => ToolOutput::error(format!("no registry named `{name}`")),
+                }
+            }
+            "health" => {
+                let degraded = registries
+                    .iter()
+                    .filter(|registry| registry.health != crate::capability::Health::Ok)
+                    .count();
+                let structured = json!({
+                    "registries": registries.iter().map(|registry| registry.to_json()).collect::<Vec<_>>(),
+                    "degraded": degraded,
+                });
+                ToolOutput::ok(format!(
+                    "{} registry/registries, {degraded} not healthy",
+                    registries.len()
+                ))
+                .with_structured(structured)
+            }
+            _ => ToolOutput::error("action must be list, describe, or health"),
+        }
+    }
+
+    /// Look up where a symbol is defined.
+    async fn execute_code_index(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let query_text = object.get("query").and_then(Value::as_str).unwrap_or("");
+        if query_text.len() > 512 {
+            return ToolOutput::error("`query` must be at most 512 bytes");
+        }
+        let kind = match object.get("kind").and_then(Value::as_str) {
+            Some(raw) if !raw.trim().is_empty() => match crate::code_index::parse_symbol_kind(raw) {
+                Some(kind) => Some(kind),
+                None => return ToolOutput::error("`kind` is not a known symbol kind"),
+            },
+            _ => None,
+        };
+        let mut limits = crate::code_index::IndexLimits::default();
+        limits.max_symbols = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .clamp(1, 200) as usize;
+        let roots = jail.roots().to_vec();
+        let root = roots.first().cloned().unwrap_or_default();
+        match crate::code_index::query(&root, &roots, query_text, kind, &limits) {
+            Ok(symbols) => {
+                let structured = json!({
+                    "symbols": symbols.iter().map(|symbol| symbol.to_json()).collect::<Vec<_>>(),
+                });
+                if symbols.is_empty() {
+                    return ToolOutput::ok("no symbol matched").with_structured(structured);
+                }
+                let rendered = symbols
+                    .iter()
+                    .map(|symbol| {
+                        format!(
+                            "{}:{}  {} {}",
+                            symbol.path,
+                            symbol.line,
+                            symbol.kind.as_str(),
+                            symbol.name
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ToolOutput::ok(rendered).with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(error),
         }
     }
 
@@ -1963,6 +2138,16 @@ impl ToolRegistry {
                 "`content` exceeds the {MAX_WRITE_BYTES}-byte write limit"
             ));
         }
+        // The content is checked against the format its path names before it reaches the
+        // disk: a file that is written with broken syntax is a defect nobody sees.
+        if self.syntax_guard {
+            let verdict = crate::syntax_guard::check(Path::new(path), content);
+            if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
+                return ToolOutput::error(format!(
+                    "the write was refused by the syntax guard: {reason}"
+                ));
+            }
+        }
         let Some(jail) = &self.jail else {
             return ToolOutput::error("no workspace roots are configured");
         };
@@ -2063,7 +2248,10 @@ impl ToolRegistry {
                 "environment-scoped patches are not supported; the patch names environment `{environment_id}`"
             ));
         }
-        let fs = JailPatchFs { jail: jail.clone() };
+        let fs = JailPatchFs {
+            jail: jail.clone(),
+            syntax_guard: self.syntax_guard,
+        };
         let display_jail = jail.clone();
         let result =
             tokio::task::spawn_blocking(move || phoenix_apply_patch::apply_parsed(&parsed, &fs))
@@ -2323,6 +2511,8 @@ impl ToolRegistry {
 /// [`PathJail::write_file`]; deletes require the path to resolve inside a root.
 struct JailPatchFs {
     jail: PathJail,
+    /// Whether a write is checked against the format its path names.
+    syntax_guard: bool,
 }
 
 impl PatchFs for JailPatchFs {
@@ -2349,6 +2539,14 @@ impl PatchFs for JailPatchFs {
                 "patch result is {} bytes, above the {MAX_PATCH_FILE_BYTES}-byte file limit",
                 contents.len()
             ));
+        }
+        // The result is checked before it reaches the disk: a patch that would leave a file
+        // with broken syntax is refused rather than written.
+        if self.syntax_guard {
+            let verdict = crate::syntax_guard::check(Path::new(path), contents);
+            if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
+                return Err(format!("the patch was refused by the syntax guard: {reason}"));
+            }
         }
         let resolved = self
             .jail
@@ -2970,6 +3168,32 @@ impl PhoenixTool for DelegatedFilesystemTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         self.registry.execute(&self.spec.name, arguments).await
     }
+}
+
+/// The catalog entry for the mixture tool.
+fn mixture_spec() -> ToolSpec {
+    ToolSpec::new(
+        "mixture",
+        "Ask the same question of several models and report what each of them said. The answers are independent, so agreement between them is evidence and disagreement is a signal. A model that could not answer is reported as a failed perspective with its reason, never dropped. Secrets and private data are redacted from the answers before they are reported.",
+        json!({"type":"object","properties":{"question":{"type":"string","description":"The question to ask every model; at most 4000 bytes"}},"required":["question"],"additionalProperties":false}),
+        RiskLevel::External,
+    )
+    .with_timeout_ms(180_000)
+    .with_max_output_bytes(64 * 1024)
+    .with_categories(&["research", "models"])
+}
+
+/// The catalog entry for the code index tool.
+fn code_index_spec() -> ToolSpec {
+    ToolSpec::new(
+        "code_index",
+        "Look up where a symbol is defined: the name, the kind, the signature, the path and line, and the one-line documentation above it. A function body is never returned. Use it to find the right file before reading it.",
+        json!({"type":"object","properties":{"query":{"type":"string","description":"A case-insensitive substring of the symbol's name, path or documentation; empty lists everything"},"kind":{"type":"string","enum":["function","method","struct","class","enum","trait","interface","type","constant","module"],"description":"Only return symbols of this kind"},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"The maximum number of symbols to return; defaults to 50"}},"additionalProperties":false}),
+        RiskLevel::ReadOnly,
+    )
+    .with_timeout_ms(15_000)
+    .with_max_output_bytes(32 * 1024)
+    .with_categories(&["workspace", "code"])
 }
 
 /// The catalog entry for the checkpoint tool.
@@ -4028,6 +4252,8 @@ mod tests {
                 "fs_grep",
                 "view_image",
                 "update_plan",
+                "code_index",
+                "capability",
                 "fs_write",
                 "apply_patch"
             ]
@@ -4108,7 +4334,9 @@ mod tests {
                 "skill",
                 "fs_find",
                 "fs_grep",
-                "view_image"
+                "view_image",
+                "code_index",
+                "capability"
             ]
         );
         assert!(
@@ -5494,5 +5722,125 @@ mod tests {
             .specs()
             .iter()
             .any(|spec| spec.name == "checkpoint"));
+    }
+
+    #[tokio::test]
+    async fn the_code_index_tool_points_at_a_definition_without_its_body() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/lib.rs"),
+            "/// The answer.\npub fn answer() -> u32 {\n    42\n}\n",
+        )
+        .unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let output = registry
+            .execute("code_index", &json!({"query": "answer"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("answer"));
+        // The body is never part of the answer.
+        assert!(!output.content.contains("42"));
+        let structured = output
+            .structured
+            .as_ref()
+            .expect("the index returns structured symbols");
+        let symbols = structured["symbols"].as_array().expect("symbols are listed");
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0]["name"], "answer");
+        assert_eq!(symbols[0]["kind"], "function");
+        assert_eq!(symbols[0]["doc"], "The answer.");
+        assert!(symbols[0]["location"].as_str().unwrap().ends_with(":2"));
+    }
+
+    #[tokio::test]
+    async fn the_capability_tool_reports_what_the_runtime_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let output = registry.execute("capability", &json!({"action": "list"})).await;
+        assert!(!output.is_error, "{}", output.content);
+        let structured = output
+            .structured
+            .as_ref()
+            .expect("the inventory returns structured registries");
+        let registries = structured["registries"]
+            .as_array()
+            .expect("the registries are listed");
+        assert!(!registries.is_empty());
+        // A registry that could not be read reports a null count, never a zero.
+        let bots = registries
+            .iter()
+            .find(|registry| registry["registry"] == "bots")
+            .expect("the bot registry is reported");
+        assert!(bots["count"].is_null());
+        assert_eq!(bots["health"], "unavailable");
+
+        let output = registry
+            .execute("capability", &json!({"action": "describe", "registry": "tools"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("tool"));
+
+        let output = registry.execute("capability", &json!({"action": "health"})).await;
+        assert!(!output.is_error, "{}", output.content);
+    }
+
+    #[tokio::test]
+    async fn the_mixture_tool_needs_at_least_two_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            mixture_models: vec!["one".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .all(|spec| spec.name != "mixture"));
+
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            mixture_models: vec!["one".into(), "two".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "mixture"));
+    }
+
+    #[tokio::test]
+    async fn the_syntax_guard_refuses_a_write_that_would_break_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            syntax_guard: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let broken = registry
+            .execute("fs_write", &json!({"path": "config.json", "content": "{\"a\": "}))
+            .await;
+        assert!(broken.is_error, "{}", broken.content);
+        assert!(broken.content.contains("syntax guard"));
+        assert!(!dir.path().join("config.json").exists());
+
+        let valid = registry
+            .execute("fs_write", &json!({"path": "config.json", "content": "{\"a\": 1}"}))
+            .await;
+        assert!(!valid.is_error, "{}", valid.content);
+        assert!(dir.path().join("config.json").exists());
+
+        // A format the guardrail cannot parse is written, but it is not claimed to be
+        // valid.
+        let python = registry
+            .execute("fs_write", &json!({"path": "script.py", "content": "def broken(:"}))
+            .await;
+        assert!(!python.is_error, "{}", python.content);
     }
 }

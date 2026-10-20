@@ -220,6 +220,27 @@ shell_allowlist = []
 # a branch, never stages anything, and never changes the working tree.
 # checkpoints = true
 
+# The mixture of agents. The `mixture` tool asks the same question of every model in
+# this list and reports what each of them said. It needs at least two models: a mixture
+# of one is just a call. Secrets and private data are redacted from the answers.
+# mixture_models = ["gpt-4o", "claude-3-5-sonnet"]
+
+# Webhook automations. The GitHub webhook starts a turn for a repository event, so it is
+# closed until a shared secret is configured. The secret is resolved like every other
+# secret: `env:NAME`, `file:/path` or a literal.
+# [webhooks]
+# github_secret = "env:PHOENIX_GITHUB_WEBHOOK_SECRET"
+# Only these events start a turn. An empty list accepts every event.
+# github_events = ["pull_request", "issue"]
+# The workspace the turn runs in. Defaults to the first workspace root.
+# github_workspace = "."
+
+# The syntax guard. On by default: a write is checked against the format its
+# path names before it reaches the disk, so a file that is written with broken
+# syntax is refused instead of silently landing. JSON and TOML are checked
+# exactly; YAML and Python are reported as not checked rather than as a pass.
+# syntax_guard = true
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
