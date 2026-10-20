@@ -925,6 +925,11 @@ impl AgentRunner {
         cancellation: &CancellationToken,
         delegation_targets: &HashMap<String, (BotRow, DelegationMode)>,
     ) -> Result<CallResolution> {
+        if call.name == "clarify" {
+            return self
+                .resolve_clarification(call, run_id, thread_id, budget)
+                .await;
+        }
         if call.name == "report_progress" {
             return Ok(CallResolution::Outcome(
                 self.resolve_progress_note(call, run_id).await,
@@ -1165,6 +1170,97 @@ impl AgentRunner {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
             reason,
+        })
+    }
+
+    /// Park a question for the user, or return the answer to one already asked.
+    ///
+    /// A clarification is parked the way an approval is: the run waits, the operator
+    /// answers, and the run resumes. The answer is the operator's note on the decision.
+    ///
+    /// The second half matters: when the run resumes, the *same* tool call comes back, and
+    /// the agent must return the answer rather than ask again. The approval is unique per
+    /// `(run, call)`, so the decided one is found and its note is used.
+    async fn resolve_clarification(
+        &self,
+        call: &ToolCall,
+        run_id: RunId,
+        thread_id: ThreadId,
+        budget: Arc<phoenix_core::BudgetTracker>,
+    ) -> Result<CallResolution> {
+        let question = call
+            .arguments
+            .get("question")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if question.is_empty() {
+            return Ok(CallResolution::Outcome(ToolOutcome {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                decision: phoenix_core::ToolDecision::Deny {
+                    reason: "a clarification requires a `question`".into(),
+                },
+                approval: ApprovalState::NotRequired,
+                result: ToolCallResult::Denied {
+                    reason: "a clarification requires a `question`".into(),
+                },
+            }));
+        }
+        // The question is already answered: the run was resumed after the operator
+        // decided, and the answer is the note on the decision.
+        if let Some(approval) = self.store.get_approval_for_call(&run_id, &call.id).await? {
+            if approval.state == "approved" {
+                let answer = approval.note.unwrap_or_default();
+                return Ok(CallResolution::Outcome(ToolOutcome {
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    decision: phoenix_core::ToolDecision::Allow,
+                    approval: ApprovalState::ApprovedOnce,
+                    result: ToolCallResult::Output {
+                        output: ToolOutput::ok(answer).truncate_to(64 * 1024),
+                        patch_delta: None,
+                    },
+                }));
+            }
+            if approval.state == "denied" {
+                let reason = "the user declined to answer the question".to_string();
+                return Ok(CallResolution::Outcome(ToolOutcome {
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    decision: phoenix_core::ToolDecision::Deny {
+                        reason: reason.clone(),
+                    },
+                    approval: ApprovalState::Denied,
+                    result: ToolCallResult::Denied { reason },
+                }));
+            }
+        }
+        // The question is new: park it and wait.
+        let encoded = serde_json::to_string(&call.arguments)?;
+        let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
+        let approval_id = ApprovalId::new();
+        let expiry = (chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
+        self.store
+            .create_tool_approval(
+                approval_id,
+                run_id,
+                thread_id,
+                &call.id,
+                &call.name,
+                &encoded,
+                &digest,
+                "read_only",
+                &question,
+                &expiry,
+                &serde_json::to_string(&budget.snapshot())?,
+            )
+            .await?;
+        Ok(CallResolution::Parked {
+            approval_id: approval_id.to_string(),
+            tool: call.name.clone(),
+            reason: question,
         })
     }
 
@@ -2684,6 +2780,21 @@ impl AgentRunner {
                 system_text.push_str("\n\n");
                 system_text.push_str(&ide_context);
             }
+            // The clarification tool asks the user a question. It belongs to the agent
+            // rather than to the registry: it is only meaningful in a live turn, where the
+            // run can park and wait for the answer.
+            tool_specs.push(
+                ToolSpec::new(
+                    "clarify",
+                    "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
+                    json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(8 * 1024)
+                .with_categories(&["conversation"])
+                .with_idempotent(true),
+            );
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
             }
@@ -7112,6 +7223,80 @@ mod tests {
         let (valid, errors) = validate_against_schema("I could not do it.", &schema);
         assert!(!valid);
         assert!(errors[0].contains("not a JSON value"));
+    }
+
+    #[tokio::test]
+    async fn a_clarification_parks_the_run_and_the_answer_resumes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("clarify-model".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "clarify-model".into(),
+            provider: "mock".into(),
+            model: "clarify-model".into(),
+            ..Default::default()
+        });
+        // The first turn asks a question; the second answers it.
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::from([
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "call-clarify".into(),
+                        name: "clarify".into(),
+                        arguments: json!({ "question": "Which database should I use?" }),
+                    }],
+                ),
+                mock_response("Understood.", Vec::new()),
+            ])),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        // The turn parks on the question.
+        let _ = runner.execute_turn(thread, "set up the database").await;
+        let pending = store.list_pending_approvals(10).await.unwrap();
+        assert_eq!(
+            pending.len(),
+            1,
+            "the run should have parked on the question"
+        );
+        let approval = &pending[0];
+        assert_eq!(approval.tool, "clarify");
+        assert_eq!(
+            approval.reason.as_deref(),
+            Some("Which database should I use?"),
+            "the question should be the operator's prompt"
+        );
+
+        // The operator answers, and the answer is the note on the decision.
+        store
+            .decide_tool_approval(
+                approval.id.parse().unwrap(),
+                true,
+                "operator",
+                Some("postgres"),
+                None,
+            )
+            .await
+            .unwrap();
+        let decided = store
+            .get_approval_for_call(&approval.run_id.parse().unwrap(), "call-clarify")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(decided.note.as_deref(), Some("postgres"));
     }
 
     #[tokio::test]

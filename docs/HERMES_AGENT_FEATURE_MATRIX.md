@@ -44,11 +44,12 @@ name, a file path, or a recorded run. No exceptions.
 | 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | PARTIAL | inline `match` at `crates/phoenix-tools/src/lib.rs:1045` |
 | 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | IMPLEMENTED | head+tail window; the overflow is recoverable with `fs_read` |
 | 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/lib.rs` `update_plan` | IMPLEMENTED | Phoenix's `update_plan` is the same capability under a different name |
-| 2.6 | `clarify` | `tools/` | — | NOT_STARTED | needs a turn-parking round trip |
+| 2.6 | `clarify` | `tools/` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | the run parks; the operator's note is the answer |
 | 2.7 | `execute_code` kernel | `tools/code_execution_tool.py` | `crates/phoenix-tools/src/code_exec.rs` | NOT_STARTED | — |
 | 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | NOT_STARTED | — |
 | 2.9 | `vision_analyze` | `tools/vision_tools.py` | `crates/phoenix-tools/src/vision.rs` | NOT_STARTED | — |
 | 2.10 | TTS / STT | `tools/tts_tool.py` | `crates/phoenix-tools/src/tts.rs` | NOT_STARTED | — |
+| 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web_extract.rs` | IMPLEMENTED | the HTML is reduced to text; a private address is refused |
 | 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web.rs` | PARTIAL | `web_search` exists; no extract |
 | 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | PARTIAL | generation only |
 | 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/jobs` |
@@ -98,7 +99,7 @@ name, a file path, or a recorded run. No exceptions.
 | 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-storage/src/scheduled.rs` | IMPLEMENTED | `scheduled_jobs` + `scheduled_runs`; 8 tests |
 | 5.9 | Scheduler (at-most-once) | `cron/scheduler.py` | `crates/phoenix-scheduler/` | IMPLEMENTED | the advance and the stamp are one write; the unique constraint is the backstop |
 | 5.10 | Persistent goal loop | `hermes_cli/goals.py` | `crates/phoenix-storage/src/goals.rs` | IMPLEMENTED | the judge is fail-open; the budget is the backstop; the continuation is a user message |
-| 5.11 | FS checkpoints | `tools/checkpoint_manager.py` | `crates/phoenix-runtime/src/checkpoint.rs` | NOT_STARTED | — |
+| 5.11 | FS checkpoints | `tools/checkpoint_manager.py` | `crates/phoenix-checkpoint/` | IMPLEMENTED | upstream: a git-ref store in the workspace repository |
 | 5.11 | Verification recipes | `agent/verify/` | `crates/phoenix-orchestrator/src/acceptance.rs` | PARTIAL | the acceptance verifier exists; the shell-command recipes do not |
 | 5.12 | Kanban verbs on goals/tasks | `hermes_cli/kanban_db.py` | `crates/phoenix-orchestrator/src/board.rs` | PARTIAL | `phoenix board post\|list` |
 | 5.13 | `Environment` trait | `tools/environments/base.py` | `crates/phoenix-environments/` | NOT_STARTED | — |
@@ -167,13 +168,13 @@ name, a file path, or a recorded run. No exceptions.
 | Section | Rows | IMPLEMENTED | PARTIAL | NOT_STARTED | EXCLUDED |
 |---|---|---|---|---|---|
 | 1. Learning loop | 12 | 10 | 1 | 1 | 0 |
-| 2. Tools and toolsets | 15 | 4 | 4 | 7 | 0 |
+| 2. Tools and toolsets | 16 | 6 | 4 | 6 | 0 |
 | 3. Context, compaction, tokens | 10 | 4 | 3 | 3 | 0 |
 | 4. Providers | 9 | 1 | 2 | 4 | 2 |
-| 5. Delegation, scheduling, execution | 20 | 5 | 4 | 8 | 0 |
+| 5. Delegation, scheduling, execution | 20 | 6 | 4 | 7 | 0 |
 | 6. Ecosystem and surfaces | 18 | 5 | 3 | 7 | 3 |
 | 7. Research and evaluation | 8 | 7 | 0 | 1 | 0 |
-| **Total** | **92** | **36** | **17** | **34** | **5** |
+| **Total** | **93** | **40** | **17** | **31** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.
