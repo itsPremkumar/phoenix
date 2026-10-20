@@ -1,6 +1,6 @@
 //! Memory service implementation.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
@@ -79,6 +79,172 @@ pub struct PendingMemoryProposal {
     pub salience: f64,
     pub reason: String,
     pub created_at: String,
+}
+
+/// A node in the memory tree.
+///
+/// The tree is a *view* over the flat memory table, not a second storage system. It
+/// answers "what is in here?" without a text query, which is the question a tree
+/// answers and a search cannot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryTreeNode {
+    /// The label of this node: a scope, a kind, a tag, or an item identifier.
+    pub label: String,
+    /// How deep in the tree this node sits.
+    pub level: TreeLevel,
+    /// How many items this node covers, including everything beneath it.
+    pub count: usize,
+    pub children: Vec<MemoryTreeNode>,
+}
+
+/// The levels of the memory tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeLevel {
+    Scope,
+    Kind,
+    Tag,
+    Item,
+}
+
+impl TreeLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TreeLevel::Scope => "scope",
+            TreeLevel::Kind => "kind",
+            TreeLevel::Tag => "tag",
+            TreeLevel::Item => "item",
+        }
+    }
+}
+
+/// The most items a tree request may consider.
+pub const MAX_TREE_ITEMS: usize = 1_000;
+/// The deepest tree a request may produce.
+pub const MAX_TREE_DEPTH: usize = 4;
+
+impl MemoryService {
+    /// Build the memory tree, optionally rooted at one scope.
+    ///
+    /// The tree is bounded twice: by the number of items considered and by the depth
+    /// rendered. A tree that grows without limit is not a summary, it is the whole
+    /// store again.
+    pub async fn tree(
+        &self,
+        scope: Option<&str>,
+        max_depth: usize,
+        max_items: usize,
+    ) -> Result<MemoryTreeNode> {
+        let max_depth = max_depth.clamp(1, MAX_TREE_DEPTH);
+        let max_items = max_items.clamp(1, MAX_TREE_ITEMS);
+        let rows = self
+            .store
+            .search_memory("", scope, max_items.min(500))
+            .await?;
+        let items: Vec<MemoryItem> = rows.into_iter().map(row_to_item).collect();
+
+        // Group by scope, then kind, then tag.
+        let mut scopes: BTreeMap<String, BTreeMap<String, BTreeMap<String, Vec<&MemoryItem>>>> =
+            BTreeMap::new();
+        for item in &items {
+            scopes
+                .entry(item.scope.clone())
+                .or_default()
+                .entry(item.kind.as_str().to_string())
+                .or_default()
+                .entry(tag_bucket(item))
+                .or_default()
+                .push(item);
+        }
+
+        let mut children = Vec::new();
+        for (scope_name, kinds) in scopes {
+            let scope_count: usize = kinds
+                .values()
+                .map(|k| k.values().map(|items| items.len()).sum::<usize>())
+                .sum();
+            let mut kind_nodes = Vec::new();
+            if max_depth >= 2 {
+                for (kind_name, tags) in kinds {
+                    let kind_count: usize = tags.values().map(Vec::len).sum();
+                    let mut tag_nodes = Vec::new();
+                    if max_depth >= 3 {
+                        for (tag_name, tagged) in tags {
+                            let tag_count = tagged.len();
+                            let mut item_nodes = Vec::new();
+                            if max_depth >= 4 {
+                                for item in tagged {
+                                    item_nodes.push(MemoryTreeNode {
+                                        label: item.id.clone(),
+                                        level: TreeLevel::Item,
+                                        count: 1,
+                                        children: Vec::new(),
+                                    });
+                                }
+                            }
+                            tag_nodes.push(MemoryTreeNode {
+                                label: tag_name,
+                                level: TreeLevel::Tag,
+                                count: tag_count,
+                                children: item_nodes,
+                            });
+                        }
+                    }
+                    kind_nodes.push(MemoryTreeNode {
+                        label: kind_name,
+                        level: TreeLevel::Kind,
+                        count: kind_count,
+                        children: tag_nodes,
+                    });
+                }
+            }
+            children.push(MemoryTreeNode {
+                label: scope_name,
+                level: TreeLevel::Scope,
+                count: scope_count,
+                children: kind_nodes,
+            });
+        }
+
+        let total = items.len();
+        Ok(MemoryTreeNode {
+            label: scope.unwrap_or("all").to_string(),
+            level: TreeLevel::Scope,
+            count: total,
+            children,
+        })
+    }
+}
+
+/// The tag bucket an item falls into. An item with no tags sits in one shared bucket
+/// rather than in a bucket per item, which would make the tree a list.
+fn tag_bucket(item: &MemoryItem) -> String {
+    if item.tags.is_empty() {
+        "untagged".to_string()
+    } else {
+        item.tags.join(",")
+    }
+}
+
+/// Render a memory tree as an indented outline.
+pub fn render_tree(node: &MemoryTreeNode, max_depth: usize) -> String {
+    fn walk(node: &MemoryTreeNode, depth: usize, max_depth: usize, out: &mut String) {
+        let indent = "  ".repeat(depth);
+        out.push_str(&format!(
+            "{indent}{} ({})\n",
+            node.label,
+            node.count
+        ));
+        if depth >= max_depth {
+            return;
+        }
+        for child in &node.children {
+            walk(child, depth + 1, max_depth, out);
+        }
+    }
+    let mut output = String::new();
+    walk(node, 0, max_depth, &mut output);
+    output
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

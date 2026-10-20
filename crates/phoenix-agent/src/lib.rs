@@ -2501,7 +2501,9 @@ impl AgentRunner {
                 system_text.push_str(&memory_context);
             }
             // Skill index (Codex-style): names + descriptions only; full text loads via the
-            // `skill` tool so the prompt stays bounded.
+            // `skill` tool so the prompt stays bounded. The bundled office catalogue is
+            // always present, so a workspace with no skills of its own still has a
+            // commitment system and a review checklist.
             let skill_dirs = phoenix_skills::default_skill_dirs(
                 self.config
                     .security
@@ -2509,7 +2511,7 @@ impl AgentRunner {
                     .first()
                     .map(|p| p.as_path()),
             );
-            let skills = phoenix_skills::discover_skills(&skill_dirs);
+            let skills = phoenix_skills::discover_all(&skill_dirs);
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
             if !skill_index.is_empty() {
                 system_text.push_str("\n\n");

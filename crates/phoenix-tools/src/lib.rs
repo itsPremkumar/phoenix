@@ -1,4 +1,4 @@
-//! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
+﻿//! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
 pub mod automations;
 pub mod capability;
@@ -104,6 +104,12 @@ pub struct ToolPolicyConfig {
     pub hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The open claims of this run.
+    ///
+    /// A claim is opened before the agent says it will record something, and is resolved
+    /// by the write that satisfies it. While a claim is open, a confirmation phrase in the
+    /// agent's output is a lie the run can be stopped for.
+    pub claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
     /// The store that records the artifact lineage of every write.
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// Whether the `checkpoint` tool is advertised.
@@ -334,6 +340,8 @@ pub struct ToolRegistry {
     hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The open claims of this run.
+    claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
     /// The store that records the artifact lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// The repository the checkpoints belong to.
@@ -390,6 +398,7 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            claims: config.claims.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
@@ -436,8 +445,8 @@ impl ToolRegistry {
             specs.push(
                 ToolSpec::new(
                     "skill",
-                    "Load the full instructions for a named skill from the configured skill directories. The system prompt lists available skills; pass the skill name from that index.",
-                    json!({"type":"object","properties":{"name":{"type":"string","description":"Skill name from the index"}},"required":["name"],"additionalProperties":false}),
+                    "Load the full instructions for a named skill, or search the catalogue when you are not sure which skill applies. The system prompt lists available skills; pass the skill name from that index, or a `query` to have the catalogue ranked against it.",
+                    json!({"type":"object","properties":{"name":{"type":"string","description":"Skill name from the index"},"query":{"type":"string","description":"Optional text to rank the catalogue against; returns the matching skills with their activation score and the reason each one matched"}},"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(5_000).with_max_output_bytes(64 * 1024).with_categories(&["skills"]).with_idempotent(true),
             );
@@ -485,6 +494,22 @@ impl ToolRegistry {
                     json!({"type":"object","properties":{"query":{"type":"string","description":"Search text"},"scope":{"type":"string","description":"Optional scope filter; omit to search every scope"},"limit":{"type":"integer","description":"Maximum entries to return; defaults to 5"}},"required":["query"],"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["memory"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "memory_search",
+                    "Rank durable memories against a query and return them best-first with their relevance score. Use this when the question is 'what do we know about X'; use `memory_tree` when the question is 'what is in here at all'.",
+                    json!({"type":"object","properties":{"query":{"type":"string","description":"Search text"},"scope":{"type":"string","description":"Optional scope filter"},"kind":{"type":"string","description":"Optional memory kind filter: semantic, episodic, procedural or declarative"},"limit":{"type":"integer","description":"Maximum entries to return; defaults to 10, at most 50"}},"required":["query"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(10_000).with_max_output_bytes(24 * 1024).with_categories(&["memory"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "memory_tree",
+                    "Browse the durable memory store as a tree of scope, kind and tag, with the item count at every level. This is how you find what exists without knowing the words for it.",
+                    json!({"type":"object","properties":{"scope":{"type":"string","description":"Optional scope to root the tree at; omit for every scope"},"depth":{"type":"integer","description":"How many levels to render: 1 scope, 2 kinds, 3 tags, 4 items. Defaults to 3, at most 4"},"limit":{"type":"integer","description":"Maximum items to consider; defaults to 200, at most 1000"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(10_000).with_max_output_bytes(24 * 1024).with_categories(&["memory"]).with_idempotent(true),
             );
             if !config.read_only {
                 specs.push(
@@ -625,6 +650,7 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            claims: config.claims.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
@@ -650,7 +676,7 @@ impl ToolRegistry {
     /// Register the tools exposed by the configured MCP servers.
     ///
     /// Each remote tool is exposed as `mcp.<server>.<tool>`. A server that cannot be started
-    /// or that does not answer is reported as a warning and skipped — a broken MCP server must
+    /// or that does not answer is reported as a warning and skipped â€” a broken MCP server must
     /// never take the whole tool catalog down.
     pub async fn register_mcp_tools(&mut self) -> Vec<String> {
         let mut warnings = Vec::new();
@@ -782,7 +808,7 @@ impl ToolRegistry {
             return Err("plugin tool must declare a non-empty owner ID".into());
         }
         if spec.name.is_empty() || spec.name.len() > 128 {
-            return Err("plugin tool name must be 1–128 bytes".into());
+            return Err("plugin tool name must be 1â€“128 bytes".into());
         }
         if self.specs.iter().any(|current| current.name == spec.name) {
             return Err(format!("tool `{}` is already registered", spec.name));
@@ -820,7 +846,7 @@ impl ToolRegistry {
     /// A tool that the policy would *ask* about is not advertised: an approval is a decision
     /// about a call the model has not made yet, and offering a capability the operator has not
     /// enabled would defeat the point of the opt-in. `request_permissions` is the one
-    /// exception — it is advertised *while asking*, because calling it is what triggers the
+    /// exception â€” it is advertised *while asking*, because calling it is what triggers the
     /// approval.
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.specs
@@ -1123,6 +1149,8 @@ impl ToolRegistry {
             "view_image" => self.execute_view_image(arguments).await,
             "update_plan" => self.execute_update_plan(arguments).await,
             "memory_read" => self.execute_memory_read(arguments).await,
+            "memory_search" => self.execute_memory_search(arguments).await,
+            "memory_tree" => self.execute_memory_tree(arguments).await,
             "memory_write" => self.execute_memory_write(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
@@ -1365,10 +1393,11 @@ impl ToolRegistry {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
-        let name = match object.get("name").and_then(Value::as_str) {
-            Some(name) if !name.trim().is_empty() => name.trim(),
-            _ => return ToolOutput::error("`name` must be a non-empty string"),
-        };
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
         let roots: Vec<std::path::PathBuf> = self
             .jail
             .as_ref()
@@ -1383,7 +1412,53 @@ impl ToolRegistry {
         for root in &roots {
             skill_dirs.extend(phoenix_skills::default_skill_dirs(Some(root)));
         }
-        let skills = phoenix_skills::discover_skills(&skill_dirs);
+        let skills = phoenix_skills::discover_all(&skill_dirs);
+
+        // A query with no name ranks the catalogue. This is how the model finds the
+        // right skill when the index in the system prompt did not make it obvious.
+        if name.is_empty() {
+            let Some(query) = object.get("query").and_then(Value::as_str) else {
+                return ToolOutput::error("pass either `name` or `query`");
+            };
+            if query.trim().is_empty() {
+                return ToolOutput::error("`query` must be a non-empty string");
+            }
+            let candidates: Vec<(String, String, phoenix_skills::ActivationCriteria)> = skills
+                .iter()
+                .filter(|skill| skill.auto_activate)
+                .map(|skill| {
+                    (
+                        skill.name.clone(),
+                        skill.description.clone(),
+                        skill.activation.clone(),
+                    )
+                })
+                .collect();
+            let scored = phoenix_skills::select_activated(
+                &candidates,
+                query,
+                &phoenix_skills::ActivationStrategy::NameAndDescription,
+            );
+            if scored.is_empty() {
+                return ToolOutput::ok(
+                    "no skill matched. The full catalogue is in the system prompt index.",
+                );
+            }
+            let rendered: Vec<String> = scored
+                .iter()
+                .map(|score| {
+                    let reasons = if score.reasons.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" â€” {}", score.reasons.join("; "))
+                    };
+                    format!("- {} (score {}){reasons}", score.name, score.score)
+                })
+                .collect();
+            return ToolOutput::ok(rendered.join("\n"));
+        }
+        let name = name.to_string();
+        let name = name.as_str();
         match phoenix_skills::load_skill(&skills, name) {
             Ok(skill) => {
                 if !self.policy.read_only_mode {
@@ -1392,14 +1467,14 @@ impl ToolRegistry {
                     }
                 }
                 ToolOutput::ok(format!(
-                    "Skill: {}\nSource: {}\nPath: {}\n\n{}",
+                    "Skill: {}\nSource: {}\nTrust: {}\nPath: {}\n\n{}",
                     skill.name,
-                    match skill.source {
-                        phoenix_skills::SkillSource::User => "user",
-                        phoenix_skills::SkillSource::Project => "project",
-                    },
+                    skill.source.as_str(),
+                    skill.trust.as_str(),
                     skill.path.display(),
-                    skill.body
+                    // An installed skill's body is withheld: it arrived from outside the
+                    // operator's workspace and nobody has reviewed the instructions in it.
+                    skill.exposed_body()
                 ))
             }
             Err(error) => ToolOutput::error(error.to_string()),
@@ -1885,6 +1960,93 @@ impl ToolRegistry {
         ToolOutput::ok(rendered.join("\n"))
     }
 
+    /// Ranked memory search.
+    ///
+    /// `memory_read` answers "give me the entries that match these words". This answers
+    /// "what do we know about this, best first", with the score shown so the ordering is
+    /// checkable rather than a black box.
+    async fn execute_memory_search(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let query = match object.get("query").and_then(Value::as_str) {
+            Some(query) if !query.trim().is_empty() => query.trim().to_string(),
+            _ => return ToolOutput::error("`query` must be a non-empty string"),
+        };
+        let limit = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(10)
+            .clamp(1, 50) as usize;
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let scope = object.get("scope").and_then(Value::as_str);
+        let kind = object.get("kind").and_then(Value::as_str).map(|value| {
+            phoenix_memory::MemoryKind::parse(value)
+        });
+        // Over-fetch so the kind filter still has something to return.
+        let fetch = (limit * 4).clamp(limit, 200);
+        let hits = match memory.search(&query, scope, fetch).await {
+            Ok(hits) => hits,
+            Err(error) => return ToolOutput::error(format!("memory search failed: {error}")),
+        };
+        let mut rendered: Vec<String> = Vec::new();
+        for hit in hits {
+            if let Some(kind) = kind {
+                if hit.item.kind != kind {
+                    continue;
+                }
+            }
+            if rendered.len() >= limit {
+                break;
+            }
+            rendered.push(format!(
+                "- [{:.3}] [{}] (scope {}, kind {}, confidence {:.2}) {}",
+                hit.score,
+                hit.item.id,
+                hit.item.scope,
+                hit.item.kind.as_str(),
+                hit.item.confidence,
+                hit.item.content
+            ));
+        }
+        if rendered.is_empty() {
+            return ToolOutput::ok("no matching memories");
+        }
+        ToolOutput::ok(rendered.join("\n"))
+    }
+
+    /// The memory store as a tree.
+    async fn execute_memory_tree(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let depth = object
+            .get("depth")
+            .and_then(Value::as_u64)
+            .unwrap_or(3)
+            .clamp(1, 4) as usize;
+        let limit = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(200)
+            .clamp(1, 1000) as usize;
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let scope = object.get("scope").and_then(Value::as_str);
+        let tree = match memory.tree(scope, depth, limit).await {
+            Ok(tree) => tree,
+            Err(error) => return ToolOutput::error(format!("memory tree failed: {error}")),
+        };
+        if tree.children.is_empty() {
+            return ToolOutput::ok("the memory store is empty");
+        }
+        let rendered = phoenix_memory::render_tree(&tree, depth);
+        ToolOutput::ok(rendered.trim_end().to_string())
+    }
+
     async fn execute_memory_write(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -1919,11 +2081,19 @@ impl ToolRegistry {
             return ToolOutput::error("memory is not configured for this run");
         };
         let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+        let written = content.clone();
         match memory
             .add("note", scope.clone(), content, summary, &tag_refs, 0.5, 0.5)
             .await
         {
-            Ok(id) => ToolOutput::ok(format!("stored memory {id} in scope {scope}")),
+            Ok(id) => {
+                // The write succeeded, so any claim it satisfies is now fulfilled. This is
+                // what makes "I've captured that" true rather than merely likely.
+                if let Some(claims) = &self.claims {
+                    claims.resolve_matching(&written);
+                }
+                ToolOutput::ok(format!("stored memory {id} in scope {scope}"))
+            }
             Err(error) => ToolOutput::error(format!("cannot store the memory: {error}")),
         }
     }

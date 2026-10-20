@@ -54,6 +54,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         rules: phoenix_execpolicy::Policy::empty(),
         mcp_servers: config.tools.mcp_servers.clone(),
         hooks: config.tools.hooks.clone(),
+        claims: None,
         web_search_enabled: config.tools.web_search,
         web_search_backend: phoenix_tools::web_search::SearchBackend::parse(
             &config.tools.web_search_backend,

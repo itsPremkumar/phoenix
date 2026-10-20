@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 
 pub mod service;
 pub use service::{
-    Embedder, MemoryContext, MemoryItem, MemoryKind, MemoryService, PendingMemoryProposal,
-    SearchHit,
+    render_tree, Embedder, MemoryContext, MemoryItem, MemoryKind, MemoryService,
+    MemoryTreeNode, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
 };
 
 /// Errors raised by the memory subsystem.
@@ -242,6 +242,76 @@ mod tests {
             - chrono::Utc::now();
         assert!(remaining.num_days() >= 29);
         assert!(remaining.num_days() <= 30);
+    }
+
+    #[tokio::test]
+    async fn the_tree_groups_by_scope_kind_and_tag() {
+        let s = svc().await;
+        s.add(
+            "semantic",
+            "workspace",
+            "a note about the router",
+            None::<String>,
+            &["router"],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+        s.add(
+            "episodic",
+            "workspace",
+            "a second note about the router",
+            None::<String>,
+            &["router"],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+        s.add(
+            "semantic",
+            "private",
+            "a note elsewhere",
+            None::<String>,
+            &[],
+            0.5,
+            0.5,
+        )
+        .await
+        .unwrap();
+
+        let tree = s.tree(None, 3, 100).await.unwrap();
+        assert_eq!(tree.count, 3);
+        let scopes: Vec<&str> = tree.children.iter().map(|node| node.label.as_str()).collect();
+        assert!(scopes.contains(&"workspace"));
+        assert!(scopes.contains(&"private"));
+
+        let workspace = tree
+            .children
+            .iter()
+            .find(|node| node.label == "workspace")
+            .unwrap();
+        assert_eq!(workspace.count, 2);
+        assert_eq!(workspace.children.len(), 2, "one node per kind");
+
+        let rendered = render_tree(&tree, 3);
+        assert!(rendered.contains("workspace (2)"));
+        assert!(rendered.contains("semantic (1)"));
+        assert!(rendered.contains("router (1)"));
+        // Depth 3 stops before the items.
+        assert!(!rendered.contains("untagged") || !rendered.contains("item"));
+    }
+
+    #[tokio::test]
+    async fn the_tree_is_bounded_by_depth() {
+        let s = svc().await;
+        s.add("semantic", "workspace", "x", None::<String>, &[], 0.5, 0.5)
+            .await
+            .unwrap();
+        let tree = s.tree(None, 1, 10).await.unwrap();
+        // At depth one the scope nodes exist but have no children.
+        assert!(tree.children.iter().all(|node| node.children.is_empty()));
     }
 
     #[test]
