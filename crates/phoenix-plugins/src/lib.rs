@@ -11,6 +11,7 @@
 pub mod catalog;
 pub mod host;
 pub mod manifest;
+pub mod registry;
 
 pub use catalog::{load_catalog, Catalog, CatalogError, CATALOG_FILE};
 pub use host::{
@@ -23,6 +24,7 @@ pub use manifest::{
     ExternalTool, ManifestError, KNOWN_PERMISSIONS, MANIFEST_FILE,
     SUPPORTED_API_VERSION as EXTERNAL_API_VERSION,
 };
+pub use registry::{CapabilityRegistry, Provider, RegistryError};
 
 use std::{
     any::{Any, TypeId},
