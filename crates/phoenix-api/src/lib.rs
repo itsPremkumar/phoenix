@@ -184,6 +184,7 @@ pub fn router_with_plugin_status(
     let auth_for_middleware = auth.clone();
     let app = Router::new()
         .route("/", get(index))
+        .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
         .route("/api/models", get(models))
         .route("/api/tools", get(list_tools))
@@ -417,8 +418,73 @@ fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
     cookies
 }
 
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../../../apps/web/index.html"))
+/// The fallback page, embedded at compile time.
+///
+/// The built bundle is served from disk at run time, so a rebuild of the frontend does not
+/// need a rebuild of the server. This embedded page is what a checkout that has never run
+/// the frontend build serves: a page that says how to build it, rather than a 404.
+const EMBEDDED_INDEX: &str = include_str!("../../../apps/web/fallback.html");
+
+/// The directory the built browser application lives in.
+fn web_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("apps")
+        .join("web")
+        .join("dist")
+}
+
+/// Serve the browser application.
+///
+/// The built `index.html` is preferred; the embedded copy is the fallback.
+async fn index() -> Response {
+    let path = web_root().join("index.html");
+    let body = match tokio::fs::read_to_string(&path).await {
+        Ok(body) => body,
+        Err(_) => EMBEDDED_INDEX.to_string(),
+    };
+    Html(body).into_response()
+}
+
+/// Serve one file from the built browser application.
+///
+/// The path is resolved inside the application's `assets` directory, so a request cannot
+/// walk out of it: a served path is joined to the root and the result must still be inside
+/// it. A path that escapes is a 404, not a 403 — the caller learns nothing about the
+/// filesystem.
+async fn web_asset(Path(relative): Path<String>) -> Response {
+    let root = web_root().join("assets");
+    let candidate = root.join(&relative);
+    let Ok(canonical_root) = root.canonicalize() else {
+        return api_error(StatusCode::NOT_FOUND, "the browser application is not built");
+    };
+    let Ok(canonical) = candidate.canonicalize() else {
+        return api_error(StatusCode::NOT_FOUND, "not found");
+    };
+    if !canonical.starts_with(&canonical_root) {
+        return api_error(StatusCode::NOT_FOUND, "not found");
+    }
+    let Ok(bytes) = tokio::fs::read(&canonical).await else {
+        return api_error(StatusCode::NOT_FOUND, "not found");
+    };
+    let content_type = match canonical.extension().and_then(|value| value.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") | Some("map") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    (
+        [(axum::http::header::CONTENT_TYPE, content_type)],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn health(State(state): State<AppState>) -> Response {

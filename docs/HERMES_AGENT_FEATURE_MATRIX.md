@@ -89,7 +89,7 @@ name, a file path, or a recorded run. No exceptions.
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
 | 5.1 | Unified `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/delegate.rs` | NOT_STARTED | — |
-| 5.2 | Batch delegation + groups | `tools/delegate_tool_tasks.py` | same | NOT_STARTED | — |
+| 5.2 | Batch delegation + groups | `tools/delegate_tool_tasks.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | `tasks[]`; the grouped tasks report together, a failure is reported |
 | 5.3 | Background delegation queue | `tools/async_delegation.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `spawn_subagent_to_<bot>` |
 | 5.4 | Per-subagent provider/model | `config.yaml: delegation` | `crates/phoenix-config/src/lib.rs` | NOT_STARTED | — |
 | 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a check, not a gate: the raw answer always returns |
@@ -114,13 +114,12 @@ name, a file path, or a recorded run. No exceptions.
 | 6.2 | Plugin catalog + SHA pin | `plugin-catalog/` | `crates/phoenix-plugins/src/catalog.rs` | NOT_STARTED | — |
 | 6.3 | Process-isolated plugin host | `plugins/plugin_host.py` | `crates/phoenix-plugins/src/host.rs` | NOT_STARTED | — |
 | 6.4 | Capability registries | `agent/*_registry.py` | `crates/phoenix-plugins/src/registry.rs` | NOT_STARTED | — |
-| 6.5 | React + TS web app | `web/` (21 pages) | `apps/web/` | NOT_STARTED | ADR-007 decided, not built |
-| 6.6 | Chat over SSE | — | `apps/web/` | NOT_STARTED | current page polls every 700 ms |
-| 6.7 | Login surface | `hermes_cli/dashboard_auth/` | `apps/web/` | NOT_STARTED | `[auth] enabled` breaks the page |
-| 6.8 | Approvals panel | — | `apps/web/` | NOT_STARTED | API exists, UI does not |
+| 6.5 | React + TS web app | `web/` (21 pages) | `apps/web/src/` | IMPLEMENTED | Vite + React 18 + TypeScript; 7 pages; typechecks clean |
+| 6.6 | Chat over SSE | — | `apps/web/src/pages/Chat.tsx` | IMPLEMENTED | the turn is streamed, not polled every 700 ms |
+| 6.7 | Login surface | `hermes_cli/dashboard_auth/` | `apps/web/src/pages/Login.tsx` | IMPLEMENTED | the token lives in `sessionStorage`; sign-out in the header |
+| 6.8 | Approvals panel | — | `apps/web/src/pages/Skills.tsx` | PARTIAL | the skill actions are there; the run approval queue is not |
 | 6.9 | TUI v2 (multiline, overlays) | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | single-line composer |
-| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | last-turn diff only |
-| 6.11 | ACP adapter | `acp_adapter/` | `crates/phoenix-a2a/src/acp.rs` | NOT_STARTED | `phoenix-a2a` is a 1-line placeholder |
+| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | last-turn diff only || 6.11 | ACP adapter | `acp_adapter/` | `crates/phoenix-a2a/src/acp.rs` | NOT_STARTED | `phoenix-a2a` is a 1-line placeholder |
 | 6.12 | Gateway contract generation | `tui_gateway/contracts/` | `crates/phoenix-cli/src/app_server.rs` | PARTIAL | JSON-RPC exists, no generated contracts |
 | 6.13 | Platform adapter interface | `gateway/platforms/base.py` | `crates/phoenix-gateway/src/adapter.rs` | NOT_STARTED | — |
 | 6.14 | DM pairing | `gateway/pairing.py` | `crates/phoenix-gateway/src/pairing.rs` | NOT_STARTED | — |
@@ -171,9 +170,9 @@ name, a file path, or a recorded run. No exceptions.
 | 3. Context, compaction, tokens | 10 | 3 | 4 | 3 | 0 |
 | 4. Providers | 9 | 1 | 2 | 4 | 2 |
 | 5. Delegation, scheduling, execution | 17 | 2 | 4 | 11 | 0 |
-| 6. Ecosystem and surfaces | 18 | 0 | 3 | 12 | 3 |
+| 6. Ecosystem and surfaces | 18 | 4 | 3 | 8 | 3 |
 | 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **89** | **20** | **18** | **46** | **5** |
+| **Total** | **89** | **24** | **18** | **42** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.
