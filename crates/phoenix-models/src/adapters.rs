@@ -143,7 +143,6 @@ impl ProviderAdapter {
     /// capture always has the status.
     async fn exchange(&self, path: &str, body: &Value) -> PResult<Value> {
         let started = std::time::Instant::now();
-        let url = self.endpoint(path);
         let response = self
             .request_builder(path)
             .json(body)

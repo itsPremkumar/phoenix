@@ -114,7 +114,7 @@ impl MemoryCaptureSink {
 
     /// The captured exchanges, newest first.
     pub fn stored_events(&self) -> Vec<CaptureEvent> {
-        let mut events = self
+        let events = self
             .events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
