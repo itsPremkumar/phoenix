@@ -27,6 +27,7 @@ members = [
     "crates/phoenix-scheduler",
     "crates/phoenix-environments",
     "crates/phoenix-agent",
+    "crates/phoenix-checkpoint",
     "crates/phoenix-orchestrator",
     "crates/phoenix-research",
     "crates/phoenix-api",
@@ -68,6 +69,7 @@ phoenix-python = { path = "crates/phoenix-python" }
 phoenix-a2a = { path = "crates/phoenix-a2a" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }
 phoenix-agent = { path = "crates/phoenix-agent" }
+phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
 phoenix-research = { path = "crates/phoenix-research" }
 phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
 phoenix-api = { path = "crates/phoenix-api" }
@@ -84,6 +86,7 @@ clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4.6"
 futures-util = "0.3"
 hex = "0.4"
+hmac = "0.12"
 http = "1"
 parking_lot = "0.12"
 portable-pty = "0.9"

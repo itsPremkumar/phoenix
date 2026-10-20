@@ -35,6 +35,23 @@ pub struct ToolInvocation {
     /// Cancelling this token aborts the call: the body future is dropped, any child process
     /// dies with it, and the outcome carries the structured aborted output.
     pub cancellation: CancellationToken,
+    /// The thread the invocation belongs to. It is recorded with the artifacts a tool
+    /// produces, so a file can be traced back to the conversation that wrote it.
+    pub thread_id: Option<phoenix_core::ThreadId>,
+    /// The run the invocation belongs to.
+    pub run_id: Option<phoenix_core::RunId>,
+}
+
+/// The context an invocation runs in.
+///
+/// The context is recorded with the artifacts a tool produces, so a file can be traced back
+/// to the thread and the run that wrote it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InvocationContext {
+    /// The thread the invocation belongs to.
+    pub thread_id: Option<phoenix_core::ThreadId>,
+    /// The run the invocation belongs to.
+    pub run_id: Option<phoenix_core::RunId>,
 }
 
 impl ToolInvocation {
@@ -46,7 +63,20 @@ impl ToolInvocation {
             arguments,
             approval: ApprovalState::NotRequired,
             cancellation: CancellationToken::new(),
+            thread_id: None,
+            run_id: None,
         }
+    }
+
+    /// Attribute the invocation to a thread and a run.
+    pub fn with_context(
+        mut self,
+        thread_id: Option<phoenix_core::ThreadId>,
+        run_id: Option<phoenix_core::RunId>,
+    ) -> Self {
+        self.thread_id = thread_id;
+        self.run_id = run_id;
+        self
     }
 
     pub fn with_approval(mut self, approval: ApprovalState) -> Self {

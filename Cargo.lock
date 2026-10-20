@@ -1519,9 +1519,12 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "hex",
+ "hmac",
  "http",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
  "phoenix-evolution",
@@ -1539,6 +1542,7 @@ dependencies = [
  "phoenix-tools",
  "serde",
  "serde_json",
+ "sha2",
  "subtle",
  "tempfile",
  "thiserror 2.0.21",
@@ -1556,6 +1560,16 @@ name = "phoenix-apply-patch"
 version = "0.1.0"
 
 [[package]]
+name = "phoenix-checkpoint"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "phoenix-cli"
 version = "0.1.0"
 dependencies = [
@@ -1571,6 +1585,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-api",
  "phoenix-apply-patch",
+ "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
  "phoenix-evolution",
@@ -1994,6 +2009,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "phoenix-apply-patch",
+ "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
  "phoenix-environments",
@@ -2020,6 +2036,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "url",
  "walkdir",

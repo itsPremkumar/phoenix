@@ -7,10 +7,13 @@ mod acp;
 mod app_server;
 mod app_server_client;
 mod apply;
+mod artifacts;
 mod auth;
 mod board;
+mod checkpoint;
 mod cli;
 mod doctor;
+mod effects;
 mod evolution;
 mod exec;
 mod execpolicy;
@@ -258,6 +261,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Checkpoint(args)) => {
+            let result = match args.command {
+                cli::CheckpointSubcommand::Create { id, message } => {
+                    checkpoint::create(&checkpoint::current_root()?, &id, &message)
+                }
+                cli::CheckpointSubcommand::List { json } => {
+                    checkpoint::list(&checkpoint::current_root()?, json)
+                }
+                cli::CheckpointSubcommand::Diff { id } => {
+                    checkpoint::diff(&checkpoint::current_root()?, &id)
+                }
+                cli::CheckpointSubcommand::Restore { id } => {
+                    checkpoint::restore(&checkpoint::current_root()?, &id)
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Effects(args)) => {
+            let result = match args.command {
+                cli::EffectsSubcommand::List { json } => effects::list(json).await,
+                cli::EffectsSubcommand::Reconcile { id, verdict, note } => {
+                    effects::reconcile(&id, &verdict, note.as_deref()).await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Artifacts(args)) => match artifacts::run(&args.path, args.json).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Trace(args)) => match trace::run(&args.thread_id, args.json).await {
             Ok(()) => Ok(()),
             Err(error) => {

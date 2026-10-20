@@ -61,10 +61,16 @@ pub enum Command {
     AppServer(AppServerArgs),
     /// Replay persisted rollout events for a thread.
     Trace(TraceArgs),
+    /// Read the lineage of a file an agent produced.
+    Artifacts(ArtifactsArgs),
+    /// Read the side-effect journal and reconcile what it cannot explain.
+    Effects(EffectsArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
+    /// Take, inspect and restore git shadow checkpoints.
+    Checkpoint(CheckpointArgs),
     /// Manage Phoenix accounts, sessions and personal access tokens.
     Auth(AuthArgs),
     /// Run and inspect self-evolution jobs.
@@ -467,6 +473,80 @@ pub struct TraceArgs {
     /// Emit events as JSONL.
     #[arg(long)]
     pub json: bool,
+}
+
+/// The arguments for `phoenix artifacts`.
+#[derive(Debug, Args)]
+pub struct ArtifactsArgs {
+    /// The workspace-relative path whose lineage is read.
+    pub path: String,
+    /// Emit the records as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The arguments for `phoenix effects`.
+#[derive(Debug, Args)]
+pub struct EffectsArgs {
+    #[command(subcommand)]
+    pub command: EffectsSubcommand,
+}
+
+/// The subcommands of `phoenix effects`.
+#[derive(Debug, Subcommand)]
+pub enum EffectsSubcommand {
+    /// List the effects that are not accounted for.
+    List {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a verdict for an effect.
+    Reconcile {
+        /// The effect's identifier.
+        id: String,
+        /// The verdict: ok, failed or unknown.
+        verdict: String,
+        /// The note that explains the verdict.
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// The arguments for `phoenix checkpoint`.
+#[derive(Debug, Args)]
+pub struct CheckpointArgs {
+    #[command(subcommand)]
+    pub command: CheckpointSubcommand,
+}
+
+/// The subcommands of `phoenix checkpoint`.
+#[derive(Debug, Subcommand)]
+pub enum CheckpointSubcommand {
+    /// Take a checkpoint of the working tree.
+    Create {
+        /// The checkpoint's identifier.
+        id: String,
+        /// The message the checkpoint carries.
+        #[arg(long, default_value = "phoenix checkpoint")]
+        message: String,
+    },
+    /// List the checkpoints.
+    List {
+        /// Emit the records as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the difference between a checkpoint and the working tree.
+    Diff {
+        /// The checkpoint's identifier.
+        id: String,
+    },
+    /// Restore the tracked files to a checkpoint.
+    Restore {
+        /// The checkpoint's identifier.
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]

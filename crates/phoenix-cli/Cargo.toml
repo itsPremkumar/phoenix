@@ -18,6 +18,7 @@ base64.workspace = true
 phoenix-agent.workspace = true
 phoenix-api.workspace = true
 phoenix-apply-patch.workspace = true
+phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-execpolicy.workspace = true

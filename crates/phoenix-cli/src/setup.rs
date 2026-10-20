@@ -73,8 +73,17 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .workspace_roots
             .first()
             .map(|root| root.join(".phoenix").join("outputs")),
-        memory: None,
+        checkpoints_enabled: config.tools.checkpoints,
+        mixture_models: config.tools.mixture_models.clone(),
+        syntax_guard: config.security.syntax_guard,
+        checkpoint_root: config
+            .security
+            .workspace_roots
+            .first()
+            .filter(|root| root.join(".git").exists())
+            .cloned(),
         store: None,
+        memory: None,
         scheduler: None,
         environment: None,
         enabled_toolsets: config.tools.enabled_toolsets.clone(),
@@ -308,7 +317,7 @@ pub async fn build_tooling(
         std::sync::Arc::new(store.clone()),
     )));
     // The store backs the `session_search` tool, which reads the agent's own past
-    // conversations.
+    // conversations, and records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
     // The scheduler backs the `cronjob_manage` tool, which manages the jobs that run
     // unattended.

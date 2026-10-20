@@ -119,6 +119,9 @@ pub struct Config {
     /// The execution environments. The shell tools run in the default one.
     #[serde(default)]
     pub environments: phoenix_environments::EnvironmentRegistry,
+    /// The webhook automations: the events that start a turn without an operator present.
+    #[serde(default)]
+    pub webhooks: WebhooksConfig,
 }
 
 /// An operator-defined toolset.
@@ -434,6 +437,10 @@ impl Default for AuthConfig {
             roles: BTreeMap::new(),
         }
     }
+}
+
+fn default_syntax_guard() -> bool {
+    true
 }
 
 fn default_curator_interval_hours() -> u64 {
@@ -1551,6 +1558,38 @@ pub struct ToolsConfig {
     /// not core".
     #[serde(default)]
     pub tool_search_defer: Vec<String>,
+    /// Whether the `checkpoint` tool is available. Off by default: it writes refs into the
+    /// workspace's repository.
+    #[serde(default)]
+    pub checkpoints: bool,
+    /// The models the `mixture` tool asks. The tool is only offered when this list holds at
+    /// least two models: a mixture of one is just a call.
+    #[serde(default)]
+    pub mixture_models: Vec<String>,
+}
+/// The webhook automations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhooksConfig {
+    /// The shared secret the GitHub webhook verifies its payload with. The reference is
+    /// resolved like every other secret: `env:NAME`, `file:/path` or a literal.
+    #[serde(default)]
+    pub github_secret: Option<phoenix_security::Secret>,
+    /// The GitHub events that start a turn. An empty list accepts every event.
+    #[serde(default)]
+    pub github_events: Vec<String>,
+    /// The workspace the webhook turn runs in. Defaults to the first workspace root.
+    #[serde(default)]
+    pub github_workspace: Option<PathBuf>,
+}
+
+impl Default for WebhooksConfig {
+    fn default() -> Self {
+        Self {
+            github_secret: None,
+            github_events: Vec::new(),
+            github_workspace: None,
+        }
+    }
 }
 
 impl Default for ToolsConfig {
@@ -1575,6 +1614,8 @@ impl Default for ToolsConfig {
             tool_search: default_tool_search_mode(),
             tool_search_threshold: default_tool_search_threshold(),
             tool_search_defer: Vec::new(),
+            checkpoints: false,
+            mixture_models: Vec::new(),
         }
     }
 }
@@ -1773,6 +1814,12 @@ pub struct SecurityConfig {
     /// Whether sandboxed children may reach loopback/private destinations through the proxy.
     #[serde(default)]
     pub sandbox_allow_local_binding: bool,
+    /// Whether a write is checked against the format its path names before it reaches the
+    /// disk. On by default: a file that is written with broken syntax is a defect nobody
+    /// sees. JSON and TOML are checked exactly; YAML and Python are reported as not
+    /// checked rather than as a pass.
+    #[serde(default = "default_syntax_guard")]
+    pub syntax_guard: bool,
     /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
@@ -1817,6 +1864,7 @@ impl Default for SecurityConfig {
             egress_denied_hosts: Vec::new(),
             max_auto_risk: String::new(),
             denied_tools: Vec::new(),
+            syntax_guard: default_syntax_guard(),
         }
     }
 }

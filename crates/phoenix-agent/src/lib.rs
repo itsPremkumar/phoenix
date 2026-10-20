@@ -261,6 +261,7 @@ impl AgentRunner {
         call: &ToolCall,
         approval: ApprovalState,
         cancellation: &CancellationToken,
+        context: phoenix_tools::InvocationContext,
     ) -> ToolOutcome {
         let mut arguments = call.arguments.clone();
         if matches!(
@@ -281,15 +282,70 @@ impl AgentRunner {
                 }
             }
         }
-        self.tools
+        // A call that may have changed something outside the process is recorded in the
+        // side-effect journal before it runs. The record is what makes an interrupted
+        // call reconcilable instead of invisible.
+        let effect = self.begin_side_effect(context, call).await;
+        let outcome = self
+            .tools
             .invoke(ToolInvocation {
                 call_id: call.id.clone(),
                 tool: call.name.clone(),
                 arguments,
                 approval,
                 cancellation: cancellation.child_token(),
+                thread_id: context.thread_id,
+                run_id: context.run_id,
             })
+            .await;
+        if let Some(effect) = effect {
+            if let Err(error) = self.store.account_side_effect(&effect).await {
+                tracing::warn!(%error, "a side effect could not be accounted for");
+            }
+        }
+        outcome
+    }
+
+    /// Record a side effect before a tool call runs.
+    ///
+    /// Only a call that can change something outside the process is recorded: a read has no
+    /// effect to reconcile.
+    async fn begin_side_effect(
+        &self,
+        context: phoenix_tools::InvocationContext,
+        call: &ToolCall,
+    ) -> Option<String> {
+        let spec = self
+            .tools
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == call.name)?;
+        let level = match spec.risk {
+            phoenix_core::RiskLevel::ReadOnly => return None,
+            phoenix_core::RiskLevel::Mutating => "mutating",
+            phoenix_core::RiskLevel::Destructive => "destructive",
+            phoenix_core::RiskLevel::External => "external",
+            phoenix_core::RiskLevel::Privileged => "privileged",
+        };
+        let digest_source = serde_json::to_string(&call.arguments).unwrap_or_default();
+        match self
+            .store
+            .begin_side_effect(
+                context.run_id,
+                context.thread_id,
+                Some(call.id.as_str()),
+                call.name.as_str(),
+                level,
+                &digest_source,
+            )
             .await
+        {
+            Ok(effect) => Some(effect.id),
+            Err(error) => {
+                tracing::warn!(%error, "a side effect could not be recorded");
+                None
+            }
+        }
     }
 
     /// Execute a model-requested specialist call as a child run. The child gets its own durable
@@ -949,7 +1005,13 @@ impl AgentRunner {
                 },
             }));
         }
-        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;
+        let context = phoenix_tools::InvocationContext {
+            thread_id: Some(thread_id),
+            run_id: Some(run_id),
+        };
+        let outcome = self
+            .dispatch_tool_with(call, approval, cancellation, context)
+            .await;
         if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
             return self
                 .resolve_approval_needed(
@@ -998,6 +1060,10 @@ impl AgentRunner {
             }));
         }
         if self.auto_review {
+            let context = phoenix_tools::InvocationContext {
+                thread_id: Some(thread_id),
+                run_id: Some(run_id),
+            };
             let answer = self
                 .review_call(call, &reason, model_id, run_id, budget, cancellation)
                 .await?;
@@ -1020,7 +1086,12 @@ impl AgentRunner {
                         self.approvals.record_session_grant(scope, keys);
                     }
                     let outcome = self
-                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation)
+                        .dispatch_tool_with(
+                            call,
+                            ApprovalState::ApprovedOnce,
+                            cancellation,
+                            context,
+                        )
                         .await;
                     CallResolution::Outcome(outcome)
                 }
@@ -1028,6 +1099,10 @@ impl AgentRunner {
         }
         // A guardian reviewer decides the call before an operator sees it.
         if let Some(reviewer) = &self.approval_reviewer {
+            let context = phoenix_tools::InvocationContext {
+                thread_id: Some(thread_id),
+                run_id: Some(run_id),
+            };
             let decision = reviewer.review(call, &reason).await;
             match decision {
                 ReviewDecision::Denied => {
@@ -1043,7 +1118,12 @@ impl AgentRunner {
                 }
                 ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
                     let outcome = self
-                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation)
+                        .dispatch_tool_with(
+                            call,
+                            ApprovalState::ApprovedOnce,
+                            cancellation,
+                            context,
+                        )
                         .await;
                     return Ok(CallResolution::Outcome(outcome));
                 }
@@ -1745,6 +1825,8 @@ impl AgentRunner {
                 arguments: consumed_args,
                 approval,
                 cancellation: cancellation.clone(),
+                thread_id: Some(thread_id),
+                run_id: Some(run_id),
             })
             .await;
         let (output, patch_delta) = outcome.into_parts();
@@ -4023,6 +4105,7 @@ mod tests {
                 ),
                 ApprovalState::NotRequired,
                 &CancellationToken::new(),
+                phoenix_tools::InvocationContext::default(),
             )
             .await;
         let sent_output = sent.output();
@@ -4042,6 +4125,7 @@ mod tests {
                 ),
                 ApprovalState::NotRequired,
                 &CancellationToken::new(),
+                phoenix_tools::InvocationContext::default(),
             )
             .await;
         assert!(!read.output().is_error, "{}", read.output().content);
@@ -7079,5 +7163,58 @@ mod tests {
             common >= first.len().min(second.len()) - 64,
             "the system prompt prefix changed between steps"
         );
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_is_recorded_in_the_side_effect_journal() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(
+                vec![
+                    mock_response(
+                        "",
+                        vec![ToolCall {
+                            id: "call-1".into(),
+                            name: "fs_write".into(),
+                            arguments: json!({"path":"note.txt","content":"hello"}),
+                        }],
+                    ),
+                    mock_response("done", vec![]),
+                ]
+                .into(),
+            ),
+            requests: None,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        runner.execute_turn(thread, "write the note").await.unwrap();
+
+        let summary = store.side_effect_summary().await.unwrap();
+        // The write was recorded and accounted for.
+        assert_eq!(summary.unaccounted, 0);
+        let effects = store
+            .list_run_side_effects(
+                store
+                    .list_runs_for_thread(thread, 10)
+                    .await
+                    .unwrap()
+                    .first()
+                    .map(|run| run.id.parse().unwrap())
+                    .unwrap(),
+                10,
+            )
+            .await
+            .unwrap();
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].tool, "fs_write");
+        assert_eq!(effects[0].level, "mutating");
+        assert_eq!(effects[0].status, "accounted");
     }
 }

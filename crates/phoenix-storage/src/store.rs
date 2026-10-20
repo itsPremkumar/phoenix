@@ -125,16 +125,24 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0025_pending_memory_proposals.sql"),
     ),
     (
-        "0026_session_search",
-        include_str!("../../../migrations/0026_session_search.sql"),
+        "0026_artifact_lineage",
+        include_str!("../../../migrations/0026_artifact_lineage.sql"),
     ),
     (
-        "0027_scheduled_jobs",
-        include_str!("../../../migrations/0027_scheduled_jobs.sql"),
+        "0027_side_effects",
+        include_str!("../../../migrations/0027_side_effects.sql"),
     ),
     (
-        "0028_goal_loops",
-        include_str!("../../../migrations/0028_goal_loops.sql"),
+        "0028_session_search",
+        include_str!("../../../migrations/0028_session_search.sql"),
+    ),
+    (
+        "0029_scheduled_jobs",
+        include_str!("../../../migrations/0029_scheduled_jobs.sql"),
+    ),
+    (
+        "0030_goal_loops",
+        include_str!("../../../migrations/0030_goal_loops.sql"),
     ),
 ];
 
@@ -1118,6 +1126,14 @@ impl Store {
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     tx.execute("UPDATE approvals SET state = 'expired', args_json = NULL WHERE run_id = ?1 AND state IN ('pending','approved')", params![run_id]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    // A tool call that was in flight when the process stopped may already
+                    // have taken effect. Its side effect is marked unknown so a human
+                    // reconciles it instead of the runtime retrying it blindly.
+                    tx.execute(
+                        "UPDATE side_effects SET status = 'unknown' WHERE run_id = ?1 AND status = 'pending'",
+                        params![run_id],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     append_event_in_conn(
                         &tx,
                         &EventRow {
@@ -4823,6 +4839,19 @@ mod tests {
             .await
             .unwrap();
         assert!(store.append_agent_progress(run, "working").await.unwrap());
+        // The rate limit is a one-second window. The stored timestamp is moved into the
+        // future so the assertion does not depend on how fast the machine runs the test.
+        store.pool.with_conn(|connection| {
+            connection.execute(
+                "UPDATE run_events SET created_at = ?1 WHERE run_id = ?2 AND kind = 'agent.progress'",
+                params![
+                    (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339(),
+                    run.to_string()
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            Ok(())
+        }).unwrap();
         assert!(!store.append_agent_progress(run, "too soon").await.unwrap());
         assert!(store.append_agent_progress(run, "").await.is_err());
         assert!(store

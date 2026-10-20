@@ -275,6 +275,10 @@ pub fn router_with_plugin_status(
         .merge(routes::auth::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
+        .merge(routes::checkpoints::router())
+        .merge(routes::inventory::router())
+        .merge(routes::effects::router())
+        .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
@@ -2294,7 +2298,7 @@ fn phoenix_error(error: PhoenixError) -> Response {
     };
     api_error(status, error.public_message())
 }
-fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
+pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({"detail":detail.into()}))).into_response()
 }
 
@@ -4405,5 +4409,131 @@ mod tests {
         let listed = wf_json(listed).await;
         assert_eq!(listed["data"].as_array().unwrap().len(), 1);
         assert_eq!(listed["data"][0]["state"], "cancelled");
+    }
+
+    #[tokio::test]
+    async fn the_inventory_reports_every_registry_and_never_claims_a_zero_it_did_not_read() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/intelligence/inventory")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        let registries = body["registries"]
+            .as_array()
+            .expect("registries are listed");
+        assert!(!registries.is_empty());
+        // The tool registry is readable and empty, so it reports a zero.
+        let tools = registries
+            .iter()
+            .find(|registry| registry["registry"] == "tools")
+            .expect("the tool registry is reported");
+        assert_eq!(tools["count"], 0);
+        // A readable registry reports its real count, even when that count is zero.
+        let bots = registries
+            .iter()
+            .find(|registry| registry["registry"] == "bots")
+            .expect("the bot registry is reported");
+        assert_eq!(bots["count"], 0);
+        assert_eq!(bots["health"], "degraded");
+        // A registry that could not be read reports null, never zero, and says so.
+        for registry in registries {
+            if registry["count"].is_null() {
+                assert_eq!(
+                    registry["health"], "unavailable",
+                    "an unreadable registry must not claim to be healthy"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_github_webhook_verifies_its_signature_and_narrows_its_events() {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha256;
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let mut config = Config::default();
+        config.webhooks.github_secret = Some(phoenix_security::Secret::new("shared-secret"));
+        config.webhooks.github_events = vec!["pull_request".to_string()];
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let payload = serde_json::json!({
+            "action": "opened",
+            "repository": {"full_name": "acme/widgets"},
+            "pull_request": {"number": 7, "title": "Fix the parser", "body": "It broke."},
+        })
+        .to_string();
+        let sign = |body: &str| {
+            let mut mac = Hmac::<Sha256>::new_from_slice(b"shared-secret").unwrap();
+            mac.update(body.as_bytes());
+            format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+        };
+
+        // A wrong signature is refused before the body is read.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "pull_request")
+                    .header("x-hub-signature-256", "sha256=00")
+                    .body(Body::from(payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // An event the operator did not enable is acknowledged and ignored.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "issue")
+                    .header("x-hub-signature-256", sign(&payload))
+                    .body(Body::from(payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["started"], false);
+
+        // A verified, enabled event starts a thread.
+        let response = app
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "pull_request")
+                    .header("x-hub-signature-256", sign(&payload))
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["started"], true);
+        assert!(body["thread_id"].as_str().is_some());
     }
 }
