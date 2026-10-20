@@ -1567,6 +1567,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "crossterm",
+ "phoenix-a2a",
  "phoenix-agent",
  "phoenix-api",
  "phoenix-apply-patch",

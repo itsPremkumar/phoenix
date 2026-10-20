@@ -13,6 +13,7 @@ mod doctor;
 mod evolution;
 mod exec;
 mod execpolicy;
+mod acp;
 mod features;
 mod ide_context;
 mod jobs;
@@ -395,6 +396,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Acp {
+            print_startup_config,
+        }) => {
+            if print_startup_config {
+                match acp::startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match acp::serve().await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         Some(cli::Command::Tui) => match tui::run() {
             Ok(()) => Ok(()),
             Err(error) => {

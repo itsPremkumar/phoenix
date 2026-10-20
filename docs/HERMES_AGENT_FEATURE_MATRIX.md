@@ -120,7 +120,7 @@ name, a file path, or a recorded run. No exceptions.
 | 6.7 | Login surface | `hermes_cli/dashboard_auth/` | `apps/web/src/pages/Login.tsx` | IMPLEMENTED | the token lives in `sessionStorage`; sign-out in the header |
 | 6.8 | Approvals panel | — | `apps/web/src/pages/Skills.tsx` | PARTIAL | the skill actions are there; the run approval queue is not |
 | 6.9 | TUI v2 (multiline, overlays) | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | single-line composer |
-| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | last-turn diff only || 6.11 | ACP adapter | `acp_adapter/` | `crates/phoenix-a2a/src/acp.rs` | NOT_STARTED | `phoenix-a2a` is a 1-line placeholder |
+| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | last-turn diff only || 6.11 | ACP adapter | `acp_adapter/` | `crates/phoenix-a2a/src/lib.rs` | IMPLEMENTED | the protocol surface plus `phoenix acp` over stdio; 13 tests |
 | 6.12 | Gateway contract generation | `tui_gateway/contracts/` | `crates/phoenix-cli/src/app_server.rs` | PARTIAL | JSON-RPC exists, no generated contracts |
 | 6.13 | Platform adapter interface | `gateway/platforms/base.py` | `crates/phoenix-gateway/src/adapter.rs` | NOT_STARTED | — |
 | 6.14 | DM pairing | `gateway/pairing.py` | `crates/phoenix-gateway/src/pairing.rs` | NOT_STARTED | — |
@@ -171,9 +171,9 @@ name, a file path, or a recorded run. No exceptions.
 | 3. Context, compaction, tokens | 10 | 3 | 4 | 3 | 0 |
 | 4. Providers | 9 | 1 | 2 | 4 | 2 |
 | 5. Delegation, scheduling, execution | 20 | 5 | 4 | 8 | 0 |
-| 6. Ecosystem and surfaces | 18 | 4 | 3 | 8 | 3 |
+| 6. Ecosystem and surfaces | 18 | 5 | 3 | 7 | 3 |
 | 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **92** | **27** | **18** | **42** | **5** |
+| **Total** | **92** | **28** | **18** | **41** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

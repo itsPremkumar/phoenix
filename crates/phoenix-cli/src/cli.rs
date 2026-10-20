@@ -77,6 +77,12 @@ pub enum Command {
     Learn(LearnArgs),
     /// Manage the scheduled jobs that run unattended.
     Jobs(JobsArgs),
+    /// Speak the Agent Client Protocol over stdio, for editor integrations.
+    Acp {
+        /// Print the startup configuration and exit.
+        #[arg(long)]
+        print_startup_config: bool,
+    },
     /// Run the lightweight terminal interface.
     Tui,
 }
