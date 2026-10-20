@@ -77,8 +77,8 @@ name, a file path, or a recorded run. No exceptions.
 |---|---|---|---|---|---|
 | 4.1 | `ProviderProfile` registry | `providers/base.py` | `crates/phoenix-config/src/profile.rs` | IMPLEMENTED | the catalogue is TOML; `[[providers]] profile = "..."` |
 | 4.2 | 26 bundled provider profiles | `plugins/model-providers/` | `crates/phoenix-config/profiles/providers.toml` | PARTIAL | 18 shipped; the loader takes any number |
-| 4.3 | Credential pool | `agent/credential_pool.py` | `crates/phoenix-models/src/credentials.rs` | NOT_STARTED | — |
-| 4.4 | Auxiliary LLM routing | `agent/auxiliary_client.py` | `crates/phoenix-models/src/auxiliary.rs` | NOT_STARTED | — |
+| 4.3 | Credential pool | `agent/credential_pool.py` | `crates/phoenix-models/src/credentials.rs` | IMPLEMENTED | a failed key is stepped over, not the provider |
+| 4.4 | Auxiliary LLM routing | `agent/auxiliary_client.py` | `crates/phoenix-models/src/auxiliary.rs` | IMPLEMENTED | a side task walks the chain; the main model is the last resort |
 | 4.5 | Model switching mid-session | `hermes_cli/model_switch.py` | `crates/phoenix-cli/src/model.rs` | PARTIAL | `-m` at start only |
 | 4.6 | Fallback chain + cooldown | `agent/fallback_cooldown.py` | `crates/phoenix-models/src/router.rs` | PARTIAL | `fallbacks` in `[[models]]` |
 | 4.7 | Nous Portal wire detection | `agent/nous_wire.py` | — | EXCLUDED | vendor-specific |
@@ -170,11 +170,11 @@ name, a file path, or a recorded run. No exceptions.
 | 1. Learning loop | 12 | 10 | 1 | 1 | 0 |
 | 2. Tools and toolsets | 16 | 6 | 4 | 6 | 0 |
 | 3. Context, compaction, tokens | 10 | 4 | 3 | 3 | 0 |
-| 4. Providers | 9 | 1 | 2 | 4 | 2 |
+| 4. Providers | 9 | 3 | 2 | 2 | 2 |
 | 5. Delegation, scheduling, execution | 20 | 6 | 4 | 7 | 0 |
 | 6. Ecosystem and surfaces | 18 | 5 | 3 | 7 | 3 |
 | 7. Research and evaluation | 8 | 7 | 0 | 1 | 0 |
-| **Total** | **93** | **40** | **17** | **31** | **5** |
+| **Total** | **93** | **42** | **17** | **29** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

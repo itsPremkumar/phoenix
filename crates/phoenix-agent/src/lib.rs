@@ -1299,7 +1299,7 @@ impl AgentRunner {
         self.check_budget_hierarchy(budget)?;
         let response = tokio::select! {
             _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
-            response = self.models.complete_with(&request, Some(run_id.to_string())) => response?,
+            response = self.models.complete_auxiliary(&request, Some(model_id)) => response?,
         };
         self.record_step_hierarchy(budget);
         self.record_usage_hierarchy(budget, &response.usage);
@@ -1399,7 +1399,7 @@ impl AgentRunner {
         let prompt =
             phoenix_storage::goals::build_judge_prompt(&goal.objective, &goal.acceptance, answer);
         let request = phoenix_models::ChatRequest::new(
-            model,
+            model.clone(),
             vec![
                 phoenix_core::Message::system(phoenix_storage::goals::JUDGE_SYSTEM_PROMPT),
                 phoenix_core::Message::user(prompt),
@@ -1408,7 +1408,7 @@ impl AgentRunner {
         .with_max_tokens(1024);
         match tokio::time::timeout(
             std::time::Duration::from_secs(45),
-            self.models.complete(&request),
+            self.models.complete_auxiliary(&request, Some(&model)),
         )
         .await
         {
@@ -1523,7 +1523,7 @@ impl AgentRunner {
                 .with_max_tokens(4096);
             let response = match tokio::time::timeout(
                 std::time::Duration::from_secs(60),
-                self.models.complete(&request),
+                self.models.complete_auxiliary(&request, Some(model)),
             )
             .await
             {

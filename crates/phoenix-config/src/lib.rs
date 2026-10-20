@@ -116,6 +116,9 @@ pub struct Config {
     /// The scheduler settings.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+    /// The auxiliary model routing and credential pool settings.
+    #[serde(default)]
+    pub auxiliary: AuxiliarySettings,
     /// The execution environments. The shell tools run in the default one.
     #[serde(default)]
     pub environments: phoenix_environments::EnvironmentRegistry,
@@ -140,6 +143,76 @@ pub struct ToolsetConfig {
     /// Whether the toolset is active.
     #[serde(default = "default_true")]
     pub enabled: bool,
+}
+
+/// The auxiliary model settings.
+///
+/// A side task — compaction, the approval reviewer, the goal judge — is not the
+/// conversation. It gets its own route, so a cheap model can answer it and a failure in it
+/// cannot fail the turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuxiliarySettings {
+    /// The routes to try, in order.
+    #[serde(default)]
+    pub routes: Vec<AuxiliaryRouteConfig>,
+    /// Whether only free models may be used.
+    #[serde(default)]
+    pub free_only: bool,
+    /// The model to use when the chain is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_model: Option<String>,
+    /// The credential pool settings.
+    #[serde(default)]
+    pub credentials: CredentialSettings,
+}
+
+impl Default for AuxiliarySettings {
+    fn default() -> Self {
+        Self {
+            routes: Vec::new(),
+            free_only: false,
+            fallback_model: None,
+            credentials: CredentialSettings::default(),
+        }
+    }
+}
+
+/// One auxiliary route.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuxiliaryRouteConfig {
+    /// The provider's id.
+    pub provider: String,
+    /// The model to ask.
+    pub model: String,
+    /// The provider's base URL, when it is not the configured one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+}
+
+/// The credential pool settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialSettings {
+    /// How long a failed credential is skipped, in seconds.
+    #[serde(default = "default_credential_cooldown_seconds")]
+    pub cooldown_seconds: u64,
+    /// The extra keys a provider may hold, beyond the configured one.
+    #[serde(default)]
+    pub extra_keys: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for CredentialSettings {
+    fn default() -> Self {
+        Self {
+            cooldown_seconds: default_credential_cooldown_seconds(),
+            extra_keys: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_credential_cooldown_seconds() -> u64 {
+    60
 }
 
 /// Skill curation and runtime mutation settings.

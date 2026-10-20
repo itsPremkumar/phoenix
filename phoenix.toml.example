@@ -109,8 +109,7 @@ curated_memory_enabled = true
 
 [scheduler]
 # How many scheduled jobs may run at the same time.
-max_parallel_jobs = 2
-# Whether a job that was due while the scheduler was down is run late. Off by default:
+max_parallel_jobs = 2# Whether a job that was due while the scheduler was down is run late. Off by default:
 # running yesterday's report today is worse than not running it.
 catch_up_missed = false
 # The grace period for a missed one-shot, in seconds.
@@ -119,6 +118,25 @@ catch_up_grace_seconds = 120
 inactivity_timeout_seconds = 600
 # How often the scheduler ticks, in seconds.
 tick_seconds = 30
+
+[auxiliary]
+# The routes a side task walks. Compaction, the approval reviewer and the goal judge are
+# side tasks, not the conversation: they get their own route, so a cheap model can answer
+# them and a failure in one cannot fail the turn. The main model is the last resort.
+# [[auxiliary.routes]]
+# provider = "openai"
+# model = "gpt-4o-mini"
+# The model to use when the chain is empty.
+# fallback_model = "gpt-4o-mini"
+# Only free models may be used.
+free_only = false
+
+[auxiliary.credentials]
+# How long a failed credential is skipped, in seconds.
+cooldown_seconds = 60
+# The extra keys a provider may hold, beyond the configured one. They are tried in order and
+# a failed one is stepped over rather than failing the provider.
+# extra_keys = { openai = ["env:OPENAI_API_KEY_BACKUP"] }
 
 [orchestrator]
 enable_subagents = false
