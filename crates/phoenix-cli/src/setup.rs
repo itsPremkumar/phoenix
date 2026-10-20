@@ -62,6 +62,17 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         image_generation_enabled: config.tools.image_generation,
         image_model: config.tools.image_model.clone(),
         image_model_id: config.tools.image_model.clone(),
+        deep_research_enabled: config.tools.deep_research,
+        research_model: config
+            .tools
+            .research_model
+            .clone()
+            .or_else(|| config.default_model.clone()),
+        research_output_root: config
+            .security
+            .workspace_roots
+            .first()
+            .map(|root| root.join(".phoenix").join("outputs")),
         memory: None,
     })
 }
@@ -258,8 +269,8 @@ pub async fn build_tooling(
     let mut plugin_host = phoenix_plugins::PluginHost::new();
     plugin_host.mount(linked_plugins, &plugin_config).await?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
-    // The image generation tool needs the model router to reach a provider.
-    if tool_policy.image_generation_enabled {
+    // The image generation and deep research tools need the model router to reach a provider.
+    if tool_policy.image_generation_enabled || tool_policy.deep_research_enabled {
         let usage_sink = std::sync::Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
         let models = phoenix_models::build_router(config, Some(usage_sink), None)
             .map_err(|error| format!("cannot build the model router: {error}"))?;

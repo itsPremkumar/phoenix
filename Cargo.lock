@@ -1823,6 +1823,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-research"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "phoenix-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1934,6 +1947,7 @@ dependencies = [
  "phoenix-models",
  "phoenix-plugins",
  "phoenix-python",
+ "phoenix-research",
  "phoenix-sandbox",
  "phoenix-security",
  "phoenix-skills",

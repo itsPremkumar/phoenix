@@ -25,6 +25,7 @@ members = [
     "crates/phoenix-runtime",
     "crates/phoenix-agent",
     "crates/phoenix-orchestrator",
+    "crates/phoenix-research",
     "crates/phoenix-api",
     "crates/phoenix-cli",
 ]
@@ -61,6 +62,7 @@ phoenix-python = { path = "crates/phoenix-python" }
 phoenix-a2a = { path = "crates/phoenix-a2a" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }
 phoenix-agent = { path = "crates/phoenix-agent" }
+phoenix-research = { path = "crates/phoenix-research" }
 phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
 phoenix-api = { path = "crates/phoenix-api" }
 

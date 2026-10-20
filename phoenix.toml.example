@@ -173,6 +173,13 @@ shell_allowlist = []
 # image_generation = true
 # image_model = "dall-e-3"
 
+# Deep research. Off by default: it reaches the network and spends model calls. The tool
+# runs a staged search (discovery, specific evidence, adversarial contradiction, fact
+# verification, synthesis) and writes a report with an explicit citation contract under
+# `.phoenix/outputs/<thread>/`. The model defaults to the configured default model.
+# deep_research = true
+# research_model = "gpt-4o-mini"
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the

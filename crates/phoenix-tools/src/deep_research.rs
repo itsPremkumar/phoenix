@@ -1,0 +1,197 @@
+//! The `deep_research` tool: a staged research pipeline with an explicit citation contract.
+//!
+//! The tool is opt-in: it reaches the network and spends model calls, so it is only
+//! advertised when the operator enabled it. Every run writes a Markdown artifact under the
+//! thread's output directory, and the artifact carries the same citation anchors the tool
+//! returns, so a report can be checked later without re-running the research.
+
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use phoenix_research::{
+    CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
+    ResearchError, ResearchLimits, ResearchRequest, ResearchPass, Searcher, Source,
+};
+use serde_json::{json, Value};
+
+use crate::web_search::{self, SearchBackend};
+
+/// The catalog entry for the research tool.
+pub fn deep_research_spec() -> crate::ToolSpec {
+    crate::ToolSpec::new(
+        "deep_research",
+        "Answer a research question with a staged search: discovery, specific evidence, adversarial contradiction, fact verification and synthesis. Every source carries a deterministic [S1]-style anchor and a status (verified, unsupported, unverified or not_checked), and the gaps in the evidence are reported rather than filled in. The report is written under the thread's output directory.",
+        json!({
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "The research question; at most 2000 bytes"},
+                "thread_id": {"type": "string", "description": "The thread the report belongs to; used for the output path"},
+                "max_sources": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Maximum sources per stage; defaults to 5"},
+                "max_gap_follow_ups": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Bounded follow-up stages for knowledge gaps; defaults to 1"}
+            },
+            "required": ["question"],
+            "additionalProperties": false
+        }),
+        crate::RiskLevel::External,
+    )
+    .with_timeout_ms(180_000)
+    .with_max_output_bytes(64 * 1024)
+    .with_categories(&["research", "network"])
+}
+
+/// A searcher that uses the configured web search backend.
+pub struct WebSearcher {
+    backend: SearchBackend,
+}
+
+impl WebSearcher {
+    /// Build a searcher over a backend.
+    pub fn new(backend: SearchBackend) -> Self {
+        Self { backend }
+    }
+}
+
+#[async_trait]
+impl Searcher for WebSearcher {
+    async fn search(&self, query: &str, limit: usize) -> Result<Vec<Source>, ResearchError> {
+        let results = web_search::search(&self.backend, query, limit)
+            .await
+            .map_err(ResearchError::Search)?;
+        Ok(results
+            .into_iter()
+            .map(|result| Source {
+                anchor: String::new(),
+                title: result.title,
+                url: result.url,
+                excerpt: result.snippet,
+                pass: ResearchPass::Discovery,
+                status: CitationStatus::NotChecked,
+            })
+            .collect())
+    }
+}
+
+/// A model that answers the pipeline's verification and synthesis requests.
+pub struct ModelCompleter {
+    models: std::sync::Arc<phoenix_models::ModelRouter>,
+    model_id: String,
+}
+
+impl ModelCompleter {
+    /// Build a completer over a router and a model id.
+    pub fn new(models: std::sync::Arc<phoenix_models::ModelRouter>, model_id: String) -> Self {
+        Self { models, model_id }
+    }
+}
+
+#[async_trait]
+impl Completer for ModelCompleter {
+    async fn complete(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<CompletionResponse, ResearchError> {
+        use phoenix_core::Message;
+        use phoenix_models::ChatRequest;
+        let chat = ChatRequest::new(
+            self.model_id.clone(),
+            vec![
+                Message::system(request.system.clone()),
+                Message::user(request.user.clone()),
+            ],
+        )
+        .with_max_tokens(request.max_tokens);
+        let response = self
+            .models
+            .complete(&chat)
+            .await
+            .map_err(|error| ResearchError::Model(error.to_string()))?;
+        Ok(CompletionResponse {
+            content: response.content,
+        })
+    }
+}
+
+/// The outcome of a research run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResearchOutcome {
+    /// The report as Markdown.
+    pub markdown: String,
+    /// The path the report was written to, if it was written.
+    pub path: Option<PathBuf>,
+    /// The content digest of the report.
+    pub digest: String,
+    /// The number of sources the report cites.
+    pub source_count: usize,
+    /// The number of claims the report makes.
+    pub claim_count: usize,
+    /// The number of gaps the report names.
+    pub gap_count: usize,
+}
+
+impl ResearchOutcome {
+    /// The structured payload the tool returns.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "digest": self.digest,
+            "path": self.path.as_ref().map(|path| path.display().to_string()),
+            "sources": self.source_count,
+            "claims": self.claim_count,
+            "gaps": self.gap_count,
+        })
+    }
+}
+
+/// Run the research pipeline and write the artifact.
+pub async fn run(
+    searcher: WebSearcher,
+    completer: ModelCompleter,
+    question: &str,
+    thread_id: Option<&str>,
+    limits: ResearchLimits,
+    output_root: Option<&Path>,
+) -> Result<ResearchOutcome, ResearchError> {
+    let engine = ResearchEngine::new(searcher, completer);
+    let request = ResearchRequest {
+        question: question.to_string(),
+        limits,
+    };
+    let report = engine.run(&request).await?;
+    let markdown = report.to_markdown();
+    let path = write_artifact(&report.digest, thread_id, &markdown, output_root)?;
+    Ok(ResearchOutcome {
+        markdown,
+        path,
+        digest: report.digest,
+        source_count: report.sources.len(),
+        claim_count: report.claims.len(),
+        gap_count: report.gaps.len(),
+    })
+}
+
+/// Write the report under the thread's output directory.
+///
+/// The write is atomic: the report is written to a hidden part file and then renamed, so a
+/// reader never sees a half-written report.
+fn write_artifact(
+    digest: &str,
+    thread_id: Option<&str>,
+    markdown: &str,
+    output_root: Option<&Path>,
+) -> Result<Option<PathBuf>, ResearchError> {
+    let Some(root) = output_root else {
+        return Ok(None);
+    };
+    let directory = match thread_id {
+        Some(thread) if !thread.trim().is_empty() => root.join(thread),
+        _ => root.to_path_buf(),
+    };
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| ResearchError::Invalid(format!("cannot create the output directory: {error}")))?;
+    let final_path = directory.join(format!("research-{}.md", &digest[..digest.len().min(16)]));
+    let part_path = directory.join(format!(".research-{}.part", &digest[..digest.len().min(16)]));
+    std::fs::write(&part_path, markdown)
+        .map_err(|error| ResearchError::Invalid(format!("cannot write the research report: {error}")))?;
+    std::fs::rename(&part_path, &final_path)
+        .map_err(|error| ResearchError::Invalid(format!("cannot publish the research report: {error}")))?;
+    Ok(Some(final_path))
+}

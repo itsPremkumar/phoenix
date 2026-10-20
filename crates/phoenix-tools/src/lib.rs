@@ -1,5 +1,6 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
@@ -107,6 +108,13 @@ pub struct ToolPolicyConfig {
     pub image_model: Option<String>,
     /// The `[[models]]` id used for image generation (the configured model's provider).
     pub image_model_id: Option<String>,
+    /// Whether the `deep_research` tool is advertised.
+    pub deep_research_enabled: bool,
+    /// The model used for the research pipeline's verification and synthesis calls.
+    pub research_model: Option<String>,
+    /// The directory research reports are written under. Defaults to the first workspace root's
+    /// `.phoenix/outputs` directory.
+    pub research_output_root: Option<PathBuf>,
 }
 
 impl ToolPolicyConfig {
@@ -166,10 +174,42 @@ impl SandboxRuntime {
 fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
     let mut policy = PermissionPolicy::local_default();
     policy.read_only_mode = config.read_only;
+    // Network egress is off until the operator enables a tool that needs it. A tool the
+    // operator enabled is allowed explicitly: the opt-in *is* the consent, and a tool that
+    // is enabled but never offered would be dead configuration.
     policy.allow_network = false;
     policy.denied.extend(config.denied_tools.iter().cloned());
     if let Some(max_auto_risk) = config.max_auto_risk {
         policy.max_auto_risk = max_auto_risk;
+    }
+    for (enabled, tool, reason) in [
+        (
+            config.web_search_enabled,
+            "web_search",
+            "web search was explicitly enabled in [tools] web_search",
+        ),
+        (
+            config.image_generation_enabled,
+            "image_generate",
+            "image generation was explicitly enabled in [tools] image_generation",
+        ),
+        (
+            config.deep_research_enabled,
+            "deep_research",
+            "deep research was explicitly enabled in [tools] deep_research",
+        ),
+    ] {
+        if !enabled {
+            continue;
+        }
+        policy.allow_network = true;
+        policy.rules.insert(
+            tool.to_string(),
+            Rule {
+                action: PolicyAction::Allow,
+                reason: Some(reason.into()),
+            },
+        );
     }
     if config.shell_enabled() {
         let reason = "shell execution was explicitly enabled in [security] allow_shell with a bounded executable allowlist";
@@ -275,6 +315,9 @@ pub struct ToolRegistry {
     image_model: Option<String>,
     /// The configured model id used for image generation.
     image_model_id: Option<String>,
+    /// The model used for the research pipeline.
+    research_model: Option<String>,
+    research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
@@ -316,6 +359,8 @@ impl ToolRegistry {
             models: None,
             image_model: config.image_model.clone(),
             image_model_id: config.image_model.clone(),
+            research_model: config.research_model.clone(),
+            research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
@@ -436,6 +481,10 @@ impl ToolRegistry {
                 ).with_timeout_ms(120_000).with_max_output_bytes(16 * 1024).with_categories(&["image", "network"]),
             );
         }
+        // The deep research tool reaches the network and spends model calls, so it is opt-in.
+        if config.deep_research_enabled {
+            specs.push(crate::deep_research::deep_research_spec());
+        }
         if jail.is_some() && !config.read_only {
             specs.push(
                 ToolSpec::new(
@@ -526,6 +575,8 @@ impl ToolRegistry {
             models: None,
             image_model: config.image_model.clone(),
             image_model_id: config.image_model.clone(),
+            research_model: config.research_model.clone(),
+            research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
             specs,
             plugins: std::collections::HashMap::new(),
@@ -706,13 +757,18 @@ impl ToolRegistry {
         Ok(())
     }
 
+    /// The tools the model may call.
+    ///
+    /// A tool that the policy would *ask* about is not advertised: an approval is a decision
+    /// about a call the model has not made yet, and offering a capability the operator has not
+    /// enabled would defeat the point of the opt-in. `request_permissions` is the one
+    /// exception — it is advertised *while asking*, because calling it is what triggers the
+    /// approval.
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.specs
             .iter()
             .filter(|spec| match self.policy.evaluate(spec) {
                 ToolDecision::Allow => true,
-                // `request_permissions` is advertised *while asking*: calling it is what triggers
-                // the approval, so an `Ask` decision is its normal, visible state.
                 ToolDecision::Ask { .. } => spec.name == REQUEST_PERMISSIONS_TOOL,
                 ToolDecision::Deny { .. } => false,
             })
@@ -998,6 +1054,7 @@ impl ToolRegistry {
             "memory_write" => self.execute_memory_write(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
+            "deep_research" => self.execute_deep_research(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1345,6 +1402,57 @@ impl ToolRegistry {
                 ToolOutput::ok(rendered.join("\n")).with_structured(structured)
             }
             Err(error) => ToolOutput::error(format!("image generation failed: {error}")),
+        }
+    }
+
+    /// Run the staged research pipeline and write its report under the thread's outputs.
+    async fn execute_deep_research(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let question = match object.get("question").and_then(Value::as_str) {
+            Some(question) if !question.trim().is_empty() => question.trim().to_string(),
+            _ => return ToolOutput::error("`question` must be a non-empty string"),
+        };
+        let Some(models) = &self.models else {
+            return ToolOutput::error("deep research is not configured for this run");
+        };
+        let Some(model) = self.research_model.clone() else {
+            return ToolOutput::error("no research model is configured");
+        };
+        let thread_id = object.get("thread_id").and_then(Value::as_str);
+        let mut limits = phoenix_research::ResearchLimits::default();
+        if let Some(max_sources) = object.get("max_sources").and_then(Value::as_u64) {
+            limits.max_sources_per_pass = max_sources.clamp(1, 10) as usize;
+        }
+        if let Some(follow_ups) = object.get("max_gap_follow_ups").and_then(Value::as_u64) {
+            limits.max_gap_follow_ups = follow_ups.clamp(0, 3) as usize;
+        }
+        // The report is written under the first workspace root, in the thread's output
+        // directory. The path is not taken from the model.
+        let output_root = self.research_output_root.clone().or_else(|| {
+            self.jail
+                .as_ref()
+                .and_then(|jail| jail.roots().first().cloned())
+                .map(|root| root.join(".phoenix").join("outputs"))
+        });
+        let searcher = crate::deep_research::WebSearcher::new(self.web_search_backend.clone());
+        let completer = crate::deep_research::ModelCompleter::new(models.clone(), model);
+        match crate::deep_research::run(
+            searcher,
+            completer,
+            &question,
+            thread_id,
+            limits,
+            output_root.as_deref(),
+        )
+        .await
+        {
+            Ok(outcome) => {
+                let structured = outcome.to_json();
+                ToolOutput::ok(outcome.markdown).with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(format!("deep research failed: {error}")),
         }
     }
 
@@ -4699,5 +4807,69 @@ mod tests {
             )
             .await;
         assert!(unknown_recipient.is_error);
+    }
+
+    #[tokio::test]
+    async fn the_deep_research_tool_is_only_advertised_when_it_is_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .all(|spec| spec.name != "deep_research"));
+
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            deep_research_enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "deep_research"));
+    }
+
+    #[tokio::test]
+    async fn an_enabled_network_tool_is_offered_and_a_disabled_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            web_search_enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry.specs().iter().any(|spec| spec.name == "web_search"));
+        assert!(registry
+            .specs()
+            .iter()
+            .all(|spec| spec.name != "image_generate"));
+
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .all(|spec| spec.name != "web_search"));
+    }
+
+    #[tokio::test]
+    async fn deep_research_without_a_model_router_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            deep_research_enabled: true,
+            research_model: Some("test-model".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute("deep_research", &json!({"question": "is rust fast?"}))
+            .await;
+        assert!(output.is_error);
+        assert!(output.content.contains("not configured"));
     }
 }

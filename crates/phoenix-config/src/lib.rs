@@ -1303,6 +1303,14 @@ pub struct ToolsConfig {
     /// The `[[models]]` id used for image generation.
     #[serde(default)]
     pub image_model: Option<String>,
+    /// Whether the `deep_research` tool is available. Off by default: it reaches the network
+    /// and spends model calls.
+    #[serde(default)]
+    pub deep_research: bool,
+    /// The model used for the research pipeline's verification and synthesis calls. Defaults
+    /// to the configured default model.
+    #[serde(default)]
+    pub research_model: Option<String>,
 }
 
 impl Default for ToolsConfig {
@@ -1320,6 +1328,8 @@ impl Default for ToolsConfig {
             web_search_backend: default_web_search_backend(),
             image_generation: false,
             image_model: None,
+            deep_research: false,
+            research_model: None,
         }
     }
 }
