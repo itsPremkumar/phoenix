@@ -2783,18 +2783,24 @@ impl AgentRunner {
             // The clarification tool asks the user a question. It belongs to the agent
             // rather than to the registry: it is only meaningful in a live turn, where the
             // run can park and wait for the answer.
-            tool_specs.push(
-                ToolSpec::new(
-                    "clarify",
-                    "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
-                    json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
-                    RiskLevel::ReadOnly,
-                )
-                .with_timeout_ms(5_000)
-                .with_max_output_bytes(8 * 1024)
-                .with_categories(&["conversation"])
-                .with_idempotent(true),
-            );
+            //
+            // It is advertised only when the runner has tools at all. A tool-less runner
+            // — a planner decomposing a goal — has no conversation to ask a question in,
+            // and a tool it cannot use is a tool the model will try to use.
+            if !tool_specs.is_empty() {
+                tool_specs.push(
+                    ToolSpec::new(
+                        "clarify",
+                        "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
+                        json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    )
+                    .with_timeout_ms(5_000)
+                    .with_max_output_bytes(8 * 1024)
+                    .with_categories(&["conversation"])
+                    .with_idempotent(true),
+                );
+            }
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
             }

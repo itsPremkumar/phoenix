@@ -56,12 +56,18 @@ impl ModelRouter {
     ) -> PResult<crate::types::ChatResponse> {
         let mut failed: Vec<String> = Vec::new();
         for route in self.auxiliary.chain_without(primary_model, &failed) {
-            // A route names a provider, or the pseudo-provider `main`, which means "the
-            // provider that serves the default model".
+            // The model this hop asks. A named provider route names its own model; the
+            // `main` pseudo-route asks for the model the caller wanted.
+            let asked_model = if route.model.is_empty() {
+                request.model.clone()
+            } else {
+                route.model.clone()
+            };
             let adapter = match self.providers.get(&route.provider) {
                 Some(entry) => entry.adapter.clone(),
                 None if route.provider == "main" || route.provider == "fallback" => {
-                    match self.default_provider() {
+                    // The pseudo-provider means "the provider that serves this model".
+                    match self.provider_for(&asked_model) {
                         Some(adapter) => adapter,
                         None => {
                             failed.push(route.provider.clone());
@@ -77,10 +83,7 @@ impl ModelRouter {
                 }
             };
             let mut attempt = request.clone();
-            attempt.model = route.model.clone();
-            if attempt.model.is_empty() {
-                attempt.model = self.default_model.clone().unwrap_or_default();
-            }
+            attempt.model = asked_model;
             match adapter.complete(&attempt).await {
                 Ok(response) => return Ok(response),
                 Err(error) => {
@@ -95,10 +98,15 @@ impl ModelRouter {
         ))
     }
 
-    /// The provider that serves the default model.
-    fn default_provider(&self) -> Option<Arc<dyn ChatProvider>> {
-        let model = self.default_model.clone()?;
-        let provider_id = self.registry.providers_for(&model)?;
+    /// The provider that serves a model.
+    ///
+    /// The model is looked up in the registry, so the provider that answers a model is the
+    /// one the operator configured for it.
+    fn provider_for(&self, model: &str) -> Option<Arc<dyn ChatProvider>> {
+        if model.is_empty() {
+            return None;
+        }
+        let provider_id = self.registry.providers_for(model)?;
         self.providers
             .get(&provider_id)
             .map(|entry| entry.adapter.clone())
