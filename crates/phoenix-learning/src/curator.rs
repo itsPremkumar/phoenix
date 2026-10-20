@@ -202,11 +202,7 @@ impl Curator {
     ///
     /// The restored file is written back over the current one, and the change is recorded in
     /// the ledger so the restore itself is auditable.
-    pub fn restore_from_backup(
-        &self,
-        backup: &Path,
-        name: &str,
-    ) -> Result<bool, CuratorError> {
+    pub fn restore_from_backup(&self, backup: &Path, name: &str) -> Result<bool, CuratorError> {
         let Some(root) = self.library.user_root() else {
             return Ok(false);
         };
@@ -219,7 +215,12 @@ impl Curator {
         let before = std::fs::read_to_string(&target).unwrap_or_default();
         std::fs::create_dir_all(target.parent().unwrap())?;
         std::fs::write(&target, &content)?;
-        self.record(name, "restore", &content_hash(&before), &content_hash(&content))?;
+        self.record(
+            name,
+            "restore",
+            &content_hash(&before),
+            &content_hash(&content),
+        )?;
         Ok(true)
     }
 
@@ -264,7 +265,10 @@ impl Curator {
             return Ok(());
         };
         let entry = LedgerEntry {
-            id: format!("{name}-{action}-{}", content_hash(after).chars().take(8).collect::<String>()),
+            id: format!(
+                "{name}-{action}-{}",
+                content_hash(after).chars().take(8).collect::<String>()
+            ),
             at: Utc::now(),
             name: name.to_string(),
             action: action.to_string(),
@@ -365,7 +369,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let library = library(&root);
         library
-            .create("old", "---\nname: old\ndescription: a test skill\n---\nsteps\n", false)
+            .create(
+                "old",
+                "---\nname: old\ndescription: a test skill\n---\nsteps\n",
+                false,
+            )
             .unwrap();
         // The archive threshold is already past, so the skill is eligible at once.
         let now = Utc::now();
@@ -390,7 +398,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let library = library(&root);
         library
-            .create("pinned", "---\nname: pinned\ndescription: a test skill\n---\nsteps\n", false)
+            .create(
+                "pinned",
+                "---\nname: pinned\ndescription: a test skill\n---\nsteps\n",
+                false,
+            )
             .unwrap();
         library.set_pinned("pinned", true).unwrap();
         let curator = Curator::new(
@@ -432,7 +444,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let library = library(&root);
         library
-            .create("fresh", "---\nname: fresh\ndescription: a test skill\n---\nsteps\n", false)
+            .create(
+                "fresh",
+                "---\nname: fresh\ndescription: a test skill\n---\nsteps\n",
+                false,
+            )
             .unwrap();
         let curator = Curator::new(
             library,
@@ -472,7 +488,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let library = library(&root);
         library
-            .create("kept", "---\nname: kept\ndescription: a test skill\n---\noriginal\n", false)
+            .create(
+                "kept",
+                "---\nname: kept\ndescription: a test skill\n---\noriginal\n",
+                false,
+            )
             .unwrap();
         let curator = Curator::new(
             library,
@@ -498,7 +518,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let library = library(&root);
         library
-            .create("watched", "---\nname: watched\ndescription: a test skill\n---\nsteps\n", false)
+            .create(
+                "watched",
+                "---\nname: watched\ndescription: a test skill\n---\nsteps\n",
+                false,
+            )
             .unwrap();
         let curator = Curator::new(
             library,
@@ -509,7 +533,8 @@ mod tests {
         );
         curator.run(Utc::now()).unwrap();
         let entries = SkillLedger::new(&root).entries().unwrap();
-        assert!(entries.iter().any(|entry| entry.name == "watched"
-            && entry.action == "archive"));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.name == "watched" && entry.action == "archive"));
     }
 }

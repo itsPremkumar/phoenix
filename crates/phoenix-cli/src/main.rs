@@ -3,6 +3,7 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod acp;
 mod app_server;
 mod app_server_client;
 mod apply;
@@ -13,7 +14,6 @@ mod doctor;
 mod evolution;
 mod exec;
 mod execpolicy;
-mod acp;
 mod features;
 mod ide_context;
 mod jobs;

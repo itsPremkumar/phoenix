@@ -11,7 +11,10 @@ pub async fn run(args: JobsArgs) -> Result<()> {
     let scheduler = Scheduler::new(store, crate::setup::scheduler_config(&config));
     match args.command {
         JobsSubcommand::List => {
-            let jobs = scheduler.list_jobs().await.map_err(|e| anyhow::anyhow!(e.public_message()))?;
+            let jobs = scheduler
+                .list_jobs()
+                .await
+                .map_err(|e| anyhow::anyhow!(e.public_message()))?;
             if jobs.is_empty() {
                 println!("(no scheduled jobs)");
                 return Ok(());
@@ -19,7 +22,10 @@ pub async fn run(args: JobsArgs) -> Result<()> {
             for job in jobs {
                 println!(
                     "{:<28} {:<24} {:<10} next {}",
-                    job.id, job.name, job.state.as_str(), job.next_run_at
+                    job.id,
+                    job.name,
+                    job.state.as_str(),
+                    job.next_run_at
                 );
             }
         }
@@ -46,18 +52,30 @@ pub async fn run(args: JobsArgs) -> Result<()> {
                 .create_job(&request, None)
                 .await
                 .map_err(|e| anyhow::anyhow!(e.public_message()))?;
-            println!("Created job {}; it next fires at {}.", job.id, job.next_run_at);
+            println!(
+                "Created job {}; it next fires at {}.",
+                job.id, job.next_run_at
+            );
         }
         JobsSubcommand::Pause { id } => {
-            scheduler.pause_job(&id).await.map_err(|e| anyhow::anyhow!(e.public_message()))?;
+            scheduler
+                .pause_job(&id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.public_message()))?;
             println!("Paused {id}");
         }
         JobsSubcommand::Resume { id } => {
-            scheduler.resume_job(&id).await.map_err(|e| anyhow::anyhow!(e.public_message()))?;
+            scheduler
+                .resume_job(&id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.public_message()))?;
             println!("Resumed {id}");
         }
         JobsSubcommand::Remove { id } => {
-            let removed = scheduler.remove_job(&id).await.map_err(|e| anyhow::anyhow!(e.public_message()))?;
+            let removed = scheduler
+                .remove_job(&id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.public_message()))?;
             if removed {
                 println!("Removed {id}");
             } else {
@@ -76,7 +94,9 @@ pub async fn run(args: JobsArgs) -> Result<()> {
             for run in runs {
                 println!(
                     "{}  {}  {}",
-                    run.scheduled_instant, run.status, run.detail.as_deref().unwrap_or("")
+                    run.scheduled_instant,
+                    run.status,
+                    run.detail.as_deref().unwrap_or("")
                 );
             }
         }

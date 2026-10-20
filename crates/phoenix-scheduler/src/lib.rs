@@ -95,18 +95,17 @@ impl Scheduler {
         request: &JobRequest,
         owner_id: Option<&str>,
     ) -> Result<ScheduledJob> {
-        let parsed = parse(&request.schedule).map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        let parsed =
+            parse(&request.schedule).map_err(|error| PhoenixError::Invalid(error.to_string()))?;
         if request.prompt.trim().is_empty() {
             return Err(PhoenixError::Invalid(
                 "a scheduled job requires a prompt".to_string(),
             ));
         }
         let now = Utc::now();
-        let next = parsed
-            .next_after(now)
-            .ok_or_else(|| {
-                PhoenixError::Invalid("the schedule will never fire again".to_string())
-            })?;
+        let next = parsed.next_after(now).ok_or_else(|| {
+            PhoenixError::Invalid("the schedule will never fire again".to_string())
+        })?;
         let stored = parsed.to_stored(&request.schedule);
         let job_id = format!("job-{}", uuid_like());
         let new_job = NewScheduledJob {
@@ -151,12 +150,16 @@ impl Scheduler {
 
     /// Pause a job.
     pub async fn pause_job(&self, id: &str) -> Result<()> {
-        self.store.set_scheduled_job_state(id, JobState::Paused).await
+        self.store
+            .set_scheduled_job_state(id, JobState::Paused)
+            .await
     }
 
     /// Resume a job.
     pub async fn resume_job(&self, id: &str) -> Result<()> {
-        self.store.set_scheduled_job_state(id, JobState::Active).await
+        self.store
+            .set_scheduled_job_state(id, JobState::Active)
+            .await
     }
 
     /// Remove a job.
@@ -311,7 +314,10 @@ mod tests {
     #[tokio::test]
     async fn a_job_is_created_with_a_parsed_schedule() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 2h"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 2h"), None)
+            .await
+            .unwrap();
         assert_eq!(job.schedule_kind, "every");
         assert_eq!(job.schedule_interval_seconds, Some(7_200));
         assert_eq!(job.state, JobState::Active);
@@ -320,7 +326,10 @@ mod tests {
     #[tokio::test]
     async fn an_unrecognised_schedule_is_refused_at_creation() {
         let (_dir, scheduler) = scheduler().await;
-        assert!(scheduler.create_job(&request("whenever"), None).await.is_err());
+        assert!(scheduler
+            .create_job(&request("whenever"), None)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -334,7 +343,10 @@ mod tests {
     #[tokio::test]
     async fn a_due_job_is_claimed_once() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         // The job was created to fire in the future, so move it into the past.
         let now = Utc::now();
         let claimed = scheduler.claim_due(now).await.unwrap();
@@ -349,7 +361,10 @@ mod tests {
     #[tokio::test]
     async fn a_paused_job_is_not_due() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         scheduler.pause_job(&job.id).await.unwrap();
         let future = Utc::now() + Duration::minutes(10);
         assert!(scheduler.claim_due(future).await.unwrap().is_empty());
@@ -358,7 +373,10 @@ mod tests {
     #[tokio::test]
     async fn a_job_can_be_paused_and_resumed() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         scheduler.pause_job(&job.id).await.unwrap();
         assert_eq!(
             scheduler.get_job(&job.id).await.unwrap().unwrap().state,
@@ -374,7 +392,10 @@ mod tests {
     #[tokio::test]
     async fn a_removed_job_is_gone() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         assert!(scheduler.remove_job(&job.id).await.unwrap());
         assert!(scheduler.get_job(&job.id).await.unwrap().is_none());
     }
@@ -382,7 +403,10 @@ mod tests {
     #[tokio::test]
     async fn a_chained_job_quotes_the_previous_output_as_untrusted_data() {
         let (_dir, scheduler) = scheduler().await;
-        let first = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let first = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         let mut second_request = request("every 1m");
         second_request.context_from = Some(first.id.clone());
         let second = scheduler.create_job(&second_request, None).await.unwrap();
@@ -411,7 +435,10 @@ mod tests {
     #[tokio::test]
     async fn a_job_without_a_predecessor_uses_its_own_prompt() {
         let (_dir, scheduler) = scheduler().await;
-        let job = scheduler.create_job(&request("every 1m"), None).await.unwrap();
+        let job = scheduler
+            .create_job(&request("every 1m"), None)
+            .await
+            .unwrap();
         assert_eq!(scheduler.build_prompt(&job).await.unwrap(), job.prompt);
     }
 }

@@ -190,7 +190,9 @@ impl SandboxRuntime {
 pub fn is_bridge_tool(name: &str) -> bool {
     matches!(
         name,
-        tool_search::TOOL_SEARCH_NAME | tool_search::TOOL_DESCRIBE_NAME | tool_search::TOOL_CALL_NAME
+        tool_search::TOOL_SEARCH_NAME
+            | tool_search::TOOL_DESCRIBE_NAME
+            | tool_search::TOOL_CALL_NAME
     )
 }
 
@@ -521,7 +523,8 @@ impl ToolRegistry {
         }
         // The session search tool is advertised only when a store is available. It reads the
         // agent's own past conversations, so it needs the durable store.
-        if config.store.is_some() {            specs.push(
+        if config.store.is_some() {
+            specs.push(
                 ToolSpec::new(
                     "session_search",
                     "Search the agent's own past conversations. With `query`, it returns the messages that match, best first. With `session_id`, it returns that session. With `session_id` and `around_message_id`, it returns the window around that message. With no arguments, it lists the sessions. The results are real transcript rows, not summaries.",
@@ -966,7 +969,10 @@ impl ToolRegistry {
         // just because the model reached it through the discovery bridge.
         if spec.name == tool_search::TOOL_CALL_NAME {
             if let Some(inner) = arguments.get("name").and_then(Value::as_str) {
-                if let Some(inner_spec) = self.specs.iter().find(|inner_spec| inner_spec.name == inner)
+                if let Some(inner_spec) = self
+                    .specs
+                    .iter()
+                    .find(|inner_spec| inner_spec.name == inner)
                 {
                     let inner_decision = self.policy.evaluate(inner_spec);
                     if matches!(inner_decision, ToolDecision::Deny { .. }) {
@@ -1285,7 +1291,13 @@ impl ToolRegistry {
     /// A result that does not fit is cut to a head-and-tail window, and the omitted middle
     /// is written to `.phoenix/spill/<run>/<call>.txt`. The model can read that file back
     /// with `fs_read`, so a truncated result is never a dead end.
-    fn spill_output(&self, tool: &str, call_id: &str, output: ToolOutput, budget: usize) -> ToolOutput {
+    fn spill_output(
+        &self,
+        tool: &str,
+        call_id: &str,
+        output: ToolOutput,
+        budget: usize,
+    ) -> ToolOutput {
         if output.content.len() <= budget {
             return output;
         }
@@ -1384,13 +1396,11 @@ impl ToolRegistry {
             return ToolOutput::error(format!("no tool named `{name}` is available"));
         };
         let described = tool_search::describe(&spec);
-        ToolOutput::ok(
-            format!(
-                "{}\n\nArguments:\n{}",
-                spec.description,
-                serde_json::to_string_pretty(&spec.input_schema).unwrap_or_else(|_| "{}".into())
-            ),
-        )
+        ToolOutput::ok(format!(
+            "{}\n\nArguments:\n{}",
+            spec.description,
+            serde_json::to_string_pretty(&spec.input_schema).unwrap_or_else(|_| "{}".into())
+        ))
         .with_structured(described)
     }
 
@@ -1403,11 +1413,7 @@ impl ToolRegistry {
     /// The approval state is carried through: the outer call was decided using the *inner*
     /// tool's risk, so an approval the operator granted for that inner call is what the
     /// inner call needs.
-    async fn execute_tool_call(
-        &self,
-        arguments: &Value,
-        approval: ApprovalState,
-    ) -> ToolOutput {
+    async fn execute_tool_call(&self, arguments: &Value, approval: ApprovalState) -> ToolOutput {
         let Some(name) = arguments.get("name").and_then(Value::as_str) else {
             return ToolOutput::error("`name` is required");
         };
@@ -1429,10 +1435,12 @@ impl ToolRegistry {
         // The inner call is boxed: the dispatch path reaches this handler, which dispatches
         // again. The recursion terminates at run time because a bridge tool may never call
         // another bridge tool, but the type of the future must be finite.
-        let outcome = Box::pin(self.invoke(
-            ToolInvocation::new("tool_call", name.to_string(), inner_arguments)
-                .with_approval(approval),
-        ))
+        let outcome = Box::pin(
+            self.invoke(
+                ToolInvocation::new("tool_call", name.to_string(), inner_arguments)
+                    .with_approval(approval),
+            ),
+        )
         .await;
         outcome.into_parts().0
     }
@@ -1941,7 +1949,10 @@ impl ToolRegistry {
                 .with_structured(structured)
             }
             "add" => {
-                let prompt = object.get("prompt").and_then(Value::as_str).unwrap_or_default();
+                let prompt = object
+                    .get("prompt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 let schedule = object
                     .get("schedule")
                     .and_then(Value::as_str)
@@ -1990,7 +2001,9 @@ impl ToolRegistry {
                                 .map(|run| {
                                     format!(
                                         "- {} at {}: {}",
-                                        run.scheduled_instant, run.status, run.detail.as_deref().unwrap_or("")
+                                        run.scheduled_instant,
+                                        run.status,
+                                        run.detail.as_deref().unwrap_or("")
                                     )
                                 })
                                 .collect::<Vec<_>>();
@@ -2034,7 +2047,10 @@ impl ToolRegistry {
                 .get("around_message_id")
                 .and_then(Value::as_str)
                 .map(|value| value.to_string()),
-            limit: object.get("limit").and_then(Value::as_u64).map(|v| v as usize),
+            limit: object
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize),
             after: object
                 .get("after")
                 .and_then(Value::as_str)
@@ -3769,9 +3785,7 @@ mod tests {
         })
         .unwrap();
         registry
-            .register_plugin_tool(Arc::new(SkillManageTool::new(&[
-                dir.path().to_path_buf()
-            ])))
+            .register_plugin_tool(Arc::new(SkillManageTool::new(&[dir.path().to_path_buf()])))
             .unwrap();
         let skill_text = "---\nname: proposed\ndescription: proposal\n---\n\nDo the task safely.\n";
 
@@ -5412,7 +5426,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry.specs().iter().any(|spec| spec.name == "web_search"));
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "web_search"));
         assert!(registry
             .specs()
             .iter()
@@ -5592,7 +5609,10 @@ mod tests {
     fn the_bridge_keeps_the_deferred_tool_in_the_registry() {
         let dir = tempfile::tempdir().unwrap();
         let registry = registry_with_bridge(dir.path());
-        assert!(registry.specs().iter().any(|spec| spec.name == "web_search"));
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "web_search"));
         let plan = registry.tool_search_plan();
         assert!(plan.deferred.iter().any(|spec| spec.name == "web_search"));
     }
@@ -5718,7 +5738,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(!without.specs().iter().any(|spec| spec.name == "session_search"));
+        assert!(!without
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "session_search"));
 
         let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
         let with = ToolRegistry::with_policy(&ToolPolicyConfig {
@@ -5727,7 +5750,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(with.specs().iter().any(|spec| spec.name == "session_search"));
+        assert!(with
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "session_search"));
     }
 
     #[tokio::test]
@@ -5800,10 +5826,8 @@ mod tests {
             .any(|spec| spec.name == "cronjob_manage"));
 
         let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let scheduler = phoenix_scheduler::Scheduler::new(
-            store,
-            phoenix_scheduler::SchedulerConfig::default(),
-        );
+        let scheduler =
+            phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
         let with = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             scheduler: Some(Arc::new(scheduler)),
@@ -5820,10 +5844,8 @@ mod tests {
     async fn cronjob_manage_creates_and_lists_a_job() {
         let dir = tempfile::tempdir().unwrap();
         let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let scheduler = phoenix_scheduler::Scheduler::new(
-            store,
-            phoenix_scheduler::SchedulerConfig::default(),
-        );
+        let scheduler =
+            phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             scheduler: Some(Arc::new(scheduler)),
@@ -5855,10 +5877,8 @@ mod tests {
     async fn cronjob_manage_refuses_a_schedule_it_cannot_parse() {
         let dir = tempfile::tempdir().unwrap();
         let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let scheduler = phoenix_scheduler::Scheduler::new(
-            store,
-            phoenix_scheduler::SchedulerConfig::default(),
-        );
+        let scheduler =
+            phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             scheduler: Some(Arc::new(scheduler)),

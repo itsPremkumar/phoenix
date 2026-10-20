@@ -42,7 +42,11 @@ pub struct CompactionPlan {
 ///
 /// `keep_recent` is how many of the newest messages survive. The protected head is always
 /// kept as well. `None` means the conversation is short enough and needs no compaction.
-pub fn plan(history: &[Message], keep_recent: usize, protected_head: usize) -> Option<CompactionPlan> {
+pub fn plan(
+    history: &[Message],
+    keep_recent: usize,
+    protected_head: usize,
+) -> Option<CompactionPlan> {
     if history.is_empty() {
         return None;
     }

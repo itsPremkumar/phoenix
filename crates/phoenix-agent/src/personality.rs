@@ -174,11 +174,7 @@ pub fn catalogue(user_defined: &BTreeMap<String, String>) -> Vec<Personality> {
                 existing.system_prompt = prompt.clone();
                 existing.description = "operator-defined".to_string();
             }
-            None => catalogue.push(Personality::new(
-                name,
-                "operator-defined",
-                prompt,
-            )),
+            None => catalogue.push(Personality::new(name, "operator-defined", prompt)),
         }
     }
     catalogue
@@ -241,7 +237,11 @@ mod tests {
     fn every_builtin_has_a_description_and_an_overlay() {
         for personality in builtin_personalities() {
             assert!(!personality.description.is_empty(), "{}", personality.name);
-            assert!(!personality.system_prompt.is_empty(), "{}", personality.name);
+            assert!(
+                !personality.system_prompt.is_empty(),
+                "{}",
+                personality.name
+            );
         }
     }
 }

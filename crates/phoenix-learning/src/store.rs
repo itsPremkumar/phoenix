@@ -147,25 +147,27 @@ impl MemoryStore {
 
     /// Read both targets as a frozen snapshot.
     pub fn snapshot(&self) -> Result<(Vec<MemoryEntry>, Vec<MemoryEntry>), MemoryStoreError> {
-        Ok((self.read(StoreTarget::Memory)?, self.read(StoreTarget::User)?))
+        Ok((
+            self.read(StoreTarget::Memory)?,
+            self.read(StoreTarget::User)?,
+        ))
     }
 
     /// Append an entry.
     ///
     /// The cap is enforced on write: an entry that would push the file past its limit is
     /// refused, so the file never has to be trimmed at read time.
-    pub fn append(
-        &self,
-        target: StoreTarget,
-        entry: &MemoryEntry,
-    ) -> Result<(), MemoryStoreError> {
+    pub fn append(&self, target: StoreTarget, entry: &MemoryEntry) -> Result<(), MemoryStoreError> {
         let content = entry.content.trim();
         if content.is_empty() {
             return Err(MemoryStoreError::Empty);
         }
         let mut entries = self.read(target)?;
         let limit = target.char_limit();
-        let projected = entries.iter().map(|entry| entry.content.len() + 2).sum::<usize>()
+        let projected = entries
+            .iter()
+            .map(|entry| entry.content.len() + 2)
+            .sum::<usize>()
             + content.len()
             + 2;
         if projected > limit {
@@ -350,8 +352,12 @@ mod tests {
     fn an_entry_is_replaced_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let store = MemoryStore::new(dir.path());
-        store.append(StoreTarget::Memory, &MemoryEntry::new("old fact")).unwrap();
-        store.append(StoreTarget::Memory, &MemoryEntry::new("other")).unwrap();
+        store
+            .append(StoreTarget::Memory, &MemoryEntry::new("old fact"))
+            .unwrap();
+        store
+            .append(StoreTarget::Memory, &MemoryEntry::new("other"))
+            .unwrap();
         store
             .replace(StoreTarget::Memory, "old fact", "new fact")
             .unwrap();
@@ -364,8 +370,12 @@ mod tests {
     fn an_entry_is_removed() {
         let dir = tempfile::tempdir().unwrap();
         let store = MemoryStore::new(dir.path());
-        store.append(StoreTarget::Memory, &MemoryEntry::new("old fact")).unwrap();
-        store.append(StoreTarget::Memory, &MemoryEntry::new("other")).unwrap();
+        store
+            .append(StoreTarget::Memory, &MemoryEntry::new("old fact"))
+            .unwrap();
+        store
+            .append(StoreTarget::Memory, &MemoryEntry::new("other"))
+            .unwrap();
         store.remove(StoreTarget::Memory, "old fact").unwrap();
         let entries = store.read(StoreTarget::Memory).unwrap();
         assert_eq!(entries.len(), 1);

@@ -175,7 +175,11 @@ pub fn parse(text: &str) -> Result<Schedule, ScheduleError> {
 /// Parse a duration such as `30s`, `5m`, `2h` or `1d`.
 pub fn parse_duration(text: &str) -> Option<Duration> {
     let trimmed = text.trim().to_lowercase();
-    let (digits, unit) = trimmed.split_at(trimmed.find(|c: char| !c.is_ascii_digit()).unwrap_or(trimmed.len()));
+    let (digits, unit) = trimmed.split_at(
+        trimmed
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(trimmed.len()),
+    );
     let value: i64 = digits.parse().ok()?;
     if value <= 0 {
         return None;
@@ -461,12 +465,17 @@ mod tests {
     use super::*;
 
     fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     #[test]
     fn a_duration_is_parsed() {
-        assert_eq!(parse("30m").unwrap(), Schedule::Every(Duration::minutes(30)));
+        assert_eq!(
+            parse("30m").unwrap(),
+            Schedule::Every(Duration::minutes(30))
+        );
         assert_eq!(parse("2h").unwrap(), Schedule::Every(Duration::hours(2)));
         assert_eq!(parse("1d").unwrap(), Schedule::Every(Duration::days(1)));
     }
@@ -509,10 +518,7 @@ mod tests {
 
     #[test]
     fn an_unrecognised_schedule_is_refused() {
-        assert!(matches!(
-            parse("whenever"),
-            Err(ScheduleError::Unknown(_))
-        ));
+        assert!(matches!(parse("whenever"), Err(ScheduleError::Unknown(_))));
         assert!(matches!(parse(""), Err(ScheduleError::Empty)));
     }
 
@@ -567,14 +573,23 @@ mod tests {
 
     #[test]
     fn a_clock_time_is_parsed_in_several_shapes() {
-        assert_eq!(parse_clock_time("9am"), Some(ClockTime { hour: 9, minute: 0 }));
+        assert_eq!(
+            parse_clock_time("9am"),
+            Some(ClockTime { hour: 9, minute: 0 })
+        );
         assert_eq!(
             parse_clock_time("09:30"),
-            Some(ClockTime { hour: 9, minute: 30 })
+            Some(ClockTime {
+                hour: 9,
+                minute: 30
+            })
         );
         assert_eq!(
             parse_clock_time("9:30pm"),
-            Some(ClockTime { hour: 21, minute: 30 })
+            Some(ClockTime {
+                hour: 21,
+                minute: 30
+            })
         );
         assert_eq!(
             parse_clock_time("12:00am"),

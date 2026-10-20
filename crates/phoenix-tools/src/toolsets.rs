@@ -233,7 +233,14 @@ pub fn builtin_toolsets() -> Vec<Toolset> {
         Toolset::new(
             "read",
             "Read-only inspection of the workspace.",
-            &["fs_read", "fs_list_dir", "fs_find", "fs_grep", "view_image", "skill"],
+            &[
+                "fs_read",
+                "fs_list_dir",
+                "fs_find",
+                "fs_grep",
+                "view_image",
+                "skill",
+            ],
             &[],
         ),
         Toolset::new(
@@ -372,9 +379,9 @@ mod tests {
     fn every_builtin_toolset_resolves() {
         let registry = ToolsetRegistry::new();
         for name in registry.names() {
-            registry
-                .resolve(&name)
-                .unwrap_or_else(|error| panic!("builtin toolset `{name}` does not resolve: {error}"));
+            registry.resolve(&name).unwrap_or_else(|error| {
+                panic!("builtin toolset `{name}` does not resolve: {error}")
+            });
         }
     }
 

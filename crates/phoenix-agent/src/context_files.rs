@@ -237,10 +237,7 @@ pub fn scan_all(content: &str) -> Vec<(&'static str, &'static str)> {
 /// a line boundary so a half-written instruction is never shown. A file that matches a
 /// threat pattern is refused when it came from the working directory, and warned about when
 /// the operator wrote it themselves.
-pub fn load_context_files(
-    cwd: &Path,
-    config: &ContextFileConfig,
-) -> ContextFiles {
+pub fn load_context_files(cwd: &Path, config: &ContextFileConfig) -> ContextFiles {
     let mut result = ContextFiles::default();
     if !config.enabled {
         return result;
@@ -332,8 +329,7 @@ pub fn phoenix_home() -> Option<PathBuf> {
     std::env::var_os("APPDATA")
         .map(|base| PathBuf::from(base).join("phoenix"))
         .or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(|base| PathBuf::from(base).join("phoenix"))
+            std::env::var_os("XDG_CONFIG_HOME").map(|base| PathBuf::from(base).join("phoenix"))
         })
         .or_else(|| {
             std::env::var_os("HOME").map(|base| PathBuf::from(base).join(".config").join("phoenix"))
@@ -515,7 +511,9 @@ mod tests {
         let files = load_context_files(dir.path(), &config);
         assert!(files.loaded[0].truncated);
         assert!(files.loaded[0].content.chars().count() <= 130);
-        assert!(files.loaded[0].content.ends_with("[context file truncated]"));
+        assert!(files.loaded[0]
+            .content
+            .ends_with("[context file truncated]"));
     }
 
     #[test]
@@ -537,7 +535,11 @@ mod tests {
     fn a_subdirectory_hint_is_loaded_from_the_working_root() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
-        write(&dir.path().join("src"), "AGENTS.md", "This package uses snake_case.");
+        write(
+            &dir.path().join("src"),
+            "AGENTS.md",
+            "This package uses snake_case.",
+        );
         let hint = subdirectory_hint(dir.path(), &dir.path().join("src").join("main.rs"));
         assert!(hint.is_some());
         assert!(hint.unwrap().contains("snake_case"));

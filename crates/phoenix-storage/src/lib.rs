@@ -2,8 +2,8 @@ pub mod board;
 pub mod capability;
 pub mod cognitive;
 pub mod evolution;
-pub mod groups;
 pub mod goals;
+pub mod groups;
 pub mod identity;
 pub mod operations;
 pub mod ownership;
@@ -21,24 +21,24 @@ pub mod workforce_surface;
 pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
-pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
 pub use ownership::{OwnedResource, Ownership, LEGACY_OWNER};
-pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
-pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
 pub use queue::QueuedMessage;
+pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
+pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
     SkillTierRow, SkillUsageRow,

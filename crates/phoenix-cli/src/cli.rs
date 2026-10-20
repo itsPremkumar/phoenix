@@ -240,7 +240,6 @@ pub struct AuthRevokeArgs {
     pub token_id: String,
 }
 
-
 #[derive(Debug, Args)]
 pub struct SkillsArgs {
     #[command(subcommand)]
@@ -344,7 +343,8 @@ pub enum JobsSubcommand {
 }
 
 #[derive(Debug, Args)]
-pub struct LearnArgs {    #[command(subcommand)]
+pub struct LearnArgs {
+    #[command(subcommand)]
     pub command: LearnSubcommand,
     /// Include this workspace's .phoenix/skills directory alongside user skills.
     #[arg(long)]

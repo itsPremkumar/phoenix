@@ -1258,9 +1258,9 @@ impl Config {
         for provider in &self.providers {
             let mut provider = provider.clone();
             if let Some(name) = &provider.profile {
-                let profile = registry.get(name).ok_or_else(|| {
-                    format!("`{name}` is not a known provider profile")
-                })?;
+                let profile = registry
+                    .get(name)
+                    .ok_or_else(|| format!("`{name}` is not a known provider profile"))?;
                 apply_profile(&mut provider, profile)?;
             }
             resolved.push(provider);
@@ -2529,9 +2529,7 @@ read_only = true
         let mut config = Config::default();
         config.tools.tool_search = "sometimes".into();
         let errors = config.validate();
-        assert!(errors
-            .iter()
-            .any(|error| error.path == "tools.tool_search"));
+        assert!(errors.iter().any(|error| error.path == "tools.tool_search"));
     }
 
     #[test]
@@ -2553,8 +2551,7 @@ read_only = true
         let errors = config.validate();
         assert!(errors
             .iter()
-            .any(|error| error.path == "tools.enabled_toolsets"
-                && error.message.contains("nope")));
+            .any(|error| error.path == "tools.enabled_toolsets" && error.message.contains("nope")));
     }
 
     #[test]
@@ -2616,8 +2613,7 @@ read_only = true
         });
         let resolved = config.resolve_providers().unwrap();
         assert_eq!(
-            resolved[0].base_url,
-            "https://api.openai.com/v1",
+            resolved[0].base_url, "https://api.openai.com/v1",
             "the profile's base URL should have been applied"
         );
     }

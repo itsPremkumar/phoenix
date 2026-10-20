@@ -141,8 +141,8 @@ pub enum ManifestError {
 pub fn load_manifest(path: &Path) -> Result<ExternalPluginManifest, ManifestError> {
     let contents = std::fs::read_to_string(path)
         .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
-    let manifest: ExternalPluginManifest = toml::from_str(&contents)
-        .map_err(|error| ManifestError::Malformed(error.to_string()))?;
+    let manifest: ExternalPluginManifest =
+        toml::from_str(&contents).map_err(|error| ManifestError::Malformed(error.to_string()))?;
     validate_manifest(&manifest, path.parent().and_then(Path::file_name))?;
     Ok(manifest)
 }
@@ -167,10 +167,7 @@ pub fn validate_manifest(
     if let Some(directory) = directory_name {
         let directory = directory.to_string_lossy().to_string();
         if manifest.id != directory {
-            return Err(ManifestError::IdMismatch(
-                manifest.id.clone(),
-                directory,
-            ));
+            return Err(ManifestError::IdMismatch(manifest.id.clone(), directory));
         }
     }
     for permission in &manifest.permissions {
@@ -230,8 +227,8 @@ pub fn hash_directory(root: &Path) -> Result<String, ManifestError> {
     for (relative, path) in files {
         digest.update(relative.as_bytes());
         digest.update([0]);
-        let bytes = std::fs::read(&path)
-            .map_err(|error| ManifestError::Unreadable(error.to_string()))?;
+        let bytes =
+            std::fs::read(&path).map_err(|error| ManifestError::Unreadable(error.to_string()))?;
         digest.update(&bytes);
         digest.update([0]);
     }
@@ -296,7 +293,10 @@ mod tests {
     #[test]
     fn a_valid_manifest_is_read() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write_plugin(dir.path(), "demo", r#"
+        let path = write_plugin(
+            dir.path(),
+            "demo",
+            r#"
 id = "demo"
 version = "1.0.0"
 description = "A demo plugin."
@@ -305,7 +305,8 @@ command = "demo-server"
 [[tools]]
 name = "demo_tool"
 description = "Does a demo thing."
-"#);
+"#,
+        );
         let manifest = load_manifest(&path).unwrap();
         assert_eq!(manifest.id, "demo");
         assert_eq!(manifest.tools.len(), 1);
@@ -474,10 +475,7 @@ command = "x"
             sha256: String::new(),
             subdir: None,
         };
-        assert!(matches!(
-            check_pin(&entry),
-            Err(ManifestError::Unpinned(_))
-        ));
+        assert!(matches!(check_pin(&entry), Err(ManifestError::Unpinned(_))));
     }
 
     #[test]

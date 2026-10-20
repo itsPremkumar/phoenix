@@ -47,7 +47,6 @@ pub enum PromptCapability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCapabilities {
-
     /// Whether the agent can load a session from history.
     pub load_session: bool,
     /// Whether the agent can resume a session.
@@ -76,7 +75,6 @@ impl Default for AgentCapabilities {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCard {
-
     /// The agent's name.
     pub name: String,
     /// The protocol version the agent speaks.
@@ -106,7 +104,6 @@ impl AgentCard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMode {
-
     /// The mode's id.
     pub id: String,
     /// The mode's name, for the user.
@@ -129,7 +126,6 @@ impl Default for SessionMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
-
     pub model_id: String,
     pub name: String,
 }
@@ -141,23 +137,17 @@ pub enum ContentBlock {
     /// Plain text.
     Text { text: String },
     /// An image, as base64.
-    Image {
-        data: String,
-        mime_type: String,
-    },
+    Image { data: String, mime_type: String },
     /// A link to a resource.
     ResourceLink { uri: String, name: Option<String> },
     /// A resource, inline.
-    Resource {
-        resource: ResourceContents,
-    },
+    Resource { resource: ResourceContents },
 }
 
 /// The contents of a resource.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceContents {
-
     pub uri: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -171,7 +161,6 @@ pub struct ResourceContents {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptRequest {
-
     /// The session the prompt belongs to.
     pub session_id: String,
     /// The prompt's content.
@@ -185,7 +174,6 @@ pub struct PromptRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolInfo {
-
     pub name: String,
     pub description: String,
     #[serde(default)]
@@ -208,7 +196,6 @@ pub enum SessionState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
-
     pub session_id: String,
     pub state: SessionState,
     /// The session's title, when it has one.
@@ -241,7 +228,6 @@ pub const SUPPORTED_METHODS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
-
     #[serde(default)]
     pub jsonrpc: String,
     /// The request's id. A notification has none.
@@ -280,7 +266,6 @@ impl Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Response {
-
     pub jsonrpc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Value>,
@@ -316,7 +301,6 @@ impl Response {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Error {
-
     /// The error's code.
     pub code: i64,
     /// The error's message.
@@ -440,14 +424,12 @@ impl AcpAgent {
         }
         match result {
             Ok(value) => Dispatch::Value(
-                serde_json::to_value(Response::ok(request.id.clone(), value)).unwrap_or(Value::Null),
+                serde_json::to_value(Response::ok(request.id.clone(), value))
+                    .unwrap_or(Value::Null),
             ),
             Err(error) => Dispatch::Value(
-                serde_json::to_value(Response::fail(
-                    request.id.clone(),
-                    Self::to_error(&error),
-                ))
-                .unwrap_or(Value::Null),
+                serde_json::to_value(Response::fail(request.id.clone(), Self::to_error(&error)))
+                    .unwrap_or(Value::Null),
             ),
         }
     }
@@ -576,7 +558,9 @@ impl AcpAgent {
                     .and_then(Value::as_str)
                     .ok_or_else(|| AcpError::Refused("`modeId` is required".into()))?;
                 if !self.card.modes.iter().any(|mode| mode.id == mode_id) {
-                    return Err(AcpError::Refused(format!("`{mode_id}` is not a mode this agent offers")));
+                    return Err(AcpError::Refused(format!(
+                        "`{mode_id}` is not a mode this agent offers"
+                    )));
                 }
                 let Some(session) = self.sessions.get_mut(session_id) else {
                     return Err(AcpError::NoSuchSession(session_id.to_string()));
@@ -593,7 +577,12 @@ impl AcpAgent {
                     .get("modelId")
                     .and_then(Value::as_str)
                     .ok_or_else(|| AcpError::Refused("`modelId` is required".into()))?;
-                if !self.card.models.iter().any(|model| model.model_id == model_id) {
+                if !self
+                    .card
+                    .models
+                    .iter()
+                    .any(|model| model.model_id == model_id)
+                {
                     return Err(AcpError::Refused(format!(
                         "`{model_id}` is not a model this agent offers"
                     )));
@@ -617,7 +606,10 @@ impl AcpAgent {
 
     /// The prompt history of a session.
     pub fn history(&self, session_id: &str) -> &[ContentBlock] {
-        self.history.get(session_id).map(Vec::as_slice).unwrap_or(&[])
+        self.history
+            .get(session_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Turn a protocol failure into a JSON-RPC error.
@@ -698,7 +690,10 @@ mod tests {
             json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "hello"}]}),
         );
         assert_eq!(response["result"]["state"], "running");
-        assert_eq!(agent.session(&session_id).unwrap().state, SessionState::Running);
+        assert_eq!(
+            agent.session(&session_id).unwrap().state,
+            SessionState::Running
+        );
         assert_eq!(agent.history(&session_id).len(), 1);
     }
 
@@ -741,8 +736,15 @@ mod tests {
             "session/prompt",
             json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "one"}]}),
         );
-        call(&mut agent, "session/cancel", json!({"sessionId": session_id}));
-        assert_eq!(agent.session(&session_id).unwrap().state, SessionState::Idle);
+        call(
+            &mut agent,
+            "session/cancel",
+            json!({"sessionId": session_id}),
+        );
+        assert_eq!(
+            agent.session(&session_id).unwrap().state,
+            SessionState::Idle
+        );
     }
 
     #[test]

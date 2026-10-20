@@ -233,11 +233,8 @@ impl Store {
         let id = id.to_string();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
-                conn.execute(
-                    "DELETE FROM scheduled_runs WHERE job_id = ?1",
-                    params![id],
-                )
-                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                conn.execute("DELETE FROM scheduled_runs WHERE job_id = ?1", params![id])
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let removed = conn
                     .execute("DELETE FROM scheduled_jobs WHERE id = ?1", params![id])
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -353,7 +350,11 @@ impl Store {
     }
 
     /// The occurrence ledger of a job, newest first.
-    pub async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
+    pub async fn list_scheduled_runs(
+        &self,
+        job_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ScheduledRun>> {
         let pool = self.pool.clone();
         let job_id = job_id.to_string();
         tokio::task::spawn_blocking(move || {
@@ -465,7 +466,10 @@ mod tests {
     #[tokio::test]
     async fn a_job_is_created_and_read_back() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
+        store
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
+            .await
+            .unwrap();
         let job = store.get_scheduled_job("job-1").await.unwrap().unwrap();
         assert_eq!(job.name, "nightly report");
         assert_eq!(job.state, JobState::Active);
@@ -475,9 +479,16 @@ mod tests {
     #[tokio::test]
     async fn a_due_job_is_claimed_and_advanced() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
+        store
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
+            .await
+            .unwrap();
         let claimed = store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:01Z", Some("2026-01-02T09:00:00Z"))
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:01Z",
+                Some("2026-01-02T09:00:00Z"),
+            )
             .await
             .unwrap()
             .expect("the job is due");
@@ -489,15 +500,26 @@ mod tests {
     #[tokio::test]
     async fn an_occurrence_is_claimed_at_most_once() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
+        store
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
+            .await
+            .unwrap();
         let first = store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:01Z", Some("2026-01-02T09:00:00Z"))
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:01Z",
+                Some("2026-01-02T09:00:00Z"),
+            )
             .await
             .unwrap();
         assert!(first.is_some());
         // The job was advanced, so a second tick finds nothing due.
         let second = store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:02Z", Some("2026-01-03T09:00:00Z"))
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:02Z",
+                Some("2026-01-03T09:00:00Z"),
+            )
             .await
             .unwrap();
         assert!(second.is_none());
@@ -508,9 +530,16 @@ mod tests {
     #[tokio::test]
     async fn a_job_that_is_not_due_is_not_claimed() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-02T09:00:00Z")).await.unwrap();
+        store
+            .create_scheduled_job(&new_job("job-1", "2026-01-02T09:00:00Z"))
+            .await
+            .unwrap();
         let claimed = store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:00Z", Some("2026-01-03T09:00:00Z"))
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:00Z",
+                Some("2026-01-03T09:00:00Z"),
+            )
             .await
             .unwrap();
         assert!(claimed.is_none());
@@ -519,13 +548,20 @@ mod tests {
     #[tokio::test]
     async fn a_paused_job_is_not_claimed() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
+        store
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
+            .await
+            .unwrap();
         store
             .set_scheduled_job_state("job-1", JobState::Paused)
             .await
             .unwrap();
         let claimed = store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:01Z", Some("2026-01-02T09:00:00Z"))
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:01Z",
+                Some("2026-01-02T09:00:00Z"),
+            )
             .await
             .unwrap();
         assert!(claimed.is_none());
@@ -534,7 +570,10 @@ mod tests {
     #[tokio::test]
     async fn a_one_shot_job_is_completed_after_it_fires() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
+        store
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
+            .await
+            .unwrap();
         let claimed = store
             .claim_due_occurrence("job-1", "2026-01-01T09:00:01Z", None)
             .await
@@ -547,13 +586,26 @@ mod tests {
     #[tokio::test]
     async fn the_outcome_of_an_occurrence_is_recorded() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
         store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:01Z", Some("2026-01-02T09:00:00Z"))
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
             .await
             .unwrap();
         store
-            .finish_scheduled_run("job-1", "2026-01-01T09:00:00Z", "completed", Some("run-9"), None)
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:01Z",
+                Some("2026-01-02T09:00:00Z"),
+            )
+            .await
+            .unwrap();
+        store
+            .finish_scheduled_run(
+                "job-1",
+                "2026-01-01T09:00:00Z",
+                "completed",
+                Some("run-9"),
+                None,
+            )
             .await
             .unwrap();
         let runs = store.list_scheduled_runs("job-1", 10).await.unwrap();
@@ -567,13 +619,24 @@ mod tests {
     #[tokio::test]
     async fn a_removed_job_is_gone_with_its_ledger() {
         let (_dir, store) = store().await;
-        store.create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z")).await.unwrap();
         store
-            .claim_due_occurrence("job-1", "2026-01-01T09:00:01Z", Some("2026-01-02T09:00:00Z"))
+            .create_scheduled_job(&new_job("job-1", "2026-01-01T09:00:00Z"))
+            .await
+            .unwrap();
+        store
+            .claim_due_occurrence(
+                "job-1",
+                "2026-01-01T09:00:01Z",
+                Some("2026-01-02T09:00:00Z"),
+            )
             .await
             .unwrap();
         assert!(store.remove_scheduled_job("job-1").await.unwrap());
         assert!(store.get_scheduled_job("job-1").await.unwrap().is_none());
-        assert!(store.list_scheduled_runs("job-1", 10).await.unwrap().is_empty());
+        assert!(store
+            .list_scheduled_runs("job-1", 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

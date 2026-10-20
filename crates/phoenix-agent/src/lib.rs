@@ -355,14 +355,7 @@ impl AgentRunner {
                 let runner = self.clone();
                 set.spawn(async move {
                     let result = runner
-                        .run_one_delegation(
-                            &bot,
-                            mode,
-                            &task,
-                            parent_run_id,
-                            budget,
-                            &cancellation,
-                        )
+                        .run_one_delegation(&bot, mode, &task, parent_run_id, budget, &cancellation)
                         .await;
                     (task, result)
                 });
@@ -445,7 +438,9 @@ impl AgentRunner {
         self.store
             .create_thread(child_thread_id, Some(&title), None)
             .await
-            .map_err(|error| format!("could not create delegated run: {}", error.public_message()))?;
+            .map_err(|error| {
+                format!("could not create delegated run: {}", error.public_message())
+            })?;
         let execution_mode = match mode {
             DelegationMode::Delegate => {
                 "Return findings to the parent agent, which retains control."
@@ -476,7 +471,10 @@ impl AgentRunner {
                 .create_run_with_parent(child_run_id, child_thread_id, &prompt, Some(parent_run_id))
                 .await
                 .map_err(|error| {
-                    format!("could not persist spawned subagent: {}", error.public_message())
+                    format!(
+                        "could not persist spawned subagent: {}",
+                        error.public_message()
+                    )
                 })?;
             let child_cancellation = cancellation.child_token();
             let store = self.store.clone();
@@ -1173,11 +1171,7 @@ impl AgentRunner {
             let text = extract_message_text(&answer.parts).unwrap_or_default();
             self.maybe_review_completed_turn(thread_id, content.clone(), Some(text.clone()));
             last = Some(answer);
-            let Some(goal) = self
-                .store
-                .active_goal_loop(&thread_id.to_string())
-                .await?
-            else {
+            let Some(goal) = self.store.active_goal_loop(&thread_id.to_string()).await? else {
                 break;
             };
             let judgement = self.judge_goal(&goal, &text).await;
@@ -1204,9 +1198,7 @@ impl AgentRunner {
                 &text,
             );
         }
-        Ok(last.ok_or_else(|| {
-            PhoenixError::Internal("the turn produced no answer".to_string())
-        })?)
+        Ok(last.ok_or_else(|| PhoenixError::Internal("the turn produced no answer".to_string()))?)
     }
 
     /// Ask the judge whether a goal is satisfied.
@@ -1228,11 +1220,8 @@ impl AgentRunner {
                 return phoenix_storage::goals::parse_judgement("");
             }
         };
-        let prompt = phoenix_storage::goals::build_judge_prompt(
-            &goal.objective,
-            &goal.acceptance,
-            answer,
-        );
+        let prompt =
+            phoenix_storage::goals::build_judge_prompt(&goal.objective, &goal.acceptance, answer);
         let request = phoenix_models::ChatRequest::new(
             model,
             vec![
@@ -1416,7 +1405,10 @@ impl AgentRunner {
         // The review is a *fork*: a second, bounded agent run that may gather sources with
         // its own tools before it proposes. It never writes into the user's thread, it never
         // mutates anything, and it never spawns a review of its own.
-        let Some(response) = self.run_review_fork(&model, &user_text, &assistant_text).await else {
+        let Some(response) = self
+            .run_review_fork(&model, &user_text, &assistant_text)
+            .await
+        else {
             return;
         };
         let Some(json) = extract_json(&response) else {
@@ -2356,15 +2348,21 @@ impl AgentRunner {
         let threshold = self.config.agent.compaction_threshold;
         let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
         if threshold > 0 && history.len() > threshold {
-            if let Some(plan) = compaction::plan(&history, keep_recent, compaction::DEFAULT_PROTECTED_HEAD)
+            if let Some(plan) =
+                compaction::plan(&history, keep_recent, compaction::DEFAULT_PROTECTED_HEAD)
             {
                 let older_count = plan.summarized.len();
                 let (summary, model_written) = self
                     .summarize_for_compaction(&plan.summarized, &model_id, run_id)
                     .await;
-                let _ =
-                    append_compaction_event(&self.store, run_id, &summary, older_count, model_written)
-                        .await;
+                let _ = append_compaction_event(
+                    &self.store,
+                    run_id,
+                    &summary,
+                    older_count,
+                    model_written,
+                )
+                .await;
                 compaction_summary = Some(summary.clone());
                 let mut compacted = vec![Message::system(format!(
                     "Summary of {older_count} earlier messages in this conversation:\n{summary}",
@@ -3116,22 +3114,25 @@ fn parse_delegation_tasks(
                 .into(),
         );
     }
-    let read_schema = |value: Option<&serde_json::Value>| -> Result<Option<serde_json::Value>, String> {
-        match value {
-            None | Some(serde_json::Value::Null) => Ok(None),
-            Some(value @ serde_json::Value::Object(_)) => {
-                if serde_json::to_vec(value).map(|bytes| bytes.len()).unwrap_or(usize::MAX)
-                    > MAX_OUTPUT_SCHEMA_BYTES
-                {
-                    return Err(format!(
+    let read_schema =
+        |value: Option<&serde_json::Value>| -> Result<Option<serde_json::Value>, String> {
+            match value {
+                None | Some(serde_json::Value::Null) => Ok(None),
+                Some(value @ serde_json::Value::Object(_)) => {
+                    if serde_json::to_vec(value)
+                        .map(|bytes| bytes.len())
+                        .unwrap_or(usize::MAX)
+                        > MAX_OUTPUT_SCHEMA_BYTES
+                    {
+                        return Err(format!(
                         "delegation `output_schema` must be at most {MAX_OUTPUT_SCHEMA_BYTES} bytes"
                     ));
+                    }
+                    Ok(Some(value.clone()))
                 }
-                Ok(Some(value.clone()))
+                Some(_) => Err("delegation `output_schema` must be a JSON object".into()),
             }
-            Some(_) => Err("delegation `output_schema` must be a JSON object".into()),
-        }
-    };
+        };
     let read_context = |value: Option<&serde_json::Value>| -> Result<String, String> {
         let context = match value {
             None => String::new(),
@@ -3256,9 +3257,13 @@ fn delegation_outcome(
 /// The tasks that share a group are reported together, and an ungrouped task is reported on
 /// its own. A failed task is reported as a failure rather than dropped: a parent that
 /// cannot see one child's failure will assume it succeeded.
-fn render_delegation_batch(results: &[(DelegationTask, Result<DelegationResult, String>)]) -> String {
-    let mut groups: Vec<(Option<String>, Vec<&(DelegationTask, Result<DelegationResult, String>)>)> =
-        Vec::new();
+fn render_delegation_batch(
+    results: &[(DelegationTask, Result<DelegationResult, String>)],
+) -> String {
+    let mut groups: Vec<(
+        Option<String>,
+        Vec<&(DelegationTask, Result<DelegationResult, String>)>,
+    )> = Vec::new();
     for entry in results {
         let group = entry.0.group.clone();
         match groups.iter_mut().find(|(existing, _)| *existing == group) {
@@ -6804,7 +6809,10 @@ mod tests {
         let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
         let runner = AgentRunner::new(store.clone(), config, models, tools);
 
-        runner.execute_turn(thread, "what naming does this repo use?").await.unwrap();
+        runner
+            .execute_turn(thread, "what naming does this repo use?")
+            .await
+            .unwrap();
         let requests = requests.lock().unwrap();
         let system_text = requests[0].messages[0].text();
         assert!(system_text.contains("Project context: AGENTS.md"));
@@ -7055,7 +7063,10 @@ mod tests {
 
         runner.execute_turn(thread, "list the files").await.unwrap();
         let requests = requests.lock().unwrap();
-        assert!(requests.len() >= 2, "the turn should have made two model calls");
+        assert!(
+            requests.len() >= 2,
+            "the turn should have made two model calls"
+        );
         let first = requests[0].messages[0].text();
         let second = requests[1].messages[0].text();
         // The opening bytes are identical: the stable prefix is built once.

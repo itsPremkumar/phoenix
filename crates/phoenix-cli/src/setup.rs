@@ -88,17 +88,14 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
 ///
 /// An unrecognised mode is a configuration error rather than a silent fallback: an operator
 /// who asked for the bridge and did not get it would have no way to tell.
-pub fn tool_search_config(
-    config: &Config,
-) -> Result<phoenix_tools::ToolSearchConfig, String> {
-    let mode = phoenix_tools::ToolSearchMode::parse(config.tools.tool_search.trim()).ok_or_else(
-        || {
+pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchConfig, String> {
+    let mode =
+        phoenix_tools::ToolSearchMode::parse(config.tools.tool_search.trim()).ok_or_else(|| {
             format!(
                 "tools.tool_search `{}` is not one of off, on or auto",
                 config.tools.tool_search
             )
-        },
-    )?;
+        })?;
     Ok(phoenix_tools::ToolSearchConfig {
         mode,
         threshold: config.tools.tool_search_threshold,
@@ -129,11 +126,7 @@ pub fn custom_toolsets(config: &Config) -> Vec<phoenix_tools::Toolset> {
             phoenix_tools::Toolset::new(
                 name.clone(),
                 toolset.description.clone(),
-                &toolset
-                    .tools
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
+                &toolset.tools.iter().map(String::as_str).collect::<Vec<_>>(),
                 &toolset
                     .includes
                     .iter()

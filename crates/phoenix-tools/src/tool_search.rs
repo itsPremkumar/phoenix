@@ -282,7 +282,12 @@ mod tests {
     use super::*;
 
     fn spec(name: &str, description: &str) -> ToolSpec {
-        ToolSpec::new(name, description, json!({"type": "object"}), RiskLevel::ReadOnly)
+        ToolSpec::new(
+            name,
+            description,
+            json!({"type": "object"}),
+            RiskLevel::ReadOnly,
+        )
     }
 
     fn catalogue() -> Vec<ToolSpec> {
@@ -312,11 +317,20 @@ mod tests {
         assert!(plan.is_active());
         assert!(plan.visible.iter().any(|spec| spec.name == "fs_read"));
         assert!(plan.visible.iter().any(|spec| spec.name == "fs_write"));
-        assert!(plan.visible.iter().any(|spec| spec.name == TOOL_SEARCH_NAME));
-        assert!(plan.visible.iter().any(|spec| spec.name == TOOL_DESCRIBE_NAME));
+        assert!(plan
+            .visible
+            .iter()
+            .any(|spec| spec.name == TOOL_SEARCH_NAME));
+        assert!(plan
+            .visible
+            .iter()
+            .any(|spec| spec.name == TOOL_DESCRIBE_NAME));
         assert!(plan.visible.iter().any(|spec| spec.name == TOOL_CALL_NAME));
         assert!(plan.deferred.iter().any(|spec| spec.name == "web_search"));
-        assert!(plan.deferred.iter().any(|spec| spec.name == "browser_navigate"));
+        assert!(plan
+            .deferred
+            .iter()
+            .any(|spec| spec.name == "browser_navigate"));
     }
 
     #[test]
@@ -351,7 +365,10 @@ mod tests {
         let plan = plan(&catalogue(), &config);
         assert!(plan.deferred.iter().any(|spec| spec.name == "web_search"));
         // A tool that is not on the list stays visible.
-        assert!(plan.visible.iter().any(|spec| spec.name == "browser_navigate"));
+        assert!(plan
+            .visible
+            .iter()
+            .any(|spec| spec.name == "browser_navigate"));
     }
 
     #[test]

@@ -71,7 +71,9 @@ impl ProfileWireApi {
     /// The provider kind this wire protocol implies.
     pub fn kind(&self) -> ProviderKind {
         match self {
-            ProfileWireApi::ChatCompletions | ProfileWireApi::Responses => ProviderKind::OpenAiCompatible,
+            ProfileWireApi::ChatCompletions | ProfileWireApi::Responses => {
+                ProviderKind::OpenAiCompatible
+            }
             ProfileWireApi::AnthropicMessages => ProviderKind::Anthropic,
             ProfileWireApi::GeminiGenerateContent => ProviderKind::Gemini,
             ProfileWireApi::OllamaChat => ProviderKind::Ollama,
@@ -329,7 +331,10 @@ mod tests {
         registry.register(replacement);
         let profile = registry.get("openai").unwrap();
         assert_eq!(profile.label(), "My gateway");
-        assert_eq!(profile.base_url.as_deref(), Some("http://127.0.0.1:1234/v1"));
+        assert_eq!(
+            profile.base_url.as_deref(),
+            Some("http://127.0.0.1:1234/v1")
+        );
     }
 
     #[test]
@@ -345,7 +350,10 @@ mod tests {
             ProfileWireApi::ChatCompletions.kind(),
             ProviderKind::OpenAiCompatible
         );
-        assert_eq!(ProfileWireApi::AnthropicMessages.kind(), ProviderKind::Anthropic);
+        assert_eq!(
+            ProfileWireApi::AnthropicMessages.kind(),
+            ProviderKind::Anthropic
+        );
         assert_eq!(ProfileWireApi::OllamaChat.kind(), ProviderKind::Ollama);
     }
 

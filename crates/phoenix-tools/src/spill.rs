@@ -88,7 +88,9 @@ pub fn spill(
     let tail_start = ceil_boundary(content, content.len().saturating_sub(tail));
     let omitted = content[head_end..tail_start].to_string();
 
-    let relative = PathBuf::from(SPILL_DIR).join(run_id).join(format!("{call_id}.txt"));
+    let relative = PathBuf::from(SPILL_DIR)
+        .join(run_id)
+        .join(format!("{call_id}.txt"));
     let absolute = root.join(&relative);
     if let Some(parent) = absolute.parent() {
         std::fs::create_dir_all(parent)?;
@@ -100,7 +102,12 @@ pub fn spill(
         omitted.len(),
         relative.display().to_string().replace('\\', "/")
     );
-    let kept = format!("{}{}{}", &content[..head_end], marker, &content[tail_start..]);
+    let kept = format!(
+        "{}{}{}",
+        &content[..head_end],
+        marker,
+        &content[tail_start..]
+    );
     let kept_bytes = kept.len();
     Ok(SpillResult {
         window: kept,
@@ -138,8 +145,15 @@ mod tests {
     #[test]
     fn a_small_result_is_returned_unchanged() {
         let dir = tempfile::tempdir().unwrap();
-        let result = spill(dir.path(), "run", "call", "small", 1024, SpillWindow::default())
-            .unwrap();
+        let result = spill(
+            dir.path(),
+            "run",
+            "call",
+            "small",
+            1024,
+            SpillWindow::default(),
+        )
+        .unwrap();
         assert_eq!(result.window, "small");
         assert!(result.spill.is_none());
     }
@@ -257,9 +271,6 @@ mod tests {
             SpillWindow::default(),
         )
         .unwrap();
-        assert_ne!(
-            first.spill.unwrap().path,
-            second.spill.unwrap().path
-        );
+        assert_ne!(first.spill.unwrap().path, second.spill.unwrap().path);
     }
 }

@@ -124,7 +124,12 @@ pub enum SearchMode {
 impl SearchQuery {
     /// The mode the arguments describe.
     pub fn mode(&self) -> SearchMode {
-        if self.query.as_deref().map(str::trim).is_some_and(|q| !q.is_empty()) {
+        if self
+            .query
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|q| !q.is_empty())
+        {
             return SearchMode::Discovery;
         }
         if self.around_message_id.is_some() {
@@ -151,7 +156,10 @@ impl Store {
     /// Rank the messages that match a query.
     async fn discover(&self, request: &SearchQuery) -> Result<SearchResults> {
         let query = request.query.clone().unwrap_or_default();
-        let limit = request.limit.unwrap_or(DISCOVER_MAX_RESULTS).min(DISCOVER_MAX_RESULTS);
+        let limit = request
+            .limit
+            .unwrap_or(DISCOVER_MAX_RESULTS)
+            .min(DISCOVER_MAX_RESULTS);
         let pool = self.pool.clone();
         let request = request.clone();
         tokio::task::spawn_blocking(move || {
@@ -567,7 +575,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = phoenix_core::ThreadId::new();
-        store.create_thread(thread, Some("A conversation".into()), None).await.unwrap();
+        store
+            .create_thread(thread, Some("A conversation".into()), None)
+            .await
+            .unwrap();
         for (role, text) in [
             ("user", "how do I run the migration script?"),
             ("assistant", "run `phoenix exec` with the migration"),
@@ -594,10 +605,7 @@ mod tests {
     fn uuid_like() -> String {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        format!(
-            "m{:016}",
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        )
+        format!("m{:016}", COUNTER.fetch_add(1, Ordering::SeqCst))
     }
 
     #[tokio::test]
@@ -659,7 +667,10 @@ mod tests {
     #[tokio::test]
     async fn browsing_lists_the_sessions() {
         let store = store_with_messages().await;
-        let results = store.search_sessions(&SearchQuery::default()).await.unwrap();
+        let results = store
+            .search_sessions(&SearchQuery::default())
+            .await
+            .unwrap();
         assert_eq!(results.strategy, "browse");
         assert_eq!(results.sessions.len(), 1);
         assert_eq!(results.sessions[0].message_count, 3);

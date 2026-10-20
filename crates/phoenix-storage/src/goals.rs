@@ -224,7 +224,10 @@ pub fn build_continuation_prompt(objective: &str, acceptance: &[String], answer:
 ///
 /// A criterion that names a command must pass before the judge may declare the goal done.
 /// The check is what stops a judge from waving through a failing test.
-pub fn check_acceptance(criteria: &[String], command_results: &[(String, bool)]) -> (bool, Vec<String>) {
+pub fn check_acceptance(
+    criteria: &[String],
+    command_results: &[(String, bool)],
+) -> (bool, Vec<String>) {
     let mut unmet = Vec::new();
     for criterion in criteria {
         let command = criterion
@@ -573,8 +576,7 @@ mod tests {
     #[test]
     fn a_command_criterion_that_passed_is_met() {
         let criteria = vec!["run `cargo test`".to_string()];
-        let (met, unmet) =
-            check_acceptance(&criteria, &[("cargo test".to_string(), true)]);
+        let (met, unmet) = check_acceptance(&criteria, &[("cargo test".to_string(), true)]);
         assert!(met);
         assert!(unmet.is_empty());
     }

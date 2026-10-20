@@ -113,7 +113,8 @@ fn build_graph(library: &SkillLibrary) -> Result<phoenix_learning::LearningGraph
         .collect();
     let mut memories: Vec<MemoryCard> = Vec::new();
     if let Some(root) = library.user_root() {
-        let store = phoenix_learning::MemoryStore::new(root.parent().unwrap_or(root).join("memories"));
+        let store =
+            phoenix_learning::MemoryStore::new(root.parent().unwrap_or(root).join("memories"));
         for target in [
             phoenix_learning::StoreTarget::Memory,
             phoenix_learning::StoreTarget::User,

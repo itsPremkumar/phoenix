@@ -89,9 +89,13 @@ pub fn tick(state: &mut NudgeState, config: &NudgeConfig) -> NudgeDecision {
 /// does not fire a nudge immediately.
 pub fn hydrate(prior_turns: u64, config: &NudgeConfig) -> NudgeState {
     NudgeState {
-        memory_turns: config.memory_interval.min(prior_turns % config.memory_interval.max(1))
+        memory_turns: config
+            .memory_interval
+            .min(prior_turns % config.memory_interval.max(1))
             % config.memory_interval.max(1),
-        skill_turns: config.skill_interval.min(prior_turns % config.skill_interval.max(1))
+        skill_turns: config
+            .skill_interval
+            .min(prior_turns % config.skill_interval.max(1))
             % config.skill_interval.max(1),
     }
 }

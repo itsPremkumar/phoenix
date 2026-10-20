@@ -74,10 +74,7 @@ pub fn providers(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(());
     }
-    println!(
-        "{:<20} {:<22} {:<22} {}",
-        "NAME", "BASE URL", "AUTH", "ENV"
-    );
+    println!("{:<20} {:<22} {:<22} {}", "NAME", "BASE URL", "AUTH", "ENV");
     for profile in registry.all() {
         println!(
             "{:<20} {:<22} {:<22} {}",

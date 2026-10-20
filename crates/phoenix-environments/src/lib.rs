@@ -288,11 +288,7 @@ impl DockerEnvironment {
         }
         for (host, container) in &self.volumes {
             args.push("--volume".to_string());
-            args.push(format!(
-                "{}:{}",
-                host.to_string_lossy(),
-                container
-            ));
+            args.push(format!("{}:{}", host.to_string_lossy(), container));
         }
         for (key, value) in &self.env {
             args.push("--env".to_string());
@@ -346,7 +342,11 @@ impl Environment for DockerEnvironment {
         }
         // The container is created once. A second command reuses it, so the sequence sees
         // the same filesystem.
-        let _ = run_runtime(&self.runtime, &self.create_arguments(), Duration::from_secs(30));
+        let _ = run_runtime(
+            &self.runtime,
+            &self.create_arguments(),
+            Duration::from_secs(30),
+        );
         let output = run_runtime(
             &self.runtime,
             &self.exec_arguments(request),
@@ -464,7 +464,10 @@ impl EnvironmentRegistry {
             "docker" => {
                 let mut environment = DockerEnvironment::new(
                     config.name.clone(),
-                    config.image.clone().unwrap_or_else(|| "alpine:latest".into()),
+                    config
+                        .image
+                        .clone()
+                        .unwrap_or_else(|| "alpine:latest".into()),
                     config.working_dir.clone(),
                     config
                         .container
@@ -530,9 +533,7 @@ fn run_runtime(
     let program = which(runtime).ok_or_else(|| format!("`{runtime}` is not on the path"))?;
     let mut command = std::process::Command::new(program);
     command.args(args);
-    let output = command
-        .output()
-        .map_err(|error| error.to_string())?;
+    let output = command.output().map_err(|error| error.to_string())?;
     let mut text = String::from_utf8_lossy(&output.stdout).to_string();
     if !output.stderr.is_empty() {
         text.push_str(&String::from_utf8_lossy(&output.stderr));
@@ -597,7 +598,8 @@ mod tests {
 
     #[test]
     fn a_docker_container_is_created_without_the_network() {
-        let environment = DockerEnvironment::new("build", "alpine:3.20", "/workspace", "phoenix-build");
+        let environment =
+            DockerEnvironment::new("build", "alpine:3.20", "/workspace", "phoenix-build");
         let args = environment.create_arguments();
         assert!(args.contains(&"create".to_string()));
         assert!(args.contains(&"--network".to_string()));
@@ -616,7 +618,8 @@ mod tests {
 
     #[test]
     fn a_docker_command_is_run_in_the_container() {
-        let environment = DockerEnvironment::new("build", "alpine:3.20", "/workspace", "phoenix-build");
+        let environment =
+            DockerEnvironment::new("build", "alpine:3.20", "/workspace", "phoenix-build");
         let request = ExecRequest {
             program: "sh".into(),
             args: vec!["-c".into(), "echo hi".into()],
@@ -632,8 +635,9 @@ mod tests {
 
     #[test]
     fn a_docker_volume_is_mounted() {
-        let environment = DockerEnvironment::new("build", "alpine:3.20", "/workspace", "phoenix-build")
-            .with_volume("C:/work", "/workspace");
+        let environment =
+            DockerEnvironment::new("build", "alpine:3.20", "/workspace", "phoenix-build")
+                .with_volume("C:/work", "/workspace");
         let args = environment.create_arguments();
         assert!(args.contains(&"C:/work:/workspace".to_string()));
     }

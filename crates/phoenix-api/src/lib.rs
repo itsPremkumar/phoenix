@@ -193,7 +193,10 @@ pub fn router_with_plugin_status(
         .route("/api/learning/graph", get(list_learning_graph))
         .route("/api/sessions/search", get(search_sessions))
         .route("/api/jobs", get(list_jobs).post(create_job))
-        .route("/api/threads/{id}/goals", get(list_goal_loops).post(create_goal_loop))
+        .route(
+            "/api/threads/{id}/goals",
+            get(list_goal_loops).post(create_goal_loop),
+        )
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
         .route("/api/memory", get(search_memory).post(create_memory))
@@ -458,7 +461,10 @@ async fn web_asset(Path(relative): Path<String>) -> Response {
     let root = web_root().join("assets");
     let candidate = root.join(&relative);
     let Ok(canonical_root) = root.canonicalize() else {
-        return api_error(StatusCode::NOT_FOUND, "the browser application is not built");
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "the browser application is not built",
+        );
     };
     let Ok(canonical) = candidate.canonicalize() else {
         return api_error(StatusCode::NOT_FOUND, "not found");
@@ -481,11 +487,7 @@ async fn web_asset(Path(relative): Path<String>) -> Response {
         Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
     };
-    (
-        [(axum::http::header::CONTENT_TYPE, content_type)],
-        bytes,
-    )
-        .into_response()
+    ([(axum::http::header::CONTENT_TYPE, content_type)], bytes).into_response()
 }
 
 async fn health(State(state): State<AppState>) -> Response {
@@ -520,7 +522,11 @@ async fn list_visible_tools(State(state): State<AppState>) -> Json<Value> {
         .iter()
         .map(|spec| spec.name.as_str())
         .collect();
-    let deferred: Vec<&str> = plan.deferred.iter().map(|spec| spec.name.as_str()).collect();
+    let deferred: Vec<&str> = plan
+        .deferred
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect();
     Json(json!({
         "data": visible_specs,
         "visible": visible,
@@ -695,7 +701,8 @@ pub struct SessionSearchParams {
     pub after: Option<String>,
     pub before: Option<String>,
     pub include_demoted: Option<bool>,
-}async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
+}
+async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
     let Some(root) = state
         .config
         .security
