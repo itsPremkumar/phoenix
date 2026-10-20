@@ -776,6 +776,41 @@ H0 and H1 come first because they are the two capabilities that make the
 project *an agent that improves* rather than a chat client with tools, and
 because H1's session-search work is a prerequisite for H10's evals.
 
+### 4.1 What has been delivered
+
+| Phase | State | Where |
+|---|---|---|
+| H0.1 toolset system | done | `crates/phoenix-tools/src/toolsets.rs` |
+| H0.2 tool search | done | `crates/phoenix-tools/src/tool_search.rs` |
+| H0.4 output spill | done | `crates/phoenix-tools/src/spill.rs` |
+| H0.5 context files | done | `crates/phoenix-agent/src/context_files.rs` |
+| H0.6 personalities | done | `crates/phoenix-agent/src/personality.rs` |
+| H1.1 review fork | done | `crates/phoenix-agent/src/lib.rs`, `run_review_fork` |
+| H1.2 `/learn` | done | `crates/phoenix-learning/src/learn.rs` |
+| H1.3 curator + backups | done | `crates/phoenix-learning/src/curator.rs` |
+| H1.4 nudges + MEMORY/USER | done | `crates/phoenix-learning/src/{nudge,store}.rs` |
+| H1.5 FTS5 session search | done | `migrations/0026_session_search.sql` |
+| H1.6 learning graph | done | `crates/phoenix-learning/src/graph.rs` |
+| H2.2 batch delegation | done | `crates/phoenix-agent/src/lib.rs` |
+| H2.5 `output_schema` | done | a check, not a gate |
+| H3.1 two-layer compaction | done | `crates/phoenix-agent/src/compaction.rs` |
+| H3.3 model metadata | done | `crates/phoenix-models/src/metadata.rs` |
+| H3.5 prompt-cache stability | done | the stable prefix is built once per turn |
+| H4.1 provider profiles | done | `crates/phoenix-config/src/profile.rs` |
+| H5.2 scheduler | done | `crates/phoenix-scheduler/` |
+| H5.3 goal loop | done | `crates/phoenix-storage/src/goals.rs` |
+| H6.1 `cronjob_manage` | done | `crates/phoenix-tools/src/lib.rs` |
+| H7.1 environment trait | done | `crates/phoenix-environments/src/lib.rs` |
+| H7.2 Docker backend | done | the network is off by default |
+| H8.1 external plugin manifest | partial | the process host is not written |
+| H9.1 React web app | done | `apps/web/` |
+| H9.3 ACP adapter | done | `crates/phoenix-a2a/`, `phoenix acp` |
+
+The rows that remain are in
+[`docs/HERMES_AGENT_FEATURE_MATRIX.md`](HERMES_AGENT_FEATURE_MATRIX.md), under
+the same evidence rule: a row is only `IMPLEMENTED` when a test or a recorded
+run proves it.
+
 ---
 
 ## 5. Per-phase working agreement

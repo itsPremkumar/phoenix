@@ -64,6 +64,26 @@ The listener defaults to loopback. Do not expose Phoenix to an untrusted network
 
 These commands do not establish Alpha parity. Optional services and incomplete features are listed in the parity and acceptance documents.
 
+## The Hermes Agent parity program
+
+Phoenix is porting the capabilities of the [Hermes Agent](https://github.com/NousResearch/hermes-agent) reference (MIT, © 2026 Nous Research). The program is locked in [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md), the row-by-row ledger is [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md), and the source analysis is [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md).
+
+What has landed so far:
+
+- **Toolsets and the tool-search bridge.** Tools are grouped into named toolsets that an operator selects, and the deferrable tools can be replaced by three discovery tools (`tool_search`, `tool_describe`, `tool_call`) so the model is not sent a catalogue it does not need. The bridge inherits the inner tool's risk, so a destructive tool reached through it still needs an approval.
+- **The learning loop.** A background review fork that may gather sources with read-only tools before it proposes; the `/learn` prompt that turns an experience into a skill; a curator that archives (never deletes) stale, unpinned, agent-managed skills and takes a recoverable backup first; an append-only skill ledger; curated `MEMORY.md` and `USER.md` files; and the learning graph.
+- **The session search.** An FTS5 index over the agent's own past conversations, and a `session_search` tool that makes no LLM calls: every result is a real transcript row.
+- **Provider profiles.** A provider is described by data — a TOML stanza saying where it lives, how it authenticates and which wire protocol it speaks — so a new provider is not a new Rust function.
+- **Two-layer compaction.** Old tool results are pruned first, without a model call, because they are most of the bulk and the cheapest thing to lose. Only what is left is summarized, and the head and the tail survive verbatim.
+- **Scheduled jobs.** A schedule is a duration, an every-phrase, a cron expression or a one-shot instant. A job fires at most once per occurrence, even across a restart.
+- **The persistent goal loop.** A goal outlives a turn: an auxiliary-model judge decides whether it is satisfied, and if it is not the agent takes another turn. The judge is fail-open, so a broken judge cannot end a goal that is not finished.
+- **Batch delegation.** A delegation may carry a batch of tasks. The tasks that share a group are reported together, and a failed child is reported rather than dropped.
+- **Execution environments.** The shell tools run in the local machine or in a container, behind one trait. A container is created once and reused, and its network is off unless the operator turns it on.
+- **A React browser application.** Seven pages, a chat that streams over SSE instead of polling, and a login surface. It is built with `npm run build` in `apps/web` and served from disk, so a frontend rebuild does not need a server rebuild.
+- **The Agent Client Protocol.** `phoenix acp` speaks ACP over stdio, for editor integrations.
+
+The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models providers`, and the HTTP routes `/api/toolsets`, `/api/tools/visible`, `/api/sessions/search`, `/api/learning/graph`, `/api/jobs` and `/api/threads/{id}/goals`.
+
 ## Skill library and background learning
 
 Phoenix keeps an agent-managed skill library inspired by the Hermes learning loop. The agent can save a reusable workflow with `skill_manage`, revise a skill only when the content hash it read is still current, and track skill use. Skills can be pinned, archived, restored, and curated when stale. Archives are recoverable; curator passes are explicit, only Phoenix-owned user/workspace skill directories are managed, and hand-written skills must be explicitly adopted before curation.
