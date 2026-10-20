@@ -205,8 +205,8 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Code index | IMPLEMENTED | The `code_index` tool answers a bounded symbol lookup: name, kind, signature, `path:line` and the one-line documentation above it. A function body is never returned. Rust, TypeScript, JavaScript, Python and Go are covered. |
 | Cognitive memory | PARTIAL | `crates/phoenix-memory/` implements the full taxonomy in one record store: the five CoALA cognitive tiers, the time horizons, Alpha's content classes and the meta classes, each with its own retention, context weight and rules. The five structured tiers write their projection in the same transaction as the record. The owner-scoped filesystem store and its snapshots do not. |
 | L1 capture observability | NOT_STARTED | — |
-| Memory extraction health | NOT_STARTED | — |
-| Coding-task repository memory | NOT_STARTED | — |
+| Memory extraction health | PARTIAL | `GET /api/memory/health` and `phoenix memory health` report what the store captured and from where, how much of it has faded, whether the full-text index still matches the records, and whether the contradictions have been settled. The report names the problems it finds. A per-source extraction *rate* against an expected volume is not measured. |
+| Coding-task repository memory | PARTIAL | The scope axis isolates a repository or a task from the workspace, and the record store keeps them apart; the automatic capture of a coding task's repository state is not. |
 | L1 secret protection | PARTIAL | Tool payloads and transcripts are redacted before they are persisted, and a preference carries an explicit sensitivity and consent that are enforced on the read path; there is no dedicated secret-pattern pass over memory records. |
 | Prospective reminders | PARTIAL | Prospective memory rows exist with their trigger and due time, and the `prospective` type is in the taxonomy; the "remind me to …" capture and its natural-language due time are not. |
 | ReasoningBank | PARTIAL | The skill library records use and pins, and a procedure memory now carries measured wins and attempts: `record_procedure_outcome` moves its confidence on the evidence, and the `memory_outcome` tool reports it. |
@@ -219,7 +219,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Swarm modes | PARTIAL | Four strategies exist; Alpha's ten topologies are not. |
 | Swarm worker types | PARTIAL | The scheduler, the subagent worker and the bot worker exist; the isolated coding worktree worker does not. |
 | Subagent types | PARTIAL | Seven focus roles exist; the named deep-* subagent presets do not. |
-| Memory subsystems | PARTIAL | The cognitive, working, procedural, prospective, affective, reflective and parametric tiers exist, and the shared/agent/workspace/project scopes isolate them; the dreaming, scenario, utility, fabric, fusion and wiki tiers do not. |
+| Memory subsystems | PARTIAL | The cognitive, working, procedural, prospective, affective, reflective and parametric tiers exist, and the shared/agent/workspace/project scopes isolate them; the dreaming, scenario, utility, fabric, fusion and wiki tiers do not. The dreaming pass exists and only links — it never removes or rewrites a record. |
 | Alpha-to-Alpha peer network | NOT_STARTED | See Peer network. |
 | Free model gateways & fail-closed routing | PARTIAL | See section 3. |
 | System One computer control | NOT_STARTED | See section 3. |
@@ -294,14 +294,14 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Working memory | IMPLEMENTED | The working tier is stored, bounded and keyed, and a keyed slot is overwritten in place. |
 | Affective memory | PARTIAL | Every record carries a valence and an arousal, the model judges the tone of what it writes, and a strongly felt record fades more slowly than a flat one; there is no sentiment extraction over the conversation. |
 | Codebase memory | NOT_STARTED | See Code index. |
-| L1 capture observability | NOT_STARTED | — |
-| Memory extraction health | NOT_STARTED | — |
+| L1 capture observability | PARTIAL | The health report says what was captured, from which source and of which type, and the turn episode is recorded with the run that produced it; a per-source capture *rate* against an expected volume is not measured. |
+| Memory extraction health | PARTIAL | See section 9. |
 | L1 secret protection | PARTIAL | See section 9. |
 | Prospective reminders | PARTIAL | See section 9. |
 | ReasoningBank | PARTIAL | See section 9. |
-| Dreaming consolidation | PARTIAL | The consolidation pipeline runs on an interval in the server and promotes strong episodes into facts and reinforced short-term records into long-term ones; it is not the offline "dreaming" pass Alpha describes. |
+| Dreaming consolidation | PARTIAL | The consolidation pipeline runs on an interval in the server and promotes strong episodes into facts and reinforced short-term records into long-term ones; the "dreaming" pass that reorganises the memory unattended exists too, and it only links — it never removes or rewrites a record. It is not Alpha's offline dream cycle. |
 | Memory consolidation (lossy) | PARTIAL | Deduplication, expiry and the per-type item cap are lossy consolidations and they run; the pass that deliberately discards is not. |
-| Honest memory consolidation | PARTIAL | Consolidation is journalled — the recall log, the consolidation log and the conflict table record what moved and what contradicted — but a consolidation is not yet proposed for operator approval before it is applied. |
+| Honest memory consolidation | PARTIAL | Consolidation is proposed before it is applied: `phoenix memory plan` computes what the pass *would* do and changes nothing, and the operator applies or refuses it with `phoenix memory decide`. Every action is re-checked against the live store when it is applied, so a stale plan is applied partially rather than wrongly. A consolidation is not yet proposed for approval *by the system* before it is even planned. |
 
 ## 13. APEX, autonomy & self-improvement
 

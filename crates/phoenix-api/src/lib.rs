@@ -588,6 +588,7 @@ struct UsageQuery {
 /// Provider consumption: totals plus the most recent observations, optionally scoped to a run.
 async fn list_usage(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<UsageQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
@@ -598,6 +599,15 @@ async fn list_usage(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
         },
     };
+    // A usage record belongs to the run that incurred it, so the principal's own runs
+    // decide which records it may see. A record with no run is provider-level and is
+    // hidden from a user, because there is nothing to attribute it to.
+    let owned_runs = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+    if let (Some(run_id), Some(owned)) = (run_filter.as_ref(), owned_runs.as_ref()) {
+        if !owned.iter().any(|id| id == run_id) {
+            return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
+        }
+    }
     let totals = match state.store.usage_totals(run_filter.clone()).await {
         Ok(totals) => totals,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -610,6 +620,17 @@ async fn list_usage(
         Ok(records) => records,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
+    let records: Vec<_> = records
+        .into_iter()
+        .filter(|record| match &owned_runs {
+            // The machine identity sees everything.
+            None => true,
+            Some(ids) => record
+                .run_id
+                .as_ref()
+                .is_some_and(|run_id| ids.iter().any(|id| id == run_id)),
+        })
+        .collect();
     Json(json!({
         "scope": {"run_id": run_filter},
         "totals": {
@@ -654,13 +675,20 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
     }
 }
 
-async fn list_active_runs(State(state): State<AppState>) -> Response {
+async fn list_active_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the runs it owns.
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
     match state.store.list_active_runs().await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(|run| json!({
-            "id":run.id,"thread_id":run.thread_id,"state":run.state,
-            "created_at":run.created_at,"started_at":run.started_at,
-            "cancel_requested":run.cancel_requested,
-        })).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
+            .map(|run| json!({
+                "id":run.id,"thread_id":run.thread_id,"state":run.state,
+                "created_at":run.created_at,"started_at":run.started_at,
+                "cancel_requested":run.cancel_requested,
+            })).collect::<Vec<_>>()}))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -689,9 +717,21 @@ fn approval_json(row: ApprovalRow) -> Value {
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
-async fn list_pending_approvals(State(state): State<AppState>) -> Response {
+async fn list_pending_approvals(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the approvals raised against its own runs.
+    let owned = owned_ids(
+        &state,
+        &principal,
+        phoenix_storage::OwnedResource::Approvals,
+    )
+    .await;
     match state.store.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+            .map(approval_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }

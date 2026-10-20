@@ -70,6 +70,13 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/memory/summarize", post(summarize))
         .route("/api/memory/decay", get(decay))
+        .route("/api/memory/health", get(health))
+        .route("/api/memory/consolidation/proposals", get(proposals).post(plan))
+        .route(
+            "/api/memory/consolidation/proposals/{proposal_id}",
+            post(apply_proposal),
+        )
+        .route("/api/memory/dream", post(dream))
 }
 
 /// The query of `GET /api/memory/records`.
@@ -927,6 +934,140 @@ async fn summarize(
         Ok(summary) => Json(json!({"data": summary})).into_response(),
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
             api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The body of `POST /api/memory/consolidation/proposals/{id}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyProposalRequest {
+    /// `apply` carries the plan out; `reject` refuses it.
+    #[serde(default = "default_apply_action")]
+    pub action: String,
+    /// Why the operator accepted or refused it.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn default_apply_action() -> String {
+    "apply".to_string()
+}
+
+/// The proposed consolidations of a scope.
+async fn proposals(
+    State(state): State<AppState>,
+    Query(query): Query<RecordQuery>,
+) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match consolidation.proposals(&scope, Some("pending")).await {
+        Ok(proposals) => {
+            let data: Vec<Value> = proposals
+                .iter()
+                .map(|proposal| serde_json::to_value(proposal).unwrap_or(Value::Null))
+                .collect();
+            Json(json!({"data": data, "scope": scope})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Plan a consolidation pass without applying it.
+///
+/// The plan is the honest part: the operator reads what the pass *would* do before
+/// anything is removed or rewritten.
+async fn plan(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match consolidation.plan(&scope).await {
+        Ok(proposal) => (
+            StatusCode::CREATED,
+            Json(json!({"data": proposal})),
+        )
+            .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Apply or refuse a proposed consolidation.
+async fn apply_proposal(
+    State(state): State<AppState>,
+    Path(proposal_id): Path<String>,
+    Json(body): Json<ApplyProposalRequest>,
+) -> Response {
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match body.action.as_str() {
+        "apply" => match consolidation.apply(&proposal_id, body.note.as_deref()).await {
+            Ok(report) => Json(json!({"data": report})).into_response(),
+            Err(phoenix_core::PhoenixError::NotFound { .. }) => {
+                api_error(StatusCode::NOT_FOUND, "the consolidation proposal was not found")
+            }
+            Err(phoenix_core::PhoenixError::Invalid(message)) => {
+                api_error(StatusCode::BAD_REQUEST, &message)
+            }
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        },
+        "reject" => match consolidation.reject(&proposal_id, body.note.as_deref()).await {
+            Ok(true) => Json(json!({"rejected": proposal_id})).into_response(),
+            Ok(false) => api_error(StatusCode::CONFLICT, "the proposal is not pending"),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        },
+        other => api_error(
+            StatusCode::BAD_REQUEST,
+            &format!("`{other}` is not a known action; use apply or reject"),
+        ),
+    }
+}
+
+/// The dreaming pass: discover the relations the memory already implies.
+///
+/// Dreaming never removes or rewrites a record. It only links, so it can run
+/// unattended without the operator having to read anything first.
+async fn dream(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match consolidation.dream(&scope).await {
+        Ok(report) => Json(json!({"data": report, "scope": scope})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The health of the memory subsystem in one scope.
+///
+/// The report names the problems it finds: a record that cannot be found by keyword, a
+/// contradiction nobody has settled, a store that has stopped capturing.
+async fn health(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    match phoenix_memory::report(&state.memory, &scope).await {
+        Ok(report) => {
+            let status = if report.healthy {
+                StatusCode::OK
+            } else {
+                // The report is still a success: the caller asked a question and got an
+                // answer. The `healthy` field says what the answer was.
+                StatusCode::OK
+            };
+            (status, Json(json!({"data": report}))).into_response()
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }

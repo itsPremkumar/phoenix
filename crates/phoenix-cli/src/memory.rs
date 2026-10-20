@@ -13,9 +13,10 @@ use phoenix_memory::{
 use serde_json::json;
 
 use crate::cli::{
-    MemoryArgs, MemoryBackupArgs, MemoryBenchmarkArgs, MemoryIdArgs, MemoryImportArgs,
-    MemoryListArgs, MemoryOutcomeArgs, MemoryPreferenceSubcommand, MemoryRecallArgs,
-    MemoryRestoreArgs, MemoryResolveArgs, MemoryScopeArgs, MemorySummarizeArgs, MemorySubcommand,
+    MemoryArgs, MemoryBackupArgs, MemoryBenchmarkArgs, MemoryDecideArgs, MemoryIdArgs,
+    MemoryImportArgs, MemoryListArgs, MemoryOutcomeArgs, MemoryPreferenceSubcommand,
+    MemoryRecallArgs, MemoryRestoreArgs, MemoryResolveArgs, MemoryScopeArgs, MemorySummarizeArgs,
+    MemorySubcommand,
 };
 
 /// Open the memory service over the configured database.
@@ -75,6 +76,163 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         MemorySubcommand::Outcome(args) => outcome(&memory, args).await?,
         MemorySubcommand::Summarize(args) => summarize(&memory, &config, args).await?,
         MemorySubcommand::Decay(args) => decay(&memory, &config, args).await?,
+        MemorySubcommand::Health(args) => health(&memory, &config, args).await?,
+        MemorySubcommand::Plan(args) => plan(&memory, &config, args).await?,
+        MemorySubcommand::Proposals(args) => proposals(&memory, &config, args).await?,
+        MemorySubcommand::Decide(args) => decide(&memory, args).await?,
+        MemorySubcommand::Dream(args) => dream(&memory, &config, args).await?,
+    }
+    Ok(())
+}
+
+/// Plan a consolidation and print it. Nothing is changed.
+async fn plan(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let consolidation = phoenix_memory::ConsolidationService::new(memory.clone());
+    let proposal = consolidation.plan(&scope).await?;
+    println!(
+        "consolidation proposal {} for scope {scope}:",
+        proposal.id
+    );
+    println!(
+        "  {} fact(s) would be distilled from the episodes",
+        proposal.plan.facts.len()
+    );
+    for fact in &proposal.plan.facts {
+        println!("    - {} (from {} episodes)", fact.subject, fact.episodes.len());
+    }
+    println!(
+        "  {} record(s) would be promoted to long-term memory",
+        proposal.plan.promote.len()
+    );
+    println!("  {} record(s) would be expired", proposal.plan.expire.len());
+    println!(
+        "  {} record(s) would be trimmed by the type cap",
+        proposal.plan.trim.len()
+    );
+    println!(
+        "  {} contradiction(s) want a decision",
+        proposal.plan.conflicts.len()
+    );
+    if proposal.plan.is_empty() {
+        println!("  the plan is empty; there is nothing to consolidate");
+    }
+    println!(
+        "review it with `phoenix memory decide {}` or `phoenix memory proposals`",
+        proposal.id
+    );
+    Ok(())
+}
+
+/// List the consolidation proposals waiting for a decision.
+async fn proposals(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let consolidation = phoenix_memory::ConsolidationService::new(memory.clone());
+    let proposals = consolidation.proposals(&scope, Some("pending")).await?;
+    if proposals.is_empty() {
+        println!("no pending consolidation proposals in scope {scope}");
+        return Ok(());
+    }
+    for proposal in proposals {
+        println!(
+            "{} created {}: {} fact(s), {} promotion(s), {} expiry(ies), {} conflict(s)",
+            proposal.id,
+            proposal.created_at,
+            proposal.plan.facts.len(),
+            proposal.plan.promote.len(),
+            proposal.plan.expire.len(),
+            proposal.plan.conflicts.len()
+        );
+    }
+    Ok(())
+}
+
+/// Apply or refuse a consolidation proposal.
+async fn decide(memory: &MemoryService, args: MemoryDecideArgs) -> Result<()> {
+    let consolidation = phoenix_memory::ConsolidationService::new(memory.clone());
+    match args.action.as_str() {
+        "apply" => {
+            let report = consolidation.apply(&args.id, args.note.as_deref()).await?;
+            println!(
+                "applied {}: {} promoted, {} expired, {} superseded, {} linked, {} skipped",
+                args.id,
+                report.promoted,
+                report.expired,
+                report.superseded,
+                report.linked,
+                report.skipped
+            );
+        }
+        "reject" => {
+            if !consolidation.reject(&args.id, args.note.as_deref()).await? {
+                bail!("consolidation proposal `{}` was not found or is not pending", args.id);
+            }
+            println!("rejected consolidation proposal {}", args.id);
+        }
+        other => bail!("`{other}` is not a known action; use apply or reject"),
+    }
+    Ok(())
+}
+
+/// Run the dreaming pass.
+async fn dream(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let consolidation = phoenix_memory::ConsolidationService::new(memory.clone());
+    let report = consolidation.dream(&scope).await?;
+    println!(
+        "dreaming pass on scope {scope}: {} relation(s) discovered",
+        report.linked
+    );
+    Ok(())
+}
+
+/// Report the health of the memory subsystem.
+async fn health(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let report = phoenix_memory::report(memory, &scope).await?;
+    println!("memory health for scope {scope}");
+    println!(
+        "  records     {} live, {} expired, {} superseded, {} refuted",
+        report.live, report.expired, report.superseded, report.refuted
+    );
+    println!(
+        "  vectors     {} live records carry one, {} are missing from the index",
+        report.embedded, report.missing_from_index
+    );
+    println!("  conflicts   {} open", report.open_conflicts);
+    if !report.by_type.is_empty() {
+        println!("  by type");
+        for entry in &report.by_type {
+            println!("    {:<16} {}", entry.memory_type, entry.count);
+        }
+    }
+    if !report.decay.is_empty() {
+        println!("  decay");
+        for entry in &report.decay {
+            println!(
+                "    {:<16} {:>6.1} days old, {:>5.0}% of its salience left",
+                entry.memory_type,
+                entry.average_age_days,
+                entry.surviving_salience * 100.0
+            );
+        }
+    }
+    if !report.capture.is_empty() {
+        println!("  captured");
+        for entry in &report.capture {
+            println!(
+                "    {:<16} {:<16} {}",
+                entry.source_kind, entry.memory_type, entry.count
+            );
+        }
+    }
+    if report.healthy {
+        println!("  healthy     no problems found");
+    } else {
+        println!("  problems");
+        for issue in &report.issues {
+            println!("    - {issue}");
+        }
     }
     Ok(())
 }

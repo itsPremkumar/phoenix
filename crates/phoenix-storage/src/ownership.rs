@@ -25,6 +25,10 @@ pub enum OwnedResource {
     Bots,
     Swarms,
     Memories,
+    /// A run. It inherits the owner of the thread it belongs to.
+    Runs,
+    /// An approval. It inherits the owner of the run it was raised against.
+    Approvals,
 }
 
 impl OwnedResource {
@@ -37,9 +41,23 @@ impl OwnedResource {
             OwnedResource::Bots => "bots",
             OwnedResource::Swarms => "swarms",
             OwnedResource::Memories => "memory_items",
+            OwnedResource::Runs => "runs",
+            OwnedResource::Approvals => "approvals",
         }
     }
 }
+
+/// Every resource family that carries an owner.
+pub const OWNED_RESOURCES: &[OwnedResource] = &[
+    OwnedResource::Threads,
+    OwnedResource::Goals,
+    OwnedResource::Tasks,
+    OwnedResource::Bots,
+    OwnedResource::Swarms,
+    OwnedResource::Memories,
+    OwnedResource::Runs,
+    OwnedResource::Approvals,
+];
 
 /// The result of an ownership check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,14 +153,7 @@ impl Store {
     pub async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
         let pool = self.pool.clone();
         let owner = owner.to_string();
-        let resources = [
-            OwnedResource::Threads,
-            OwnedResource::Goals,
-            OwnedResource::Tasks,
-            OwnedResource::Bots,
-            OwnedResource::Swarms,
-            OwnedResource::Memories,
-        ];
+        let resources = OWNED_RESOURCES;
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut claimed = Vec::with_capacity(resources.len());
@@ -154,7 +165,7 @@ impl Store {
                     let changed = conn
                         .execute(&sql, params![owner, LEGACY_OWNER])
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    claimed.push((resource, changed));
+                    claimed.push((*resource, changed));
                 }
                 Ok(claimed)
             })
@@ -166,14 +177,7 @@ impl Store {
     /// Count the rows still awaiting a legacy claim.
     pub async fn count_legacy_rows(&self) -> Result<usize> {
         let pool = self.pool.clone();
-        let resources = [
-            OwnedResource::Threads,
-            OwnedResource::Goals,
-            OwnedResource::Tasks,
-            OwnedResource::Bots,
-            OwnedResource::Swarms,
-            OwnedResource::Memories,
-        ];
+        let resources = OWNED_RESOURCES;
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut total = 0usize;

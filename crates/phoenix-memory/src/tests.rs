@@ -975,8 +975,15 @@ async fn a_record_fades_when_it_is_not_used_and_stays_sharp_when_it_is() {
         .await
         .unwrap();
 
-    // A record that was just written keeps all of its salience.
-    assert_eq!(crate::decay::decayed_salience(&item), item.salience);
+    // A record that was just written keeps essentially all of its salience. The
+    // fraction of a second since it was written is not zero, so the comparison is
+    // approximate rather than exact.
+    let fresh = crate::decay::decayed_salience(&item);
+    assert!(
+        (fresh - item.salience).abs() < 0.001,
+        "{fresh} should be about {}",
+        item.salience
+    );
 
     // A record nobody has touched for a week keeps much less of it.
     let mut old = item.clone();
@@ -1323,6 +1330,184 @@ async fn a_preference_can_be_removed() {
         .unwrap();
     assert!(preferences.remove(&preference.id).await.unwrap());
     assert!(preferences.list("workspace").await.unwrap().is_empty());
+}
+
+// ---- the health report, the consolidation proposals and the dreaming pass -------
+
+#[tokio::test]
+async fn the_health_report_counts_the_store_and_names_the_problems() {
+    let service = service_with_embedder().await;
+    service
+        .write(MemoryWrite::new(MemoryType::Note, "a captured observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    let report = crate::health::report(&service, "workspace").await.unwrap();
+    assert_eq!(report.scope, "workspace");
+    assert_eq!(report.live, 1);
+    assert_eq!(report.embedded, 1);
+    assert!(report.by_type.iter().any(|entry| entry.memory_type == "note"));
+    // The capture profile says where the record came from.
+    assert!(report
+        .capture
+        .iter()
+        .any(|entry| entry.source_kind == "agent"));
+    // A whole store has no problems.
+    assert!(report.healthy, "{:?}", report.issues);
+    assert!(report.issues.is_empty());
+}
+
+#[tokio::test]
+async fn the_health_report_notices_a_record_that_the_index_lost() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "an indexable observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    // Simulate index drift: the record survives but its index entry does not.
+    service
+        .store()
+        .delete_memory_fts(&item.id)
+        .await
+        .unwrap();
+    let report = crate::health::report(&service, "workspace").await.unwrap();
+    assert_eq!(report.missing_from_index, 1);
+    assert!(!report.healthy);
+    assert!(report
+        .issues
+        .iter()
+        .any(|issue| issue.contains("full-text index")));
+}
+
+#[tokio::test]
+async fn a_consolidation_plan_changes_nothing_until_it_is_applied() {
+    let service = service().await;
+    for outcome in ["timeout after 30 seconds", "timeout after 45 seconds"] {
+        service
+            .write(
+                MemoryWrite::new(MemoryType::Episodic, format!("the integration test failed with {outcome}"))
+                    .in_scope("workspace"),
+            )
+            .await
+            .unwrap();
+    }
+    let consolidation = crate::consolidation::ConsolidationService::new(service.clone())
+        .with_policy(crate::consolidation::ConsolidationPolicy {
+            episode_strength: 0.0,
+            ..Default::default()
+        });
+
+    // The plan sees the two episodes and the fact they would become.
+    let proposal = consolidation.plan("workspace").await.unwrap();
+    assert_eq!(proposal.status, "pending");
+    assert_eq!(proposal.plan.facts.len(), 1);
+    assert_eq!(proposal.plan.facts[0].episodes.len(), 2);
+
+    // But nothing was written: no fact exists yet.
+    let facts = service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap();
+    assert!(facts.is_empty());
+
+    // Applying writes the fact and links it to its evidence.
+    let report = consolidation.apply(&proposal.id, Some("agreed")).await.unwrap();
+    assert_eq!(report.promoted, 1);
+    assert_eq!(report.linked, 2);
+    let facts = service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap();
+    assert_eq!(facts.len(), 1);
+    let links = service.links(&facts[0].id).await.unwrap();
+    assert_eq!(links.len(), 2);
+    assert!(links
+        .iter()
+        .all(|link| link.relation == "derived_from"));
+
+    // The proposal is settled and cannot be applied twice.
+    let proposals = consolidation.proposals("workspace", Some("applied")).await.unwrap();
+    assert_eq!(proposals.len(), 1);
+    assert!(consolidation.apply(&proposal.id, None).await.is_err());
+}
+
+#[tokio::test]
+async fn a_rejected_consolidation_proposal_is_not_applied() {
+    let service = service().await;
+    service
+        .write(MemoryWrite::new(MemoryType::Note, "a note that should survive").in_scope("workspace"))
+        .await
+        .unwrap();
+    let consolidation = crate::consolidation::ConsolidationService::new(service.clone());
+    let proposal = consolidation.plan("workspace").await.unwrap();
+    assert!(consolidation
+        .reject(&proposal.id, Some("not now"))
+        .await
+        .unwrap());
+    let proposals = consolidation.proposals("workspace", Some("pending")).await.unwrap();
+    assert!(proposals.is_empty());
+    let notes = service
+        .list_typed(MemoryType::Note, "workspace", 10)
+        .await
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+}
+
+#[tokio::test]
+async fn the_dreaming_pass_links_related_records_without_removing_anything() {
+    let service = service().await;
+    let first = service
+        .write(
+            MemoryWrite::new(
+                MemoryType::Note,
+                "the deployment pipeline runs the cargo release build on the release runner",
+            )
+            .in_scope("workspace"),
+        )
+        .await
+        .unwrap();
+    let second = service
+        .write(
+            MemoryWrite::new(
+                MemoryType::Note,
+                "the deployment pipeline runs the cargo release build on the staging runner",
+            )
+            .in_scope("workspace"),
+        )
+        .await
+        .unwrap();
+    let unrelated = service
+        .write(
+            MemoryWrite::new(MemoryType::Note, "the office plants need watering on fridays")
+                .in_scope("workspace"),
+        )
+        .await
+        .unwrap();
+
+    let consolidation = crate::consolidation::ConsolidationService::new(service.clone());
+    let report = consolidation.dream("workspace").await.unwrap();
+    assert_eq!(report.linked, 1);
+
+    // The related pair is connected, in whichever direction the pass walked them.
+    let forward = service.links(&first.id).await.unwrap();
+    let backward = service.links(&second.id).await.unwrap();
+    assert!(
+        forward.iter().any(|link| link.to_id == second.id)
+            || backward.iter().any(|link| link.to_id == first.id),
+        "the related records were not linked"
+    );
+    // The unrelated record is not.
+    let links = service.links(&unrelated.id).await.unwrap();
+    assert!(links.is_empty());
+    // And nothing was removed.
+    let notes = service
+        .list_typed(MemoryType::Note, "workspace", 10)
+        .await
+        .unwrap();
+    assert_eq!(notes.len(), 3);
+
+    // A second pass finds nothing new to link.
+    let report = consolidation.dream("workspace").await.unwrap();
+    assert_eq!(report.linked, 0);
 }
 
 // ---- the knowledge graph and summaries --------------------------------------

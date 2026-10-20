@@ -79,6 +79,10 @@ pub enum Command {
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Back up the whole local database.
+    Backup(DatabaseBackupArgs),
+    /// Restore the whole local database from a backup.
+    Restore(DatabaseRestoreArgs),
     /// Run the lightweight terminal interface.
     Tui,
 }
@@ -297,6 +301,44 @@ pub enum MemorySubcommand {
     Summarize(MemorySummarizeArgs),
     /// Show how much of each memory's salience has faded.
     Decay(MemoryScopeArgs),
+    /// Report the health of the memory subsystem: what it captured, what it forgot and
+    /// what is broken.
+    Health(MemoryScopeArgs),
+    /// Plan a consolidation and review it before anything is changed.
+    Plan(MemoryScopeArgs),
+    /// List the consolidation proposals waiting for a decision.
+    Proposals(MemoryScopeArgs),
+    /// Apply or refuse a consolidation proposal.
+    Decide(MemoryDecideArgs),
+    /// Run the dreaming pass: discover the relations the memory already implies.
+    Dream(MemoryScopeArgs),
+}
+
+/// The arguments of a database backup or restore.
+#[derive(Debug, Args)]
+pub struct DatabaseBackupArgs {
+    /// The file to write the backup to. The snapshot is written next to it.
+    pub path: String,
+}
+
+/// The arguments of a database restore.
+#[derive(Debug, Args)]
+pub struct DatabaseRestoreArgs {
+    /// The backup to restore. The manifest is read next to it.
+    pub path: String,
+}
+
+/// The arguments of a consolidation decision.
+#[derive(Debug, Args)]
+pub struct MemoryDecideArgs {
+    /// The proposal to decide.
+    pub id: String,
+    /// `apply` carries the plan out; `reject` refuses it.
+    #[arg(long, default_value = "apply")]
+    pub action: String,
+    /// Why the operator accepted or refused it.
+    #[arg(long)]
+    pub note: Option<String>,
 }
 
 /// The arguments of a backup.

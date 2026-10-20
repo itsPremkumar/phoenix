@@ -144,6 +144,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0029_memory_evolution",
         include_str!("../../../migrations/0029_memory_evolution.sql"),
     ),
+    (
+        "0030_owner_scope_runs",
+        include_str!("../../../migrations/0030_owner_scope_runs.sql"),
+    ),
+    (
+        "0031_consolidation_proposals",
+        include_str!("../../../migrations/0031_consolidation_proposals.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -200,6 +208,15 @@ impl Pool {
     }
 
     fn migrate(conn: &mut Connection) -> Result<()> {
+        Self::migrate_to_version(conn, None)
+    }
+
+    /// Apply the migrations, optionally stopping at a version.
+    ///
+    /// `Some(version)` applies the migrations up to and including that version and
+    /// stops. This is how an old database is reproduced for the upgrade tests, and it
+    /// is the tool an operator uses to pin an installation to a schema version.
+    fn migrate_to_version(conn: &mut Connection, stop_at: Option<i64>) -> Result<()> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
@@ -223,6 +240,11 @@ impl Pool {
             if applied.contains(&version) {
                 continue;
             }
+            if let Some(stop) = stop_at {
+                if version > stop {
+                    break;
+                }
+            }
             conn.execute_batch(sql)
                 .map_err(|e| PhoenixError::Storage(format!("migration {} failed: {}", name, e)))?;
             conn.execute(
@@ -242,6 +264,31 @@ pub struct Store {
 }
 
 impl Store {
+    /// Create a database and bring it up to a schema version.
+    ///
+    /// `version` stops the migration at that point. This is how the upgrade tests
+    /// reproduce a database that an older Phoenix would have left behind.
+    pub fn new_at_version(path: &Path, version: i64) -> Result<Self> {
+        let mut conns = Vec::with_capacity(POOL_SIZE);
+        for _ in 0..POOL_SIZE {
+            let conn = Connection::open(path).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conn.pragma_update(None, "journal_mode", "WAL")
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conn.pragma_update(None, "busy_timeout", "5000")
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conn.pragma_update(None, "foreign_keys", "ON")
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conns.push(Mutex::new(conn));
+        }
+        Pool::migrate_to_version(&mut conns[0].lock(), Some(version))?;
+        Ok(Self {
+            pool: Arc::new(Pool {
+                conns,
+                idx: AtomicUsize::new(0),
+            }),
+        })
+    }
+
     pub fn new(path: &Path) -> Result<Self> {
         Ok(Self {
             pool: Arc::new(Pool::new(path)?),
@@ -260,6 +307,62 @@ impl Store {
                         "SQLite health probe returned an unexpected value".into(),
                     ));
                 }
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Execute one statement against the database.
+    ///
+    /// This is the maintenance escape hatch. It exists for two honest reasons: writing
+    /// to a database that is still at an older schema version before it is upgraded,
+    /// and repairing a database by hand after a bad migration. It is not part of the
+    /// ordinary application API, and the caller is responsible for the statement being
+    /// correct.
+    pub async fn execute_statement(&self, sql: &str) -> Result<usize> {
+        let pool = self.pool.clone();
+        let sql = sql.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .execute(&sql, [])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The highest migration this database has been brought to.
+    pub async fn schema_version(&self) -> Result<i64> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                c.query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Write a consistent snapshot of the database to a file.
+    ///
+    /// `VACUUM INTO` is the only safe way to copy a WAL database while it is open: a
+    /// plain file copy misses the commits that live in the write-ahead sidecar.
+    pub async fn vacuum_into(&self, target: &std::path::Path) -> Result<()> {
+        let pool = self.pool.clone();
+        let target = target.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                c.execute("VACUUM INTO ?1", rusqlite::params![target.to_string_lossy()])
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
         })
@@ -520,7 +623,11 @@ impl Store {
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 tx.execute(
-                    "INSERT INTO runs (id, thread_id, parent_run_id, state, input, created_at) VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))",
+                    // A run belongs to whoever owns its thread. The owner is inherited
+                    // at write time so that no path can create an unowned run.
+                    "INSERT INTO runs (id, thread_id, parent_run_id, state, input, created_at, owner_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'),
+                             COALESCE((SELECT owner_id FROM threads WHERE id = ?2), '__legacy__'))",
                     params![id.to_string(), thread_id.to_string(), parent_run_id.map(|parent| parent.to_string()), RunState::Created.as_str(), input],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -604,7 +711,7 @@ impl Store {
                     }
                     existing_id
                 } else {
-                    tx.execute("INSERT INTO approvals (id, run_id, thread_id, call_id, tool, args_json, argument_digest, args_redacted, risk, reason, state, created_at_rfc3339, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8, ?9, 'pending', ?10, ?11)", params![id.to_string(), run_id.to_string(), thread_id.to_string(), call_id, tool, args_json, argument_digest, risk, reason, chrono::Utc::now().to_rfc3339(), expires_at]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    tx.execute("INSERT INTO approvals (id, run_id, thread_id, call_id, tool, args_json, argument_digest, args_redacted, risk, reason, state, created_at_rfc3339, expires_at, owner_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8, ?9, 'pending', ?10, ?11, COALESCE((SELECT owner_id FROM runs WHERE id = ?2), '__legacy__'))", params![id.to_string(), run_id.to_string(), thread_id.to_string(), call_id, tool, args_json, argument_digest, risk, reason, chrono::Utc::now().to_rfc3339(), expires_at]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                     append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "approval.requested".into(), severity: Severity::Warn.as_str().into(), message: "Tool call is waiting for operator approval".into(), payload: serde_json::json!({"approval_id":id.to_string(),"tool":tool,"call_id":call_id,"risk":risk,"reason":reason,"argument_digest":argument_digest,"expires_at":expires_at}).to_string(), created_at: chrono::Utc::now().to_rfc3339() })?;
                     tx.execute("UPDATE runs SET state = 'awaiting_approval', checkpoint = ?1, updated_at = datetime('now') WHERE id = ?2 AND state = 'running'", params![checkpoint_json,run_id.to_string()]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                     append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "run.state_changed".into(), severity: Severity::Info.as_str().into(), message: "Run is awaiting a tool approval".into(), payload: serde_json::json!({"from":"running","to":"awaiting_approval"}).to_string(), created_at: chrono::Utc::now().to_rfc3339() })?;

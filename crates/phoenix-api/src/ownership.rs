@@ -87,6 +87,16 @@ pub fn ownership_target(path: &str) -> Option<OwnershipTarget> {
             resource: OwnedResource::Memories,
             id: (*id).to_string(),
         }),
+        // /api/runs/{run_id} and its sub-resources (children, events, cancel).
+        ["api", "runs", id, ..] => Some(OwnershipTarget {
+            resource: OwnedResource::Runs,
+            id: (*id).to_string(),
+        }),
+        // /api/approvals/{approval_id}/decision and /resume.
+        ["api", "approvals", id, ..] => Some(OwnershipTarget {
+            resource: OwnedResource::Approvals,
+            id: (*id).to_string(),
+        }),
         _ => None,
     }
 }

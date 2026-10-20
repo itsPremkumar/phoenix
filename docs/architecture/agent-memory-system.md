@@ -227,6 +227,41 @@ phoenix memory resolve <conflict-id> --keep <id> --refute <id> --resolution "the
 
 Resolving refutes one record and keeps the other; both remain readable.
 
+### 6.1 The honest pass: plan, then apply
+
+Consolidation is the only operation in the subsystem that *removes* and *rewrites*
+records. Applying it directly means the operator finds out what the system decided by
+looking at what is gone.
+
+So there are two paths, and the operator-facing one is the plan:
+
+```powershell
+phoenix memory plan            # what the pass would do — nothing is changed
+phoenix memory proposals       # the plans waiting for a decision
+phoenix memory decide <id>      # apply it, or reject it
+```
+
+`plan` **computes and changes nothing**: it writes no record and removes none. It
+returns what would be distilled, what would be promoted, what would be expired and
+which contradictions were found. `apply` re-checks every action against the live store,
+so a plan that has gone stale is applied partially rather than wrongly, and the
+operator is told how much of it was carried out.
+
+### 6.2 The dreaming pass
+
+The unattended half of consolidation never removes or rewrites a record. It only
+*links*: it finds the records that are about the same thing and connects them, so the
+knowledge graph reflects what the memory actually holds rather than only what an
+operator or a consolidation happened to write down.
+
+```powershell
+phoenix memory dream
+```
+
+The pass is conservative: two records are linked when their significant words overlap
+by at least half, a raw sensory buffer is never linked (it is not knowledge), and an
+edge that already exists is not created twice.
+
 ---
 
 ## 7. Privacy
@@ -357,6 +392,10 @@ what it costs — which is what a change to the ranking has to be judged against
 
 ## 12. Backup and recovery
 
+There are two backups, for two different failures.
+
+### The memory document
+
 `phoenix memory backup <file>` writes a versioned, checksummed JSON document holding
 the records, the preferences, the summaries and the graph edges of a scope.
 `phoenix memory restore <file>` reads it back.
@@ -366,6 +405,30 @@ copy carries the schema with it and only restores into a database at exactly the
 version, while the document carries the *records* and restores into any database that
 knows how to hold them. The SHA-256 checksum makes a truncated or edited backup
 detectable — `restore` refuses one rather than half-restoring it.
+
+### The whole database
+
+`phoenix backup <file>` writes a snapshot of the entire local database — the threads,
+the runs, the approvals, the workforce, everything — and `phoenix restore <file>` puts
+it back.
+
+The snapshot is taken with SQLite's `VACUUM INTO`, which is the only safe way to copy
+a WAL database while it is open: a plain file copy misses the commits that live in the
+write-ahead sidecar. A manifest is written next to the snapshot recording the schema
+version, the byte count and a SHA-256, and the restore refuses a snapshot that does not
+match its manifest. The restored database's stale `-wal` and `-shm` sidecars are
+removed, because a leftover write-ahead log from the replaced database would apply its
+commits to the restored one.
+
+> The restore replaces the database file, so the server must not be running while it
+> happens.
+
+### Migration acceptance
+
+The upgrade path is tested, not assumed. `crates/phoenix-storage/tests/migration_upgrade.rs`
+reproduces a database at an older schema version, writes to it with the *old* schema,
+and opens it with the current build: the data survives, the new columns appear with
+their neutral defaults, and a pre-identity row is left claimable rather than orphaned.
 
 ## 13. Configuration
 
@@ -394,7 +457,44 @@ max_items_per_type = 0          # zero is unbounded
 
 ---
 
-## 14. The operator surfaces
+## 15. The health of the memory
+
+A memory system that has been running for a while accumulates the kinds of damage that
+are invisible until they are not. `phoenix memory health` (and `GET /api/memory/health`)
+reports three things.
+
+**Is the store whole?** The counts of live, expired, superseded and refuted records,
+how many carry a vector, whether the full-text index still matches the records, and
+whether the contradictions have been settled.
+
+**What has it captured?** The sources and the types the memories came from, so a store
+that has quietly stopped learning is visible.
+
+**How much has it forgotten?** The decay profile: the average age of each type and the
+share of its salience that survives.
+
+The report names the problems it finds. A health check that returned `true` without
+saying why would be a health check nobody could act on:
+
+```
+memory health for scope workspace
+  records     412 live, 18 expired, 6 superseded, 2 refuted
+  vectors     398 live records carry one, 14 are missing from the index
+  conflicts   1 open
+  by type
+    semantic         187
+    episodic          94
+  decay
+    semantic         212.4 days old,   99% of its salience left
+    episodic          41.8 days old,   97% of its salience left
+  captured
+    agent             episodic         94
+    consolidation    semantic         22
+  problems
+    - 14 live records are missing from the full-text index and cannot be found by keyword
+```
+
+## 16. The operator surfaces
 
 ### HTTP
 
@@ -415,7 +515,12 @@ max_items_per_type = 0          # zero is unbounded
 | `POST /api/memory/consolidate` | Run one consolidation pass |
 | `POST /api/memory/records/{id}/reinforce` | Record that a memory was used |
 | `POST /api/memory/records/{id}/outcome` | Record a procedure's outcome |
-| `GET /api/memory/decay` | How much of each record has faded |
+| `POST /api/memory/decay` | How much of each record has faded |
+| `GET /api/memory/health` | What the store captured, what it forgot and what is broken |
+| `POST /api/memory/consolidation/proposals` | Plan a consolidation without applying it |
+| `GET /api/memory/consolidation/proposals` | The plans waiting for a decision |
+| `POST /api/memory/consolidation/proposals/{id}` | Apply or refuse a plan |
+| `POST /api/memory/dream` | Discover the relations the memory already implies |
 | `POST /api/memory/summarize` | Compress a thread into a summary |
 | `POST /api/memory/benchmark` | Measure the retrieval quality and cost |
 | `POST /api/memory/backup` | Write a checksummed backup of a scope |
@@ -434,7 +539,12 @@ phoenix memory graph <record-id>
 phoenix memory conflicts
 phoenix memory resolve <conflict-id> --keep <id> --refute <id>
 phoenix memory consolidate
+phoenix memory plan                      # what consolidation would do; nothing changes
+phoenix memory proposals                 # the plans waiting for a decision
+phoenix memory decide <proposal-id>      # apply or reject one
+phoenix memory dream                     # discover the relations the memory implies
 phoenix memory decay                      # how much of each record has faded
+phoenix memory health                    # what it captured, what it forgot, what is broken
 phoenix memory reinforce <record-id>
 phoenix memory outcome <record-id> --success
 phoenix memory summarize <thread-id>
@@ -443,6 +553,13 @@ phoenix memory backup memory-backup.json
 phoenix memory restore memory-backup.json
 phoenix memory export --scope workspace > memory-export.json
 phoenix memory import memory-export.json
+```
+
+The whole database has its own backup:
+
+```powershell
+phoenix backup phoenix-backup      # writes phoenix-backup.db and phoenix-backup.json
+phoenix restore phoenix-backup      # puts it back; the server must not be running
 ```
 
 ### The agent's tools

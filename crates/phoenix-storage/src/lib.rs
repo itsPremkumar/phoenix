@@ -1,4 +1,5 @@
 pub mod artifacts;
+pub mod backup;
 pub mod board;
 pub mod capability;
 pub mod cognitive;
@@ -18,6 +19,7 @@ pub mod workflow;
 pub mod workforce;
 pub mod workforce_surface;
 
+pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
@@ -27,7 +29,8 @@ pub use groups::{
 };
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
 pub use memory_records::{
-    LexicalHit, MemoryConflictRow, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
+    ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
+    MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
     MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, VectorCandidate,
 };
 pub use operations::{

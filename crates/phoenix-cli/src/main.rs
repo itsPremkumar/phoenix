@@ -10,6 +10,7 @@ mod checkpoint;
 mod effects;
 mod apply;
 mod auth;
+mod backup;
 mod board;
 mod cli;
 mod doctor;
@@ -415,6 +416,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path) {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

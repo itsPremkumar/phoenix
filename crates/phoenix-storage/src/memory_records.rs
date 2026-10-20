@@ -7,6 +7,8 @@
 
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::params;
+use rusqlite::types::Value as SqlValue;
+use rusqlite::params_from_iter;
 use rusqlite::OptionalExtension;
 
 use crate::store::{MemoryRow, Store};
@@ -896,6 +898,29 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// Remove the full-text entry of a record.
+    ///
+    /// The index can drift from the records — a record whose content changed without
+    /// its entry being rewritten, or an entry left behind by a deleted record. The
+    /// health report looks for exactly that, and this is how it is repaired.
+    pub async fn delete_memory_fts(&self, record_id: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let record_id = record_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "DELETE FROM memory_fts WHERE record_id = ?1",
+                        params![record_id],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// Rebuild the full-text index from the record table.
     pub async fn rebuild_memory_fts(&self) -> Result<usize> {
         let pool = self.pool.clone();
@@ -1627,6 +1652,359 @@ impl Store {
                     .query_row(&sql, params![scope, key], |row| MemoryRow::from_row(row))
                     .optional()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The health counters of a scope.
+    ///
+    /// These are the checks that tell an operator whether the memory subsystem is
+    /// still whole: how many records are live, how many carry a vector, whether the
+    /// full-text index still matches the records, and what was captured and when.
+    pub async fn memory_health(&self, scope: &str) -> Result<MemoryHealthCounters> {
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let count = |sql: &str, values: Vec<SqlValue>| -> Result<i64> {
+                    connection
+                        .query_row(sql, params_from_iter(values.iter()), |row| {
+                            row.get::<_, i64>(0)
+                        })
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))
+                };
+                let text = |value: &str| SqlValue::Text(value.to_string());
+                let live = count(
+                    "SELECT COUNT(*) FROM memory_items WHERE scope = ?1 AND state = 'active'",
+                    vec![text(&scope)],
+                )?;
+                let expired = count(
+                    "SELECT COUNT(*) FROM memory_items WHERE scope = ?1 AND state = 'expired'",
+                    vec![text(&scope)],
+                )?;
+                let superseded = count(
+                    "SELECT COUNT(*) FROM memory_items WHERE scope = ?1 AND state = 'superseded'",
+                    vec![text(&scope)],
+                )?;
+                let refuted = count(
+                    "SELECT COUNT(*) FROM memory_items WHERE scope = ?1 AND state = 'refuted'",
+                    vec![text(&scope)],
+                )?;
+                let embedded = count(
+                    "SELECT COUNT(*) FROM memory_items WHERE scope = ?1 AND state = 'active' AND embedding IS NOT NULL",
+                    vec![text(&scope)],
+                )?;
+                // A record that is live but has no full-text entry cannot be found by
+                // keyword, which is a silent hole in the memory.
+                let missing_from_index = count(
+                    "SELECT COUNT(*) FROM memory_items m
+                     WHERE m.scope = ?1 AND m.state = 'active'
+                       AND NOT EXISTS (SELECT 1 FROM memory_fts f WHERE f.record_id = m.id)",
+                    vec![text(&scope)],
+                )?;
+                // An index entry with no record is the other direction of the same drift.
+                let orphaned_index = count(
+                    "SELECT COUNT(*) FROM memory_fts f
+                     WHERE NOT EXISTS (SELECT 1 FROM memory_items m WHERE m.id = f.record_id)",
+                    Vec::new(),
+                )?;
+                let conflicts = count(
+                    "SELECT COUNT(*) FROM memory_conflicts WHERE scope = ?1 AND status = 'open'",
+                    vec![text(&scope)],
+                )?;
+                let vectors = count(
+                    "SELECT COUNT(*) FROM memory_items WHERE scope = ?1 AND embedding IS NOT NULL",
+                    vec![text(&scope)],
+                )?;
+                Ok(MemoryHealthCounters {
+                    live: live.max(0) as usize,
+                    expired: expired.max(0) as usize,
+                    superseded: superseded.max(0) as usize,
+                    refuted: refuted.max(0) as usize,
+                    embedded: embedded.max(0) as usize,
+                    vectors: vectors.max(0) as usize,
+                    missing_from_index: missing_from_index.max(0) as usize,
+                    orphaned_index: orphaned_index.max(0) as usize,
+                    open_conflicts: conflicts.max(0) as usize,
+                })
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The average age of the live records of each type, in days.
+    pub async fn memory_age_profile(&self, scope: &str) -> Result<Vec<MemoryAge>> {
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT kind, COUNT(*),
+                                AVG(julianday('now') - julianday(created_at))
+                         FROM memory_items
+                         WHERE scope = ?1 AND state = 'active'
+                         GROUP BY kind",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![scope], |row| {
+                        Ok(MemoryAge {
+                            kind: row.get(0)?,
+                            count: row.get::<_, i64>(1)?.max(0) as usize,
+                            average_age_days: row.get::<_, Option<f64>>(2)?.unwrap_or(0.0),
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// How many records each source produced, newest first.
+    ///
+    /// This is the capture side of the health report: it says what the agent was
+    /// actually remembering, and from where.
+    pub async fn memory_capture_profile(
+        &self,
+        scope: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryCapture>> {
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT COALESCE(source_kind, 'unknown'), kind, COUNT(*), MAX(created_at)
+                         FROM memory_items
+                         WHERE scope = ?1 AND state != 'deleted'
+                         GROUP BY source_kind, kind
+                         ORDER BY COUNT(*) DESC
+                         LIMIT ?2",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![scope, limit.clamp(1, 500) as i64], |row| {
+                        Ok(MemoryCapture {
+                            source_kind: row.get(0)?,
+                            kind: row.get(1)?,
+                            count: row.get::<_, i64>(2)?.max(0) as usize,
+                            last_captured_at: row.get(3)?,
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+}
+
+/// The counters of the memory health report.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryHealthCounters {
+    pub live: usize,
+    pub expired: usize,
+    pub superseded: usize,
+    pub refuted: usize,
+    /// The live records that carry a vector.
+    pub embedded: usize,
+    /// The records that carry a vector, live or not.
+    pub vectors: usize,
+    /// The live records with no full-text entry.
+    pub missing_from_index: usize,
+    /// The full-text entries with no record.
+    pub orphaned_index: usize,
+    /// The contradictions that are still open.
+    pub open_conflicts: usize,
+}
+
+/// The average age of one type of record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryAge {
+    pub kind: String,
+    pub count: usize,
+    pub average_age_days: f64,
+}
+
+/// How many records one source produced of one type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryCapture {
+    pub source_kind: String,
+    pub kind: String,
+    pub count: usize,
+    pub last_captured_at: Option<String>,
+}
+
+/// One proposed consolidation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConsolidationProposalRow {
+    pub id: String,
+    pub scope: String,
+    pub plan: String,
+    pub status: String,
+    pub note: Option<String>,
+    pub created_at: String,
+    pub applied_at: Option<String>,
+}
+
+impl Store {
+    // ---- consolidation proposals ---------------------------------------------
+
+    /// Record a proposed consolidation.
+    pub async fn insert_consolidation_proposal(
+        &self,
+        row: &ConsolidationProposalRow,
+    ) -> Result<()> {
+        let pool = self.pool.clone();
+        let row = row.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .execute(
+                        "INSERT INTO memory_consolidation_proposals
+                             (id, scope, plan, status, note, created_at, applied_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            row.id,
+                            row.scope,
+                            row.plan,
+                            row.status,
+                            row.note,
+                            row.created_at,
+                            row.applied_at
+                        ],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Read one proposed consolidation.
+    pub async fn get_consolidation_proposal(
+        &self,
+        id: &str,
+    ) -> Result<Option<ConsolidationProposalRow>> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .query_row(
+                        "SELECT id, scope, plan, status, note, created_at, applied_at
+                         FROM memory_consolidation_proposals WHERE id = ?1",
+                        params![id],
+                        |row| {
+                            Ok(ConsolidationProposalRow {
+                                id: row.get(0)?,
+                                scope: row.get(1)?,
+                                plan: row.get(2)?,
+                                status: row.get(3)?,
+                                note: row.get(4)?,
+                                created_at: row.get(5)?,
+                                applied_at: row.get(6)?,
+                            })
+                        },
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// List the proposed consolidations of a scope, newest first.
+    pub async fn list_consolidation_proposals(
+        &self,
+        scope: &str,
+        status: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ConsolidationProposalRow>> {
+        let pool = self.pool.clone();
+        let scope = scope.to_string();
+        let status = status.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let sql = match &status {
+                    Some(_) => {
+                        "SELECT id, scope, plan, status, note, created_at, applied_at
+                         FROM memory_consolidation_proposals WHERE scope = ?1 AND status = ?2
+                         ORDER BY created_at DESC LIMIT ?3"
+                    }
+                    None => {
+                        "SELECT id, scope, plan, status, note, created_at, applied_at
+                         FROM memory_consolidation_proposals WHERE scope = ?1
+                         ORDER BY created_at DESC LIMIT ?2"
+                    }
+                };
+                let mut statement = connection
+                    .prepare(sql)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let map = |row: &rusqlite::Row<'_>| {
+                    Ok(ConsolidationProposalRow {
+                        id: row.get(0)?,
+                        scope: row.get(1)?,
+                        plan: row.get(2)?,
+                        status: row.get(3)?,
+                        note: row.get(4)?,
+                        created_at: row.get(5)?,
+                        applied_at: row.get(6)?,
+                    })
+                };
+                let rows = match &status {
+                    Some(status) => statement
+                        .query_map(
+                            params![scope, status, limit.clamp(1, 500) as i64],
+                            map,
+                        )
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+                    None => statement
+                        .query_map(params![scope, limit.clamp(1, 500) as i64], map)
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+                };
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Settle a proposed consolidation.
+    pub async fn resolve_consolidation_proposal(
+        &self,
+        id: &str,
+        status: &str,
+        note: Option<&str>,
+    ) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        let status = status.to_string();
+        let note = note.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE memory_consolidation_proposals
+                         SET status = ?2, note = COALESCE(?3, note), applied_at = ?4
+                         WHERE id = ?1 AND status = 'pending'",
+                        params![id, status, note, chrono::Utc::now().to_rfc3339()],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
             })
         })
         .await
