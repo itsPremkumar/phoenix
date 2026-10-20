@@ -1552,6 +1552,7 @@ dependencies = [
  "phoenix-a2a",
  "phoenix-agent",
  "phoenix-brain",
+ "phoenix-channels",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
@@ -1600,6 +1601,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-channels"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hmac",
+ "phoenix-core",
+ "phoenix-storage",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "phoenix-checkpoint"
 version = "0.1.0"
 dependencies = [
@@ -1625,6 +1644,7 @@ dependencies = [
  "phoenix-api",
  "phoenix-apply-patch",
  "phoenix-brain",
+ "phoenix-channels",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",

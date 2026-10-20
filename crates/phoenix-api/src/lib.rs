@@ -53,6 +53,11 @@ pub struct AppState {
     pub(crate) models: ModelRouter,
     /// Identity and authorization.
     pub(crate) auth: AuthService,
+    /// The messaging channels.
+    ///
+    /// The manager is behind a read-write lock because the adapters are shared and the
+    /// route handlers may deliver a message while a poll loop is running.
+    pub(crate) channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
 }
 
 impl AppState {
@@ -142,6 +147,59 @@ pub fn router(
     router_with_plugin_status(store, config, model_router, tools, Vec::new())
 }
 
+/// Build the channel manager from the configuration.
+///
+/// The manager is built here rather than in the server so the routes and the poll loop
+/// agree on which channels exist and how they are configured.
+pub fn build_channel_manager(
+    store: Store,
+    config: &Config,
+) -> std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>> {
+    let mut manager = phoenix_channels::ChannelManager::new(store);
+    let telegram = &config.channels.telegram;
+    if telegram.enabled {
+        if let Some(token) = telegram.bot_token.as_ref() {
+            let adapter = phoenix_channels::telegram::TelegramAdapter::new(token.expose());
+            manager.register(
+                std::sync::Arc::new(adapter),
+                phoenix_channels::ChannelConfig {
+                    enabled: true,
+                    allowed_users: telegram.allowed_users.clone(),
+                    allowed_chats: telegram.allowed_chats.clone(),
+                    respond_to: Some(telegram.respond_to.clone()),
+                    rate_per_minute: telegram.rate_per_minute,
+                    rate_burst: telegram.rate_burst,
+                },
+            );
+        }
+    }
+    for (id, webhook) in &config.channels.webhook {
+        if !webhook.enabled {
+            continue;
+        }
+        let Some(secret) = webhook.secret.as_ref() else {
+            continue;
+        };
+        let adapter = phoenix_channels::adapters::WebhookAdapter::new(
+            id.clone(),
+            secret.expose(),
+            webhook.callback_url.clone(),
+        );
+        manager.register(
+            std::sync::Arc::new(adapter),
+            phoenix_channels::ChannelConfig {
+                enabled: true,
+                allowed_users: webhook.allowed_users.clone(),
+                allowed_chats: Vec::new(),
+                respond_to: Some(webhook.respond_to.clone()),
+                rate_per_minute: None,
+                rate_burst: None,
+            },
+        );
+    }
+    std::sync::Arc::new(tokio::sync::RwLock::new(manager))
+}
+
 /// Construct the local HTTP transport and include the immutable plugin snapshot from startup.
 pub fn router_with_plugin_status(
     store: Store,
@@ -168,6 +226,7 @@ pub fn router_with_plugin_status(
     let auth = AuthService::new(store.clone(), &config)
         .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
+    let channels = build_channel_manager(store.clone(), &config);
     let app = Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
@@ -251,6 +310,7 @@ pub fn router_with_plugin_status(
         .merge(routes::auth::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
+    .merge(routes::channels::router())
     .merge(routes::checkpoints::router())
     .merge(routes::inventory::router())
     .merge(routes::learning::router())
@@ -298,6 +358,7 @@ pub fn router_with_plugin_status(
             memory,
             models: model_router,
             auth,
+            channels: channels.clone(),
         });
     app
 }

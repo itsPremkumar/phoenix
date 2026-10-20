@@ -7,6 +7,7 @@ mod app_server;
 mod app_server_client;
 mod artifacts;
 mod checkpoint;
+mod channels;
 mod commands;
 mod cron;
 mod effects;
@@ -433,6 +434,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Brain(args)) => match brain::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Channels(args)) => match channels::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

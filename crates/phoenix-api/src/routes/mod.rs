@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod brain;
 pub mod capability_mesh;
+pub mod channels;
 pub mod checkpoints;
 pub mod commands;
 pub mod cron;

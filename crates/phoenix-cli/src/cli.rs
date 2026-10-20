@@ -87,8 +87,51 @@ pub enum Command {
     Commands(CommandsArgs),
     /// Inspect the feedback ledger, the decision cache and the belief store.
     Feedback(FeedbackArgs),
+    /// Inspect and drive the messaging channels.
+    Channels(ChannelArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix channels`.
+#[derive(Debug, Args)]
+pub struct ChannelArgs {
+    #[command(subcommand)]
+    pub command: ChannelSubcommand,
+}
+
+/// The `phoenix channels` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum ChannelSubcommand {
+    /// List the configured channels and their state.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Report the health of every channel.
+    Health,
+    /// List the chat-to-thread bindings.
+    Bindings,
+    /// Send a message to a chat.
+    Send {
+        /// The channel id.
+        channel: String,
+        /// The chat id.
+        chat_id: String,
+        /// The text to send.
+        text: String,
+        /// Render the text as markdown.
+        #[arg(long)]
+        markdown: bool,
+    },
+    /// Show the transcript of a chat.
+    Messages {
+        /// The channel id.
+        channel: String,
+        /// The chat id.
+        chat_id: String,
+    },
 }
 
 /// Arguments for `phoenix feedback`.

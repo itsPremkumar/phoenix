@@ -2,6 +2,7 @@ pub mod artifacts;
 pub mod board;
 pub mod brain;
 pub mod capability;
+pub mod channels;
 pub mod cognitive;
 pub mod cron;
 pub mod effects;
@@ -24,6 +25,7 @@ pub use board::BoardMessage;
 pub use brain::{BrainFileRow, BrainProposalRow, NewBrainProposal};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use channels::{ChannelBinding, ChannelMessage, OutboxEntry};
 pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use feedback::{
     FeedbackEvent, FeedbackKind, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision,

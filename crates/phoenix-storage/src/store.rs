@@ -144,6 +144,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0030_feedback_decisions_beliefs",
         include_str!("../../../migrations/0030_feedback_decisions_beliefs.sql"),
     ),
+    (
+        "0031_channels",
+        include_str!("../../../migrations/0031_channels.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

@@ -353,3 +353,32 @@ path = "commands.toml"
 [decisions]
 mode = "shadow"
 capacity = 512
+# -- The messaging channels ----------------------------------------
+# A channel is a way to reach the agent when you are not in the browser. The conversation
+# is a Phoenix thread, so the same history, tools, budget and approval rules apply.
+#
+# The allowlist is not optional: an empty list means the channel answers nobody. A
+# message from anyone else is dropped silently, because a rejection notice tells a
+# stranger the bot is there.
+[channels.telegram]
+enabled = false
+bot_token = "env:TELEGRAM_BOT_TOKEN"
+# The Telegram user ids the bot answers.
+allowed_users = []
+# The chat ids the bot answers.
+allowed_chats = []
+# When the bot answers: all, dm_only, mention or auto.
+respond_to = "auto"
+rate_per_minute = 20
+rate_burst = 5
+
+# A generic webhook channel. The request body is signed with HMAC-SHA256 and the
+# signature travels in the `X-Phoenix-Signature: sha256=<hex>` header; an unsigned
+# request is refused before the body is read.
+[channels.webhook.hook]
+enabled = false
+secret = "env:PHOENIX_WEBHOOK_SECRET"
+# Where the reply is posted.
+callback_url = ""
+allowed_users = []
+respond_to = "auto"

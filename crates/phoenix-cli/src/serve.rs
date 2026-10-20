@@ -1,4 +1,4 @@
-//! `phoenix serve` — the local HTTP server (default command).
+//! `phoenix serve` €” the local HTTP server (default command).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,6 +154,37 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    // The messaging channels. A channel message becomes a turn in the same thread the
+    // browser would show, with the same tools, budget and approval rules.
+    let channels = phoenix_api::build_channel_manager(store.clone(), &config);
+    let channel_worker = if config.channels.telegram.enabled
+        || config
+            .channels
+            .webhook
+            .values()
+            .any(|webhook| webhook.enabled)
+    {
+        let worker_channels = channels.clone();
+        let worker_store = store.clone();
+        let worker_config = config.clone();
+        let worker_models = models.clone();
+        let worker_tools = tools.clone();
+        let worker_shutdown = cancellation.clone();
+        tracing::info!("the messaging channels are running");
+        Some(tokio::spawn(async move {
+            run_channel_loop(
+                worker_channels,
+                worker_store,
+                worker_config,
+                worker_models,
+                worker_tools,
+                worker_shutdown,
+            )
+            .await;
+        }))
+    } else {
+        None
+    };
     let server = axum::serve(
         listener,
         phoenix_api::router_with_plugin_status(store, config, models, tools, plugin_statuses),
@@ -188,8 +219,114 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {
-    if !config.learning.curator_enabled {
+/// Poll the messaging channels and run the messages as turns.
+///
+/// The loop is deliberately simple: poll each channel, drop what the policy says to
+/// drop, run what is left as an ordinary turn, and queue the reply. A message that the
+/// policy rejects is dropped **silently** — a rejection notice tells a stranger the bot
+/// is there.
+#[allow(clippy::too_many_arguments)]
+async fn run_channel_loop(
+    channels: std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
+    store: phoenix_storage::Store,
+    config: phoenix_config::Config,
+    models: phoenix_models::ModelRouter,
+    tools: phoenix_tools::ToolRegistry,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    let agent = phoenix_agent::AgentRunner::new(store, config, models, tools);
+    let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        tokio::select! {
+            _ = shutdown.cancelled() => break,
+            _ = ticker.tick() => {
+                let adapters: Vec<_> = {
+                    let manager = channels.read().await;
+                    manager
+                        .channels()
+                        .into_iter()
+                        .filter_map(|id| manager.adapter(&id))
+                        .filter(|adapter| adapter.supports_polling())
+                        .collect()
+                };
+                for adapter in adapters {
+                    let messages = match adapter.poll().await {
+                        Ok(messages) => messages,
+                        Err(error) => {
+                            tracing::warn!(error = %error, "a channel poll failed");
+                            continue;
+                        }
+                    };
+                    for message in messages {
+                        let allowed = {
+                            let manager = channels.read().await;
+                            manager.should_answer(adapter.id(), &message)
+                        };
+                        if !allowed {
+                            continue;
+                        }
+                        let thread_id = {
+                            let manager = channels.read().await;
+                            match manager
+                                .resolve_thread(adapter.id(), &message.chat_id, "Channel conversation")
+                                .await
+                            {
+                                Ok(thread_id) => thread_id,
+                                Err(error) => {
+                                    tracing::warn!(error = %error, "the channel thread could not be resolved");
+                                    continue;
+                                }
+                            }
+                        };
+                        {
+                            let manager = channels.read().await;
+                            let _ = manager.record_inbound(&message, thread_id).await;
+                        }
+                        let reply = match agent.execute_turn(thread_id, &message.text).await {
+                            Ok(row) => channel_reply_text(&row),
+                            Err(error) => format!("The turn failed: {error}"),
+                        };
+                        let target = phoenix_channels::ChannelTarget::new(
+                            adapter.id(),
+                            message.chat_id.clone(),
+                        );
+                        let manager = channels.read().await;
+                        let _ = manager
+                            .enqueue(
+                                &target,
+                                &phoenix_channels::OutboundMessage::Text { text: reply },
+                                message.idempotency_key.as_ref().map(|key| {
+                                    format!("reply:{}:{}", thread_id, key)
+                                }).as_deref(),
+                            )
+                            .await;
+                    }
+                }
+                // Deliver whatever is queued.
+                let manager = channels.read().await;
+                if let Err(error) = manager.flush_outbox().await {
+                    tracing::warn!(error = %error, "the channel outbox could not be flushed");
+                }
+            }
+        }
+    }
+}
+
+/// The text of a completed turn.
+fn channel_reply_text(row: &phoenix_storage::MessageRow) -> String {
+    let Ok(parts) = serde_json::from_str::<serde_json::Value>(&row.parts) else {
+        return String::new();
+    };
+    let Some(parts) = parts.as_array() else {
+        return String::new();
+    };
+    parts
+        .iter()
+        .filter_map(|part| part.get("text").and_then(serde_json::Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {    if !config.learning.curator_enabled {
         return;
     }
     let interval = Duration::from_secs(config.learning.curator_interval_hours.clamp(1, 720) * 3600);

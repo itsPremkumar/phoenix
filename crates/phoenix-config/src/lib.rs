@@ -119,6 +119,73 @@ pub struct Config {
     /// The decision cache.
     #[serde(default)]
     pub decisions: DecisionsConfig,
+    /// The messaging channels.
+    #[serde(default)]
+    pub channels: ChannelsConfig,
+}
+
+/// The messaging-channel settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelsConfig {
+    /// The Telegram bot.
+    #[serde(default)]
+    pub telegram: TelegramChannelConfig,
+    /// The generic webhook channels, keyed by the operator's own channel name.
+    #[serde(default)]
+    pub webhook: BTreeMap<String, WebhookChannelConfig>,
+}
+
+/// The Telegram channel settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramChannelConfig {
+    /// Run the channel.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The bot token. The reference is resolved like every other secret: `env:NAME`,
+    /// `file:/path` or a literal.
+    #[serde(default)]
+    pub bot_token: Option<phoenix_security::Secret>,
+    /// The Telegram user ids the bot answers.
+    ///
+    /// An empty list means the bot answers nobody, which is deliberate: a channel that
+    /// is enabled but not configured would otherwise be open to the world.
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    /// The chat ids the bot answers.
+    #[serde(default)]
+    pub allowed_chats: Vec<String>,
+    /// When the bot answers: `all`, `dm_only`, `mention` or `auto`.
+    #[serde(default = "default_respond_to")]
+    pub respond_to: String,
+    /// The messages the bot may send per minute.
+    #[serde(default)]
+    pub rate_per_minute: Option<u32>,
+    /// How many messages the bot may send at once.
+    #[serde(default)]
+    pub rate_burst: Option<u32>,
+}
+
+/// The generic webhook channel settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebhookChannelConfig {
+    /// Run the channel.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The secret the request body is signed with.
+    #[serde(default)]
+    pub secret: Option<phoenix_security::Secret>,
+    /// Where the reply is posted.
+    #[serde(default)]
+    pub callback_url: Option<String>,
+    /// The sender ids the channel answers.
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    /// When the channel answers.
+    #[serde(default = "default_respond_to")]
+    pub respond_to: String,
 }
 
 /// The decision-cache settings.
@@ -2044,6 +2111,10 @@ fn default_decision_mode() -> String {
 
 fn default_decision_capacity() -> usize {
     512
+}
+
+fn default_respond_to() -> String {
+    "auto".into()
 }
 
 /// Errors raised during configuration loading.
