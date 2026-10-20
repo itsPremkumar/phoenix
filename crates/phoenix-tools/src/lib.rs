@@ -1,5 +1,6 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod code_index;
 pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
@@ -502,6 +503,10 @@ impl ToolRegistry {
         // The checkpoint tool writes to the repository's refs, so it is opt-in too.
         if config.checkpoints_enabled {
             specs.push(checkpoint_spec());
+        }
+        // The code index reads the workspace's sources, so it needs a workspace.
+        if jail.is_some() {
+            specs.push(code_index_spec());
         }
         if jail.is_some() && !config.read_only {
             specs.push(
@@ -1090,6 +1095,7 @@ impl ToolRegistry {
             "image_generate" => self.execute_image_generate(arguments).await,
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
+            "code_index" => self.execute_code_index(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1437,6 +1443,60 @@ impl ToolRegistry {
                 ToolOutput::ok(rendered.join("\n")).with_structured(structured)
             }
             Err(error) => ToolOutput::error(format!("image generation failed: {error}")),
+        }
+    }
+
+    /// Look up where a symbol is defined.
+    async fn execute_code_index(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let query_text = object.get("query").and_then(Value::as_str).unwrap_or("");
+        if query_text.len() > 512 {
+            return ToolOutput::error("`query` must be at most 512 bytes");
+        }
+        let kind = match object.get("kind").and_then(Value::as_str) {
+            Some(raw) if !raw.trim().is_empty() => match crate::code_index::parse_symbol_kind(raw) {
+                Some(kind) => Some(kind),
+                None => return ToolOutput::error("`kind` is not a known symbol kind"),
+            },
+            _ => None,
+        };
+        let mut limits = crate::code_index::IndexLimits::default();
+        limits.max_symbols = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .clamp(1, 200) as usize;
+        let roots = jail.roots().to_vec();
+        let root = roots.first().cloned().unwrap_or_default();
+        match crate::code_index::query(&root, &roots, query_text, kind, &limits) {
+            Ok(symbols) => {
+                let structured = json!({
+                    "symbols": symbols.iter().map(|symbol| symbol.to_json()).collect::<Vec<_>>(),
+                });
+                if symbols.is_empty() {
+                    return ToolOutput::ok("no symbol matched").with_structured(structured);
+                }
+                let rendered = symbols
+                    .iter()
+                    .map(|symbol| {
+                        format!(
+                            "{}:{}  {} {}",
+                            symbol.path,
+                            symbol.line,
+                            symbol.kind.as_str(),
+                            symbol.name
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ToolOutput::ok(rendered).with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(error),
         }
     }
 
@@ -2734,6 +2794,19 @@ impl PhoenixTool for DelegatedFilesystemTool {
     }
 }
 
+/// The catalog entry for the code index tool.
+fn code_index_spec() -> ToolSpec {
+    ToolSpec::new(
+        "code_index",
+        "Look up where a symbol is defined: the name, the kind, the signature, the path and line, and the one-line documentation above it. A function body is never returned. Use it to find the right file before reading it.",
+        json!({"type":"object","properties":{"query":{"type":"string","description":"A case-insensitive substring of the symbol's name, path or documentation; empty lists everything"},"kind":{"type":"string","enum":["function","method","struct","class","enum","trait","interface","type","constant","module"],"description":"Only return symbols of this kind"},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"The maximum number of symbols to return; defaults to 50"}},"additionalProperties":false}),
+        RiskLevel::ReadOnly,
+    )
+    .with_timeout_ms(15_000)
+    .with_max_output_bytes(32 * 1024)
+    .with_categories(&["workspace", "code"])
+}
+
 /// The catalog entry for the checkpoint tool.
 fn checkpoint_spec() -> ToolSpec {
     ToolSpec::new(
@@ -3654,6 +3727,7 @@ mod tests {
                 "fs_grep",
                 "view_image",
                 "update_plan",
+                "code_index",
                 "fs_write",
                 "apply_patch"
             ]
@@ -3734,7 +3808,8 @@ mod tests {
                 "skill",
                 "fs_find",
                 "fs_grep",
-                "view_image"
+                "view_image",
+                "code_index"
             ]
         );
         assert!(
@@ -5120,5 +5195,35 @@ mod tests {
             .specs()
             .iter()
             .any(|spec| spec.name == "checkpoint"));
+    }
+
+    #[tokio::test]
+    async fn the_code_index_tool_points_at_a_definition_without_its_body() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/lib.rs"),
+            "/// The answer.\npub fn answer() -> u32 {\n    42\n}\n",
+        )
+        .unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let output = registry
+            .execute("code_index", &json!({"query": "answer"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("answer"));
+        // The body is never part of the answer.
+        assert!(!output.content.contains("42"));
+        let structured = output
+            .structured
+            .as_ref()
+            .expect("the index returns structured symbols");
+        let symbols = structured["symbols"].as_array().expect("symbols are listed");
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0]["name"], "answer");
+        assert_eq!(symbols[0]["kind"], "function");
+        assert_eq!(symbols[0]["doc"], "The answer.");
+        assert!(symbols[0]["location"].as_str().unwrap().ends_with(":2"));
     }
 }

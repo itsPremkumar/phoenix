@@ -139,7 +139,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
 | Pre-commit AST guardrail | NOT_STARTED | Writes are not syntax-checked before they reach disk. |
-| Git shadow checkpoints & 1-click rollback | NOT_STARTED | `phoenix worktree` isolates a run; there is no `refs/phoenix-checkpoints/<id>` shadow commit. |
+| Git shadow checkpoints & 1-click rollback | IMPLEMENTED | `crates/phoenix-checkpoint` records the working tree on `refs/phoenix-checkpoints/<id>` without moving a branch or staging anything; `phoenix checkpoint {create,list,diff,restore}`, `/api/checkpoints` and the opt-in `checkpoint` tool drive it. A restore is held for an explicit approval. |
 | Automated test & repair | NOT_STARTED | The agent may run tests through the shell tool; nothing parses the traceback and applies a fix. |
 | Repository map AST generator | NOT_STARTED | No structural dependency map. |
 | AST-grep search and rewrite | NOT_STARTED | `fs_grep` is a regular-expression search over file contents. |
@@ -201,7 +201,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Dashboard | PARTIAL | The console surface (`/api/console/*`) reports stats, runs, usage and insights. |
 | Vitals & reliability view | IMPLEMENTED | `/api/system/vitals` and `/api/ops/reliability`. |
 | Self-knowledge (self-inventory plane) | PARTIAL | `phoenix features` and the capability mesh report the inventory; the eleven-registry protocol is not. |
-| Code index | NOT_STARTED | `fs_find` finds files by name and `fs_grep` searches their contents; no symbol index exists. |
+| Code index | IMPLEMENTED | The `code_index` tool answers a bounded symbol lookup: name, kind, signature, `path:line` and the one-line documentation above it. A function body is never returned. Rust, TypeScript, JavaScript, Python and Go are covered. |
 | Cognitive memory | PARTIAL | `crates/phoenix-storage/src/cognitive.rs` stores episodic, semantic, procedural, prospective and working memory. |
 | L1 capture observability | NOT_STARTED | — |
 | Memory extraction health | NOT_STARTED | — |
@@ -398,9 +398,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 46 |
+| IMPLEMENTED | 48 |
 | PARTIAL | 111 |
-| NOT_STARTED | 136 |
+| NOT_STARTED | 134 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
