@@ -13,6 +13,7 @@ pub mod effects;
 pub mod evolution;
 pub mod groups;
 pub mod inventory;
+pub mod learning;
 pub mod memory;
 pub mod operations;
 pub mod projects;

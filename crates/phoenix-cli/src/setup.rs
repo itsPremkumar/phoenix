@@ -90,6 +90,8 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         lazy_tools: config.tools.lazy_tools,
         core_tools: config.tools.core_tools.clone(),
         tool_search_max_results: config.tools.tool_search_max_results,
+        decision_mode: phoenix_decisions::DecisionMode::parse(&config.decisions.mode)
+            .unwrap_or(phoenix_decisions::DecisionMode::Shadow),
         store: None,
         memory: None,
     })

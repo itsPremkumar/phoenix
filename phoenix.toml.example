@@ -342,3 +342,14 @@ seed_templates = true
 enabled = true
 # The command file, relative to the Phoenix state directory.
 path = "commands.toml"
+# -- The decision cache ---------------------------------------------
+# The cache holds answers the runtime has already computed. Only deterministic,
+# side-effect-free work is eligible, and every entry carries a fingerprint of the inputs
+# it depends on, so a changed input is a miss rather than a stale answer.
+#
+# `shadow` is the default and the right first step: it does the work every time and
+# records what a cache would have served, so you can see the saving before trusting it.
+# `live` serves the recorded answer. `off` disables the cache entirely.
+[decisions]
+mode = "shadow"
+capacity = 512

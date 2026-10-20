@@ -5,6 +5,7 @@ pub mod capability;
 pub mod catalog;
 pub mod code_index;
 pub mod cron_tool;
+pub mod decisions;
 pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
@@ -148,6 +149,11 @@ pub struct ToolPolicyConfig {
         pub core_tools: Vec<String>,
     /// How many tools `tool_search` returns at once.
     pub tool_search_max_results: usize,
+    /// The decision cache's mode: `off`, `shadow` or `live`.
+    ///
+    /// `shadow` is the default: it produces the accounting before anything is served
+    /// from the cache.
+    pub decision_mode: phoenix_decisions::DecisionMode,
 }
 
 /// The default timezone a scheduled job uses.
@@ -392,6 +398,8 @@ pub struct ToolRegistry {
     core_tools: Vec<String>,
     /// How many tools `tool_search` returns at once.
     tool_search_max_results: usize,
+    /// The decision cache, shared by every clone of the registry.
+    decisions: Option<crate::decisions::SharedCache>,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
 }
@@ -448,6 +456,10 @@ impl ToolRegistry {
             lazy_tools: config.lazy_tools,
             core_tools: config.core_tools.clone(),
             tool_search_max_results: config.tool_search_max_results,
+            decisions: match config.decision_mode {
+                phoenix_decisions::DecisionMode::Off => None,
+                mode => Some(crate::decisions::new_cache(mode)),
+            },
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
         })
@@ -705,6 +717,10 @@ impl ToolRegistry {
             lazy_tools: config.lazy_tools,
             core_tools: config.core_tools.clone(),
             tool_search_max_results: config.tool_search_max_results,
+            decisions: match config.decision_mode {
+                phoenix_decisions::DecisionMode::Off => None,
+                mode => Some(crate::decisions::new_cache(mode)),
+            },
             specs,
             plugins: std::collections::HashMap::new(),
         })
@@ -1211,7 +1227,23 @@ impl ToolRegistry {
             return ToolOutput::error("arguments must be a JSON object");
         }
         match name {
-            "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
+            "fs_read" | "fs_list_dir" => {
+                // A deterministic, side-effect-free read may be served from the decision
+                // cache. The cache sits after the policy and the approval decisions, so
+                // it never bypasses them.
+                if let Some(cache) = self.decisions.as_ref() {
+                    if let Some(fingerprint) = self.read_fingerprint(name, arguments) {
+                        let work = || async { self.execute_fs_read(name, arguments).await };
+                        return crate::decisions::resolve(
+                            cache,
+                            name,
+                            arguments,
+                            &fingerprint,
+                            work,                                                    )                        .await;
+                    }
+                }
+                self.execute_fs_read(name, arguments).await
+            }
             "fs_write" => self.execute_fs_write(arguments, context).await,
             "apply_patch" => self.execute_apply_patch(arguments, patch_delta, context).await,
             "skill" => self.execute_skill(arguments).await,
@@ -1281,6 +1313,20 @@ impl ToolRegistry {
             }
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
+    }
+
+    /// The fingerprint of a read call, when it has one.
+    ///
+    /// A call whose fingerprint cannot be computed is never cached: an unfingerprintable
+    /// call is an uncacheable one.
+    fn read_fingerprint(&self, name: &str, arguments: &Value) -> Option<String> {
+        let jail = self.jail.as_ref()?;
+        let path = arguments.get("path").and_then(Value::as_str)?;
+        if path.trim().is_empty() || path.len() > 4096 {
+            return None;
+        }
+        let resolved = jail.resolve_existing(path).ok()?;
+        crate::decisions::fingerprint(name, &resolved)
     }
 
     async fn execute_fs_read(&self, name: &str, arguments: &Value) -> ToolOutput {

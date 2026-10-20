@@ -1556,6 +1556,7 @@ dependencies = [
  "phoenix-config",
  "phoenix-core",
  "phoenix-cron",
+ "phoenix-epistemic",
  "phoenix-evolution",
  "phoenix-identity",
  "phoenix-memory",
@@ -1628,6 +1629,7 @@ dependencies = [
  "phoenix-config",
  "phoenix-core",
  "phoenix-cron",
+ "phoenix-decisions",
  "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-hooks",
@@ -1690,6 +1692,28 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-decisions"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-epistemic"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
@@ -2014,6 +2038,7 @@ dependencies = [
  "phoenix-config",
  "phoenix-core",
  "phoenix-cron",
+ "phoenix-decisions",
  "phoenix-execpolicy",
  "phoenix-hooks",
  "phoenix-mcp",

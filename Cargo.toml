@@ -4,6 +4,8 @@ members = [
     "crates/phoenix-core",
     "crates/phoenix-config",
     "crates/phoenix-cron",
+    "crates/phoenix-decisions",
+    "crates/phoenix-epistemic",
     "crates/phoenix-brain",
     "crates/phoenix-evolution",
     "crates/phoenix-identity",
@@ -45,6 +47,8 @@ authors = ["Phoenix Contributors"]
 phoenix-core = { path = "crates/phoenix-core" }
 phoenix-config = { path = "crates/phoenix-config" }
 phoenix-cron = { path = "crates/phoenix-cron" }
+phoenix-decisions = { path = "crates/phoenix-decisions" }
+phoenix-epistemic = { path = "crates/phoenix-epistemic" }
 phoenix-brain = { path = "crates/phoenix-brain" }
 phoenix-evolution = { path = "crates/phoenix-evolution" }
 phoenix-identity = { path = "crates/phoenix-identity" }

@@ -14,6 +14,7 @@ phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
 phoenix-brain.workspace = true
 phoenix-cron.workspace = true
+phoenix-epistemic.workspace = true
 phoenix-evolution.workspace = true
 phoenix-identity.workspace = true
 phoenix-models.workspace = true

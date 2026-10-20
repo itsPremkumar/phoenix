@@ -17,6 +17,7 @@ mod brain;
 mod cli;
 mod doctor;
 mod evolution;
+mod feedback;
 mod exec;
 mod execpolicy;
 mod features;
@@ -432,6 +433,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Brain(args)) => match brain::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Feedback(args)) => match feedback::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

@@ -116,6 +116,37 @@ pub struct Config {
     /// The slash-command catalog.
     #[serde(default)]
     pub commands: CommandsConfig,
+    /// The decision cache.
+    #[serde(default)]
+    pub decisions: DecisionsConfig,
+}
+
+/// The decision-cache settings.
+///
+/// The cache holds answers the runtime has already computed, so they are not computed
+/// again. Only deterministic, side-effect-free work is eligible, and every entry carries
+/// a fingerprint of the inputs it depends on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionsConfig {
+    /// `off`, `shadow` or `live`.
+    ///
+    /// `shadow` is the default and the right first step: it produces the accounting —
+    /// how many calls would have been served — *before* anything is served.
+    #[serde(default = "default_decision_mode")]
+    pub mode: String,
+    /// The largest number of entries the cache holds.
+    #[serde(default = "default_decision_capacity")]
+    pub capacity: usize,
+}
+
+impl Default for DecisionsConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_decision_mode(),
+            capacity: default_decision_capacity(),
+        }
+    }
 }
 
 /// The wall-clock scheduler settings.
@@ -833,6 +864,17 @@ impl Config {
                 path: "tools.tool_search_max_results".into(),
                 message: "the tool search must return at least one result".into(),
             });
+        }
+        // The decision mode is a closed set: an unknown spelling must not silently
+        // behave like `shadow`.
+        match self.decisions.mode.as_str() {
+            "off" | "shadow" | "live" => {}
+            other => errs.push(ValidationError {
+                path: "decisions.mode".into(),
+                message: format!(
+                    "{other:?} is not a decision-cache mode; use `off`, `shadow` or `live`"
+                ),
+            }),
         }
         // Identity settings.
         if self.auth.enabled {
@@ -1994,6 +2036,14 @@ fn default_tool_search_max_results() -> usize {
 
 fn default_approval_policy() -> String {
     "ask".into()
+}
+
+fn default_decision_mode() -> String {
+    "shadow".into()
+}
+
+fn default_decision_capacity() -> usize {
+    512
 }
 
 /// Errors raised during configuration loading.

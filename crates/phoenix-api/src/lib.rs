@@ -253,6 +253,7 @@ pub fn router_with_plugin_status(
         .merge(routes::capability_mesh::router())
     .merge(routes::checkpoints::router())
     .merge(routes::inventory::router())
+    .merge(routes::learning::router())
     .merge(routes::effects::router())
     .merge(routes::webhooks::router())
     .merge(routes::cron::router())

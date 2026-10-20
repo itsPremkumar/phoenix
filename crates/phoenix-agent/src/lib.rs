@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+pub mod selfheal;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -82,6 +83,12 @@ enum DelegationMode {
 const MAX_DELEGATION_INPUT_BYTES: usize = 8 * 1024;
 const MAX_DELEGATION_OUTPUT_BYTES: usize = 16 * 1024;
 
+/// How many times a turn may be retried by the self-heal detectors.
+///
+/// The budget is finite on purpose: a model that keeps claiming it ran a command will
+/// keep claiming it, and retrying forever is worse than reporting the problem.
+const MAX_SELF_HEAL_RETRIES: usize = 2;
+
 #[derive(Clone)]
 pub struct AgentRunner {
     store: Store,
@@ -102,6 +109,8 @@ pub struct AgentRunner {
     delegated_child: bool,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
+    /// The self-heal detectors, shared by every clone of the runner.
+    self_heal_detectors: Arc<Vec<Box<dyn selfheal::SelfHealDetector>>>,
 }
 
 impl AgentRunner {
@@ -125,6 +134,7 @@ impl AgentRunner {
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
             budget_observers: Vec::new(),
+            self_heal_detectors: Arc::new(selfheal::default_detectors()),
         }
     }
 
@@ -2220,6 +2230,8 @@ impl AgentRunner {
         // written by the model when one is available; the deterministic transcript
         // extraction is the fallback, so compaction never depends on a provider.
         let mut compaction_summary: Option<String> = None;
+        // How many times the self-heal detectors have retried this turn.
+        let mut self_heal_retries = 0usize;
         let threshold = self.config.agent.compaction_threshold;
         let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
         if threshold > 0 && history.len() > threshold && history.len() > keep_recent {
@@ -2626,7 +2638,97 @@ impl AgentRunner {
             ) {
                 tracing::info!(%note, "model response hook");
             }
-            if response.tool_calls.is_empty() {
+            // The self-heal detectors run on a turn with no tool call: that is the only
+            // shape a phantom can take, and the only shape in which a provider can have
+            // written a call as text. A repaired turn is what the transcript shows, so
+            // the correction is applied before the message is persisted.
+            let mut calls = response.tool_calls.clone();
+            if calls.is_empty() {
+                let heal_context = selfheal::SelfHealContext {
+                    text: &response.content,
+                    tool_calls: &[],
+                    iteration: self_heal_retries,
+                    previous_tool_keys: &[],
+                    current_tool_key: None,
+                };
+                if let Some(action) =
+                    selfheal::inspect(&self.self_heal_detectors, &heal_context)
+                {
+                    match action {
+                        selfheal::SelfHealAction::Retry { reason, inject } => {
+                            if self_heal_retries < MAX_SELF_HEAL_RETRIES {
+                                self_heal_retries += 1;
+                                record_self_heal_event(
+                                    &self.store,
+                                    run_id,
+                                    thread_id,
+                                    &reason,
+                                )
+                                .await?;
+                                tracing::warn!(reason = %reason, "self-heal: retrying the turn");
+                                if let Some(inject) = inject {
+                                    history.push(Message::user(format!("[self-heal] {inject}")));
+                                }
+                                continue;
+                            }
+                            record_self_heal_event(
+                                &self.store,
+                                run_id,
+                                thread_id,
+                                &format!("{reason} (the retry budget was exhausted)"),
+                            )
+                            .await?;
+                        }
+                        selfheal::SelfHealAction::Strip { reason } => {
+                            record_self_heal_event(
+                                &self.store,
+                                run_id,
+                                thread_id,
+                                &reason,
+                            )
+                            .await?;
+                            if let Some(stripped) =
+                                selfheal::gaslighting::GaslightingDetector::strip(&response.content)
+                            {
+                                let assistant = Message::assistant(stripped);
+                                let row = message_row(thread_id, Some(run_id), &assistant)?;
+                                self.store.insert_message(&row).await?;
+                                if let Some(unified) = turn_diff.finish() {
+                                    append_turn_diff_event(&self.store, run_id, &unified).await?;
+                                }
+                                return Ok(row);
+                            }
+                        }
+                        selfheal::SelfHealAction::Break { reason } => {
+                            record_self_heal_event(
+                                &self.store,
+                                run_id,
+                                thread_id,
+                                &reason,
+                            )
+                            .await?;
+                        }
+                        selfheal::SelfHealAction::RecoverToolCall { call } => {
+                            // The provider broke the tool-call contract and wrote the
+                            // call as text. Recovering it is safe: the call goes through
+                            // the same validation, policy and approval path as a native
+                            // one, because it becomes an ordinary call below.
+                            record_self_heal_event(
+                                &self.store,
+                                run_id,
+                                thread_id,
+                                &format!(
+                                    "recovered a tool call from the response text: {}",
+                                    call.name
+                                ),
+                            )
+                            .await?;
+                            calls = vec![call];
+                        }
+                    }
+                }
+            }
+            if calls.is_empty() {
                 let assistant = Message::assistant(response.content);
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;
@@ -2650,7 +2752,6 @@ impl AgentRunner {
             if step == step_limit {
                 return Err(PhoenixError::BudgetExhausted("agent reached the configured tool-step limit before producing a final response".into()));
             }
-            let calls = response.tool_calls;
             let session_scope = thread_id.to_string();
             let approval_needed = calls.iter().any(|call| {
                 let keys = approval_keys(call);
@@ -2779,6 +2880,21 @@ impl AgentRunner {
                 };
                 record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
                     .await?;
+                // The feedback ledger is the evidence the self-evolution subsystem reads.
+                // It records what happened, never what to do about it.
+                let _ = self
+                    .store
+                    .record_feedback(
+                        phoenix_storage::FeedbackKind::ToolExec,
+                        Some(&call.name),
+                        Some(!output.is_error),
+                        output.is_error.then_some("tool_error"),
+                        None,
+                        Some(&run_id.to_string()),
+                        Some(&thread_id.to_string()),
+                        None,
+                    )
+                    .await;
                 if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
                         append_turn_diff_event(&self.store, run_id, &unified).await?;
@@ -3405,6 +3521,45 @@ async fn append_compaction_event(
                 "model_written": model_written,
             })
             .to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+        .map(|_| ())
+}
+
+/// Record a self-heal action.
+///
+/// The event is the audit trail for the detectors. A self-heal that fires on every turn
+/// is a provider problem, and the event stream is where that shows up.
+async fn record_self_heal_event(
+    store: &Store,
+    run_id: RunId,
+    thread_id: ThreadId,
+    reason: &str,
+) -> Result<()> {
+    // The ledger entry is evidence for the self-evolution subsystem: a self-heal that
+    // fires constantly is a pattern worth improving.
+    let _ = store
+        .record_feedback(
+            phoenix_storage::FeedbackKind::SelfHeal,
+            None,
+            None,
+            None,
+            Some(reason),
+            Some(&run_id.to_string()),
+            Some(&thread_id.to_string()),
+            None,
+        )
+        .await;
+    store
+        .append_event(&EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: EventKind::SelfHeal.as_str().into(),
+            severity: Severity::Warn.as_str().into(),
+            message: format!("Self-heal: {reason}"),
+            payload: json!({"reason": reason, "thread_id": thread_id.to_string()}).to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
         })
         .await

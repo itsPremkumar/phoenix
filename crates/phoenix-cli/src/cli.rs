@@ -85,8 +85,46 @@ pub enum Command {
     Brain(BrainArgs),
     /// Inspect the slash-command catalog.
     Commands(CommandsArgs),
+    /// Inspect the feedback ledger, the decision cache and the belief store.
+    Feedback(FeedbackArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix feedback`.
+#[derive(Debug, Args)]
+pub struct FeedbackArgs {
+    #[command(subcommand)]
+    pub command: FeedbackSubcommand,
+}
+
+/// The `phoenix feedback` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum FeedbackSubcommand {
+    /// List the ledger entries.
+    List {
+        /// Only show the entries of this kind.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Report the counts over the last 30 days.
+    Stats,
+    /// Report the patterns the evolution subsystem should look at.
+    Opportunities,
+    /// List the recorded decisions.
+    Decisions,
+    /// Forget the recorded decisions.
+    ClearDecisions,
+    /// List the tracked beliefs.
+    Beliefs,
+    /// Mark a belief as verified.
+    Verify {
+        /// The belief key.
+        key: String,
+    },
 }
 
 /// Arguments for `phoenix cron`.
