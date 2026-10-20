@@ -107,6 +107,9 @@ The bounded, approval-gated skill optimizer is `phoenix evolution` (see [`docs/a
 - [`docs/testing/self-evolution-benchmarks.md`](docs/testing/self-evolution-benchmarks.md) — the test inventory and the benchmark procedure.
 - [`docs/security/self-evolution-security-and-rollback.md`](docs/security/self-evolution-security-and-rollback.md) — the safety invariants and the rollback path.
 - [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md) — the feature-parity matrix against the reference.
+- [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md) — the locked Hermes Agent parity program: the learning loop, the toolset and tool-search model, delegation, compaction, providers, the scheduler, the plugin ecosystem and the product surfaces, in eleven phases.
+- [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md) — the row-by-row Hermes Agent feature ledger, with the evidence rule that a row is only `IMPLEMENTED` when a test or a recorded run proves it.
+- [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md) — the Hermes Agent source analysis: what the reference actually implements, what it only advertises, and the porting notes.
 
 Python remains optional and is not required by the current runtime. Phoenix will reuse and adapt Alpha's Next.js/React/TypeScript frontend while Rust owns backend and agent behavior. PowerShell may support Windows installation and operations.
 

@@ -1,0 +1,179 @@
+# Hermes Agent → Phoenix Feature Matrix
+
+**Reference:** <https://github.com/NousResearch/hermes-agent> @ `0b10b9f8`
+**Program:** [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](HERMES_AGENT_PARITY_PROGRAM.md)
+
+Status vocabulary — identical to the Codex program:
+
+| Status | Meaning |
+|---|---|
+| `IMPLEMENTED` | Ported, and a test or recorded run proves the behaviour |
+| `PARTIAL` | Some of the behaviour exists; the gap is named |
+| `NOT_STARTED` | No work has begun |
+| `EXCLUDED` | Deliberately not ported; the reason is recorded |
+| `BLOCKED` | Waiting on another phase |
+
+A row may only be promoted to `IMPLEMENTED` with source evidence — a test
+name, a file path, or a recorded run. No exceptions.
+
+---
+
+## 1. Learning loop
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 1.1 | Background review fork | `agent/background_review.py` | `crates/phoenix-learning/src/review.rs` | NOT_STARTED | — |
+| 1.2 | `/learn` skill authoring | `agent/learn_prompt.py` | `crates/phoenix-learning/src/learn.rs` | NOT_STARTED | — |
+| 1.3 | Curator lifecycle (stale→archive) | `agent/curator.py` | `crates/phoenix-learning/src/curator.rs` | PARTIAL | `crates/phoenix-skills` `curate()`; no backup/ledger |
+| 1.4 | Curator backups + rollback | `agent/curator_backup.py` | `crates/phoenix-learning/src/backup.rs` | NOT_STARTED | — |
+| 1.5 | Skill ledger (before/after hash) | `tools/skill_ledger.py` | `crates/phoenix-learning/src/ledger.rs` | NOT_STARTED | — |
+| 1.6 | Memory nudge (every N turns) | `agent/turn_context.py:758` | `crates/phoenix-learning/src/nudge.rs` | NOT_STARTED | — |
+| 1.7 | Skill nudge (every N turns) | `agent/agent_init.py:1388` | `crates/phoenix-learning/src/nudge.rs` | NOT_STARTED | — |
+| 1.8 | `MEMORY.md` / `USER.md` dual store | `tools/memory_tool_store.py` | `crates/phoenix-memory/src/store.rs` | NOT_STARTED | — |
+| 1.9 | FTS5 session index | `hermes_state_fts.py` | `crates/phoenix-search/` | NOT_STARTED | — |
+| 1.10 | `session_search` tool | `tools/session_search_tool.py` | `crates/phoenix-search/src/tool.rs` | NOT_STARTED | — |
+| 1.11 | Learning graph / journey | `agent/learning_graph.py` | `crates/phoenix-learning/src/graph.rs` | NOT_STARTED | — |
+| 1.12 | Skill usage telemetry | `tools/skill_usage.py` | `crates/phoenix-learning/src/usage.rs` | PARTIAL | `.phoenix-skill-library.json` counters |
+
+## 2. Tools and toolsets
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 2.1 | Toolset system | `toolsets.py` | `crates/phoenix-tools/src/toolsets.rs` | NOT_STARTED | — |
+| 2.2 | Progressive tool disclosure | `tools/tool_search.py` | `crates/phoenix-tools/src/tool_search.rs` | NOT_STARTED | — |
+| 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | PARTIAL | inline `match` at `crates/phoenix-tools/src/lib.rs:1045` |
+| 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | NOT_STARTED | — |
+| 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/todo.rs` | NOT_STARTED | — |
+| 2.6 | `clarify` | `tools/` | `crates/phoenix-tools/src/clarify.rs` | NOT_STARTED | — |
+| 2.7 | `execute_code` kernel | `tools/code_execution_tool.py` | `crates/phoenix-tools/src/code_exec.rs` | NOT_STARTED | — |
+| 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | NOT_STARTED | — |
+| 2.9 | `vision_analyze` | `tools/vision_tools.py` | `crates/phoenix-tools/src/vision.rs` | NOT_STARTED | — |
+| 2.10 | TTS / STT | `tools/tts_tool.py` | `crates/phoenix-tools/src/tts.rs` | NOT_STARTED | — |
+| 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web.rs` | PARTIAL | `web_search` exists; no extract |
+| 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | PARTIAL | generation only |
+| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-scheduler/src/tool.rs` | NOT_STARTED | — |
+| 2.14 | `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/delegate.rs` | PARTIAL | bot-scoped trio only |
+| 2.15 | 55+ core tools | `model_tools.py` | — | NOT_STARTED | Phoenix has 18 |
+
+## 3. Context, compaction, tokens
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 3.1 | Two-layer compaction | `agent/context_compressor.py` | `crates/phoenix-agent/src/compaction.rs` | PARTIAL | `summarize_for_compaction` in `crates/phoenix-agent/src/lib.rs` |
+| 3.2 | Prune-before-summarize | `agent/context_compressor_prune.py` | same | NOT_STARTED | — |
+| 3.3 | Deterministic fallback summary | `agent/context_compressor_summary.py` | same | PARTIAL | deterministic extraction exists |
+| 3.4 | Micro-compaction | `agent/micro_compaction.py` | `crates/phoenix-agent/src/micro.rs` | NOT_STARTED | — |
+| 3.5 | Model metadata / context window | `agent/model_metadata.py` | `crates/phoenix-models/src/metadata.rs` | PARTIAL | config-declared `context_window` only |
+| 3.6 | Usage + cost estimation | `agent/usage_pricing.py` | `crates/phoenix-models/src/pricing.rs` | PARTIAL | `usage_records` rows; no cost model |
+| 3.7 | `/insights` | `agent/insights.py` | `crates/phoenix-cli/src/insights.rs` | NOT_STARTED | — |
+| 3.8 | Context files + injection scan | `agent/prompt_builder.py` | `crates/phoenix-agent/src/context_files.rs` | NOT_STARTED | — |
+| 3.9 | Personalities | `hermes_cli/personality.py` | `crates/phoenix-agent/src/personality.rs` | NOT_STARTED | — |
+| 3.10 | Prompt-cache byte-stability | `agent/AGENTS.md` invariant | `crates/phoenix-agent/src/prompt.rs` | NOT_STARTED | no explicit invariant today |
+
+## 4. Providers
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 4.1 | `ProviderProfile` registry | `providers/base.py` | `crates/phoenix-models/src/profile.rs` | NOT_STARTED | — |
+| 4.2 | 26 bundled provider profiles | `plugins/model-providers/` | `crates/phoenix-models/profiles/` | NOT_STARTED | — |
+| 4.3 | Credential pool | `agent/credential_pool.py` | `crates/phoenix-models/src/credentials.rs` | NOT_STARTED | — |
+| 4.4 | Auxiliary LLM routing | `agent/auxiliary_client.py` | `crates/phoenix-models/src/auxiliary.rs` | NOT_STARTED | — |
+| 4.5 | Model switching mid-session | `hermes_cli/model_switch.py` | `crates/phoenix-cli/src/model.rs` | PARTIAL | `-m` at start only |
+| 4.6 | Fallback chain + cooldown | `agent/fallback_cooldown.py` | `crates/phoenix-models/src/router.rs` | PARTIAL | `fallbacks` in `[[models]]` |
+| 4.7 | Nous Portal wire detection | `agent/nous_wire.py` | — | EXCLUDED | vendor-specific |
+| 4.8 | Tool Gateway | `tools/managed_tool_gateway.py` | — | EXCLUDED | vendor-specific |
+| 4.9 | Mixture of Agents | `agent/moa_loop.py` | `crates/phoenix-orchestrator/src/moa.rs` | NOT_STARTED | stretch (H10.3) |
+
+## 5. Delegation, scheduling, execution
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 5.1 | Unified `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/delegate.rs` | NOT_STARTED | — |
+| 5.2 | Batch delegation + groups | `tools/delegate_tool_tasks.py` | same | NOT_STARTED | — |
+| 5.3 | Background delegation queue | `tools/async_delegation.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `spawn_subagent_to_<bot>` |
+| 5.4 | Per-subagent provider/model | `config.yaml: delegation` | `crates/phoenix-config/src/lib.rs` | NOT_STARTED | — |
+| 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/delegate.rs` | NOT_STARTED | — |
+| 5.6 | Worktree isolation per child | `tools/subagent_worktree.py` | `crates/phoenix-runtime/src/worktree.rs` | PARTIAL | `exec --worktree` only |
+| 5.7 | Heartbeats | `tools/delegate_tool_progress.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `report_progress` |
+| 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-scheduler/src/jobs.rs` | NOT_STARTED | — |
+| 5.9 | Scheduler (at-most-once) | `cron/scheduler.py` | `crates/phoenix-scheduler/src/scheduler.rs` | NOT_STARTED | — |
+| 5.10 | Persistent goal loop | `hermes_cli/goals.py` | `crates/phoenix-orchestrator/src/goal_loop.rs` | NOT_STARTED | — |
+| 5.11 | FS checkpoints | `tools/checkpoint_manager.py` | `crates/phoenix-runtime/src/checkpoint.rs` | NOT_STARTED | — |
+| 5.12 | Kanban verbs on goals/tasks | `hermes_cli/kanban_db.py` | `crates/phoenix-orchestrator/src/board.rs` | PARTIAL | `phoenix board post\|list` |
+| 5.13 | `Environment` trait | `tools/environments/base.py` | `crates/phoenix-environments/` | NOT_STARTED | — |
+| 5.14 | Docker backend | `tools/environments/docker.py` | same | NOT_STARTED | — |
+| 5.15 | SSH backend | `tools/environments/ssh.py` | same | NOT_STARTED | — |
+| 5.16 | Singularity backend | `tools/environments/singularity.py` | same | NOT_STARTED | — |
+| 5.17 | Modal / Daytona / Vercel | `tools/environments/{modal,daytona,vercel_sandbox}.py` | same | NOT_STARTED | vendor APIs behind a trait |
+
+## 6. Ecosystem and surfaces
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 6.1 | External plugin loader | `hermes_cli/plugins_loader.py` | `crates/phoenix-plugins/src/loader.rs` | NOT_STARTED | — |
+| 6.2 | Plugin catalog + SHA pin | `plugin-catalog/` | `crates/phoenix-plugins/src/catalog.rs` | NOT_STARTED | — |
+| 6.3 | Process-isolated plugin host | `plugins/plugin_host.py` | `crates/phoenix-plugins/src/host.rs` | NOT_STARTED | — |
+| 6.4 | Capability registries | `agent/*_registry.py` | `crates/phoenix-plugins/src/registry.rs` | NOT_STARTED | — |
+| 6.5 | React + TS web app | `web/` (21 pages) | `apps/web/` | NOT_STARTED | ADR-007 decided, not built |
+| 6.6 | Chat over SSE | — | `apps/web/` | NOT_STARTED | current page polls every 700 ms |
+| 6.7 | Login surface | `hermes_cli/dashboard_auth/` | `apps/web/` | NOT_STARTED | `[auth] enabled` breaks the page |
+| 6.8 | Approvals panel | — | `apps/web/` | NOT_STARTED | API exists, UI does not |
+| 6.9 | TUI v2 (multiline, overlays) | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | single-line composer |
+| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | last-turn diff only |
+| 6.11 | ACP adapter | `acp_adapter/` | `crates/phoenix-a2a/src/acp.rs` | NOT_STARTED | `phoenix-a2a` is a 1-line placeholder |
+| 6.12 | Gateway contract generation | `tui_gateway/contracts/` | `crates/phoenix-cli/src/app_server.rs` | PARTIAL | JSON-RPC exists, no generated contracts |
+| 6.13 | Platform adapter interface | `gateway/platforms/base.py` | `crates/phoenix-gateway/src/adapter.rs` | NOT_STARTED | — |
+| 6.14 | DM pairing | `gateway/pairing.py` | `crates/phoenix-gateway/src/pairing.rs` | NOT_STARTED | — |
+| 6.15 | 28 platform adapters | `plugins/platforms/` | — | EXCLUDED | the interface is the product; platforms are plugins |
+| 6.16 | i18n | `agent/i18n.py` | `crates/phoenix-core/src/i18n.rs` | NOT_STARTED | stretch (H9.6) |
+| 6.17 | Package manager | `pm/` | — | EXCLUDED | Python/uv-specific |
+| 6.18 | Update fleet | `hermes_cli/update_cmd*.py` | — | EXCLUDED | installer concern |
+
+## 7. Research and evaluation
+
+| # | Feature | Hermes source | Phoenix target | Status | Evidence |
+|---|---|---|---|---|---|
+| 7.1 | Batch trajectory runner | `batch_runner.py` | `crates/phoenix-evals/src/batch.rs` | NOT_STARTED | — |
+| 7.2 | Trajectory compressor | `trajectory_compressor.py` | `crates/phoenix-evals/src/compress.rs` | NOT_STARTED | — |
+| 7.3 | Compaction recall harness | `evals/compaction/` | `crates/phoenix-evals/src/compaction.rs` | NOT_STARTED | — |
+| 7.4 | Session-search schema harness | `evals/session_search_schema/` | `crates/phoenix-evals/src/search.rs` | NOT_STARTED | — |
+| 7.5 | Token accounting harness | `evals/token_accounting/` | `crates/phoenix-evals/src/tokens.rs` | NOT_STARTED | — |
+| 7.6 | Provider wire/fallback harness | `evals/provider_wire/` | `crates/phoenix-evals/src/provider.rs` | NOT_STARTED | — |
+| 7.7 | Postmortem forensics | `evals/postmortem/forensics/` | `crates/phoenix-evals/src/forensics.rs` | NOT_STARTED | — |
+| 7.8 | Tool-search harness | `evals/tool_search/` | `crates/phoenix-evals/src/toolsearch.rs` | NOT_STARTED | — |
+
+---
+
+## 8. Already-ported Hermes surface (do not redo)
+
+| Feature | Hermes source | Phoenix | Status |
+|---|---|---|---|
+| Self-evolution engine | `hermes-agent-self-evolution` | `crates/phoenix-evolution/` | IMPLEMENTED |
+| Evolution CLI + HTTP | — | `phoenix evolution`, `/api/evolution` | IMPLEMENTED |
+| Evolution datasets (golden/synthetic) | — | `examples/evolution/*.json` | IMPLEMENTED |
+| Promotion gate + rollback | — | `crates/phoenix-evolution/src/promotion.rs` | IMPLEMENTED |
+| Skill library (create/update/pin/archive/restore) | `tools/skill_manager_tool.py` | `crates/phoenix-skills` | IMPLEMENTED |
+| Staged background learning | `agent/background_review.py` (partial) | `[learning] background_review_enabled` | PARTIAL — superseded by 1.1 |
+| Skill curator (basic) | `agent/curator.py` (partial) | `[learning] curator_enabled` | PARTIAL — superseded by 1.3 |
+| MCP client | `tools/mcp_tool.py` | `crates/phoenix-mcp` | IMPLEMENTED |
+| MCP server | `mcp_serve.py` | `crates/phoenix-mcp/src/server.rs` | IMPLEMENTED |
+| Sandbox containment (Windows/Linux/macOS) | `tools/environments/local.py` (different) | `crates/phoenix-sandbox` | IMPLEMENTED |
+| Approval flow + execpolicy | `tools/approval.py` | `crates/phoenix-agent/src/approvals.rs`, `crates/phoenix-execpolicy` | IMPLEMENTED |
+
+---
+
+## 9. Summary counts
+
+| Section | Rows | IMPLEMENTED | PARTIAL | NOT_STARTED | EXCLUDED |
+|---|---|---|---|---|---|
+| 1. Learning loop | 12 | 0 | 2 | 10 | 0 |
+| 2. Tools and toolsets | 15 | 0 | 4 | 11 | 0 |
+| 3. Context, compaction, tokens | 10 | 0 | 4 | 6 | 0 |
+| 4. Providers | 9 | 0 | 2 | 5 | 2 |
+| 5. Delegation, scheduling, execution | 17 | 0 | 4 | 13 | 0 |
+| 6. Ecosystem and surfaces | 18 | 0 | 3 | 12 | 3 |
+| 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
+| **Total** | **89** | **0** | **19** | **65** | **5** |
+
+Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
+must not be re-implemented.
