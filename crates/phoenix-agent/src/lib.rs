@@ -1593,6 +1593,14 @@ impl AgentRunner {
                         ),
                     )
                     .await?;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        phoenix_core::AuditOutcome::Succeeded,
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run finished",
+                    )
+                    .await;
                 Ok(row)
             }
             Err(error) => {
@@ -1610,6 +1618,18 @@ impl AgentRunner {
                 let _ = self
                     .store
                     .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
+                    .await;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        if terminal == RunState::Cancelled {
+                            phoenix_core::AuditOutcome::Cancelled
+                        } else {
+                            phoenix_core::AuditOutcome::Failed
+                        },
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run did not finish",
+                    )
                     .await;
                 Err(error)
             }
@@ -2015,6 +2035,14 @@ impl AgentRunner {
                         ),
                     )
                     .await?;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        phoenix_core::AuditOutcome::Succeeded,
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run finished",
+                    )
+                    .await;
                 Ok(row)
             }
             Err(error) => {

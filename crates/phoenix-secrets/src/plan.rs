@@ -35,6 +35,8 @@ pub enum PlanError {
     EmptyRefId,
     #[error("the reference `{0}` does not resolve")]
     UnresolvedRef(String),
+    #[error("the file is not a valid plan: {0}")]
+    NotAPlan(String),
     #[error("the reference `{0}` resolves to an empty value")]
     EmptyRefValue(String),
     #[error("the provider upsert `{0}` is not a valid provider definition")]
@@ -132,18 +134,19 @@ impl SecretRef {
 
 /// What a target writes into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum TargetType {
     /// A provider API key in the local credential store.
     ///
     /// The path is `providers.<provider>`, and the value is what `phoenix-auth:<provider>`
     /// resolves to.
+    #[serde(rename = "auth-store.apiKey")]
     AuthStoreApiKey,
     /// A value in a dotenv file.
     ///
     /// The path is `dotenv.<name>` and the `file` field names the file. The file is a
     /// separate field on purpose: a file path may itself contain dots, and a dot path
     /// cannot carry one unambiguously.
+    #[serde(rename = "dotenv.value")]
     DotenvValue,
 }
 
@@ -194,6 +197,9 @@ pub struct PlanTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// Where the credential comes from.
+    ///
+    /// The field is named `ref` in the file format, which is the reference's name for it.
+    #[serde(rename = "ref")]
     pub reference: SecretRef,
 }
 
@@ -308,22 +314,28 @@ use std::collections::BTreeMap;
 impl Plan {
     /// Read a plan from a file.
     pub fn read(path: &std::path::Path) -> Result<Self, PlanError> {
-        let metadata = std::fs::metadata(path)
-            .map_err(|error| PlanError::UnresolvedRef(format!("{}: {error}", path.display())))?;
+        let metadata = std::fs::metadata(path).map_err(|error| {
+            PlanError::NotAPlan(format!("{}: {error}", path.display()))
+        })?;
         if metadata.len() as usize > crate::MAX_PLAN_BYTES {
-            return Err(PlanError::UnsupportedVersion(0));
+            return Err(PlanError::NotAPlan(format!(
+                "{} is larger than {} bytes",
+                path.display(),
+                crate::MAX_PLAN_BYTES
+            )));
         }
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| PlanError::UnresolvedRef(format!("{}: {error}", path.display())))?;
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            PlanError::NotAPlan(format!("{}: {error}", path.display()))
+        })?;
         serde_json::from_str(&text).map_err(|error| {
-            PlanError::UnresolvedRef(format!("{} is not a valid plan: {error}", path.display()))
+            PlanError::NotAPlan(format!("{} is not a valid plan: {error}", path.display()))
         })
     }
 
     /// Parse a plan from a string.
     pub fn parse(text: &str) -> Result<Self, PlanError> {
         serde_json::from_str(text)
-            .map_err(|error| PlanError::UnresolvedRef(format!("not a valid plan: {error}")))
+            .map_err(|error| PlanError::NotAPlan(format!("not a valid plan: {error}")))
     }
 
     /// Check the whole plan.
@@ -540,5 +552,65 @@ mod tests {
             plan.validate().unwrap_err(),
             PlanError::ProviderDeletedAndWritten(_)
         ));
+    }
+
+    #[test]
+    fn a_plan_round_trips_through_its_json_form() {
+        // The target type names are part of the file format, so they must survive a
+        // write-and-read cycle exactly.
+        let plan = Plan {
+            version: 1,
+            protocol_version: 1,
+            targets: vec![
+                PlanTarget {
+                    target_type: TargetType::AuthStoreApiKey,
+                    path: "providers.openai".into(),
+                    path_segments: Some(vec!["providers".into(), "openai".into()]),
+                    provider_id: Some("openai".into()),
+                    file: None,
+                    reference: SecretRef::env("OPENAI_API_KEY"),
+                },
+                PlanTarget {
+                    target_type: TargetType::DotenvValue,
+                    path: "dotenv.OPENAI_API_KEY".into(),
+                    path_segments: Some(vec!["dotenv".into(), "OPENAI_API_KEY".into()]),
+                    provider_id: None,
+                    file: Some(".env".into()),
+                    reference: SecretRef::inline("sk-test"),
+                },
+            ],
+            provider_upserts: BTreeMap::new(),
+            provider_deletes: Vec::new(),
+        };
+        let text = serde_json::to_string_pretty(&plan).unwrap();
+        assert!(text.contains("auth-store.apiKey"));
+        assert!(text.contains("dotenv.value"));
+        // The reference field is named `ref` in the file format.
+        assert!(text.contains("\"ref\""));
+        let parsed = Plan::parse(&text).unwrap();
+        assert_eq!(parsed, plan);
+    }
+
+    #[test]
+    fn the_file_format_is_the_one_the_documentation_shows() {
+        // A plan written by hand, in the documented shape, must parse.
+        let text = r#"{
+          "version": 1,
+          "protocolVersion": 1,
+          "targets": [
+            {
+              "type": "auth-store.apiKey",
+              "path": "providers.openai",
+              "pathSegments": ["providers", "openai"],
+              "providerId": "openai",
+              "ref": { "source": "env", "id": "OPENAI_API_KEY" }
+            }
+          ]
+        }"#;
+        let plan = Plan::parse(text).unwrap();
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(plan.targets[0].target_type, TargetType::AuthStoreApiKey);
+        assert_eq!(plan.targets[0].reference.source, RefSource::Env);
+        assert_eq!(plan.targets[0].reference.id, "OPENAI_API_KEY");
     }
 }

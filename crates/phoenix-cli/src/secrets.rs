@@ -66,17 +66,22 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             if provider.trim().is_empty() || provider.contains(['/', '\\']) {
                 anyhow::bail!("the provider id must be a non-empty, path-free identifier");
             }
-            let plan = serde_json::json!({
-                "version": 1,
-                "protocolVersion": 1,
-                "targets": [{
-                    "type": "auth-store.apiKey",
-                    "path": format!("providers.{provider}"),
-                    "pathSegments": ["providers", provider],
-                    "providerId": provider,
-                    "ref": {"source": "env", "id": from_env},
+            // The plan is built from the type itself, so the file format and the reader can
+            // never drift apart.
+            let plan = phoenix_secrets::Plan {
+                version: 1,
+                protocol_version: 1,
+                targets: vec![phoenix_secrets::PlanTarget {
+                    target_type: phoenix_secrets::TargetType::AuthStoreApiKey,
+                    path: format!("providers.{provider}"),
+                    path_segments: Some(vec!["providers".into(), provider.clone()]),
+                    provider_id: Some(provider.clone()),
+                    file: None,
+                    reference: phoenix_secrets::SecretRef::env(from_env),
                 }],
-            });
+                provider_upserts: Default::default(),
+                provider_deletes: Vec::new(),
+            };
             let text = serde_json::to_string_pretty(&plan)?;
             std::fs::write(&output, &text)
                 .with_context(|| format!("cannot write `{}`", output.display()))?;

@@ -149,15 +149,32 @@ impl ProviderAdapter {
             .send()
             .await
             .map_err(|error| {
-                self.record_capture(path, body, None, None, started, Some(error.to_string()));
+                self.record_capture(
+                    "provider-transport-completion",
+                    path,
+                    body,
+                    None,
+                    None,
+                    started,
+                    Some(error.to_string()),
+                );
                 phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
             })?;
         let status = response.status();
         let text = response.text().await.map_err(|error| {
-            self.record_capture(path, body, Some(status.as_u16()), None, started, Some(error.to_string()));
+            self.record_capture(
+                "provider-transport-completion",
+                path,
+                body,
+                Some(status.as_u16()),
+                None,
+                started,
+                Some(error.to_string()),
+            );
             phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
         })?;
         self.record_capture(
+            "provider-transport-completion",
             path,
             body,
             Some(status.as_u16()),
@@ -176,6 +193,7 @@ impl ProviderAdapter {
     /// Record one exchange in the capture sink, if there is one.
     fn record_capture(
         &self,
+        seam: &str,
         path: &str,
         body: &Value,
         status: Option<u16>,
@@ -211,7 +229,7 @@ impl ProviderAdapter {
         }
         let event = crate::capture::build_event(
             &self.inner.id,
-            "provider-transport-completion",
+            seam,
             "POST",
             &self.endpoint(path),
             &headers,
@@ -1114,15 +1132,36 @@ impl ProviderAdapter {
 impl ProviderAdapter {
     async fn stream_openai(&self, req: ChatRequest) -> PResult<ChatStream> {
         let body = self.to_openai_request(&req, true)?;
+        let started = std::time::Instant::now();
         let resp = self
             .request_builder(self.completion_path())
             .json(&body)
             .send()
             .await
             .map_err(|e| {
+                self.record_capture(
+                    "provider-transport-stream",
+                    self.completion_path(),
+                    &body,
+                    None,
+                    None,
+                    started,
+                    Some(e.to_string()),
+                );
                 phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
             })?;
         let status = resp.status();
+        // A streamed response is not recorded: the events arrive over time and a capture
+        // would be a partial transcript. The request and the status are.
+        self.record_capture(
+            "provider-transport-stream",
+            self.completion_path(),
+            &body,
+            Some(status.as_u16()),
+            None,
+            started,
+            None,
+        );
         if !status.is_success() {
             return Err(map_http_error(&self.inner.id, resp).await);
         }
@@ -1195,15 +1234,34 @@ impl ProviderAdapter {
     async fn stream_anthropic(&self, req: ChatRequest) -> PResult<ChatStream> {
         let (system, messages) = to_anthropic_messages(&req.messages);
         let body = self.to_anthropic_request(&req, &system, &messages, true)?;
+        let started = std::time::Instant::now();
         let resp = self
             .request_builder(self.completion_path())
             .json(&body)
             .send()
             .await
             .map_err(|e| {
+                self.record_capture(
+                    "provider-transport-stream",
+                    self.completion_path(),
+                    &body,
+                    None,
+                    None,
+                    started,
+                    Some(e.to_string()),
+                );
                 phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
             })?;
         let status = resp.status();
+        self.record_capture(
+            "provider-transport-stream",
+            self.completion_path(),
+            &body,
+            Some(status.as_u16()),
+            None,
+            started,
+            None,
+        );
         if !status.is_success() {
             return Err(map_http_error(&self.inner.id, resp).await);
         }
@@ -1276,15 +1334,34 @@ impl ProviderAdapter {
     async fn stream_ollama(&self, req: ChatRequest) -> PResult<ChatStream> {
         let mut body = self.to_ollama_request(&req)?;
         body["stream"] = json!(true);
+        let started = std::time::Instant::now();
         let resp = self
             .request_builder(self.completion_path())
             .json(&body)
             .send()
             .await
             .map_err(|e| {
+                self.record_capture(
+                    "provider-transport-stream",
+                    self.completion_path(),
+                    &body,
+                    None,
+                    None,
+                    started,
+                    Some(e.to_string()),
+                );
                 phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
             })?;
         let status = resp.status();
+        self.record_capture(
+            "provider-transport-stream",
+            self.completion_path(),
+            &body,
+            Some(status.as_u16()),
+            None,
+            started,
+            None,
+        );
         if !status.is_success() {
             return Err(map_http_error(&self.inner.id, resp).await);
         }

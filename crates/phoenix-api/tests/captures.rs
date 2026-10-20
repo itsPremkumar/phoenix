@@ -123,7 +123,13 @@ async fn the_coverage_report_is_always_available() {
         .iter()
         .find(|entry| entry["id"] == json!("provider-transport-stream"))
         .unwrap();
-    assert_eq!(streaming["status"], json!("uncovered"));
+    assert_eq!(streaming["status"], json!("captured"));
+    // The model listing is not an inference call, and the report says so.
+    let listing = entries
+        .iter()
+        .find(|entry| entry["id"] == json!("provider-model-listing"))
+        .unwrap();
+    assert_eq!(listing["status"], json!("uncovered"));
 }
 
 #[tokio::test]

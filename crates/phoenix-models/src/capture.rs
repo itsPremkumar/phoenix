@@ -408,10 +408,10 @@ pub fn coverage_report() -> CoverageSummary {
         CoverageEntry {
             id: "provider-transport-stream".into(),
             label: "Provider HTTP transport (streaming)".into(),
-            status: CoverageStatus::Uncovered,
+            status: CoverageStatus::Captured,
             notes:
-                "A streamed response is not recorded: the events arrive over time and the \
-                 capture would be a partial transcript."
+                "The request and the status are recorded. The streamed body is not: the events \
+                 arrive over time and the capture would be a partial transcript."
                     .into(),
         },
         CoverageEntry {
@@ -572,13 +572,21 @@ mod tests {
     #[test]
     fn the_coverage_report_is_honest_about_the_uncovered_seams() {
         let report = coverage_report();
-        assert_eq!(report.captured, 1);
+        assert_eq!(report.captured, 2);
         assert!(report.uncovered >= 1);
+        // The streaming seam records the request but not the streamed body.
         let streaming = report
             .entries
             .iter()
             .find(|entry| entry.id == "provider-transport-stream")
             .unwrap();
-        assert_eq!(streaming.status, CoverageStatus::Uncovered);
+        assert_eq!(streaming.status, CoverageStatus::Captured);
+        // The model listing is not an inference call and is not recorded.
+        let listing = report
+            .entries
+            .iter()
+            .find(|entry| entry.id == "provider-model-listing")
+            .unwrap();
+        assert_eq!(listing.status, CoverageStatus::Uncovered);
     }
 }
