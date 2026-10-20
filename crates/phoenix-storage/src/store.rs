@@ -18,6 +18,10 @@ use phoenix_core::{PhoenixError, Result};
 /// parallelism for reads. Four connections is a pragmatic default.
 const POOL_SIZE: usize = 4;
 
+/// Column list of `memory_items`. Every insert path shares it so the schema cannot drift
+/// between a direct write and an approved pending proposal.
+const MEMORY_ITEM_COLUMNS: &str = "id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata";
+
 /// Embedded migration scripts. Each tuple is (name, sql).
 const MIGRATIONS: &[(&str, &str)] = &[
     (
@@ -75,6 +79,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0014_owner_scope",
         include_str!("../../../migrations/0014_owner_scope.sql"),
+    ),
+    (
+        "0015_self_evolution",
+        include_str!("../../../migrations/0015_self_evolution.sql"),
+    ),
+    (
+        "0016_pending_memory_proposals",
+        include_str!("../../../migrations/0016_pending_memory_proposals.sql"),
     ),
 ];
 
@@ -2814,19 +2826,21 @@ impl Store {
     }
 
     // Memory
-    pub async fn insert_memory(&self, item: &MemoryRow) -> Result<()> {
+    pub async fn insert_pending_memory_proposal(
+        &self,
+        proposal: &PendingMemoryProposalRow,
+    ) -> Result<()> {
         let pool = self.pool.clone();
-        let item = item.clone();
+        let proposal = proposal.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
                 c.execute(
-                    "INSERT INTO memory_items (id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    "INSERT INTO pending_memory_proposals (id, proposal_json, reason, created_at) VALUES (?1, ?2, ?3, ?4)",
                     params![
-                        item.id, item.kind, item.scope, item.workspace, item.agent_id,
-                        item.content, item.summary, item.source_kind, item.source_ref,
-                        item.confidence, item.salience, item.tags,
-                        item.created_at, item.updated_at, item.expires_at,
-                        item.content_hash, item.superseded_by, item.metadata,
+                        proposal.id,
+                        proposal.proposal_json,
+                        proposal.reason,
+                        proposal.created_at,
                     ],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -2835,6 +2849,127 @@ impl Store {
         })
         .await
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    pub async fn list_pending_memory_proposals(&self) -> Result<Vec<PendingMemoryProposalRow>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let mut stmt = c
+                    .prepare(
+                        "SELECT id, proposal_json, reason, created_at FROM pending_memory_proposals ORDER BY created_at, id",
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok(PendingMemoryProposalRow {
+                            id: row.get(0)?,
+                            proposal_json: row.get(1)?,
+                            reason: row.get(2)?,
+                            created_at: row.get(3)?,
+                        })
+                    })
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    pub async fn get_pending_memory_proposal(
+        &self,
+        id: &str,
+    ) -> Result<Option<PendingMemoryProposalRow>> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                c.query_row(
+                    "SELECT id, proposal_json, reason, created_at FROM pending_memory_proposals WHERE id = ?1",
+                    params![id],
+                    |row| {
+                        Ok(PendingMemoryProposalRow {
+                            id: row.get(0)?,
+                            proposal_json: row.get(1)?,
+                            reason: row.get(2)?,
+                            created_at: row.get(3)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    pub async fn reject_pending_memory_proposal(&self, id: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let changed = c
+                    .execute(
+                        "DELETE FROM pending_memory_proposals WHERE id = ?1",
+                        params![id],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(changed == 1)
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Promote one pending proposal into a stored memory and drop the proposal in the same
+    /// transaction. Returns `false` when the proposal was already approved or rejected.
+    pub async fn approve_pending_memory_proposal(
+        &self,
+        id: &str,
+        item: &MemoryRow,
+    ) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        let item = item.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let tx = c
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let pending: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pending_memory_proposals WHERE id = ?1)",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if !pending {
+                    return Ok(false);
+                }
+                insert_memory_in_conn(&tx, &item)?;
+                tx.execute(
+                    "DELETE FROM pending_memory_proposals WHERE id = ?1",
+                    params![id],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                tx.commit()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    pub async fn insert_memory(&self, item: &MemoryRow) -> Result<()> {
+        let pool = self.pool.clone();
+        let item = item.clone();
+        tokio::task::spawn_blocking(move || pool.with_conn(|c| insert_memory_in_conn(c, &item)))
+            .await
+            .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
     pub async fn search_memory(
@@ -3244,6 +3379,39 @@ impl Store {
 }
 
 // Row structs
+
+/// Insert one memory row. Shared by the direct write path and the approval path so both
+/// always write the same columns.
+fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -> Result<()> {
+    connection
+        .execute(
+            &format!(
+                "INSERT INTO memory_items ({MEMORY_ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+            ),
+            params![
+                item.id,
+                item.kind,
+                item.scope,
+                item.workspace,
+                item.agent_id,
+                item.content,
+                item.summary,
+                item.source_kind,
+                item.source_ref,
+                item.confidence,
+                item.salience,
+                item.tags,
+                item.created_at,
+                item.updated_at,
+                item.expires_at,
+                item.content_hash,
+                item.superseded_by,
+                item.metadata,
+            ],
+        )
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+    Ok(())
+}
 
 fn append_event_in_conn(connection: &Connection, event: &EventRow) -> Result<i64> {
     let seq: i64 = connection
@@ -3690,6 +3858,14 @@ pub struct MemoryRow {
     pub content_hash: Option<String>,
     pub superseded_by: Option<String>,
     pub metadata: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingMemoryProposalRow {
+    pub id: String,
+    pub proposal_json: String,
+    pub reason: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone)]

@@ -7,14 +7,17 @@ mod app_server;
 mod apply;
 mod cli;
 mod doctor;
+mod evolution;
 mod exec;
 mod execpolicy;
 mod login;
 mod mcp;
+mod memory;
 mod models;
 mod sandbox;
 mod serve;
 mod setup;
+mod skills;
 mod threads;
 mod trace;
 mod tui;
@@ -102,7 +105,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Models(args)) => {
             let json = matches!(
                 args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json: true }))
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
+                    json: true
+                }))
             );
             match models::list(json) {
                 Ok(()) => Ok(()),
@@ -140,12 +145,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
         Some(cli::Command::Threads(args)) => {
-            let result = match args.command.unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs { json: false })) {
-                cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
-                cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
-            };
+            let result =
+                match args
+                    .command
+                    .unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs {
+                        json: false,
+                    })) {
+                    cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
+                    cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
+                };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -168,13 +178,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Evolve(args)) => match evolution::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Skills(args)) => match skills::run(args) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Tui) => match tui::run() {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
     }
 }
 
@@ -263,7 +294,12 @@ fn print_features() {
             "not_started",
             "protocol crates exist; no interoperable client/server",
         ),
-        ("skills", "not_started", "loader not implemented"),
+        ("skills", "in_progress", "on-demand skill loader; agent-managed skill authoring, usage tracking, pinning, recoverable archive and stale-skill curation"),
+        (
+            "skill_evolution",
+            "in_progress",
+            "bounded Rust skill evaluation; approval-gated promotion and rollback",
+        ),
         (
             "sandbox",
             "in_progress",

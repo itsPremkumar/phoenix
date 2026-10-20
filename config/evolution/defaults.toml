@@ -1,0 +1,12 @@
+# Reference defaults for `phoenix evolve run`.
+# CLI flags override these values; this file is documentation and is not loaded as Phoenix config.
+iterations = 3
+candidates_per_iteration = 2
+max_examples = 20
+max_tokens = 80000
+max_cost_usd = 5.0
+timeout_seconds = 90
+max_skill_bytes = 15000
+max_skill_growth_ratio = 0.20
+minimum_holdout_improvement = 0.01
+automatic_promotion = false

@@ -1563,6 +1563,7 @@ dependencies = [
  "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-hooks",
  "phoenix-mcp",
@@ -1574,6 +1575,7 @@ dependencies = [
  "phoenix-runtime",
  "phoenix-sandbox",
  "phoenix-security",
+ "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
  "ratatui",
@@ -1612,6 +1614,32 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "phoenix-evolution"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "phoenix-agent",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-models",
+ "phoenix-skills",
+ "phoenix-storage",
+ "phoenix-tools",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "uuid",
 ]
 
@@ -1843,6 +1871,7 @@ name = "phoenix-skills"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hex",
  "phoenix-core",
  "regex",
  "serde",
@@ -1851,6 +1880,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "uuid",
  "walkdir",
 ]
 

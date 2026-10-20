@@ -73,6 +73,10 @@ pub struct Config {
     #[serde(default)]
     pub memory: MemoryConfig,
     #[serde(default)]
+    pub skills: SkillsConfig,
+    #[serde(default)]
+    pub learning: LearningConfig,
+    #[serde(default)]
     pub security: SecurityConfig,
     #[serde(default)]
     pub observability: ObservabilityConfig,
@@ -84,6 +88,59 @@ pub struct Config {
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillsConfig {
+    /// Require an explicit operator approval before a runtime skill mutation is applied.
+    #[serde(default = "default_true")]
+    pub write_approval: bool,
+}
+
+impl Default for SkillsConfig {
+    fn default() -> Self {
+        Self {
+            write_approval: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LearningConfig {
+    /// Review completed user turns for durable memories and reusable procedures.
+    #[serde(default)]
+    pub background_review_enabled: bool,
+    /// Require approval before background review memories affect future retrieval.
+    #[serde(default = "default_true")]
+    pub memory_write_approval: bool,
+    /// Periodically archive stale, unpinned, agent-managed skills.
+    #[serde(default)]
+    pub curator_enabled: bool,
+    #[serde(default = "default_curator_interval_hours")]
+    pub curator_interval_hours: u64,
+    #[serde(default = "default_curator_stale_days")]
+    pub curator_stale_after_days: u64,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        Self {
+            background_review_enabled: false,
+            memory_write_approval: true,
+            curator_enabled: false,
+            curator_interval_hours: 24,
+            curator_stale_after_days: 180,
+        }
+    }
+}
+
+fn default_curator_interval_hours() -> u64 {
+    24
+}
+fn default_curator_stale_days() -> u64 {
+    180
 }
 
 /// Options controlling configuration discovery and loading.
@@ -1582,7 +1639,10 @@ read_only = true
         assert_eq!(config.default_model.as_deref(), Some(model_id.as_str()));
 
         config.models[0].aliases = vec!["fast".into()];
-        assert_eq!(config.resolve_model_id("fast").as_deref(), Some(model_id.as_str()));
+        assert_eq!(
+            config.resolve_model_id("fast").as_deref(),
+            Some(model_id.as_str())
+        );
         assert!(config.apply_local_provider("nonsense").is_err());
     }
 

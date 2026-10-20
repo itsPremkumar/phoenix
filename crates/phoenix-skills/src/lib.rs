@@ -8,6 +8,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod library;
+pub use library::{LibraryError, ManagedSkill, PendingSkillChange, SkillLibrary};
+
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,8 +77,24 @@ fn walk_dir(dir: &Path, source: SkillSource, out: &mut Vec<Skill>) {
         Err(_) => return,
     };
     for entry in entries.flatten() {
+        if entry
+            .file_type()
+            .map(|kind| kind.is_symlink())
+            .unwrap_or(true)
+        {
+            continue;
+        }
         let path = entry.path();
         if path.is_dir() {
+            // Archive/state directories are metadata, not active skill directories. Hidden
+            // subtrees are not traversed so recoverable archives can live beside skills safely.
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with('.'))
+            {
+                continue;
+            }
             let candidate = path.join("SKILL.md");
             if candidate.is_file() {
                 if let Ok(skill) = parse_skill(&candidate, source) {
@@ -106,8 +125,8 @@ fn parse_skill(path: &Path, source: SkillSource) -> Result<Skill, SkillError> {
         }
     }
     let name = name.ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `name`")))?;
-    let description =
-        description.ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `description`")))?;
+    let description = description
+        .ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `description`")))?;
     if name.trim().is_empty() || description.trim().is_empty() {
         return Err(SkillError::Invalid(format!(
             "{path:?}: `name` and `description` are required"
@@ -174,7 +193,12 @@ pub fn default_skill_dirs(workspace_root: Option<&Path>) -> Vec<PathBuf> {
     } else if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         dirs.push(PathBuf::from(xdg).join("phoenix").join("skills"));
     } else if let Ok(home) = std::env::var("HOME") {
-        dirs.push(PathBuf::from(home).join(".config").join("phoenix").join("skills"));
+        dirs.push(
+            PathBuf::from(home)
+                .join(".config")
+                .join("phoenix")
+                .join("skills"),
+        );
     }
     if let Some(root) = workspace_root {
         dirs.push(root.join(".phoenix").join("skills"));

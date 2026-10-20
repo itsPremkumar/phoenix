@@ -41,6 +41,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
     Ok(phoenix_tools::ToolPolicyConfig {
         roots: config.security.workspace_roots.clone(),
         read_only: config.security.read_only,
+        skill_write_approval: config.skills.write_approval,
         denied_tools: config.security.denied_tools.clone(),
         allow_shell: config.security.allow_shell,
         process_sandbox: config.security.process_sandbox,

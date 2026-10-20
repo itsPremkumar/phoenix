@@ -57,8 +57,145 @@ pub enum Command {
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
+    /// Evaluate, review and promote skill evolution candidates.
+    Evolve(EvolveArgs),
+    /// Inspect and maintain the self-improving skill library.
+    Skills(SkillsArgs),
+    /// Review background-learned memory proposals.
+    Memory(MemoryArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+#[derive(Debug, Args)]
+pub struct EvolveArgs {
+    #[command(subcommand)]
+    pub command: EvolveSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EvolveSubcommand {
+    /// Run a bounded optimization against a fixed JSONL evaluation dataset.
+    Run(EvolveRunArgs),
+    /// Explicitly approve a measured candidate for promotion.
+    Approve(EvolveCandidateArgs),
+    /// Install an approved candidate on disk after backup and stale-version checks.
+    Promote(EvolvePromoteArgs),
+    /// Restore the version saved before a promotion.
+    Rollback(EvolvePromoteArgs),
+    /// Inspect a run or candidate record.
+    Status(EvolveCandidateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EvolveRunArgs {
+    #[arg(long)]
+    pub skill_root: PathBuf,
+    #[arg(long)]
+    pub skill: String,
+    #[arg(long)]
+    pub dataset: PathBuf,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long)]
+    pub judge_model: Option<String>,
+    #[arg(long, default_value_t = 3)]
+    pub iterations: usize,
+    #[arg(long, default_value_t = 2)]
+    pub candidates_per_iteration: usize,
+    #[arg(long, default_value_t = 20)]
+    pub max_examples: usize,
+    #[arg(long, default_value_t = 80_000)]
+    pub max_tokens: u64,
+    #[arg(long, default_value_t = 5.0)]
+    pub max_cost_usd: f64,
+    #[arg(long, default_value_t = 90)]
+    pub timeout_seconds: u64,
+    #[arg(long, default_value_t = 2)]
+    pub max_concurrency: usize,
+    #[arg(long, default_value_t = 3)]
+    pub repeats: usize,
+    #[arg(long, default_value_t = 0.01)]
+    pub min_holdout_improvement: f64,
+    #[arg(long, default_value_t = 15_000)]
+    pub max_skill_bytes: usize,
+    #[arg(long, default_value_t = 0.20)]
+    pub max_growth_ratio: f64,
+}
+
+#[derive(Debug, Args)]
+pub struct EvolveCandidateArgs {
+    pub id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct EvolvePromoteArgs {
+    pub id: String,
+    #[arg(long)]
+    pub skill_root: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct SkillsArgs {
+    #[command(subcommand)]
+    pub command: SkillsSubcommand,
+    /// Include this workspace's .phoenix/skills directory alongside user skills.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct MemoryArgs {
+    #[command(subcommand)]
+    pub command: MemorySubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MemorySubcommand {
+    /// List memory proposals waiting for approval.
+    Pending,
+    /// Approve a proposal and make it available to memory retrieval.
+    Approve(MemoryProposalArgs),
+    /// Reject a pending proposal.
+    Reject(MemoryProposalArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsSubcommand {
+    /// List managed skills, their usage, pin state and current content hash.
+    List,
+    /// List background learning proposals waiting for review.
+    Pending,
+    /// Apply one reviewed learning proposal.
+    Approve(SkillNameArgs),
+    /// Discard one learning proposal.
+    Reject(SkillNameArgs),
+    /// Pin a skill so curator passes cannot archive it.
+    Pin(SkillNameArgs),
+    /// Remove the pin from an agent-managed skill.
+    Unpin(SkillNameArgs),
+    /// Mark a locally owned skill as eligible for curator maintenance.
+    Adopt(SkillNameArgs),
+    /// Move a skill into the recoverable archive.
+    Archive(SkillNameArgs),
+    /// Restore an archived skill by archive ID.
+    Restore(SkillNameArgs),
+    /// Archive unpinned skills unused or unchanged for the specified number of days.
+    Curate {
+        #[arg(long, default_value_t = 180)]
+        stale_days: i64,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct SkillNameArgs {
+    pub name: String,
+}
+
+/// Identifies one staged memory proposal by its proposal id.
+#[derive(Debug, Args)]
+pub struct MemoryProposalArgs {
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
@@ -676,7 +813,8 @@ mod tests {
         assert_eq!(args.profile.as_deref(), Some("fast"));
         assert!(args.oss);
 
-        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
         let Some(Command::Exec(args)) = cli.command else {
             panic!("expected exec");
         };
@@ -692,11 +830,15 @@ mod tests {
         assert!(list.json);
 
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "app-server"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "app-server"])
+                .unwrap()
+                .command,
             Some(Command::AppServer)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"])
+                .unwrap()
+                .command,
             Some(Command::Login(_))
         ));
     }
@@ -950,5 +1092,42 @@ mod tests {
             panic!("expected doctor");
         };
         assert!(args.json);
+    }
+
+    #[test]
+    fn evolution_command_parses_budgets_and_review_steps() {
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "evolve",
+            "run",
+            "--skill-root",
+            "skills",
+            "--skill",
+            "demo",
+            "--dataset",
+            "cases.jsonl",
+            "--max-tokens",
+            "4000",
+            "--max-concurrency",
+            "1",
+        ])
+        .unwrap();
+        let Some(Command::Evolve(args)) = cli.command else {
+            panic!("expected evolve");
+        };
+        let EvolveSubcommand::Run(run) = args.command else {
+            panic!("expected run");
+        };
+        assert_eq!(run.skill, "demo");
+        assert_eq!(run.max_tokens, 4000);
+        assert_eq!(run.max_concurrency, 1);
+
+        let cli = Cli::try_parse_from(["phoenix", "evolve", "approve", "candidate-1"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Evolve(EvolveArgs {
+                command: EvolveSubcommand::Approve(_)
+            }))
+        ));
     }
 }
