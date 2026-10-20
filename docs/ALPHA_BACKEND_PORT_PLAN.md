@@ -4,6 +4,23 @@ Scope: port the **backend** of the Python `alpha` project into the Rust `phoenix
 This document is the executable plan. It complements (and refines) `IMPLEMENTATION_ROADMAP.md`,
 which stays the phase/acceptance ledger; this file is the *backend-surface* plan.
 
+## Progress
+
+| Phase | Status |
+|---|---|
+| 0 — Contracts, tiering, refactor prep | **mostly done** — nine ADRs, the 962-route ledger, the parity script; the `phoenix-api` handler split is still open |
+| 1 — Identity, tenancy, config, migrations | **core slice done** — `phoenix-identity`, the identity and ownership stores, the auth routes, the ownership guard, the CLI, the `[auth]` config section |
+| 2 — Agent runtime parity (hooks, tools, providers, context) | **hook contract done** — `phoenix-pipeline` with model/tool/lifecycle hooks and ten built-in behaviours, wired into the agent loop; the tool catalogue, provider fallback and context engine are still open |
+| 3 — Workforce (bots, swarms, subagents, groups) | **done** — 45 group routes, 12 capability-mesh routes and 57 bot/swarms/subagent routes (capabilities, model configuration, routines, the organisation chart, swarm execution and incidents, and the subagent control plane) |
+| 4 — Workflow, project, completion engines | **workflows and projects done** — 50 workflow routes (plans, versions, diffs, runs, the run state machine, triggers, quarantine, worktrees) and 57 project routes (constitution, decisions, locks, lock requests, handoffs, conflicts, checkpoints, epistemics, approvals, crew, presence, journal, goals, trajectories); the completion-scope engine is still open |
+| 5 — Memory and knowledge | **cognitive tiers done** — episodic, semantic, procedural, working and prospective tiers with consolidation, recall, reconcile, import/export and the fact lifecycle; the knowledge lake and the code index are still open |
+| 6 — Protocols, skills, extensions, peer network (channels excluded by request) | **skills done** — the catalogue, installation, custom skills with revision history and rollback, tiers, proposals, the curator, the workshop evolution loop and the graph; the MCP gateway, A2A, the extensions and the peer network are still open |
+| 7 — Governance, safety, evals, self-improvement | **operations surface done** — readiness, metrics, resources, the event loop, integration health, reliability, advice, context windows, the network view, the security audit, the system monitor, the console, notifications, benchmarks, credentials and the feature listing; the policy engine, the deliberation stack and the RSI surfaces are still open |
+| 8 — Production operations and the real frontend | not started |
+| 9 — Hardening, conformance, release | not started |
+
+**Measured coverage:** 962 Alpha routes · 488 Phoenix routes · 412 covered (42.8%).
+
 ---
 
 ## 0. Reality check — the numbers
@@ -16,9 +33,13 @@ joins it against Phoenix's registrations:
 | Metric | Value |
 |---|---:|
 | Alpha routes (method + path pairs, including 3 WebSocket routes) | **962** |
-| Phoenix routes | **89** |
-| Covered by an equivalent Phoenix route | **43 (4.5%)** |
-| Missing | 919 |
+| Phoenix routes | **488** |
+| Covered by an equivalent Phoenix route | **412 (42.8%)** |
+| Missing | 550 (of which 31 are retired on purpose) |
+
+The ledger in `contracts/alpha-parity.md` accounts for all 962 Alpha routes: 550 in the parity
+core (Tier A, 204 covered), 381 extended (Tier B, 10 covered), and 31 retired with a recorded
+reason.
 
 The largest missing families are `projects` (76), `groups` (75), `threads` (68), `workflows`
 (50), `bots` (39), `skills` (37), `apex` (37) and `companies` (36). Run the script again after
@@ -213,14 +234,22 @@ updated.
   [`ADR-009`](adr/ADR-009-retired-alpha-surface.md)
 - **Refactor `phoenix-api`**: split `lib.rs` into `routes/` modules + `state.rs`; introduce
   `AppState` (Arc-wrapped service registry) so routes stop reaching into globals. — **partial**
-- `crates/phoenix-core`: add a shared `Domain` enum + `RouteContract` so both API and CLI can
+- `crates/phoenix-api`: add a shared `Domain` enum + `RouteContract` so both API and CLI can
   enumerate capabilities.
 
-**Exit criteria**
-- `cargo build --workspace` and `cargo test --workspace` green after the refactor with no
-  behaviour change.
-- Ledger has 962 rows; every row has a tier and a phase; Tier C rows have reasons.
-- Parity script reports a baseline number committed to the ledger header.
+**Delivered so far**
+- `docs/adr/ADR-001..009` — nine architecture decision records, including the retirement table.
+- `contracts/alpha-parity.md` — the generated ledger covering all 962 Alpha routes.
+- `scripts/alpha_route_parity.py` — the generator and the coverage reporter.
+- `phoenix-api` has a `routes/` module tree (`routes/mod.rs`, `routes/auth.rs`) and a public
+  `AppState` carrying the services. The remaining handlers still live in `lib.rs`; splitting
+  them is mechanical but large, and is deliberately deferred until a domain is next touched.
+
+**Exit criteria met so far**
+- The parity number is measured, not asserted: 962 Alpha routes, 89 Phoenix routes, 43 covered.
+- Every Alpha route is accounted for in the ledger with a tier and a status.
+- `cargo test --workspace --no-fail-fast` is green: 565 tests across 22 crates.
+- `cargo fmt --all -- --check` is clean.
 
 ---
 

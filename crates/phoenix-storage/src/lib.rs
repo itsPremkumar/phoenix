@@ -1,20 +1,58 @@
+pub mod capability;
+pub mod cognitive;
+pub mod groups;
 pub mod board;
 pub mod identity;
+pub mod operations;
 pub mod ownership;
+pub mod projects;
+pub mod skills;
 pub mod store;
+pub mod threads;
+pub mod workflow;
 pub mod workforce;
+pub mod workforce_surface;
 
-pub use board::BoardMessage;
-pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
+pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use groups::{
+    GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
+    GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
+};
+pub use board::BoardMessage;pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use operations::{
+    BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
+};
 pub use ownership::{OwnedResource, Ownership, LEGACY_OWNER};
+pub use projects::{
+    ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
+    ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
+    ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
+};
+pub use skills::{
+    SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
+    SkillTierRow, SkillUsageRow,
+};
 pub use store::{
     ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow, Pool,
     RunRecoverySummary, RunRow, Store, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
     TaskEventRow, TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRow, ThreadRow,
     UsageRecord, UsageTotals,
 };
+pub use threads::{
+    ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
+    ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
+    ThreadSuggestionRow, ThreadUploadRow,
+};
+pub use workflow::{
+    WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
+    WorkflowTriggerRow, WorkflowWorktreeRow,
+};
 pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, SwarmRow,
     SwarmStrategy, WorkforceEventRow,
+};
+pub use workforce_surface::{
+    BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,
 };

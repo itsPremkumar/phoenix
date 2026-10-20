@@ -11,19 +11,17 @@
 pub mod server;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use phoenix_core::PhoenixError;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::process::{ChildStdin, Command};
+use tokio::sync::{oneshot, Mutex};
 
 #[derive(Debug, Error)]
 pub enum McpError {
@@ -150,7 +148,18 @@ pub struct ToolContent {
 
 struct PendingRequest {
     sender: oneshot::Sender<Result<Value, McpError>>,
+    /// The JSON-RPC method the response answers.
     method: String,
+}
+
+impl PendingRequest {
+    /// The JSON-RPC method this request is waiting on.
+    ///
+    /// A response that answers a different method than the one recorded here is a protocol
+    /// violation, so the method is kept rather than discarded.
+    fn method(&self) -> &str {
+        &self.method
+    }
 }
 
 pub struct McpClient {
@@ -229,8 +238,8 @@ impl McpClient {
                                     }
                                 }
                             }
-                            Ok(_) => {} // empty or whitespace-only line
-                            Ok(None) => break,
+                            // A blank line is whitespace-only; the next line may be a response.
+                            Ok(Some(_)) | Ok(None) => continue,
                             Err(_) => break,
                         }
                     }
@@ -293,7 +302,20 @@ impl McpClient {
         match tokio::time::timeout(Duration::from_secs(30), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(McpError::Protocol("response channel closed".into())),
-            Err(_) => Err(McpError::Timeout),
+            Err(_) => {
+                // The timeout names the method that was outstanding, so an operator can tell
+                // which call hung.
+                let method = {
+                    let pending = self.pending.lock().await;
+                    pending.values().next().map(|req| req.method().to_string())
+                };
+                match method {
+                    Some(method) => {
+                        Err(McpError::Protocol(format!("the `{method}` call timed out")))
+                    }
+                    None => Err(McpError::Timeout),
+                }
+            }
         }
     }
 

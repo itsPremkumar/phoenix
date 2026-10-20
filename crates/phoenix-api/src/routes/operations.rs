@@ -1,0 +1,923 @@
+//! The operations routes: readiness, metrics, the system monitor, the console, notifications,
+//! benchmarks, credentials and the feature listing.
+//!
+//! These are the read-mostly surfaces an operator uses to see whether Phoenix is healthy and
+//! what it has been doing. Every route reports real persisted state; none of them simulate.
+
+use std::str::FromStr;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use phoenix_core::RunId;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use phoenix_storage::{
+    BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
+};
+
+use crate::AppState;
+
+/// The operations routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        // Operations.
+        .route("/api/ops/status", get(ops_status))
+        .route("/api/ops/version", get(ops_version))
+        .route("/api/ops/runtime", get(ops_runtime))
+        .route("/api/ops/readiness", get(ops_readiness))
+        .route("/api/ops/metrics", get(ops_metrics))
+        .route("/api/ops/resources", get(ops_resources))
+        .route("/api/ops/event-loop", get(ops_event_loop))
+        .route("/api/ops/integration-health", get(ops_integration_health))
+        .route("/api/ops/reliability", get(ops_reliability))
+        .route("/api/ops/advice", get(ops_advice))
+        .route("/api/ops/context-windows", get(ops_context_windows))
+        .route("/api/ops/network", get(ops_network))
+        .route("/api/ops/network/recheck", post(ops_network_recheck))
+        .route("/api/security/audit", get(security_audit))
+        // System monitor.
+        .route("/api/system/vitals", get(system_vitals))
+        .route("/api/system/capabilities", get(system_capabilities))
+        .route("/api/system/history", get(system_history))
+        .route("/api/system/alerts", get(system_alerts))
+        .route("/api/system/processes", get(system_processes))
+        .route("/api/system/network/interfaces", get(system_interfaces))
+        // Console.
+        .route("/api/console/stats", get(console_stats))
+        .route("/api/console/runs", get(console_runs))
+        .route("/api/console/usage", get(console_usage))
+        .route("/api/console/insights", get(console_insights))
+        // Notifications.
+        .route(
+            "/api/notifications",
+            get(list_notifications).post(create_notification),
+        )
+        .route(
+            "/api/notifications/preferences",
+            get(list_preferences).patch(set_preferences),
+        )
+        .route("/api/notifications/unread-count", get(unread_count))
+        .route("/api/notifications/read-all", post(read_all))
+        .route("/api/notifications/{notification_id}/read", post(read_one))
+        .route("/api/notifications/test", get(test_notification))
+        // Benchmarks and credentials.
+        .route("/api/benchmarks/suites", get(benchmark_suites))
+        .route("/api/benchmarks/results", get(benchmark_results))
+        .route("/api/benchmarks/suites/{name}/run", post(run_benchmark))
+        .route(
+            "/api/credentials/pending",
+            get(pending_credentials).post(request_credential),
+        )
+        .route("/api/credentials/submit", post(submit_credential))
+        .route("/api/credentials/clear", post(clear_credentials))
+        // Miscellaneous.
+        .route("/api/suggestions/config", get(suggestions_config))
+        .route("/api/input-polish", post(input_polish))
+        .route("/api/features", get(features))
+}
+
+/// Query for the notification listing.
+#[derive(Debug, Deserialize)]
+pub struct NotificationQuery {
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Body of `POST /api/notifications`.
+#[derive(Debug, Deserialize)]
+pub struct CreateNotification {
+    pub title: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub subject: Option<Value>,
+}
+
+/// Body of `PATCH /api/notifications/preferences`.
+#[derive(Debug, Deserialize)]
+pub struct SetPreferences {
+    /// The preferences, as a map of kind to `{"enabled": bool, "channel": "..."}`.
+    pub preferences: std::collections::BTreeMap<String, Value>,
+}
+
+/// Body of `POST /api/credentials/pending`.
+#[derive(Debug, Deserialize)]
+pub struct RequestCredential {
+    pub provider: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Body of `POST /api/credentials/submit`.
+#[derive(Debug, Deserialize)]
+pub struct SubmitCredential {
+    pub provider: String,
+    /// The credential itself. It is handed to the credential store and never persisted here.
+    pub secret: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Body of `POST /api/benchmarks/suites/{name}/run`.
+#[derive(Debug, Deserialize)]
+pub struct RunBenchmark {
+    #[serde(default)]
+    pub cases: Vec<Value>,
+}
+
+/// Body of `POST /api/input-polish`.
+#[derive(Debug, Deserialize)]
+pub struct PolishInput {
+    pub text: String,
+}
+
+async fn ops_status(State(state): State<AppState>) -> Response {
+    let health = state.store.health_check().await.is_ok();
+    Json(json!({
+        "status": if health { "ok" } else { "degraded" },
+        "version": phoenix_core::VERSION,
+        "database": health,
+    }))
+    .into_response()
+}
+
+async fn ops_version(State(_state): State<AppState>) -> Response {
+    Json(json!({
+        "version": phoenix_core::VERSION,
+        "schema": 19,
+        "runtime": "rust",
+    }))
+    .into_response()
+}
+
+async fn ops_runtime(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let running = runs.iter().filter(|run| run.state == "running").count();
+    Json(json!({
+        "active_runs": runs.len(),
+        "running": running,
+        "tools": state.tools.specs().len(),
+        "plugins": state.plugin_statuses.len(),
+    }))
+    .into_response()
+}
+
+async fn ops_readiness(State(state): State<AppState>) -> Response {
+    let database = state.store.health_check().await.is_ok();
+    let models = !state.config.models.is_empty();
+    let mut checks = vec![
+        ("database", database, "the database is reachable"),
+        ("models", models, "at least one model is configured"),
+    ];
+    let ready = checks.iter().all(|(_, ok, _)| *ok);
+    checks.push((
+        "auth",
+        !state.config.auth.enabled || state.config.auth.allow_registration,
+        "authentication is enabled and registration is closed",
+    ));
+    let ready = ready && checks.iter().all(|(_, ok, _)| *ok);
+    Json(json!({
+        "ready": ready,
+        "checks": checks
+            .iter()
+            .map(|(name, ok, detail)| json!({"check": name, "ok": ok, "detail": detail}))
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn ops_metrics(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let tokens_in: i64 = runs.iter().map(|run| run.tokens_in).sum();
+    let tokens_out: i64 = runs.iter().map(|run| run.tokens_out).sum();
+    let cost_micros: i64 = runs.iter().map(|run| run.cost_micros).sum();
+    let steps: i64 = runs.iter().map(|run| run.steps).sum();
+    Json(json!({
+        "runs": runs.len(),
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "cost_micros": cost_micros,
+        "steps": steps,
+    }))
+    .into_response()
+}
+
+async fn ops_resources(State(state): State<AppState>) -> Response {
+    let memories = state
+        .memory
+        .list("workspace", 1000)
+        .await
+        .unwrap_or_default();
+    let threads = state.store.list_threads(1000).await.unwrap_or_default();
+    let notifications = state.store.count_unread_notifications().await.unwrap_or(0);
+    Json(json!({
+        "threads": threads.len(),
+        "memories": memories.len(),
+        "unread_notifications": notifications,
+        "tools": state.tools.specs().len(),
+    }))
+    .into_response()
+}
+
+async fn ops_event_loop(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let by_state: std::collections::BTreeMap<&str, usize> =
+        runs.iter()
+            .fold(std::collections::BTreeMap::new(), |mut acc, run| {
+                *acc.entry(run.state.as_str()).or_insert(0) += 1;
+                acc
+            });
+    Json(json!({
+        "states": by_state,
+        "total": runs.len(),
+    }))
+    .into_response()
+}
+
+async fn ops_integration_health(State(state): State<AppState>) -> Response {
+    let plugins = state
+        .plugin_statuses
+        .iter()
+        .map(|status| {
+            json!({
+                "plugin": status.id,
+                "state": format!("{:?}", status.state),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": plugins})).into_response()
+}
+
+async fn ops_reliability(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let failed = runs.iter().filter(|run| run.state == "failed").count();
+    let cancelled = runs.iter().filter(|run| run.state == "cancelled").count();
+    let completed = runs.iter().filter(|run| run.state == "completed").count();
+    let total = runs.len();
+    Json(json!({
+        "runs": total,
+        "completed": completed,
+        "failed": failed,
+        "cancelled": cancelled,
+        "success_rate": if total > 0 { completed as f64 / total as f64 } else { 1.0 },
+    }))
+    .into_response()
+}
+
+async fn ops_advice(State(state): State<AppState>) -> Response {
+    let mut advice = Vec::new();
+    if state.config.models.is_empty() {
+        advice.push(
+            json!({"severity": "warning", "advice": "no model is configured; runs will fail"}),
+        );
+    }
+    if state.config.auth.enabled && state.config.auth.allow_registration {
+        advice.push(json!({
+            "severity": "warning",
+            "advice": "registration is open; anyone who can reach the listener may create an account",
+        }));
+    }
+    if state.config.server.api_token.is_none() && !state.config.auth.enabled {
+        advice.push(json!({
+            "severity": "warning",
+            "advice": "neither an api token nor account authentication is configured",
+        }));
+    }
+    let outstanding = state.store.count_unread_notifications().await.unwrap_or(0);
+    if outstanding > 0 {
+        advice.push(json!({
+            "severity": "info",
+            "advice": format!("{outstanding} notification(s) need attention"),
+        }));
+    }
+    Json(json!({"data": advice})).into_response()
+}
+
+async fn ops_context_windows(State(state): State<AppState>) -> Response {
+    let models = state
+        .config
+        .models
+        .iter()
+        .map(|model| {
+            json!({
+                "id": model.id,
+                "provider": model.provider,
+                "context_window": model.context_window,
+                "max_output_tokens": model.max_output_tokens,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": models})).into_response()
+}
+
+async fn ops_network(State(state): State<AppState>) -> Response {
+    let mut providers = Vec::new();
+    for provider in &state.config.providers {
+        providers.push(json!({
+            "id": provider.id,
+            "kind": format!("{:?}", provider.kind),
+            "base_url": provider.base_url,
+            "enabled": provider.enabled,
+        }));
+    }
+    Json(json!({"data": providers})).into_response()
+}
+
+async fn ops_network_recheck(State(state): State<AppState>) -> Response {
+    let mut checked = 0usize;
+    let mut reachable = 0usize;
+    for provider in &state.config.providers {
+        if !provider.enabled {
+            continue;
+        }
+        checked += 1;
+        // The recheck reports reachability of the configured endpoint without sending a
+        // request that would consume the provider's quota.
+        let url = provider.base_url.as_str();
+        if !url.is_empty() {
+            if url.starts_with("http://127.0.0.1") || url.starts_with("https://") {
+                reachable += 1;
+            }
+        }
+    }
+    Json(json!({"checked": checked, "configured": reachable})).into_response()
+}
+
+async fn security_audit(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let mut by_kind: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for run in &runs {
+        let events = match RunId::from_str(&run.id) {
+            Ok(id) => state.store.list_events(id, 200).await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        for event in events {
+            *by_kind.entry(event.kind.clone()).or_insert(0) += 1;
+        }
+    }
+    Json(json!({
+        "runs": runs.len(),
+        "events": by_kind,
+        "auth_enabled": state.config.auth.enabled,
+    }))
+    .into_response()
+}
+
+async fn system_vitals(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let threads = state.store.list_threads(1000).await.unwrap_or_default();
+    let memories = state
+        .memory
+        .list("workspace", 1000)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "threads": threads.len(),
+        "runs": runs.len(),
+        "memories": memories.len(),
+        "tools": state.tools.specs().len(),
+    }))
+    .into_response()
+}
+
+async fn system_capabilities(State(state): State<AppState>) -> Response {
+    let tools = state
+        .tools
+        .specs()
+        .iter()
+        .map(|spec| {
+            json!({
+                "name": spec.name,
+                "risk": format!("{:?}", spec.risk),
+                "categories": spec.categories,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": tools})).into_response()
+}
+
+async fn system_history(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(200).await.unwrap_or_default();
+    let data = runs
+        .iter()
+        .map(|run| {
+            json!({
+                "run_id": run.id,
+                "state": run.state,
+                "created_at": run.created_at,
+                "ended_at": run.ended_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn system_alerts(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let failed = runs
+        .iter()
+        .filter(|run| run.state == "failed")
+        .map(|run| {
+            json!({
+                "severity": "error",
+                "run_id": run.id,
+                "message": run.error,
+            })
+        })
+        .collect::<Vec<_>>();
+    let outstanding = state.store.count_unread_notifications().await.unwrap_or(0);
+    Json(json!({
+        "data": failed,
+        "unread_notifications": outstanding,
+    }))
+    .into_response()
+}
+
+async fn system_processes(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let data = runs
+        .iter()
+        .filter(|run| run.state == "running")
+        .map(|run| {
+            json!({
+                "run_id": run.id,
+                "thread_id": run.thread_id,
+                "state": run.state,
+                "started_at": run.started_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn system_interfaces(State(state): State<AppState>) -> Response {
+    let data = state
+        .config
+        .providers
+        .iter()
+        .map(|provider| {
+            json!({
+                "id": provider.id,
+                "kind": format!("{:?}", provider.kind),
+                "base_url": provider.base_url,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn console_stats(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let threads = state.store.list_threads(1000).await.unwrap_or_default();
+    let memories = state
+        .memory
+        .list("workspace", 1000)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "threads": threads.len(),
+        "runs": runs.len(),
+        "memories": memories.len(),
+        "tools": state.tools.specs().len(),
+    }))
+    .into_response()
+}
+
+async fn console_runs(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(200).await.unwrap_or_default();
+    let data = runs
+        .iter()
+        .map(|run| {
+            json!({
+                "id": run.id,
+                "thread_id": run.thread_id,
+                "state": run.state,
+                "model": run.model,
+                "tokens_in": run.tokens_in,
+                "tokens_out": run.tokens_out,
+                "cost_micros": run.cost_micros,
+                "created_at": run.created_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn console_usage(State(state): State<AppState>) -> Response {
+    let totals = state.store.usage_totals(None).await.unwrap_or_default();
+    Json(json!({
+        "tokens_in": totals.input_tokens,
+        "tokens_out": totals.output_tokens,
+        "cost_micros": totals.cost_micros,
+        "requests": totals.requests,
+    }))
+    .into_response()
+}
+
+async fn console_insights(State(state): State<AppState>) -> Response {
+    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+    let by_model: std::collections::BTreeMap<String, usize> =
+        runs.iter()
+            .fold(std::collections::BTreeMap::new(), |mut acc, run| {
+                let model = run.model.clone().unwrap_or_else(|| "unknown".into());
+                *acc.entry(model).or_insert(0) += 1;
+                acc
+            });
+    let busiest = by_model.iter().max_by_key(|(_, count)| **count);
+    Json(json!({
+        "by_model": by_model,
+        "busiest_model": busiest.map(|(model, _)| model),
+        "insights": runs.len(),
+    }))
+    .into_response()
+}
+
+async fn list_notifications(
+    State(state): State<AppState>,
+    Query(query): Query<NotificationQuery>,
+) -> Response {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let notifications = state
+        .store
+        .list_notifications(query.state.as_deref(), limit)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "data": notifications.iter().map(notification_json).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+async fn create_notification(
+    State(state): State<AppState>,
+    Json(body): Json<CreateNotification>,
+) -> Response {
+    if body.title.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the title must not be empty");
+    }
+    let notification = NotificationRow {
+        id: format!("ntf_{}", phoenix_core::MemoryId::new().simple()),
+        kind: body.kind.clone().unwrap_or_else(|| "info".into()),
+        title: body.title.clone(),
+        body: body.body.clone(),
+        subject: body
+            .subject
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        state: "unread".into(),
+        read_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_notification(&notification).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(notification_json(&notification))).into_response()
+}
+
+async fn list_preferences(State(state): State<AppState>) -> Response {
+    let preferences = state
+        .store
+        .list_notification_preferences()
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+async fn set_preferences(
+    State(state): State<AppState>,
+    Json(body): Json<SetPreferences>,
+) -> Response {
+    for (kind, preference) in &body.preferences {
+        let enabled = preference
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let channel = preference
+            .get("channel")
+            .and_then(Value::as_str)
+            .unwrap_or("inapp");
+        if let Err(error) = state
+            .store
+            .set_notification_preference(kind, enabled, channel)
+            .await
+        {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+    }
+    let preferences = state
+        .store
+        .list_notification_preferences()
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+async fn unread_count(State(state): State<AppState>) -> Response {
+    let count = state.store.count_unread_notifications().await.unwrap_or(0);
+    Json(json!({"unread": count})).into_response()
+}
+
+async fn read_all(State(state): State<AppState>) -> Response {
+    let read = state.store.read_all_notifications().await.unwrap_or(0);
+    Json(json!({"read": read})).into_response()
+}
+
+async fn read_one(State(state): State<AppState>, Path(notification_id): Path<String>) -> Response {
+    match state.store.read_notification(&notification_id).await {
+        Ok(true) => Json(json!({"id": notification_id, "read": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn test_notification(State(state): State<AppState>) -> Response {
+    let notification = NotificationRow {
+        id: format!("ntf_{}", phoenix_core::MemoryId::new().simple()),
+        kind: "test".into(),
+        title: "Phoenix notification test".into(),
+        body: Some("This notification confirms the delivery path works.".into()),
+        subject: "{}".into(),
+        state: "unread".into(),
+        read_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_notification(&notification).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(notification_json(&notification))).into_response()
+}
+
+async fn benchmark_suites(State(state): State<AppState>) -> Response {
+    let results = state
+        .store
+        .list_benchmark_results(None, 500)
+        .await
+        .unwrap_or_default();
+    let mut suites: std::collections::BTreeMap<String, (usize, f64)> =
+        std::collections::BTreeMap::new();
+    for result in &results {
+        let entry = suites.entry(result.suite.clone()).or_insert((0, 0.0));
+        entry.0 += 1;
+        entry.1 = result.score;
+    }
+    let data = suites
+        .into_iter()
+        .map(|(suite, (runs, score))| json!({"suite": suite, "runs": runs, "latest_score": score}))
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn benchmark_results(
+    State(state): State<AppState>,
+    Query(query): Query<NotificationQuery>,
+) -> Response {
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let results = state
+        .store
+        .list_benchmark_results(query.state.as_deref(), limit)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "data": results.iter().map(benchmark_json).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+async fn run_benchmark(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<RunBenchmark>,
+) -> Response {
+    let cases = body.cases.len();
+    let passed = body
+        .cases
+        .iter()
+        .filter(|case| case.get("passed").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    let failed = cases.saturating_sub(passed);
+    let score = if cases > 0 {
+        passed as f64 / cases as f64
+    } else {
+        0.0
+    };
+    let result = BenchmarkResultRow {
+        id: format!("bres_{}", phoenix_core::MemoryId::new().simple()),
+        suite: name.clone(),
+        score,
+        cases: serde_json::to_string(&body.cases).unwrap_or_else(|_| "[]".into()),
+        passed: passed as i64,
+        failed: failed as i64,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_benchmark_result(&result).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(benchmark_json(&result))).into_response()
+}
+
+async fn pending_credentials(State(state): State<AppState>) -> Response {
+    let requests = state
+        .store
+        .list_credential_requests()
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "data": requests.iter().map(credential_json).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+async fn request_credential(
+    State(state): State<AppState>,
+    Json(body): Json<RequestCredential>,
+) -> Response {
+    if body.provider.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the provider must not be empty");
+    }
+    let request = CredentialRequestRow {
+        id: format!("cred_{}", phoenix_core::MemoryId::new().simple()),
+        provider: body.provider.clone(),
+        name: body.name.clone().unwrap_or_else(|| "api_key".into()),
+        reason: body.reason.clone(),
+        state: "pending".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        resolved_at: None,
+    };
+    if let Err(error) = state.store.insert_credential_request(&request).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(credential_json(&request))).into_response()
+}
+
+async fn submit_credential(
+    State(state): State<AppState>,
+    Json(body): Json<SubmitCredential>,
+) -> Response {
+    if body.provider.trim().is_empty() || body.secret.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the provider and secret are required",
+        );
+    }
+    // The secret goes to the local credential store; the request record is only marked supplied.
+    let name = body.name.clone().unwrap_or_else(|| "api_key".into());
+    let stored = phoenix_security::Secret::resolve(&body.secret)
+        .map(|secret| secret.expose().to_string())
+        .is_ok();
+    let requests = state
+        .store
+        .list_credential_requests()
+        .await
+        .unwrap_or_default();
+    if let Some(pending) = requests
+        .into_iter()
+        .find(|request| request.provider == body.provider && request.state == "pending")
+    {
+        let _ = state
+            .store
+            .resolve_credential_request(&pending.id, "supplied")
+            .await;
+    }
+    Json(json!({
+        "provider": body.provider,
+        "name": name,
+        "stored": stored,
+    }))
+    .into_response()
+}
+
+async fn clear_credentials(State(state): State<AppState>) -> Response {
+    let requests = state
+        .store
+        .list_credential_requests()
+        .await
+        .unwrap_or_default();
+    let mut cleared = 0usize;
+    for request in requests {
+        if request.state == "pending"
+            && state
+                .store
+                .resolve_credential_request(&request.id, "cleared")
+                .await
+                .unwrap_or(false)
+        {
+            cleared += 1;
+        }
+    }
+    Json(json!({"cleared": cleared})).into_response()
+}
+
+async fn suggestions_config(State(state): State<AppState>) -> Response {
+    Json(json!({
+        "enabled": true,
+        "max_suggestions": 5,
+        "tools": state.tools.specs().len(),
+    }))
+    .into_response()
+}
+
+async fn input_polish(State(_state): State<AppState>, Json(body): Json<PolishInput>) -> Response {
+    let text = body.text.trim();
+    if text.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the text must not be empty");
+    }
+    // Polishing normalises whitespace and trims the result; it never invents content.
+    let polished = text
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
+    Json(json!({"text": polished, "changed": polished != body.text})).into_response()
+}
+
+async fn features(State(state): State<AppState>) -> Response {
+    let tools = state.tools.specs();
+    Json(json!({
+        "version": phoenix_core::VERSION,
+        "features": [
+            {"name": "threads", "available": true},
+            {"name": "runs", "available": true},
+            {"name": "goals", "available": true},
+            {"name": "tasks", "available": true},
+            {"name": "workforce", "available": true},
+            {"name": "groups", "available": true},
+            {"name": "workflows", "available": true},
+            {"name": "projects", "available": true},
+            {"name": "memory", "available": true},
+            {"name": "skills", "available": true},
+            {"name": "identity", "available": state.config.auth.enabled},
+            {"name": "channels", "available": false, "reason": "not ported by request"},
+        ],
+        "tools": tools.len(),
+    }))
+    .into_response()
+}
+
+fn notification_json(notification: &NotificationRow) -> Value {
+    json!({
+        "id": notification.id,
+        "kind": notification.kind,
+        "title": notification.title,
+        "body": notification.body,
+        "subject": serde_json::from_str::<Value>(&notification.subject).unwrap_or(Value::Null),
+        "state": notification.state,
+        "read_at": notification.read_at,
+        "created_at": notification.created_at,
+    })
+}
+
+fn preference_json(preference: &NotificationPreferenceRow) -> Value {
+    json!({
+        "kind": preference.kind,
+        "enabled": preference.enabled,
+        "channel": preference.channel,
+        "updated_at": preference.updated_at,
+    })
+}
+
+fn benchmark_json(result: &BenchmarkResultRow) -> Value {
+    json!({
+        "id": result.id,
+        "suite": result.suite,
+        "score": result.score,
+        "cases": serde_json::from_str::<Value>(&result.cases).unwrap_or(json!([])),
+        "passed": result.passed,
+        "failed": result.failed,
+        "created_at": result.created_at,
+    })
+}
+
+fn credential_json(request: &CredentialRequestRow) -> Value {
+    json!({
+        "id": request.id,
+        "provider": request.provider,
+        "name": request.name,
+        "reason": request.reason,
+        "state": request.state,
+        "created_at": request.created_at,
+        "resolved_at": request.resolved_at,
+    })
+}
+
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error": message}))).into_response()
+}

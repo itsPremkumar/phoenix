@@ -152,7 +152,6 @@ where
         agent = agent.with_approval_reviewer(reviewer);
     }
     let mut server = AppServer {
-        config,
         store,
         agent,
         threads: Vec::new(),
@@ -289,7 +288,6 @@ async fn serve(config: Config, store: Store) -> Result<()> {
         agent = agent.with_approval_reviewer(reviewer);
     }
     let mut server = AppServer {
-        config,
         store,
         agent,
         threads: Vec::new(),
@@ -350,7 +348,6 @@ async fn serve(config: Config, store: Store) -> Result<()> {
 
 /// The server state for one connection.
 pub struct AppServer {
-    config: Config,
     store: Store,
     agent: AgentRunner,
     threads: Vec<ThreadId>,

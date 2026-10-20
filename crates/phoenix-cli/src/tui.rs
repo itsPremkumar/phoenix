@@ -1,4 +1,4 @@
-//! `phoenix tui` — the terminal interface over the Phoenix agent runtime.
+//! `phoenix tui` â€” the terminal interface over the Phoenix agent runtime.
 //!
 //! A ratatui front-end with a scrollable transcript, a streaming assistant pane, a
 //! composer, slash commands, an approval prompt and a status bar. A turn runs
@@ -40,7 +40,7 @@ impl Row {
                 Style::default().fg(theme.notice),
             )),
             Row::User(text) => Line::from(vec![
-                Span::styled("› ", Style::default().fg(theme.user)),
+                Span::styled("â€º ", Style::default().fg(theme.user)),
                 Span::raw(text.clone()),
             ]),
             Row::Assistant(text) => Line::from(vec![
@@ -48,12 +48,12 @@ impl Row {
                 Span::raw(text.clone()),
             ]),
             Row::Tool { name, detail } => Line::from(vec![
-                Span::styled("⚙ ", Style::default().fg(theme.tool)),
+                Span::styled("âš™ ", Style::default().fg(theme.tool)),
                 Span::styled(name.clone(), Style::default().add_modifier(Modifier::BOLD)),
                 Span::styled(format!(" {detail}"), Style::default().fg(theme.dim)),
             ]),
             Row::Error(text) => Line::from(vec![
-                Span::styled("✗ ", Style::default().fg(theme.error)),
+                Span::styled("âœ— ", Style::default().fg(theme.error)),
                 Span::styled(text.clone(), Style::default().fg(theme.error)),
             ]),
         }
@@ -379,7 +379,7 @@ async fn event_loop(
                         (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
                             if let Some(token) = &cancel {
                                 token.cancel();
-                                app.status = "interrupting…".into();
+                                app.status = "interruptingâ€¦".into();
                             } else {
                                 app.should_quit = true;
                             }
@@ -414,7 +414,7 @@ async fn event_loop(
                                 let token = tokio_util::sync::CancellationToken::new();
                                 cancel = Some(token.clone());
                                 running = true;
-                                app.status = "running…".into();
+                                app.status = "runningâ€¦".into();
                                 tokio::spawn(async move {
                                     let mut stream = agent
                                         .execute_turn_stream_cancellable(thread_id, prompt, token);
@@ -449,7 +449,7 @@ async fn event_loop(
                     }
                     app.rows.push(Row::Tool {
                         name: tool,
-                        detail: "running…".into(),
+                        detail: "runningâ€¦".into(),
                     });
                 }
                 phoenix_agent::AgentStreamEvent::ToolCallCompleted { tool, output, .. } => {
@@ -594,22 +594,29 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
             .wrap(Wrap { trim: false });
         frame.render_widget(diff_pane, chunks[2]);
     }
-    let status_text = match &app.pending_approval {
-        Some(approval) => format!("approval required: {} (y/n)", approval.tool),
-        None => app.status.clone(),
-    };
-    let scroll_hint = if app.scroll > 0 {
-        format!("  •  scrolled back {}", app.scroll)
-    } else {
-        String::new()
-    };
-    let status = Paragraph::new(Line::from(vec![
+    // A pending approval is shown in the status bar, so the operator knows a tool call is
+    // waiting for a decision.
+    let mut spans = vec![
         Span::styled("model ", Style::default().fg(theme.dim)),
         Span::raw(app.model.clone()),
         Span::styled("  •  ", Style::default().fg(theme.dim)),
-        Span::raw(status_text),
-        Span::styled(scroll_hint, Style::default().fg(theme.dim)),
-    ]));
+        Span::raw(app.status.clone()),
+    ];
+    if let Some(approval) = &app.pending_approval {
+        spans.push(Span::styled("  •  ", Style::default().fg(theme.dim)));
+        spans.push(Span::styled(
+            format!("approval pending: {}", approval.tool),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
+    if app.scroll > 0 {
+        spans.push(Span::styled("  •  ", Style::default().fg(theme.dim)));
+        spans.push(Span::styled(
+            format!("scrolled back {}", app.scroll),
+            Style::default().fg(theme.dim),
+        ));
+    }
+    let status = Paragraph::new(Line::from(spans));
     frame.render_widget(status, chunks[chunks.len() - 1]);
 }
 

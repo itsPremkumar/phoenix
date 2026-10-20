@@ -22,8 +22,22 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
         AuthSubcommand::Status => {
             let needs_setup = auth.needs_setup().await?;
             let users = store.list_users().await?;
-            println!("authentication: {}", if auth.is_enabled() { "enabled" } else { "disabled" });
-            println!("registration:   {}", if auth.allows_registration() { "open" } else { "closed" });
+            println!(
+                "authentication: {}",
+                if auth.is_enabled() {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
+            );
+            println!(
+                "registration:   {}",
+                if auth.allows_registration() {
+                    "open"
+                } else {
+                    "closed"
+                }
+            );
             println!("accounts:       {}", users.len());
             if needs_setup {
                 println!("setup:          required — run `phoenix auth init` to create the first account");
@@ -41,7 +55,10 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
         }
         AuthSubcommand::Init => {
             if !auth.needs_setup().await? {
-                return Err("setup has already been completed; use `phoenix auth token` to issue a token".into());
+                return Err(
+                    "setup has already been completed; use `phoenix auth token` to issue a token"
+                        .into(),
+                );
             }
             let email = require_value(args.email.clone(), "email", "email: ")?;
             let password = require_value(args.password.clone(), "password", "password: ")?;
@@ -59,6 +76,24 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             // The token is written to the credential store so the CLI and the server agree.
             crate::login::store_session(&email, &token)?;
             println!("signed in as {user_id} ({email})");
+            Ok(0)
+        }
+        AuthSubcommand::Logout => {
+            // The session is revoked server-side first, so the token is dead even if the local
+            // copy survives.
+            let revoked = match crate::login::load_session() {
+                Ok(Some((_, token))) => auth.logout(&token).await.unwrap_or(false),
+                _ => false,
+            };
+            crate::login::clear_session()?;
+            println!(
+                "signed out{}",
+                if revoked {
+                    " (the session was revoked)"
+                } else {
+                    ""
+                }
+            );
             Ok(0)
         }
         AuthSubcommand::Token(token_args) => {

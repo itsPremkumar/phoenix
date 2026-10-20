@@ -102,6 +102,11 @@ pub struct AgentRunner {
     delegated_child: bool,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
+    /// The hook pipeline that runs around every model call and tool call.
+    ///
+    /// This is Phoenix's replacement for Alpha's LangChain middleware stack. See
+    /// `crates/phoenix-pipeline` for the contract.
+    pipeline: phoenix_pipeline::HookPipeline,
 }
 
 impl AgentRunner {
@@ -125,7 +130,22 @@ impl AgentRunner {
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
             budget_observers: Vec::new(),
+            pipeline: phoenix_pipeline::HookPipeline::new(),
         }
+    }
+
+    /// Attach a hook pipeline to this runner.
+    ///
+    /// The pipeline runs around every model call and every tool call. A hook may refuse a
+    /// call; it may never grant a tool, a permission or a capability.
+    pub fn with_pipeline(mut self, pipeline: phoenix_pipeline::HookPipeline) -> Self {
+        self.pipeline = pipeline;
+        self
+    }
+
+    /// The hook pipeline attached to this runner.
+    pub fn pipeline(&self) -> &phoenix_pipeline::HookPipeline {
+        &self.pipeline
     }
 
     /// Keep session approval grants in the provided store instead of a fresh one, so several
@@ -818,6 +838,40 @@ impl AgentRunner {
         cancellation: &CancellationToken,
         delegation_targets: &HashMap<String, (BotRow, DelegationMode)>,
     ) -> Result<CallResolution> {
+        // The hook pipeline runs before every tool call. A hook may rewrite the arguments or
+        // refuse the call; it may never grant a tool or widen a permission.
+        let mut hook_call = call.clone();
+        let mut hook_ctx = phoenix_pipeline::ToolCallCtx::new(&call.name, &mut hook_call);
+        let hook_outcome = self.pipeline.run_tool_hooks(&mut hook_ctx).await;
+        if let Some(reason) = hook_outcome.veto_reason() {
+            self.store
+                .append_event(&EventRow {
+                    id: EventId::new().to_string(),
+                    run_id: run_id.to_string(),
+                    seq: 0,
+                    kind: "agent.hook_veto".into(),
+                    severity: Severity::Warn.as_str().into(),
+                    message: reason.to_string(),
+                    payload: json!({"phase":"tool","tool":call.name}).to_string(),
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                })
+                .await?;
+            return Ok(CallResolution::Outcome(ToolOutcome {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                decision: ToolDecision::Deny {
+                    reason: reason.to_string(),
+                },
+                approval: ApprovalState::NotRequired,
+                result: ToolCallResult::Output {
+                    output: ToolOutput::error(format!(
+                        "the call to `{}` was refused: {reason}",
+                        call.name
+                    )),
+                    patch_delta: None,
+                },
+            }));
+        }
         if call.name == "report_progress" {
             return Ok(CallResolution::Outcome(
                 self.resolve_progress_note(call, run_id).await,
@@ -2164,6 +2218,41 @@ impl AgentRunner {
             }
             request_messages.push(Message::system(system_text.clone()));
             request_messages.extend(history.iter().cloned());
+            // The hook pipeline runs before every provider call. A hook may contribute bounded
+            // context, rewrite the conversation, or refuse the call outright.
+            let mut hook_context =
+                phoenix_pipeline::ModelCallCtx::new(&model_id, &mut request_messages, &tool_specs);
+            let hook_outcome = self.pipeline.run_model_hooks(&mut hook_context).await;
+            if let Some(reason) = hook_outcome.veto_reason() {
+                self.store
+                    .append_event(&EventRow {
+                        id: EventId::new().to_string(),
+                        run_id: run_id.to_string(),
+                        seq: 0,
+                        kind: "agent.hook_veto".into(),
+                        severity: Severity::Warn.as_str().into(),
+                        message: reason.to_string(),
+                        payload: json!({"phase":"model"}).to_string(),
+                        created_at: chrono::Utc::now().to_rfc3339(),
+                    })
+                    .await?;
+                return Err(PhoenixError::BudgetExhausted(format!(
+                    "a runtime hook refused the model call: {reason}"
+                )));
+            }
+            let contributed = hook_context.context_text();
+            if !contributed.is_empty() {
+                // The contributed context is prepended to the system message so the model sees
+                // it before the conversation.
+                if let Some(system) = request_messages.first_mut() {
+                    if system.role == phoenix_core::Role::System {
+                        system.parts.insert(
+                            0,
+                            phoenix_core::ContentPart::text(format!("{contributed}\n\n")),
+                        );
+                    }
+                }
+            }
             // Record what actually went into the request so a run can be replayed and
             // audited fragment by fragment.
             let fragments =
@@ -3487,6 +3576,138 @@ mod tests {
         let parts: Vec<phoenix_core::ContentPart> =
             serde_json::from_str(&messages.last().unwrap().parts).unwrap();
         assert_eq!(parts[0].as_text(), Some("streamed answer"));
+    }
+
+    /// A hook that refuses every tool call, used to prove the pipeline is wired in.
+    struct RefusingToolHook;
+
+    #[async_trait]
+    impl phoenix_pipeline::ToolHook for RefusingToolHook {
+        fn name(&self) -> &str {
+            "refusing_test_hook"
+        }
+
+        async fn on_tool_call(
+            &self,
+            _ctx: &mut phoenix_pipeline::ToolCallCtx<'_>,
+        ) -> phoenix_core::Result<phoenix_pipeline::HookOutcome> {
+            Ok(phoenix_pipeline::HookOutcome::Veto {
+                reason: "the test hook refuses every call".into(),
+            })
+        }
+    }
+
+    /// A hook that contributes context, used to prove the contribution reaches the provider.
+    struct ContextHook;
+
+    #[async_trait]
+    impl phoenix_pipeline::ModelHook for ContextHook {
+        fn name(&self) -> &str {
+            "context_test_hook"
+        }
+
+        async fn on_model_call(
+            &self,
+            ctx: &mut phoenix_pipeline::ModelCallCtx<'_>,
+        ) -> phoenix_core::Result<phoenix_pipeline::HookOutcome> {
+            ctx.add_context("[hook] contributed context", 1024);
+            Ok(phoenix_pipeline::HookOutcome::Continue)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_hook_can_refuse_a_call_before_the_tool_runs() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("mock-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "mock-model-id".into(),
+            provider: "mock".into(),
+            model: "mock".into(),
+            ..Default::default()
+        });
+        let (mut runner, _requests) = scripted_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "call_1".into(),
+                        name: "fs_read".into(),
+                        arguments: serde_json::json!({"path": "note.txt"}),
+                    }],
+                ),
+                mock_response("done", vec![]),
+            ],
+        );
+        let mut pipeline = phoenix_pipeline::HookPipeline::new();
+        pipeline.push_tool(Arc::new(RefusingToolHook));
+        runner = runner.with_pipeline(pipeline);
+
+        let message = runner.execute_turn(thread, "read a file").await.unwrap();
+        assert_eq!(message.role, "assistant");
+        // The refusal is recorded as a tool result in the thread transcript.
+        let rows = store.list_messages(thread, 50).await.unwrap();
+        let transcript = rows
+            .iter()
+            .map(|row| row.parts.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            transcript.contains("refused"),
+            "the tool refusal should be recorded in the transcript: {transcript}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_model_hook_contributes_context_the_provider_receives() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = Config::default();
+        config.default_model = Some("mock-model-id".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "mock".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "mock-model-id".into(),
+            provider: "mock".into(),
+            model: "mock".into(),
+            ..Default::default()
+        });
+        let (mut runner, requests) =
+            scripted_runner(store.clone(), &config, vec![mock_response("done", vec![])]);
+        let mut pipeline = phoenix_pipeline::HookPipeline::new();
+        pipeline.push_model(Arc::new(ContextHook));
+        runner = runner.with_pipeline(pipeline);
+
+        runner.execute_turn(thread, "hello").await.unwrap();
+        let recorded = requests.lock().unwrap();
+        let first = recorded
+            .first()
+            .expect("the provider should have been called");
+        let rendered = first
+            .messages
+            .iter()
+            .map(|message| message.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            rendered.contains("[hook] contributed context"),
+            "the hook context should reach the provider"
+        );
     }
 
     fn scripted_runner(

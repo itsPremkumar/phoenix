@@ -9,6 +9,7 @@ members = [
     "crates/phoenix-observability",
     "crates/phoenix-models",
     "crates/phoenix-memory",
+    "crates/phoenix-pipeline",
     "crates/phoenix-apply-patch",
     "crates/phoenix-execpolicy",
     "crates/phoenix-unified-exec",
@@ -44,6 +45,7 @@ phoenix-storage = { path = "crates/phoenix-storage" }
 phoenix-observability = { path = "crates/phoenix-observability" }
 phoenix-models = { path = "crates/phoenix-models" }
 phoenix-memory = { path = "crates/phoenix-memory" }
+phoenix-pipeline = { path = "crates/phoenix-pipeline" }
 phoenix-apply-patch = { path = "crates/phoenix-apply-patch" }
 phoenix-execpolicy = { path = "crates/phoenix-execpolicy" }
 phoenix-unified-exec = { path = "crates/phoenix-unified-exec" }

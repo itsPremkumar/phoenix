@@ -279,9 +279,9 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     let check = DoctorCheck::new("identity.accounts", "identity", CheckStatus::Ok, "")
         .detail(format!("authentication enabled: {}", config.auth.enabled));
     if !config.auth.enabled {
-        return check
-            .with_status(CheckStatus::Warning)
-            .with_summary("authentication is disabled; every API caller is treated as the operator");
+        return check.with_status(CheckStatus::Warning).with_summary(
+            "authentication is disabled; every API caller is treated as the operator",
+        );
     }
     let configured = config.database.url.clone();
     let path = PathBuf::from(&configured);
@@ -291,9 +291,9 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
         cwd.join(path)
     };
     if !path.exists() {
-        return check
-            .with_status(CheckStatus::Warning)
-            .with_summary("database does not exist yet; run `phoenix auth init` after the first start");
+        return check.with_status(CheckStatus::Warning).with_summary(
+            "database does not exist yet; run `phoenix auth init` after the first start",
+        );
     }
     let store = match Store::new(&path) {
         Ok(store) => store,
@@ -322,7 +322,9 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     if users.is_empty() {
         return check
             .with_status(CheckStatus::Fail)
-            .with_summary("authentication is enabled but no account exists; every request will be rejected")
+            .with_summary(
+                "authentication is enabled but no account exists; every request will be rejected",
+            )
             .remediation("Run `phoenix auth init` to create the first owner account.");
     }
     check
