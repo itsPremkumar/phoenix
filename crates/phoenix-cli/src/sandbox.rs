@@ -28,8 +28,8 @@ pub async fn run(args: &SandboxArgs) -> Result<i32> {
             status_command(status)?;
             Ok(0)
         }
-        SandboxSubcommand::Setup => {
-            setup_command()?;
+        SandboxSubcommand::Setup(args) => {
+            setup_command(args.elevated)?;
             Ok(0)
         }
         SandboxSubcommand::Uninstall => {
@@ -59,6 +59,11 @@ fn status_report() -> serde_json::Value {
             .helper
             .as_ref()
             .map(|path| path.display().to_string()));
+        report["elevated"] = serde_json::json!({
+            "available": snapshot.elevated.available,
+            "reason": snapshot.elevated.reason,
+            "capabilities": snapshot.elevated.capabilities,
+        });
     }
     report
 }
@@ -111,6 +116,24 @@ fn status_command(args: &crate::cli::SandboxStatusArgs) -> Result<()> {
                 }
             }
         }
+        if let Some(elevated) = report["elevated"].as_object() {
+            let available = elevated
+                .get("available")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            println!("elevated:   {}", if available { "yes" } else { "no" });
+            if let Some(reason) = elevated.get("reason").and_then(|value| value.as_str()) {
+                println!("            {reason}");
+            }
+            if let Some(capabilities) = elevated
+                .get("capabilities")
+                .and_then(|value| value.as_array())
+            {
+                for capability in capabilities.iter().filter_map(|value| value.as_str()) {
+                    println!("            would add: {capability}");
+                }
+            }
+        }
     }
     for note in report["notes"].as_array().into_iter().flatten() {
         if let Some(note) = note.as_str() {
@@ -120,9 +143,15 @@ fn status_command(args: &crate::cli::SandboxStatusArgs) -> Result<()> {
     Ok(())
 }
 
-fn setup_command() -> Result<()> {
+fn setup_command(elevated: bool) -> Result<()> {
     #[cfg(windows)]
     {
+        if elevated {
+            let message = phoenix_sandbox::windows::setup_elevated()
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            println!("{message}");
+            return Ok(());
+        }
         let state = phoenix_sandbox::windows::ensure_state()
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         println!("sandbox state: {}", phoenix_sandbox::state_path().display());
@@ -134,10 +163,20 @@ fn setup_command() -> Result<()> {
             "note: writes are contained by capability-SID ACLs; deny-read paths and network \
              filtering are not enforced by this unprivileged backend"
         );
+        let elevated = phoenix_sandbox::windows::elevated_status();
+        if !elevated.available {
+            println!(
+                "elevated backend: unavailable — {}",
+                elevated.reason.unwrap_or_default()
+            );
+        }
         Ok(())
     }
     #[cfg(not(windows))]
     {
+        if elevated {
+            bail!("the elevated sandbox is a Windows-only backend");
+        }
         bail!("`phoenix sandbox setup` is only supported on Windows")
     }
 }

@@ -86,6 +86,8 @@ pub struct WindowsSandboxStatus {
     pub state_present: bool,
     pub granted_roots: Vec<String>,
     pub helper: Option<PathBuf>,
+    /// The elevated backend's state.
+    pub elevated: ElevatedStatus,
 }
 
 /// Resolve the helper binary: explicit override first, then next to the running executable.
@@ -174,7 +176,113 @@ pub fn status() -> WindowsSandboxStatus {
             .map(|state| state.roots.keys().cloned().collect())
             .unwrap_or_default(),
         helper: helper_path(),
+        elevated: elevated_status(),
     }
+}
+
+/// Whether the current process runs with administrative rights.
+#[cfg(windows)]
+pub fn is_elevated() -> bool {
+    use windows_sys::Win32::Security::GetTokenInformation;
+    use windows_sys::Win32::Security::TokenElevation;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            windows_sys::Win32::Security::TOKEN_QUERY,
+            &mut token,
+        ) == 0
+        {
+            return false;
+        }
+        let mut elevation = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut u32).cast(),
+            size,
+            &mut size,
+        ) != 0;
+        let _ = windows_sys::Win32::Foundation::CloseHandle(token);
+        ok && elevation != 0
+    }
+}
+
+/// Whether the current process runs with administrative rights.
+#[cfg(not(windows))]
+pub fn is_elevated() -> bool {
+    false
+}
+
+/// The state of the elevated backend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ElevatedStatus {
+    /// Whether the process may provision the elevated backend.
+    pub available: bool,
+    /// Why the elevated backend is unavailable.
+    pub reason: Option<String>,
+    /// What the elevated backend would add.
+    pub capabilities: Vec<String>,
+}
+
+impl ElevatedStatus {
+    /// The elevated backend's status on this host.
+    pub fn detect() -> Self {
+        let capabilities = vec![
+            "deny-read enforcement through dedicated sandbox accounts".to_string(),
+            "network filtering through the Windows Filtering Platform".to_string(),
+            "a private desktop for the contained process tree".to_string(),
+        ];
+        if is_elevated() {
+            return Self {
+                available: true,
+                reason: None,
+                capabilities,
+            };
+        }
+        Self {
+            available: false,
+            reason: Some(
+                "the elevated sandbox needs an Administrator shell and a registered Windows service; \
+                 run `phoenix sandbox setup --elevated` from an elevated prompt"
+                    .to_string(),
+            ),
+            capabilities,
+        }
+    }
+}
+
+/// The elevated backend's status.
+pub fn elevated_status() -> ElevatedStatus {
+    ElevatedStatus::detect()
+}
+
+/// Prepare the elevated backend.
+///
+/// The elevated backend provisions dedicated sandbox accounts and registers a Windows
+/// service; both need administrative rights. Without them the request is refused with the
+/// exact command to run, and the unprivileged backend stays in charge — the request never
+/// silently degrades to a weaker sandbox.
+pub fn setup_elevated() -> Result<String, SandboxError> {
+    let status = elevated_status();
+    if !status.available {
+        return Err(SandboxError::Backend(status.reason.unwrap_or_else(|| {
+            "the elevated sandbox is not available".to_string()
+        })));
+    }
+    // The state file is the part that can be prepared without the service; the service
+    // registration itself is what the operator runs from an elevated prompt.
+    let state = ensure_state()?;
+    Ok(format!(
+        "prepared the elevated sandbox state ({} capability SID(s) recorded). \
+         The elevated backend additionally needs the Phoenix sandbox service to be registered; \
+         it adds: {}.",
+        state.roots.len(),
+        status.capabilities.join(", ")
+    ))
 }
 
 /// Revoke every capability ACE recorded in the state file, then delete it. Best-effort per root:

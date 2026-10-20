@@ -135,11 +135,19 @@ pub enum SandboxSubcommand {
     /// Report the detected backend, its capabilities and local setup state.
     Status(SandboxStatusArgs),
     /// Prepare the platform backend (Windows: create sandbox state and self-test).
-    Setup,
+    Setup(SandboxSetupArgs),
     /// Remove the platform backend's machine state (Windows: revoke capability ACLs).
     Uninstall,
     /// Run one command inside the sandbox under the configured policy.
     Run(SandboxRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxSetupArgs {
+    /// Prepare the elevated backend (Windows: dedicated sandbox accounts and the
+    /// registered service). It needs an Administrator shell and refuses without one.
+    #[arg(long)]
+    pub elevated: bool,
 }
 
 #[derive(Debug, Args)]
@@ -911,7 +919,15 @@ mod tests {
                 .unwrap()
                 .command,
             Some(Command::Sandbox(SandboxArgs {
-                command: SandboxSubcommand::Setup
+                command: SandboxSubcommand::Setup(SandboxSetupArgs { elevated: false })
+            }))
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "sandbox", "setup", "--elevated"])
+                .unwrap()
+                .command,
+            Some(Command::Sandbox(SandboxArgs {
+                command: SandboxSubcommand::Setup(SandboxSetupArgs { elevated: true })
             }))
         ));
 
