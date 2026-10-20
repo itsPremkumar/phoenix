@@ -103,13 +103,13 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Group coordination | PARTIAL | The group surface exists; the coordination panel and activity view are not. |
 | Jobs | IMPLEMENTED | GET/POST /api/jobs and PATCH /api/jobs/{id} track the long-running work a run hands off, independently of the run itself. |
 | Features | IMPLEMENTED | `phoenix features` reports the configuration-driven capability state. |
-| Predictive RSI | NOT_STARTED | No advisory forecast service or calibration metrics. |
+| Predictive RSI | IMPLEMENTED | GET /api/intelligence/forecast gives the advisory probability that the next run succeeds, read from the runs that finished. GET /api/intelligence/calibration reports the Brier score, the calibration error and the coverage of the forecasts that were recorded and checked. |
 | Capabilities | IMPLEMENTED | The capability mesh (`routes/capability_mesh.rs`, `phoenix-storage/src/capability.rs`) records evidence-backed capabilities. |
 | Sentinel repair loop | NOT_STARTED | No autonomous repair loop with a human handoff queue. |
-| Kibitzer metacognitive supervision | NOT_STARTED | No loop, thrash or prompt-drift detection. |
+| Kibitzer metacognitive supervision | IMPLEMENTED | GET /api/runs/{id}/supervision reads the run's own event stream and names the loops, the thrashing and the drift, with the rule that produced each finding. The supervisor reports; it never stops a run. |
 | Dynamic workflow plane | PARTIAL | The workflow surface (`routes/workflows.rs`) and the task DAG exist; intent perception, typed graph patches and saga compensation do not. |
 | Workflow fork, dry run & templates | PARTIAL | Threads fork; a side-effect-free dry run and the `draft → verified → promoted` template gate do not. |
-| Execution modes | PARTIAL | The swarm strategies are the execution modes; Alpha's seven paradigms are not declared. |
+| Execution modes | IMPLEMENTED | Seven paradigms are declared and reported by GET /api/ops/execution-modes: interactive, non-interactive, autonomous, workflow, swarm, background and review. |
 | Failure classification | IMPLEMENTED | Nineteen `NodeFailureClass` values, each with the rule that produced it, stored on the run next to the message. `phoenix failures` and `GET /api/failures/taxonomy` publish the taxonomy; a failure that matches no rule is `unknown`. |
 | Company OS | NOT_STARTED | See Companies. |
 | Autonomous AI Software Enterprise | NOT_STARTED | No C-Suite hierarchy, RFC consensus or token treasury. |
@@ -258,7 +258,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Core / help | PARTIAL | `phoenix doctor`, `phoenix features`, `phoenix --help`. `/commands` does not exist. |
 | Mission / goal | PARTIAL | `phoenix` goals are API-only; there is no goal command family. |
 | Agent management | PARTIAL | Delegation and subagent listing exist as tools; there is no `/agent` family. |
-| Swarm | PARTIAL | Swarms are API-only. |
+| Swarm | PARTIAL | The terminal's /swarm lists the swarms; the rest of the swarm surface is API-only. |
 | Research | PARTIAL | The `deep_research` tool exists; there is no `/research` family. |
 | Memory | IMPLEMENTED | `phoenix memory {pending,approve,reject}` plus the `memory_read`/`memory_write` tools. |
 | Security | PARTIAL | `phoenix sandbox`, `phoenix execpolicy`, `/api/security/audit`. |
@@ -272,10 +272,10 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Autonomy / APEX | PARTIAL | `phoenix evolution`; no `/apex` family. |
 | Browser | NOT_STARTED | No browser automation. |
 | Computer | NOT_STARTED | No desktop control. |
-| Knowledge | PARTIAL | The memory and skill surfaces. |
+| Knowledge | PARTIAL | The memory and skill surfaces, and the terminal's /skills and /tools. |
 | Experience | NOT_STARTED | — |
 | Consensus / Negotiation | NOT_STARTED | — |
-| Teamwork | PARTIAL | The board, the inbox and the swarm message plane. |
+| Teamwork | PARTIAL | The board, the inbox and the swarm message plane, and the terminal's /board and /bots. |
 | Session | PARTIAL | `phoenix threads`, `phoenix queue`, `phoenix trace`, `phoenix exec --resume/--fork`. |
 | Skills | IMPLEMENTED | `phoenix skills` and the `skill`/`skill_manage` tools. |
 | MCP | IMPLEMENTED | `phoenix mcp {list,refresh,resources,call}`. |
@@ -315,7 +315,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | APEX strategy | NOT_STARTED | — |
 | Autonomous upkeep | PARTIAL | The skill curator is an upkeep pass. |
 | APEX invariants | NOT_STARTED | — |
-| RSI (recursive self-improvement) | NOT_STARTED | See Predictive RSI. |
+| RSI (recursive self-improvement) | IMPLEMENTED | See Predictive RSI: the forecast is advisory, it never changes what a run does, and a forecast that was never checked is reported as unproven. |
 | Self-improvement verification | PARTIAL | The evolution gate compares against a baseline dataset. |
 | Self-tuning | NOT_STARTED | See section 9. |
 | Self-repair verification | NOT_STARTED | See section 9. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 73 |
-| PARTIAL | 107 |
-| NOT_STARTED | 113 |
+| IMPLEMENTED | 77 |
+| PARTIAL | 106 |
+| NOT_STARTED | 110 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can

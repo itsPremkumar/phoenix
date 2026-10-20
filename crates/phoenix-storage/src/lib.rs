@@ -12,6 +12,7 @@ pub mod operations;
 pub mod ownership;
 pub mod projects;
 pub mod queue;
+pub mod rsi;
 pub mod skills;
 pub mod store;
 pub mod threads;

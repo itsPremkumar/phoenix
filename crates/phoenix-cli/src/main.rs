@@ -13,6 +13,7 @@ mod apply;
 mod auth;
 mod board;
 mod cli;
+mod commands;
 mod doctor;
 mod evolution;
 mod exec;
