@@ -206,6 +206,11 @@ shell_allowlist = []
 # exactly; YAML and Python are reported as not checked rather than as a pass.
 # syntax_guard = true
 
+# The specification lint. `warn` reports what is questionable about a plan and
+# registers it anyway; `refuse` refuses a plan whose tasks declare no
+# acceptance criteria or whose directives are empty.
+# plan_lint = "warn"
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the

@@ -132,6 +132,18 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0027_side_effects",
         include_str!("../../../migrations/0027_side_effects.sql"),
     ),
+    (
+        "0028_run_failure_class",
+        include_str!("../../../migrations/0028_run_failure_class.sql"),
+    ),
+    (
+        "0029_contracts_jobs_deliveries",
+        include_str!("../../../migrations/0029_contracts_jobs_deliveries.sql"),
+    ),
+    (
+        "0030_memory_engines",
+        include_str!("../../../migrations/0030_memory_engines.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -1163,7 +1175,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE id = ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE id = ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 stmt.query_row(params![id.to_string()], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1184,13 +1196,45 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get(17)?,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).optional().map_err(|e| PhoenixError::Storage(e.to_string()))
             })
         })
         .await
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Record the class of the failure that stopped a run.
+    ///
+    /// The class is stored next to the free-form message: the message says what happened,
+    /// the class says what kind of thing it was. A run that did not fail has no class.
+    pub async fn set_run_failure_class(
+        &self,
+        id: RunId,
+        class: &str,
+    ) -> Result<bool> {
+        if class.trim().is_empty() || class.len() > 64 {
+            return Err(PhoenixError::Invalid(
+                "a failure class must be 1-64 bytes".into(),
+            ));
+        }
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        let class = class.trim().to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE runs SET failure_class = ?2 WHERE id = ?1 AND state IN ('failed','cancelled')",
+                        params![id, class],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// List direct child runs created by Swarms-style delegation/handoff, oldest first.
@@ -1200,7 +1244,7 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 let mut statement = connection
-                    .prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE parent_run_id = ?1 ORDER BY created_at ASC, id ASC LIMIT ?2")
+                    .prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE parent_run_id = ?1 ORDER BY created_at ASC, id ASC LIMIT ?2")
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
                     .query_map(params![parent_run_id.to_string(), limit], |row| {
@@ -1211,7 +1255,7 @@ impl Store {
                             model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
                             ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
                             tokens_out: row.get(15)?, cost_micros: row.get(16)?,
-                            cancel_requested: row.get(17)?, checkpoint: row.get(18)?,
+                            cancel_requested: row.get(17)?, checkpoint: row.get(18)?, failure_class: row.get(19)?,
                         })
                     })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -1247,7 +1291,7 @@ impl Store {
                                 model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
                                 ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
                                 tokens_out: row.get(15)?, cost_micros: row.get(16)?,
-                                cancel_requested: row.get(17)?, checkpoint: row.get(18)?,
+                                cancel_requested: row.get(17)?, checkpoint: row.get(18)?, failure_class: row.get(19)?,
                             },
                             latest_progress_payload: row.get(19)?,
                             latest_progress_at: row.get(20)?,
@@ -1270,7 +1314,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs ORDER BY created_at DESC LIMIT ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs ORDER BY created_at DESC LIMIT ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt.query_map(params![limit as i64], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1291,7 +1335,7 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get::<_, i64>(17)? != 0,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let mut out = Vec::new();
@@ -1307,7 +1351,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt.query_map([], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1328,7 +1372,7 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get(17)?,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))
@@ -1348,7 +1392,7 @@ impl Store {
         let limit = limit.clamp(1, 500) as i64;
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE thread_id = ?1 ORDER BY created_at DESC LIMIT ?2").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE thread_id = ?1 ORDER BY created_at DESC LIMIT ?2").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt.query_map(params![thread_id.to_string(), limit], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1369,7 +1413,7 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get(17)?,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))
@@ -3865,6 +3909,8 @@ pub struct RunRow {
     pub cost_micros: i64,
     pub cancel_requested: bool,
     pub checkpoint: Option<String>,
+    /// The class of the failure that stopped the run, when it stopped.
+    pub failure_class: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -5963,5 +6009,44 @@ mod tests {
             store.kv_get("key1").await.unwrap(),
             Some("val2".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod failure_class_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn a_failed_run_carries_the_class_of_its_failure() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store.create_run(run, thread, "the work").await.unwrap();
+        store
+            .transition_run_state_with_error(
+                run,
+                RunState::Failed,
+                Some("the provider rejected the credential".into()),
+            )
+            .await
+            .unwrap();
+        assert!(store.set_run_failure_class(run, "auth").await.unwrap());
+
+        let row = store.get_run(run).await.unwrap().expect("the run exists");
+        assert_eq!(row.failure_class.as_deref(), Some("auth"));
+    }
+
+    #[tokio::test]
+    async fn a_class_is_only_recorded_for_a_stopped_run() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store.create_run(run, thread, "the work").await.unwrap();
+        assert!(!store.set_run_failure_class(run, "auth").await.unwrap());
     }
 }

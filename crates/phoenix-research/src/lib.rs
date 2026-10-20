@@ -21,6 +21,12 @@
 //! The engine itself is provider-agnostic: it takes a [`Searcher`] and a [`Completer`], so
 //! the same pipeline runs against a live search backend or against a recorded fixture.
 
+pub mod council;
+
+pub use council::{
+    Belief, BeliefStatus, Council, CouncilEngine, Stance, Verdict,
+};
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -280,9 +286,13 @@ pub trait Searcher: Send + Sync {
 /// The model the pipeline uses for verification and synthesis.
 #[async_trait]
 pub trait Completer: Send + Sync {
-    /// Answer one request.
+    /// Answer one request with the named model.
+    ///
+    /// The model is a parameter rather than part of the completer so that one completer can
+    /// serve a pipeline that asks a single model and a council that asks several.
     async fn complete(
         &self,
+        model: &str,
         request: &CompletionRequest,
     ) -> Result<CompletionResponse, ResearchError>;
 }
@@ -334,12 +344,17 @@ impl ResearchRequest {
 pub struct ResearchEngine<S: Searcher, C: Completer> {
     searcher: S,
     completer: C,
+    model: String,
 }
 
 impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
     /// Build an engine over a searcher and a model.
-    pub fn new(searcher: S, completer: C) -> Self {
-        Self { searcher, completer }
+    pub fn new(searcher: S, completer: C, model: impl Into<String>) -> Self {
+        Self {
+            searcher,
+            completer,
+            model: model.into(),
+        }
     }
 
     /// Run the pipeline.
@@ -490,11 +505,14 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
             .join("\n");
         let response = self
             .completer
-            .complete(&CompletionRequest {
-                system: VERIFIER_SYSTEM.to_string(),
-                user: format!("Question: {question}\n\nSources:\n{listing}"),
-                max_tokens: 1_200,
-            })
+            .complete(
+                &self.model,
+                &CompletionRequest {
+                    system: VERIFIER_SYSTEM.to_string(),
+                    user: format!("Question: {question}\n\nSources:\n{listing}"),
+                    max_tokens: 1_200,
+                },
+            )
             .await?;
         parse_claims(&response.content, sources)
     }
@@ -528,13 +546,16 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
             .join("\n");
         let response = self
             .completer
-            .complete(&CompletionRequest {
-                system: SYNTHESIS_SYSTEM.to_string(),
-                user: format!(
-                    "Question: {question}\n\nSources: {listing}\n\nClaims:\n{claim_list}"
-                ),
-                max_tokens: 1_600,
-            })
+            .complete(
+                &self.model,
+                &CompletionRequest {
+                    system: SYNTHESIS_SYSTEM.to_string(),
+                    user: format!(
+                        "Question: {question}\n\nSources: {listing}\n\nClaims:\n{claim_list}"
+                    ),
+                    max_tokens: 1_600,
+                },
+            )
             .await?;
         Ok(response.content.trim().to_string())
     }
@@ -717,6 +738,7 @@ mod tests {
     impl Completer for StubCompleter {
         async fn complete(
             &self,
+            _model: &str,
             _request: &CompletionRequest,
         ) -> Result<CompletionResponse, ResearchError> {
             Ok(CompletionResponse {
@@ -733,6 +755,7 @@ mod tests {
                 answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S1\"],\"supported\":true}]}"
                     .into(),
             },
+            "test-model",
         );
         let report = engine.run(&ResearchRequest::new("is rust fast?")).await.unwrap();
         assert_eq!(report.sources.len(), 3);
@@ -753,6 +776,7 @@ mod tests {
                 answer: "{\"claims\":[{\"text\":\"invented\",\"sources\":[\"S9\"],\"supported\":true}]}"
                     .into(),
             },
+            "test-model",
         );
         let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
         assert!(!report.claims[0].supported);
@@ -771,6 +795,7 @@ mod tests {
             StubCompleter {
                 answer: "{\"claims\":[]}".into(),
             },
+            "test-model",
         );
         let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
         assert!(report.passes.contains(&ResearchPass::Discovery));
@@ -781,7 +806,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_question_is_refused() {
-        let engine = ResearchEngine::new(StubSearcher::new(), StubCompleter { answer: String::new() });
+        let engine = ResearchEngine::new(
+            StubSearcher::new(),
+            StubCompleter { answer: String::new() },
+            "test-model",
+        );
         let error = engine.run(&ResearchRequest::new("  ")).await.unwrap_err();
         assert!(matches!(error, ResearchError::Invalid(_)));
     }

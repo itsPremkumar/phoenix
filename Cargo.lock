@@ -1531,7 +1531,9 @@ dependencies = [
  "phoenix-models",
  "phoenix-orchestrator",
  "phoenix-plugins",
+ "phoenix-research",
  "phoenix-runtime",
+ "phoenix-sandbox",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
@@ -1842,6 +1844,7 @@ name = "phoenix-research"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "phoenix-core",
  "serde",
  "serde_json",
  "sha2",

@@ -9,9 +9,11 @@ pub mod agent;
 pub mod budget;
 pub mod error;
 pub mod event;
+pub mod failure;
 pub mod ids;
 pub mod message;
 pub mod model;
+pub mod redact;
 pub mod state;
 pub mod tool;
 pub mod workforce;
@@ -20,11 +22,13 @@ pub use agent::SpecialistRole;
 pub use budget::{Budget, BudgetSnapshot, BudgetTracker};
 pub use error::{ErrorClass, PhoenixError, Result};
 pub use event::{EventKind, PhoenixEvent, Severity};
+pub use failure::{classify, NodeFailureClass};
 pub use ids::{
     AgentId, AgentMessageId, ApprovalId, ArtifactId, EventId, GoalId, MemoryId, MessageId, RunId,
     SwarmId, TaskId, ThreadId,
 };
 pub use message::{ContentPart, Message, Role, ToolCall};
+pub use redact::redact;
 pub use model::{
     Capabilities, CapabilitySource, CapabilityState, FinishReason, ModelDescriptor, Pricing,
     ProviderKind, Usage,

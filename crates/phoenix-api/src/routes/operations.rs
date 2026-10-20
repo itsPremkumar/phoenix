@@ -39,6 +39,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/ops/network", get(ops_network))
         .route("/api/ops/network/recheck", post(ops_network_recheck))
         .route("/api/security/audit", get(security_audit))
+        // The failure taxonomy.
+        .route("/api/failures/taxonomy", get(failure_taxonomy))
         // Artifact lineage.
         .route("/api/artifacts", get(artifact_lineage))
         .route("/api/runs/{run_id}/artifacts", get(run_artifacts))
@@ -543,6 +545,26 @@ async fn console_insights(State(state): State<AppState>) -> Response {
         "insights": runs.len(),
     }))
     .into_response()
+}
+
+/// The failure taxonomy: every class and the rule that produced it.
+///
+/// The rule is part of the answer. A reader who cannot see how a class was reached has to
+/// trust the classification, and a taxonomy that is trusted rather than checked is a
+/// taxonomy that decays.
+async fn failure_taxonomy() -> Response {
+    let classes = phoenix_core::NodeFailureClass::all()
+        .iter()
+        .map(|class| {
+            json!({
+                "class": class.as_str(),
+                "rule": class.rule(),
+                "retryable": class.is_retryable(),
+                "needs_human": class.needs_human(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": classes, "total": classes.len()})).into_response()
 }
 
 /// The query for the artifact lineage.

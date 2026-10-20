@@ -65,6 +65,8 @@ pub enum Command {
     Artifacts(ArtifactsArgs),
     /// Read the side-effect journal and reconcile what it cannot explain.
     Effects(EffectsArgs),
+    /// Show the failure taxonomy: the class of a failure and the rule that produced it.
+    Failures(FailuresArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
@@ -380,6 +382,14 @@ pub struct ArtifactsArgs {
     /// The workspace-relative path whose lineage is read.
     pub path: String,
     /// Emit the records as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The arguments for `phoenix failures`.
+#[derive(Debug, Args)]
+pub struct FailuresArgs {
+    /// Emit the taxonomy as JSONL.
     #[arg(long)]
     pub json: bool,
 }

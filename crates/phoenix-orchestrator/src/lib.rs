@@ -17,6 +17,7 @@ pub mod acceptance;
 pub mod collaboration;
 pub mod flow;
 pub mod guardian;
+pub mod projection;
 
 pub use collaboration::{CollaborationError, CollaborationMode};
 pub use guardian::{GuardianDecision, GuardianReviewer};

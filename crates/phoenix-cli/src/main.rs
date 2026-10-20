@@ -8,6 +8,7 @@ mod app_server_client;
 mod artifacts;
 mod checkpoint;
 mod effects;
+mod failures;
 mod apply;
 mod auth;
 mod board;
@@ -275,6 +276,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Failures(args)) => match failures::taxonomy(args.json) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Effects(args)) => {
             let result = match args.command {
                 cli::EffectsSubcommand::List { json } => effects::list(json).await,

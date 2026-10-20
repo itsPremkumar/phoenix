@@ -219,6 +219,11 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             "mixture",
             "the mixture of agents was configured with at least two models",
         ),
+        (
+            config.mixture_models.len() >= 2,
+            "council",
+            "the council was configured with at least two models",
+        ),
     ] {
         if !enabled {
             continue;
@@ -528,9 +533,10 @@ impl ToolRegistry {
             // The capability tool reports what this workspace's runtime holds.
             specs.push(crate::capability::capability_spec());
         }
-        // The mixture asks several models, so it needs at least two of them.
+        // The mixture and the council ask several models, so they need at least two of them.
         if config.mixture_models.len() >= 2 {
             specs.push(mixture_spec());
+            specs.push(council_spec());
         }
         if jail.is_some() && !config.read_only {
             specs.push(
@@ -1124,6 +1130,7 @@ impl ToolRegistry {
             "code_index" => self.execute_code_index(arguments).await,
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
+            "council" => self.execute_council(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1474,6 +1481,46 @@ impl ToolRegistry {
         }
     }
 
+    /// Ask several models to judge a question against the evidence.
+    async fn execute_council(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(question) = object.get("question").and_then(Value::as_str) else {
+            return ToolOutput::error("`question` must be a string");
+        };
+        let question = question.trim();
+        if question.is_empty() {
+            return ToolOutput::error("`question` must not be empty");
+        }
+        if question.len() > 2_000 {
+            return ToolOutput::error("`question` must be at most 2000 bytes");
+        }
+        let evidence = object
+            .get("evidence")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if evidence.len() > 8_000 {
+            return ToolOutput::error("`evidence` must be at most 8000 bytes");
+        }
+        if self.mixture_models.len() < 2 {
+            return ToolOutput::error("the council needs at least two configured models");
+        }
+        let Some(models) = &self.models else {
+            return ToolOutput::error("no model router is configured for this run");
+        };
+        let completer: std::sync::Arc<dyn phoenix_research::Completer> = std::sync::Arc::new(
+            crate::deep_research::ModelCompleter::new(
+                models.clone(),
+                self.mixture_models[0].clone(),
+            ),
+        );
+        let engine = phoenix_research::CouncilEngine::new(self.mixture_models.clone(), completer);
+        let council = engine.run(question, evidence).await;
+        let structured = council.to_json();
+        ToolOutput::ok(council.to_text()).with_structured(structured)
+    }
+
     /// Ask several models the same question and report what each of them said.
     async fn execute_mixture(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
@@ -1736,10 +1783,11 @@ impl ToolRegistry {
                 .map(|root| root.join(".phoenix").join("outputs"))
         });
         let searcher = crate::deep_research::WebSearcher::new(self.web_search_backend.clone());
-        let completer = crate::deep_research::ModelCompleter::new(models.clone(), model);
+        let completer = crate::deep_research::ModelCompleter::new(models.clone(), model.clone());
         match crate::deep_research::run(
             searcher,
             completer,
+            &model,
             &question,
             thread_id,
             limits,
@@ -2938,6 +2986,19 @@ fn mixture_spec() -> ToolSpec {
         "mixture",
         "Ask the same question of several models and report what each of them said. The answers are independent, so agreement between them is evidence and disagreement is a signal. A model that could not answer is reported as a failed perspective with its reason, never dropped. Secrets and private data are redacted from the answers before they are reported.",
         json!({"type":"object","properties":{"question":{"type":"string","description":"The question to ask every model; at most 4000 bytes"}},"required":["question"],"additionalProperties":false}),
+        RiskLevel::External,
+    )
+    .with_timeout_ms(180_000)
+    .with_max_output_bytes(64 * 1024)
+    .with_categories(&["research", "models"])
+}
+
+/// The catalog entry for the council tool.
+fn council_spec() -> ToolSpec {
+    ToolSpec::new(
+        "council",
+        "Ask several models to judge a question against the evidence you give them and report each perspective separately. The report says how many supported, how many opposed and whether they agreed; a perspective that could not answer is reported with its reason rather than dropped.",
+        json!({"type":"object","properties":{"question":{"type":"string","description":"The question the council judges; at most 2000 bytes"},"evidence":{"type":"string","description":"The evidence the council judges against; at most 8000 bytes"}},"required":["question","evidence"],"additionalProperties":false}),
         RiskLevel::External,
     )
     .with_timeout_ms(180_000)

@@ -6,7 +6,9 @@
 pub mod auth;
 pub mod capability_mesh;
 pub mod checkpoints;
+pub mod contracts;
 pub mod effects;
+pub mod engines;
 pub mod evolution;
 pub mod groups;
 pub mod inventory;

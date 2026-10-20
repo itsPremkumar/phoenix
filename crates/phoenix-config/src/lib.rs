@@ -377,6 +377,10 @@ fn default_syntax_guard() -> bool {
     true
 }
 
+fn default_plan_lint() -> String {
+    "warn".to_string()
+}
+
 fn default_curator_interval_hours() -> u64 {
     24
 }
@@ -1494,6 +1498,12 @@ pub struct SecurityConfig {
     /// checked rather than as a pass.
     #[serde(default = "default_syntax_guard")]
     pub syntax_guard: bool,
+    /// What the specification lint does with a plan it refuses: `warn` reports the finding
+    /// and registers the plan anyway, `refuse` refuses the registration. The default is
+    /// `warn`, because a plan without acceptance criteria is common and the operator
+    /// decides whether it is a problem.
+    #[serde(default = "default_plan_lint")]
+    pub plan_lint: String,
     /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
@@ -1539,6 +1549,7 @@ impl Default for SecurityConfig {
             max_auto_risk: String::new(),
             denied_tools: Vec::new(),
             syntax_guard: default_syntax_guard(),
+            plan_lint: default_plan_lint(),
         }
     }
 }
