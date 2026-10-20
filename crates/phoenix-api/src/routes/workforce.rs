@@ -8,7 +8,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -370,6 +370,10 @@ async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
         // `active` and can be resumed.
         "paused": bot.paused_at.is_some(),
         "paused_reason": bot.paused_reason,
+        // Pausing is a flag on the profile, not a lifecycle transition: a paused bot is still
+        // `active` and can be resumed.
+        "paused": bot.paused_at.is_some(),
+        "paused_reason": bot.paused_reason,
         "role": bot.role,
         "department": bot.department,
         "model": bot.model,
@@ -589,7 +593,7 @@ async fn clone_bot_engine(
 
 async fn bot_match(
     State(state): State<AppState>,
-    Path(bot_id): Path<String>,
+    Path(_bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
     let bots = state
@@ -1033,29 +1037,6 @@ async fn swarm_memory(State(state): State<AppState>, Path(swarm_id): Path<String
             "from_bot": message.from_bot,
             "to_bot": message.to_bot,
             "kind": message.kind,
-            "created_at": message.created_at,
-        })).collect::<Vec<_>>()
-    }))
-    .into_response()
-}
-
-async fn swarm_messages(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
-    let Some(swarm) = state.store.get_swarm(&swarm_id).await.ok().flatten() else {
-        return api_error(StatusCode::NOT_FOUND, "swarm not found");
-    };
-    let messages = state
-        .store
-        .list_agent_messages(Some(&swarm.id), None, 200)
-        .await
-        .unwrap_or_default();
-    Json(json!({
-        "data": messages.iter().map(|message| json!({
-            "id": message.id,
-            "from_bot": message.from_bot,
-            "to_bot": message.to_bot,
-            "kind": message.kind,
-            "content": message.content,
-            "status": message.status,
             "created_at": message.created_at,
         })).collect::<Vec<_>>()
     }))

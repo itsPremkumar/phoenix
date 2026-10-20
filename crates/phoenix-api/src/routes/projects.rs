@@ -6,7 +6,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -477,7 +477,7 @@ async fn update_collaboration(
     let Ok(project) = resolve(&state, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let mut crew = state
+    let crew = state
         .store
         .list_project_crew(&project.id)
         .await
@@ -959,9 +959,11 @@ async fn resolve_approval(
     Path((project_id, approval_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    // The approval is resolved against the project the route addresses; the project row itself
+    // is not needed, so it is not read back.
+    if resolve(&state, &project_id).await.is_err() {
         return api_error(StatusCode::NOT_FOUND, "project not found");
-    };
+    }
     let decision = body
         .get("decision")
         .and_then(Value::as_str)

@@ -312,12 +312,22 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
     let composer = Paragraph::new(app.composer.as_str())
         .block(Block::default().borders(Borders::ALL).title("Composer"));
     frame.render_widget(composer, chunks[1]);
-    let status = Paragraph::new(Line::from(vec![
+    // A pending approval is shown in the status bar, so the operator knows a tool call is
+    // waiting for a decision.
+    let mut spans = vec![
         Span::styled("model ", Style::default().fg(Color::DarkGray)),
         Span::raw(app.model.clone()),
         Span::styled("  •  ", Style::default().fg(Color::DarkGray)),
         Span::raw(app.status.clone()),
-    ]));
+    ];
+    if let Some(approval) = &app.pending_approval {
+        spans.push(Span::styled("  •  ", Style::default().fg(Color::DarkGray)));
+        spans.push(Span::styled(
+            format!("approval pending: {approval}"),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
+    let status = Paragraph::new(Line::from(spans));
     frame.render_widget(status, chunks[2]);
 }
 

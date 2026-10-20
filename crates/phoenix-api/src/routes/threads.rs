@@ -984,7 +984,7 @@ async fn list_feedback(
     // The run identifier is taken verbatim: feedback and verification may address a run that
     // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
-    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let feedback = state
         .store
         .list_thread_feedback(&raw_id, Some(&run_id.clone()))
@@ -1004,7 +1004,7 @@ async fn create_feedback(
     // The run identifier is taken verbatim: feedback and verification may address a run that
     // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
-    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let feedback = ThreadFeedbackRow {
         id: format!("tfbk_{}", phoenix_core::MemoryId::new().simple()),
         thread_id: raw_id.clone(),
@@ -1042,7 +1042,7 @@ async fn feedback_stats(
     // The run identifier is taken verbatim: feedback and verification may address a run that
     // lives in another installation, so it is not required to be a local identifier.
     let run_id = raw_run.clone();
-    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let feedback = state
         .store
         .list_thread_feedback(&raw_id, Some(&run_id.clone()))

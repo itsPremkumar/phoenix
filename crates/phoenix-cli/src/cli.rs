@@ -88,6 +88,8 @@ pub enum AuthSubcommand {
     Init,
     /// Sign in and store the session locally.
     Login,
+    /// Revoke the stored session and sign out.
+    Logout,
     /// Issue a personal access token for the signed-in account.
     Token(AuthTokenArgs),
     /// List the signed-in account's personal access tokens.

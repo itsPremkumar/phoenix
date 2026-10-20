@@ -49,7 +49,6 @@ async fn serve(config: Config, store: Store) -> Result<()> {
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
     let agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
     let mut server = AppServer {
-        config,
         store,
         agent,
         threads: Vec::new(),
@@ -108,7 +107,6 @@ async fn serve(config: Config, store: Store) -> Result<()> {
 
 /// The server state for one connection.
 pub struct AppServer {
-    config: Config,
     store: Store,
     agent: AgentRunner,
     threads: Vec<ThreadId>,

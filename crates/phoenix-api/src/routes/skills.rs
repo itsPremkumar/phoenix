@@ -7,7 +7,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -883,7 +883,7 @@ async fn rollback_evolution(
     State(state): State<AppState>,
     Path(proposal_id): Path<String>,
 ) -> Response {
-    let Some(proposal) = state
+    let Some(_proposal) = state
         .store
         .get_skill_proposal(&proposal_id)
         .await

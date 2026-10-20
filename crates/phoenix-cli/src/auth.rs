@@ -78,6 +78,24 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             println!("signed in as {user_id} ({email})");
             Ok(0)
         }
+        AuthSubcommand::Logout => {
+            // The session is revoked server-side first, so the token is dead even if the local
+            // copy survives.
+            let revoked = match crate::login::load_session() {
+                Ok(Some((_, token))) => auth.logout(&token).await.unwrap_or(false),
+                _ => false,
+            };
+            crate::login::clear_session()?;
+            println!(
+                "signed out{}",
+                if revoked {
+                    " (the session was revoked)"
+                } else {
+                    ""
+                }
+            );
+            Ok(0)
+        }
         AuthSubcommand::Token(token_args) => {
             let who = require_session(&store).await?;
             let scopes = token_args

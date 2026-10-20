@@ -6,7 +6,7 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -178,8 +178,6 @@ async fn list_workflows(State(state): State<AppState>) -> Response {
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
-
-async fn create_workflows_placeholder() {}
 
 async fn create_workflow(
     State(state): State<AppState>,

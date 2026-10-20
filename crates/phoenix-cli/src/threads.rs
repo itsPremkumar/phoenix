@@ -3,7 +3,6 @@
 use anyhow::{Context, Result};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
-use phoenix_storage::Store;
 
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();

@@ -141,6 +141,11 @@ impl ToolOutputBudgetHook {
             max_bytes: max_bytes.max(256),
         }
     }
+
+    /// The output ceiling this hook applies.
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
 }
 
 /// The result of applying the output budget to a tool outcome.

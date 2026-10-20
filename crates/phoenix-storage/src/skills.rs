@@ -5,7 +5,7 @@
 //! it earns its place.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, OptionalExtension};
 
 use crate::store::Store;
 

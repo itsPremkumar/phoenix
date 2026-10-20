@@ -2,7 +2,7 @@
 //! credential requests.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 
 use crate::store::Store;
 

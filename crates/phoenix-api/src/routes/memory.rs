@@ -264,7 +264,7 @@ async fn import(State(state): State<AppState>, Json(body): Json<Import>) -> Resp
             .get("kind")
             .and_then(Value::as_str)
             .unwrap_or("semantic");
-        let id = phoenix_core::MemoryId::new();
+        let _id = phoenix_core::MemoryId::new();
         let added = state
             .memory
             .add(

@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_storage::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
+use phoenix_storage::{CapabilityCompositionRow, CapabilityRecordRow};
 
 use crate::AppState;
 
