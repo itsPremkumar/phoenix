@@ -43,8 +43,8 @@ name, a file path, or a recorded run. No exceptions.
 | 2.2 | Progressive tool disclosure | `tools/tool_search.py` | `crates/phoenix-tools/src/tool_search.rs` | IMPLEMENTED | 9 tests; `tool_search`/`tool_describe`/`tool_call` |
 | 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | PARTIAL | inline `match` at `crates/phoenix-tools/src/lib.rs:1045` |
 | 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | IMPLEMENTED | head+tail window; the overflow is recoverable with `fs_read` |
-| 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/todo.rs` | NOT_STARTED | — |
-| 2.6 | `clarify` | `tools/` | `crates/phoenix-tools/src/clarify.rs` | NOT_STARTED | — |
+| 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/lib.rs` `update_plan` | IMPLEMENTED | Phoenix's `update_plan` is the same capability under a different name |
+| 2.6 | `clarify` | `tools/` | — | NOT_STARTED | needs a turn-parking round trip |
 | 2.7 | `execute_code` kernel | `tools/code_execution_tool.py` | `crates/phoenix-tools/src/code_exec.rs` | NOT_STARTED | — |
 | 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | NOT_STARTED | — |
 | 2.9 | `vision_analyze` | `tools/vision_tools.py` | `crates/phoenix-tools/src/vision.rs` | NOT_STARTED | — |
@@ -59,7 +59,7 @@ name, a file path, or a recorded run. No exceptions.
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 3.1 | Two-layer compaction | `agent/context_compressor.py` | `crates/phoenix-agent/src/compaction.rs` | PARTIAL | `summarize_for_compaction` in `crates/phoenix-agent/src/lib.rs` |
+| 3.1 | Two-layer compaction | `agent/context_compressor.py` | `crates/phoenix-agent/src/compaction.rs` | IMPLEMENTED | prune without a model call, then summarize; head and tail protected |
 | 3.2 | Prune-before-summarize | `agent/context_compressor_prune.py` | same | NOT_STARTED | — |
 | 3.3 | Deterministic fallback summary | `agent/context_compressor_summary.py` | same | PARTIAL | deterministic extraction exists |
 | 3.4 | Micro-compaction | `agent/micro_compaction.py` | `crates/phoenix-agent/src/micro.rs` | NOT_STARTED | — |
@@ -92,7 +92,7 @@ name, a file path, or a recorded run. No exceptions.
 | 5.2 | Batch delegation + groups | `tools/delegate_tool_tasks.py` | same | NOT_STARTED | — |
 | 5.3 | Background delegation queue | `tools/async_delegation.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `spawn_subagent_to_<bot>` |
 | 5.4 | Per-subagent provider/model | `config.yaml: delegation` | `crates/phoenix-config/src/lib.rs` | NOT_STARTED | — |
-| 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/delegate.rs` | NOT_STARTED | — |
+| 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a check, not a gate: the raw answer always returns |
 | 5.6 | Worktree isolation per child | `tools/subagent_worktree.py` | `crates/phoenix-runtime/src/worktree.rs` | PARTIAL | `exec --worktree` only |
 | 5.7 | Heartbeats | `tools/delegate_tool_progress.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `report_progress` |
 | 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-scheduler/src/jobs.rs` | NOT_STARTED | — |
