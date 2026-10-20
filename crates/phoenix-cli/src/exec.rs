@@ -648,6 +648,13 @@ async fn execute_turn(
     if let Some(reviewer) = reviewer {
         agent = agent.with_approval_reviewer(reviewer);
     }
+    // The editor's context is optional and untrusted; a missing or broken file is an
+    // error the operator sees, not a silent omission.
+    if let Some(path) = &args.ide_context {
+        let context =
+            crate::ide_context::read_file(path).map_err(|error| anyhow::anyhow!("{error}"))?;
+        agent = agent.with_ide_context(crate::ide_context::render(&context));
+    }
 
     let prompt = match &output_schema {
         Some(schema) => prompt_with_output_schema(prompt, schema),
@@ -2048,6 +2055,7 @@ mod tests {
             skip_git_repo_check: false,
             model: None,
             reasoning_effort: None,
+            ide_context: None,
             cd: None,
             add_dirs: Vec::new(),
             profile: None,

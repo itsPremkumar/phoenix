@@ -13,6 +13,7 @@ use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ContentPart, ThreadId};
 use phoenix_storage::{MessageRow, Store};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::exec::open_store;
 
@@ -47,6 +48,152 @@ pub fn client() -> Result<()> {
             .unwrap_or(0)
     );
     client.call("shutdown", serde_json::json!({}))?;
+    Ok(())
+}
+
+/// Run the app server over a local socket instead of stdio.
+///
+/// The daemon lets an editor connect to a long-lived Phoenix instead of spawning one per
+/// session. The socket is a named pipe on Windows and a Unix socket elsewhere, and it lives
+/// under the Phoenix home directory.
+#[cfg(not(windows))]
+pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _ephemeral) = open_store(&config, false)?;
+    if socket_path.exists() {
+        std::fs::remove_file(socket_path)
+            .with_context(|| format!("cannot replace the socket {}", socket_path.display()))?;
+    }
+    if let Some(parent) = socket_path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    let listener = bind_socket(socket_path).await?;
+    eprintln!("app-server listening on {}", socket_path.display());
+    loop {
+        let stream = accept_one(&listener).await?;
+        let (reader, writer) = tokio::io::split(stream);
+        serve_connection(config.clone(), store.clone(), reader, writer).await?;
+    }
+}
+
+/// Bind the platform's local socket.
+#[cfg(unix)]
+async fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
+    tokio::net::UnixListener::bind(path).with_context(|| format!("cannot bind {}", path.display()))
+}
+
+/// Wait for the next client on a Unix socket.
+#[cfg(unix)]
+async fn accept_one(listener: &tokio::net::UnixListener) -> Result<tokio::net::UnixStream> {
+    let (stream, _peer) = listener
+        .accept()
+        .await
+        .context("cannot accept a connection")?;
+    Ok(stream)
+}
+
+/// Run the daemon over a named pipe.
+#[cfg(windows)]
+pub async fn serve_daemon(socket_path: &std::path::Path) -> Result<()> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let (config, store) = daemon_state().await?;
+    let name = socket_path
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
+    eprintln!("app-server listening on \\\\.\\pipe\\{name}");
+    let mut server = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)
+        .with_context(|| format!("cannot create the named pipe {name}"))?;
+    loop {
+        server
+            .connect()
+            .await
+            .context("cannot accept a connection")?;
+        let (reader, writer) = tokio::io::split(server);
+        serve_connection(config.clone(), store.clone(), reader, writer).await?;
+        // The next connection needs a fresh instance; the first one claimed the name.
+        server = ServerOptions::new()
+            .create(&name)
+            .with_context(|| format!("cannot create the named pipe {name}"))?;
+    }
+}
+
+/// The state every daemon connection needs.
+async fn daemon_state() -> Result<(Config, Store)> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _ephemeral) = open_store(&config, false)?;
+    Ok((config, store))
+}
+
+/// Serve one connection until the client disconnects.
+async fn serve_connection<R, W>(
+    config: Config,
+    store: Store,
+    reader: R,
+    mut writer: W,
+) -> Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
+    let models = phoenix_models::build_router(&config, Some(usage_sink), None)
+        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
+    let (tools, _plugin_host, _statuses) =
+        crate::setup::build_tooling(&config, store.clone(), false)
+            .await
+            .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
+    let reviewer = crate::setup::guardian_approval_reviewer(&config, &models);
+    let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools);
+    if let Some(reviewer) = reviewer {
+        agent = agent.with_approval_reviewer(reviewer);
+    }
+    let mut server = AppServer {
+        config,
+        store,
+        agent,
+        threads: Vec::new(),
+        subscribed: Vec::new(),
+        dynamic_tools: Vec::new(),
+    };
+    let mut lines = tokio::io::BufReader::new(reader).lines();
+    while let Some(line) = lines.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request: Request = match serde_json::from_str(&line) {
+            Ok(request) => request,
+            Err(error) => {
+                let response = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("parse error: {error}") },
+                });
+                writer.write_all(format!("{response}\n").as_bytes()).await?;
+                writer.flush().await?;
+                continue;
+            }
+        };
+        let mut notifications: Vec<Value> = Vec::new();
+        let response = match server.handle(&request, &mut notifications).await {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": request.id, "result": result }),
+            Err(error) => json!({
+                "jsonrpc": "2.0",
+                "id": request.id,
+                "error": { "code": -32000, "message": error.to_string() },
+            }),
+        };
+        for notification in notifications {
+            writer
+                .write_all(format!("{notification}\n").as_bytes())
+                .await?;
+        }
+        writer.write_all(format!("{response}\n").as_bytes()).await?;
+        writer.flush().await?;
+    }
     Ok(())
 }
 

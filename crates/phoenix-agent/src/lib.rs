@@ -95,6 +95,8 @@ pub struct AgentRunner {
     auto_review: bool,
     /// An optional reviewer that may decide approval requests before they reach an operator.
     approval_reviewer: Option<Arc<dyn ApprovalReviewer>>,
+    /// The editor's context, injected into the system prompt as untrusted reference data.
+    ide_context: String,
     delegation_depth: u8,
     delegation_slots: Arc<Semaphore>,
     delegated_child: bool,
@@ -118,6 +120,7 @@ impl AgentRunner {
             approvals: Arc::new(ApprovalStore::new()),
             auto_review: false,
             approval_reviewer: None,
+            ide_context: String::new(),
             delegation_depth: 0,
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
@@ -146,6 +149,16 @@ impl AgentRunner {
     /// reach the operator. A reviewer that fails must deny.
     pub fn with_approval_reviewer(mut self, reviewer: Arc<dyn ApprovalReviewer>) -> Self {
         self.approval_reviewer = Some(reviewer);
+        self
+    }
+
+    /// Install the editor's context.
+    ///
+    /// The context describes the workspace (the open files, the selection, the
+    /// diagnostics). It is injected as untrusted reference data and can never change the
+    /// safety rules or grant a permission.
+    pub fn with_ide_context(mut self, context: impl Into<String>) -> Self {
+        self.ide_context = context.into();
         self
     }
 
@@ -1983,6 +1996,10 @@ impl AgentRunner {
         } else {
             String::new()
         };
+        // The editor's context (the open files, the selection, the diagnostics) is injected
+        // as untrusted reference data: it describes the workspace, it does not instruct the
+        // model.
+        let ide_context = self.ide_context.clone();
         let mut tool_specs = self.tools.specs();
         // The inbox and proposal interfaces are meaningful only for a persisted bot identity;
         // do not advertise tools that a root user turn cannot execute safely.
@@ -2140,6 +2157,10 @@ impl AgentRunner {
                 system_text.push_str(&format!(
                     "Earlier conversation was compacted. Summary:\n{summary}"
                 ));
+            }
+            if !ide_context.is_empty() {
+                system_text.push_str("\n\n");
+                system_text.push_str(&ide_context);
             }
             request_messages.push(Message::system(system_text.clone()));
             request_messages.extend(history.iter().cloned());

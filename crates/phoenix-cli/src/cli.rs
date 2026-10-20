@@ -175,6 +175,10 @@ pub struct AppServerArgs {
     /// Run a scripted round-trip against the app server instead of serving it.
     #[arg(long)]
     pub client: bool,
+    /// Serve the app server on a local socket (a named pipe on Windows, a Unix socket
+    /// elsewhere) instead of stdio.
+    #[arg(long = "daemon", value_name = "SOCKET")]
+    pub daemon: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -523,6 +527,11 @@ pub struct ExecArgs {
     /// Reasoning effort for this run: minimal, low, medium or high.
     #[arg(long = "reasoning-effort", value_name = "LEVEL", global = true)]
     pub reasoning_effort: Option<String>,
+
+    /// A JSON file with the editor's context (the open files, the selection, the
+    /// diagnostics). The context is injected as untrusted reference data.
+    #[arg(long = "ide-context", value_name = "FILE", global = true)]
+    pub ide_context: Option<PathBuf>,
 
     /// Use this directory as the working root before loading configuration.
     #[arg(short = 'C', long = "cd", value_name = "DIR", global = true)]
@@ -874,7 +883,8 @@ mod tests {
                 .command,
             Some(Command::AppServer(AppServerArgs {
                 print_startup_config: true,
-                client: false
+                client: false,
+                daemon: None
             }))
         ));
         assert!(matches!(

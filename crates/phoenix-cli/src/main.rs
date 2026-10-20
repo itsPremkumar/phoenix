@@ -12,6 +12,7 @@ mod cli;
 mod doctor;
 mod exec;
 mod execpolicy;
+mod ide_context;
 mod login;
 mod mcp;
 mod models;
@@ -137,6 +138,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             } else if args.client {
                 match app_server::client() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else if let Some(socket) = args.daemon.as_deref() {
+                match app_server::serve_daemon(socket).await {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         eprintln!("error: {error}");
