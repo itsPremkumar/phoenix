@@ -1836,11 +1836,15 @@ name = "phoenix-plugins"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hex",
  "phoenix-core",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
 ]
 
 [[package]]

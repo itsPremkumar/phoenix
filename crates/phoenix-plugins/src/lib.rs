@@ -2,6 +2,18 @@
 //!
 //! Plugins are trusted Rust code linked into the application. Untrusted plugins must use a
 //! separately sandboxed transport; this crate deliberately does not load native libraries.
+//!
+//! The `manifest` module holds the *external* plugin contract: a plugin that runs as its
+//! own process, declares what it provides in a `plugin.toml`, and is pinned by SHA-256 when
+//! it comes from a catalog.
+
+pub mod manifest;
+
+pub use manifest::{
+    check_pin, discover, hash_directory, load_manifest, CatalogEntry, ExternalPluginManifest,
+    ExternalTool, ManifestError, KNOWN_PERMISSIONS, MANIFEST_FILE,
+    SUPPORTED_API_VERSION as EXTERNAL_API_VERSION,
+};
 
 use std::{
     any::{Any, TypeId},
