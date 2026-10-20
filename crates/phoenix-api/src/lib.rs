@@ -56,6 +56,20 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The scheduler, built over the shared store.
+    pub(crate) fn scheduler(&self) -> phoenix_scheduler::Scheduler {
+        phoenix_scheduler::Scheduler::new(
+            self.store.clone(),
+            phoenix_scheduler::SchedulerConfig {
+                max_parallel_jobs: self.config.scheduler.max_parallel_jobs.max(1),
+                catch_up_missed: self.config.scheduler.catch_up_missed,
+                catch_up_grace_seconds: self.config.scheduler.catch_up_grace_seconds,
+                inactivity_timeout_seconds: self.config.scheduler.inactivity_timeout_seconds,
+                tick_seconds: self.config.scheduler.tick_seconds.max(5),
+            },
+        )
+    }
+
     /// The session token presented by the caller, if any.
     ///
     /// A browser sends it in the session cookie; a script sends it in the `Authorization`
@@ -177,6 +191,7 @@ pub fn router_with_plugin_status(
         .route("/api/toolsets", get(list_toolsets))
         .route("/api/learning/graph", get(list_learning_graph))
         .route("/api/sessions/search", get(search_sessions))
+        .route("/api/jobs", get(list_jobs).post(create_job))
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
         .route("/api/memory", get(search_memory).post(create_memory))
@@ -468,6 +483,55 @@ async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
         })
         .collect::<Vec<_>>();
     Json(json!({"data": known, "active": active}))
+}
+
+/// The scheduled jobs that run unattended.
+async fn list_jobs(State(state): State<AppState>) -> Json<Value> {
+    match state.scheduler().list_jobs().await {
+        Ok(jobs) => Json(json!({"data": jobs})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// Create a scheduled job.
+async fn create_job(State(state): State<AppState>, body: axum::Json<Value>) -> Json<Value> {
+    let request = phoenix_scheduler::JobRequest {
+        name: body
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        prompt: body
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        schedule: body
+            .get("schedule")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        model: body
+            .get("model")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        provider: body
+            .get("provider")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        workdir: body
+            .get("workdir")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        context_from: body
+            .get("context_from")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+    };
+    match state.scheduler().create_job(&request, None).await {
+        Ok(job) => Json(json!({"data": job})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
 }
 
 /// The learning graph: the skills and memories the agent has accumulated, and how they

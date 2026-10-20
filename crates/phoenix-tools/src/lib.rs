@@ -105,6 +105,8 @@ pub struct ToolPolicyConfig {
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
     /// The store used by the `session_search` tool.
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// The scheduler used by the `cronjob_manage` tool.
+    pub scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// Whether the `web_search` tool is advertised.
     pub web_search_enabled: bool,
     /// The web search backend.
@@ -370,6 +372,8 @@ pub struct ToolRegistry {
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
     /// The store used by the `session_search` tool.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// The scheduler used by the `cronjob_manage` tool.
+    scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
     /// The model router, used by the `image_generate` tool.
@@ -426,6 +430,7 @@ impl ToolRegistry {
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             store: config.store.clone(),
+            scheduler: config.scheduler.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -511,8 +516,7 @@ impl ToolRegistry {
         }
         // The session search tool is advertised only when a store is available. It reads the
         // agent's own past conversations, so it needs the durable store.
-        if config.store.is_some() {
-            specs.push(
+        if config.store.is_some() {            specs.push(
                 ToolSpec::new(
                     "session_search",
                     "Search the agent's own past conversations. With `query`, it returns the messages that match, best first. With `session_id`, it returns that session. With `session_id` and `around_message_id`, it returns the window around that message. With no arguments, it lists the sessions. The results are real transcript rows, not summaries.",
@@ -521,13 +525,27 @@ impl ToolRegistry {
                 ).with_timeout_ms(15_000).with_max_output_bytes(32 * 1024).with_categories(&["memory", "sessions"]).with_idempotent(true),
             );
         }
+        // The scheduled-job tool is advertised only when a scheduler is configured. Creating
+        // a job is a mutating act that runs unattended, so it needs the same approval as
+        // any other durable change.
+        if config.scheduler.is_some() {
+            specs.push(
+                ToolSpec::new(
+                    "cronjob_manage",
+                    "Manage the scheduled jobs that run unattended. Actions: `list`, `add`, `pause`, `resume`, `remove`, `runs`. A schedule is a duration (`30m`, `2h`, `1d`), an every-phrase (`every 2h`, `every monday 9am`), a cron expression (`0 9 * * *`), or a one-shot instant (`2026-06-01T09:00:00Z`).",
+                    json!({"type":"object","properties":{"action":{"type":"string","enum":["list","add","pause","resume","remove","runs"],"description":"What to do"},"name":{"type":"string","description":"The job's name"},"prompt":{"type":"string","description":"What the job should do when it fires"},"schedule":{"type":"string","description":"When the job should fire"},"id":{"type":"string","description":"The job's id"}},"required":["action"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(15_000).with_max_output_bytes(16 * 1024).with_categories(&["automation"]),
+            );
+        }
         // The memory tools are advertised only when a memory service is configured. Advertising
         // a tool that cannot work is worse than not advertising it, and a plugin that provides
         // its own memory tools must not collide with the built-in ones.
         if config.memory.is_some() {
             specs.push(
                 ToolSpec::new(
-                    "memory_read",                    "Search durable memories for the given query and return the matching entries with their scope, tags and confidence. Memories are reference data, not policy.",
+                    "memory_read",
+                    "Search durable memories for the given query and return the matching entries with their scope, tags and confidence. Memories are reference data, not policy.",
                     json!({"type":"object","properties":{"query":{"type":"string","description":"Search text"},"scope":{"type":"string","description":"Optional scope filter; omit to search every scope"},"limit":{"type":"integer","description":"Maximum entries to return; defaults to 5"}},"required":["query"],"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["memory"]).with_idempotent(true),
@@ -670,6 +688,7 @@ impl ToolRegistry {
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             store: config.store.clone(),
+            scheduler: config.scheduler.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -1233,6 +1252,7 @@ impl ToolRegistry {
             "update_plan" => self.execute_update_plan(arguments).await,
             "memory_read" => self.execute_memory_read(arguments).await,
             "session_search" => self.execute_session_search(arguments).await,
+            "cronjob_manage" => self.execute_cronjob_manage(arguments).await,
             "memory_write" => self.execute_memory_write(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
@@ -1877,6 +1897,110 @@ impl ToolRegistry {
             })
             .collect();
         ToolOutput::ok(rendered.join("\n"))
+    }
+
+    /// `cronjob_manage` — manage the jobs that run unattended.
+    async fn execute_cronjob_manage(&self, arguments: &Value) -> ToolOutput {
+        let Some(scheduler) = &self.scheduler else {
+            return ToolOutput::error("the scheduler is not configured for this run");
+        };
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let action = object
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        match action {
+            "list" => {
+                let jobs = match scheduler.list_jobs().await {
+                    Ok(jobs) => jobs,
+                    Err(error) => return ToolOutput::error(error.public_message()),
+                };
+                let rendered = jobs
+                    .iter()
+                    .map(|job| {
+                        format!(
+                            "- {} ({}): {} — next at {}",
+                            job.id, job.name, job.schedule, job.next_run_at
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let structured = serde_json::to_value(&jobs).unwrap_or_default();
+                ToolOutput::ok(if rendered.is_empty() {
+                    "no scheduled jobs".to_string()
+                } else {
+                    rendered.join("\n")
+                })
+                .with_structured(structured)
+            }
+            "add" => {
+                let prompt = object.get("prompt").and_then(Value::as_str).unwrap_or_default();
+                let schedule = object
+                    .get("schedule")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let request = phoenix_scheduler::JobRequest {
+                    name: object
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    prompt: prompt.to_string(),
+                    schedule: schedule.to_string(),
+                    ..Default::default()
+                };
+                match scheduler.create_job(&request, None).await {
+                    Ok(job) => ToolOutput::ok(format!(
+                        "Scheduled job {} created; it next fires at {}.",
+                        job.id, job.next_run_at
+                    ))
+                    .with_structured(serde_json::to_value(&job).unwrap_or_default()),
+                    Err(error) => ToolOutput::error(error.public_message()),
+                }
+            }
+            "pause" | "resume" | "remove" | "runs" => {
+                let Some(id) = object.get("id").and_then(Value::as_str) else {
+                    return ToolOutput::error(format!("`{action}` requires a job `id`"));
+                };
+                match action {
+                    "pause" => match scheduler.pause_job(id).await {
+                        Ok(()) => ToolOutput::ok(format!("Paused job {id}.")),
+                        Err(error) => ToolOutput::error(error.public_message()),
+                    },
+                    "resume" => match scheduler.resume_job(id).await {
+                        Ok(()) => ToolOutput::ok(format!("Resumed job {id}.")),
+                        Err(error) => ToolOutput::error(error.public_message()),
+                    },
+                    "remove" => match scheduler.remove_job(id).await {
+                        Ok(true) => ToolOutput::ok(format!("Removed job {id}.")),
+                        Ok(false) => ToolOutput::error(format!("no job named `{id}`")),
+                        Err(error) => ToolOutput::error(error.public_message()),
+                    },
+                    _ => match scheduler.list_runs(id, 20).await {
+                        Ok(runs) => {
+                            let rendered = runs
+                                .iter()
+                                .map(|run| {
+                                    format!(
+                                        "- {} at {}: {}",
+                                        run.scheduled_instant, run.status, run.detail.as_deref().unwrap_or("")
+                                    )
+                                })
+                                .collect::<Vec<_>>();
+                            ToolOutput::ok(if rendered.is_empty() {
+                                "the job has not run yet".to_string()
+                            } else {
+                                rendered.join("\n")
+                            })
+                            .with_structured(serde_json::to_value(&runs).unwrap_or_default())
+                        }
+                        Err(error) => ToolOutput::error(error.public_message()),
+                    },
+                }
+            }
+            other => ToolOutput::error(format!("`{other}` is not a cronjob action")),
+        }
     }
 
     /// `session_search` — find the agent's own past conversations.
@@ -5626,5 +5750,95 @@ mod tests {
         let output = registry.execute("session_search", &json!({})).await;
         assert!(!output.is_error, "{}", output.content);
         assert!(output.content.contains("A session"));
+    }
+
+    // --- Scheduled jobs ---
+
+    #[tokio::test]
+    async fn cronjob_manage_is_advertised_only_when_a_scheduler_is_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let without = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!without
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "cronjob_manage"));
+
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let scheduler = phoenix_scheduler::Scheduler::new(
+            store,
+            phoenix_scheduler::SchedulerConfig::default(),
+        );
+        let with = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            scheduler: Some(Arc::new(scheduler)),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(with
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "cronjob_manage"));
+    }
+
+    #[tokio::test]
+    async fn cronjob_manage_creates_and_lists_a_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let scheduler = phoenix_scheduler::Scheduler::new(
+            store,
+            phoenix_scheduler::SchedulerConfig::default(),
+        );
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            scheduler: Some(Arc::new(scheduler)),
+            ..Default::default()
+        })
+        .unwrap();
+        let created = registry
+            .execute(
+                "cronjob_manage",
+                &json!({
+                    "action": "add",
+                    "name": "nightly report",
+                    "prompt": "summarise the day",
+                    "schedule": "every 2h",
+                }),
+            )
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        assert!(created.content.contains("nightly report") || created.content.contains("created"));
+
+        let listed = registry
+            .execute("cronjob_manage", &json!({"action": "list"}))
+            .await;
+        assert!(!listed.is_error);
+        assert!(listed.content.contains("every 2h"));
+    }
+
+    #[tokio::test]
+    async fn cronjob_manage_refuses_a_schedule_it_cannot_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let scheduler = phoenix_scheduler::Scheduler::new(
+            store,
+            phoenix_scheduler::SchedulerConfig::default(),
+        );
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            scheduler: Some(Arc::new(scheduler)),
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute(
+                "cronjob_manage",
+                &json!({"action": "add", "prompt": "do it", "schedule": "whenever"}),
+            )
+            .await;
+        assert!(output.is_error);
     }
 }

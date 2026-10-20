@@ -8,6 +8,7 @@ pub mod operations;
 pub mod ownership;
 pub mod projects;
 pub mod queue;
+pub mod scheduled;
 pub mod search;
 pub mod skills;
 pub mod store;
@@ -28,6 +29,7 @@ pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
 pub use ownership::{OwnedResource, Ownership, LEGACY_OWNER};
+pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,

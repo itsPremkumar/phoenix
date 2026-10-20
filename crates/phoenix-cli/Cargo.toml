@@ -32,6 +32,7 @@ phoenix-runtime.workspace = true
 phoenix-sandbox.workspace = true
 phoenix-skills.workspace = true
 phoenix-learning.workspace = true
+phoenix-scheduler.workspace = true
 phoenix-mcp.workspace = true
 phoenix-hooks.workspace = true
 ratatui = "0.29"

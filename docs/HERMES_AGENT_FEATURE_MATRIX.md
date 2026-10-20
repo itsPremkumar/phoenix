@@ -51,7 +51,7 @@ name, a file path, or a recorded run. No exceptions.
 | 2.10 | TTS / STT | `tools/tts_tool.py` | `crates/phoenix-tools/src/tts.rs` | NOT_STARTED | — |
 | 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web.rs` | PARTIAL | `web_search` exists; no extract |
 | 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | PARTIAL | generation only |
-| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-scheduler/src/tool.rs` | NOT_STARTED | — |
+| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/jobs` |
 | 2.14 | `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/delegate.rs` | PARTIAL | bot-scoped trio only |
 | 2.15 | 55+ core tools | `model_tools.py` | — | NOT_STARTED | Phoenix has 18 |
 
@@ -95,8 +95,8 @@ name, a file path, or a recorded run. No exceptions.
 | 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a check, not a gate: the raw answer always returns |
 | 5.6 | Worktree isolation per child | `tools/subagent_worktree.py` | `crates/phoenix-runtime/src/worktree.rs` | PARTIAL | `exec --worktree` only |
 | 5.7 | Heartbeats | `tools/delegate_tool_progress.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `report_progress` |
-| 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-scheduler/src/jobs.rs` | NOT_STARTED | — |
-| 5.9 | Scheduler (at-most-once) | `cron/scheduler.py` | `crates/phoenix-scheduler/src/scheduler.rs` | NOT_STARTED | — |
+| 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-storage/src/scheduled.rs` | IMPLEMENTED | `scheduled_jobs` + `scheduled_runs`; 8 tests |
+| 5.9 | Scheduler (at-most-once) | `cron/scheduler.py` | `crates/phoenix-scheduler/` | IMPLEMENTED | the advance and the stamp are one write; the unique constraint is the backstop |
 | 5.10 | Persistent goal loop | `hermes_cli/goals.py` | `crates/phoenix-orchestrator/src/goal_loop.rs` | NOT_STARTED | — |
 | 5.11 | FS checkpoints | `tools/checkpoint_manager.py` | `crates/phoenix-runtime/src/checkpoint.rs` | NOT_STARTED | — |
 | 5.12 | Kanban verbs on goals/tasks | `hermes_cli/kanban_db.py` | `crates/phoenix-orchestrator/src/board.rs` | PARTIAL | `phoenix board post\|list` |
@@ -167,13 +167,13 @@ name, a file path, or a recorded run. No exceptions.
 | Section | Rows | IMPLEMENTED | PARTIAL | NOT_STARTED | EXCLUDED |
 |---|---|---|---|---|---|
 | 1. Learning loop | 12 | 10 | 1 | 1 | 0 |
-| 2. Tools and toolsets | 15 | 2 | 4 | 9 | 0 |
+| 2. Tools and toolsets | 15 | 4 | 4 | 7 | 0 |
 | 3. Context, compaction, tokens | 10 | 3 | 4 | 3 | 0 |
-| 4. Providers | 9 | 0 | 2 | 5 | 2 |
-| 5. Delegation, scheduling, execution | 17 | 0 | 4 | 13 | 0 |
+| 4. Providers | 9 | 1 | 2 | 4 | 2 |
+| 5. Delegation, scheduling, execution | 17 | 2 | 4 | 11 | 0 |
 | 6. Ecosystem and surfaces | 18 | 0 | 3 | 12 | 3 |
 | 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **89** | **15** | **18** | **51** | **5** |
+| **Total** | **89** | **20** | **18** | **46** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

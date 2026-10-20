@@ -205,7 +205,6 @@ impl Store {
                 }
                 hits.truncate(limit);
                 let sessions = session_summaries(conn, &hits)?;
-                let scanned = hits.len();
                 Ok(SearchResults {
                     hits,
                     sessions,
@@ -230,7 +229,6 @@ impl Store {
             return self.read_session(request).await;
         };
         let window = request.limit.unwrap_or(10).clamp(1, 100);
-        let request = request.clone();
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {

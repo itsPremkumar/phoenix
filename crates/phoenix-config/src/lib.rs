@@ -113,6 +113,9 @@ pub struct Config {
     /// Operator-defined provider profiles. A profile replaces the built-in of the same name.
     #[serde(default)]
     pub provider_profiles: BTreeMap<String, profile::ProviderProfileConfig>,
+    /// The scheduler settings.
+    #[serde(default)]
+    pub scheduler: SchedulerConfig,
 }
 
 /// An operator-defined toolset.
@@ -452,6 +455,18 @@ fn default_nudge_interval() -> u64 {
 
 fn default_review_max_turns() -> u64 {
     8
+}
+fn default_scheduler_max_parallel_jobs() -> usize {
+    2
+}
+fn default_scheduler_catch_up_grace_seconds() -> i64 {
+    120
+}
+fn default_scheduler_inactivity_timeout_seconds() -> i64 {
+    600
+}
+fn default_scheduler_tick_seconds() -> u64 {
+    30
 }
 
 fn default_session_ttl_hours() -> i64 {
@@ -1602,6 +1617,43 @@ pub struct AgentConfig {
     /// The project context file settings.
     #[serde(default)]
     pub context_files: ContextFilesConfig,
+}
+
+/// The scheduler settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulerConfig {
+    /// How many scheduled jobs may run at the same time.
+    #[serde(default = "default_scheduler_max_parallel_jobs")]
+    pub max_parallel_jobs: usize,
+    /// Whether a job that was due while the scheduler was down is run late.
+    ///
+    /// Off by default: running yesterday's report today is worse than not running it.
+    #[serde(default)]
+    pub catch_up_missed: bool,
+    /// The grace period for a missed one-shot, in seconds.
+    #[serde(default = "default_scheduler_catch_up_grace_seconds")]
+    pub catch_up_grace_seconds: i64,
+    /// How long a job may sit idle before it is considered stuck, in seconds.
+    ///
+    /// Zero means no limit.
+    #[serde(default = "default_scheduler_inactivity_timeout_seconds")]
+    pub inactivity_timeout_seconds: i64,
+    /// How often the scheduler ticks, in seconds.
+    #[serde(default = "default_scheduler_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            max_parallel_jobs: default_scheduler_max_parallel_jobs(),
+            catch_up_missed: false,
+            catch_up_grace_seconds: default_scheduler_catch_up_grace_seconds(),
+            inactivity_timeout_seconds: default_scheduler_inactivity_timeout_seconds(),
+            tick_seconds: default_scheduler_tick_seconds(),
+        }
+    }
 }
 
 /// The project context file settings.

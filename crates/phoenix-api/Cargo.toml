@@ -17,6 +17,7 @@ phoenix-models.workspace = true
 phoenix-plugins.workspace = true
 phoenix-skills.workspace = true
 phoenix-learning.workspace = true
+phoenix-scheduler.workspace = true
 phoenix-memory.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-runtime.workspace = true

@@ -75,6 +75,8 @@ pub enum Command {
     Memory(MemoryArgs),
     /// Inspect the learning loop: the curator, the skill ledger and the learning graph.
     Learn(LearnArgs),
+    /// Manage the scheduled jobs that run unattended.
+    Jobs(JobsArgs),
     /// Run the lightweight terminal interface.
     Tui,
 }
@@ -286,8 +288,57 @@ pub enum SkillsSubcommand {
 }
 
 #[derive(Debug, Args)]
-pub struct LearnArgs {
+pub struct JobsArgs {
     #[command(subcommand)]
+    pub command: JobsSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum JobsSubcommand {
+    /// List the scheduled jobs.
+    List,
+    /// Show one job in full.
+    Show {
+        /// The job's id.
+        id: String,
+    },
+    /// Create a scheduled job.
+    Add {
+        /// The job's name.
+        #[arg(long)]
+        name: Option<String>,
+        /// What the job should do when it fires.
+        #[arg(long)]
+        prompt: String,
+        /// When the job should fire: a duration, an every-phrase, a cron expression or an
+        /// instant.
+        #[arg(long)]
+        schedule: String,
+    },
+    /// Stop a job from firing.
+    Pause {
+        /// The job's id.
+        id: String,
+    },
+    /// Let a paused job fire again.
+    Resume {
+        /// The job's id.
+        id: String,
+    },
+    /// Delete a job and its history.
+    Remove {
+        /// The job's id.
+        id: String,
+    },
+    /// List a job's past occurrences.
+    Runs {
+        /// The job's id.
+        id: String,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct LearnArgs {    #[command(subcommand)]
     pub command: LearnSubcommand,
     /// Include this workspace's .phoenix/skills directory alongside user skills.
     #[arg(long)]

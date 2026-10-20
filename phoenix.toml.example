@@ -76,9 +76,22 @@ skill_nudge_interval = 10
 # review_model = "default-chat"
 # How many steps a background review may take.
 review_max_turns = 8
-# Whether the curated `MEMORY.md` / `USER.md` files under `.phoenix/memories` are injected
+# The curated `MEMORY.md` / `USER.md` files under `.phoenix/memories` are injected
 # into the prompt as a frozen snapshot.
 curated_memory_enabled = true
+
+[scheduler]
+# How many scheduled jobs may run at the same time.
+max_parallel_jobs = 2
+# Whether a job that was due while the scheduler was down is run late. Off by default:
+# running yesterday's report today is worse than not running it.
+catch_up_missed = false
+# The grace period for a missed one-shot, in seconds.
+catch_up_grace_seconds = 120
+# How long a job may sit idle before it is considered stuck, in seconds. Zero means no limit.
+inactivity_timeout_seconds = 600
+# How often the scheduler ticks, in seconds.
+tick_seconds = 30
 
 [orchestrator]
 enable_subagents = false

@@ -75,6 +75,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .map(|root| root.join(".phoenix").join("outputs")),
         memory: None,
         store: None,
+        scheduler: None,
         enabled_toolsets: config.tools.enabled_toolsets.clone(),
         disabled_toolsets: config.tools.disabled_toolsets.clone(),
         tool_search: tool_search_config(config)?,
@@ -104,6 +105,17 @@ pub fn tool_search_config(
         max_search_limit: 50,
         defer: config.tools.tool_search_defer.iter().cloned().collect(),
     })
+}
+
+/// The scheduler configuration from `[scheduler]`.
+pub fn scheduler_config(config: &Config) -> phoenix_scheduler::SchedulerConfig {
+    phoenix_scheduler::SchedulerConfig {
+        max_parallel_jobs: config.scheduler.max_parallel_jobs.max(1),
+        catch_up_missed: config.scheduler.catch_up_missed,
+        catch_up_grace_seconds: config.scheduler.catch_up_grace_seconds,
+        inactivity_timeout_seconds: config.scheduler.inactivity_timeout_seconds,
+        tick_seconds: config.scheduler.tick_seconds.max(5),
+    }
 }
 
 /// The operator-defined toolsets, in configuration order.
@@ -304,6 +316,12 @@ pub async fn build_tooling(
     // The store backs the `session_search` tool, which reads the agent's own past
     // conversations.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
+    // The scheduler backs the `cronjob_manage` tool, which manages the jobs that run
+    // unattended.
+    tool_policy.scheduler = Some(std::sync::Arc::new(phoenix_scheduler::Scheduler::new(
+        store.clone(),
+        scheduler_config(config),
+    )));
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

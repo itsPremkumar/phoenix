@@ -1532,6 +1532,7 @@ dependencies = [
  "phoenix-orchestrator",
  "phoenix-plugins",
  "phoenix-runtime",
+ "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
@@ -1584,6 +1585,7 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-runtime",
  "phoenix-sandbox",
+ "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
@@ -1901,6 +1903,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-scheduler"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "phoenix-security"
 version = "0.1.0"
 dependencies = [
@@ -1971,6 +1988,7 @@ dependencies = [
  "phoenix-python",
  "phoenix-research",
  "phoenix-sandbox",
+ "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
