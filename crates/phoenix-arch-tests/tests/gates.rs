@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use phoenix_arch_tests::{
-    affected, boundaries, composition, declarations_dir, panics, repo_root,
+    affected, boundaries, composition, declarations_dir, panics, repo_root, sources,
 };
 
 /// The dependency boundary matrix holds.
@@ -161,6 +161,29 @@ fn an_unclassified_path_makes_the_plan_unactionable() {
     let planner = workspace_planner();
     let plan = affected::plan(&planner, &["mystery/thing.txt".to_string()]);
     assert!(!plan.is_actionable());
+}
+
+/// The source-level invariants hold.
+///
+/// Some properties cannot be expressed in the type system — a type that must *not*
+/// implement `Deserialize`, for instance — and those are enforced by reading the
+/// source.
+#[test]
+fn the_source_level_invariants_hold() {
+    for rule in sources::rules() {
+        let path = repo_root().join(&rule.file);
+        let contents = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("could not read {}: {error}", path.display())
+        });
+        let problems = sources::check_file(&path, &contents);
+        assert!(
+            problems.is_empty(),
+            "source invariant broken in {}:\n  {}\n  {}\n",
+            rule.file,
+            problems.join("\n  "),
+            rule.because
+        );
+    }
 }
 
 /// The planner built for this workspace.

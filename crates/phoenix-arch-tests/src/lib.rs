@@ -19,6 +19,7 @@ pub mod affected;
 pub mod boundaries;
 pub mod composition;
 pub mod panics;
+pub mod sources;
 
 use std::path::{Path, PathBuf};
 

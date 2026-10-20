@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "phoenix-cli"
 description = "Phoenix command line interface"
 version.workspace = true
@@ -41,6 +41,7 @@ crossterm = "0.28"
 phoenix-security.workspace = true
 phoenix-storage.workspace = true
 phoenix-tools.workspace = true
+phoenix-trust.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true

@@ -1,4 +1,4 @@
-//! The dependency boundary matrix.
+﻿//! The dependency boundary matrix.
 //!
 //! A workspace with thirty crates and no declared boundaries will drift into a ball of
 //! mud one `use` statement at a time. The matrix says which crate may depend on which,
@@ -96,7 +96,7 @@ pub fn workspace_edges(
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Dependency {
-        Simple(String),
+        Simple(#[allow(dead_code)] String),
         Detailed {
             #[serde(default)]
             path: Option<String>,
@@ -110,13 +110,11 @@ pub fn workspace_edges(
     }
 
     impl Dependency {
-        /// The real package name of the dependency.
-        fn package_name(&self, key: &str) -> String {
+        /// The real package name of the dependency, when the manifest renames it.
+        fn package_name(&self) -> Option<String> {
             match self {
-                Dependency::Simple(_) => key.to_string(),
-                Dependency::Detailed { package, .. } => {
-                    package.clone().unwrap_or_else(|| key.to_string())
-                }
+                Dependency::Simple(_) => None,
+                Dependency::Detailed { package, .. } => package.clone(),
             }
         }
 
@@ -160,12 +158,19 @@ pub fn workspace_edges(
         })?;
         let mut set = BTreeSet::new();
         for (key, dependency) in &manifest.dependencies {
+            // A renamed dependency is declared under an alias. The real package name
+            // comes from the crate's own `package` key, or from the workspace entry it
+            // inherits.
+            let name = dependency
+                .package_name()
+                .or_else(|| workspace_dependencies.get(key).cloned())
+                .unwrap_or_else(|| key.clone());
             let is_workspace_edge = dependency.has_direct_path()
-                || (dependency.inherits_workspace() && workspace_dependencies.contains(key));
+                || (dependency.inherits_workspace() && workspace_dependencies.contains_key(key));
             if !is_workspace_edge {
                 continue;
             }
-            set.insert(dependency.package_name(key));
+            set.insert(name);
         }
         edges.insert(manifest.package.name, set);
     }
@@ -178,7 +183,7 @@ pub fn workspace_edges(
 /// the path has to be resolved from the workspace manifest.
 fn workspace_path_dependencies(
     workspace_manifest: &Path,
-) -> Result<BTreeSet<String>, BoundaryError> {
+) -> Result<BTreeMap<String, String>, BoundaryError> {
     #[derive(Deserialize, Default)]
     struct Workspace {
         #[serde(default)]
@@ -192,7 +197,7 @@ fn workspace_path_dependencies(
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum WorkspaceDependency {
-        Simple(String),
+        Simple(#[allow(dead_code)] String),
         Detailed {
             #[serde(default)]
             path: Option<String>,
@@ -207,11 +212,16 @@ fn workspace_path_dependencies(
     let workspace: Workspace = toml::from_str(&contents).map_err(|error| {
         BoundaryError::Parse(workspace_manifest.display().to_string(), error.to_string())
     })?;
-    let mut names = BTreeSet::new();
+    let mut names = BTreeMap::new();
     for (key, dependency) in &workspace.workspace.dependencies {
-        let is_path = matches!(dependency, WorkspaceDependency::Detailed { path: Some(_), .. });
+        let (is_path, package) = match dependency {
+            WorkspaceDependency::Simple(_) => (false, None),
+            WorkspaceDependency::Detailed { path, package } => {
+                (path.is_some(), package.clone())
+            }
+        };
         if is_path {
-            names.insert(key.clone());
+            names.insert(key.clone(), package.unwrap_or_else(|| key.clone()));
         }
     }
     Ok(names)

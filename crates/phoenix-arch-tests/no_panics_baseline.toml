@@ -118,7 +118,11 @@
 "phoenix-storage/src/workforce.rs" = 143
 "phoenix-tools/src/automations.rs" = 5
 "phoenix-tools/src/code_index.rs" = 11
-"phoenix-tools/src/lib.rs" = 192
+"phoenix-tools/src/lib.rs" = 197
 "phoenix-tools/src/search.rs" = 8
 "phoenix-tools/src/web_search.rs" = 3
+"phoenix-trust/src/evidence.rs" = 1
+"phoenix-trust/src/lease.rs" = 12
+"phoenix-trust/src/origin.rs" = 2
+"phoenix-trust/src/trust.rs" = 1
 "phoenix-unified-exec/src/lib.rs" = 8

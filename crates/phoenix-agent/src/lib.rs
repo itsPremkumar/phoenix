@@ -1,4 +1,4 @@
-//! Rust-owned bounded agent execution.
+﻿//! Rust-owned bounded agent execution.
 //!
 //! Swarms-RS delegation and handoff behavior is adapted here to Phoenix bot profiles and
 //! parent-linked runs. See `THIRD_PARTY_NOTICES.md` for the upstream source and license.
@@ -105,6 +105,11 @@ pub struct AgentRunner {
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The durable audit stream.
     audit: phoenix_storage::AuditRecorder,
+    /// Where this runner's calls come from.
+    ///
+    /// An interactive run and a scheduled automation make the same tool calls, and they
+    /// are not the same risk. The origin is what tells the gate matrix the difference.
+    origin: phoenix_tools::Origin,
 }
 
 impl AgentRunner {
@@ -130,7 +135,17 @@ impl AgentRunner {
             delegated_child: false,
             budget_observers: Vec::new(),
             audit,
+            origin: phoenix_tools::Origin::LoopRun,
         }
+    }
+
+    /// Record where this runner's calls come from.
+    ///
+    /// A runner that drives a scheduled automation is an `Automation` origin, and the
+    /// gate matrix treats it more strictly than an interactive run.
+    pub fn with_origin(mut self, origin: phoenix_tools::Origin) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// Keep session approval grants in the provided store instead of a fresh one, so several
@@ -289,7 +304,8 @@ impl AgentRunner {
                 cancellation: cancellation.child_token(),
                 thread_id: context.thread_id,
                 run_id: context.run_id,
-            })
+            origin: self.origin,
+                })
             .await;
         if let Some(effect) = effect {
             if let Err(error) = self.store.account_side_effect(&effect).await {
@@ -1217,7 +1233,7 @@ impl AgentRunner {
         Ok(answer)
     }
 
-    /// Capture a "remind me to …" request from a user turn.
+    /// Capture a "remind me to â€¦" request from a user turn.
     ///
     /// The capture is idempotent on the intent itself, so the same request is never
     /// recorded twice, and the due time is bounded: a reminder that is due in ten years
@@ -1239,7 +1255,7 @@ impl AgentRunner {
         });
     }
 
-    /// The intent of a "remind me to …" request, if the turn is one.
+    /// The intent of a "remind me to â€¦" request, if the turn is one.
     fn reminder_intent(text: &str) -> Option<String> {
         let lowered = text.to_lowercase();
         let marker = lowered.find("remind me to ")?;
@@ -1648,7 +1664,8 @@ impl AgentRunner {
                 cancellation: cancellation.clone(),
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
-            })
+            origin: self.origin,
+                })
             .await;
         let (output, patch_delta) = outcome.into_parts();
         record_tool_event(
@@ -3010,7 +3027,7 @@ fn summarize_history(messages: &[Message]) -> String {
     }
     if messages.len() > MAX_ENTRIES {
         lines.push(format!(
-            "- (… {} more messages)",
+            "- (â€¦ {} more messages)",
             messages.len() - MAX_ENTRIES
         ));
     }

@@ -10,7 +10,7 @@ pub mod search;
 pub mod syntax_guard;
 pub mod web_search;
 pub use lifecycle::{
-    ApprovalState, InvocationContext, ToolCallResult, ToolInvocation, ToolOutcome,
+    ApprovalState, InvocationContext, Origin, ToolCallResult, ToolInvocation, ToolOutcome,
 };
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
 
@@ -110,6 +110,14 @@ pub struct ToolPolicyConfig {
     /// by the write that satisfies it. While a claim is open, a confirmation phrase in the
     /// agent's output is a lie the run can be stopped for.
     pub claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
+    /// The trust dispatcher.
+    ///
+    /// The dispatcher folds the trust class and the per-origin gate matrix into a
+    /// decision. It is optional, so an operator who has not classified their
+    /// capabilities keeps the existing behaviour. Once it is present, an unclassified
+    /// capability is refused at every origin, because that is the fold the matrix
+    /// defines.
+    pub gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
     /// The store that records the artifact lineage of every write.
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// Whether the `checkpoint` tool is advertised.
@@ -290,6 +298,24 @@ pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
 }
 
 /// Whether a tool name belongs to the shell capability (allowlisted process execution).
+/// The fingerprint of one tool call.
+///
+/// A standing approval can be pinned to one exact call, so the fingerprint has to
+/// identify the call and not the capability. The arguments are hashed rather than
+/// stored, so the fingerprint can be recorded in a log without carrying the arguments
+/// with it.
+pub fn call_fingerprint(tool: &str, arguments: &Value) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(tool.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(
+        serde_json::to_vec(arguments).unwrap_or_else(|_| b"<unserialisable>".to_vec()),
+    );
+    hex::encode(hasher.finalize())
+}
+
+/// Whether a tool is a shell tool.
 pub fn is_shell_tool(name: &str) -> bool {
     matches!(name, "shell_exec" | "exec_command" | "write_stdin")
 }
@@ -342,6 +368,8 @@ pub struct ToolRegistry {
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
     /// The open claims of this run.
     claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
+    /// The trust dispatcher.
+    gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
     /// The store that records the artifact lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// The repository the checkpoints belong to.
@@ -399,6 +427,7 @@ impl ToolRegistry {
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
+            gate: config.gate.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
@@ -651,6 +680,7 @@ impl ToolRegistry {
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
+            gate: config.gate.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
@@ -867,8 +897,48 @@ impl ToolRegistry {
     /// matching `allow` rule can never widen them. Otherwise, when at least one rule matches the
     /// command the strictest matching decision replaces the risk heuristic; with no match the
     /// heuristic decision stands.
-    fn decision_for(&self, spec: &ToolSpec, arguments: &Value) -> ToolDecision {
+    /// Fold the trust gate into a policy decision.
+    ///
+    /// The strictest answer wins: a denial anywhere is a denial, and a request for
+    /// approval anywhere is a request for approval. The gate never *widens* a decision.
+    fn fold_gate(
+        &self,
+        base: ToolDecision,
+        spec: &ToolSpec,
+        arguments: &Value,
+        origin: crate::lifecycle::Origin,
+    ) -> ToolDecision {
+        let Some(dispatcher) = &self.gate else {
+            return base;
+        };
+        let fingerprint = call_fingerprint(&spec.name, arguments);
+        let gated = match dispatcher.decide(&spec.name, origin, &fingerprint, spec.risk) {
+            phoenix_trust::DispatchOutcome::Allow { .. } => return base,
+            phoenix_trust::DispatchOutcome::NeedsApproval { reason, .. } => {
+                ToolDecision::Ask { reason }
+            }
+            phoenix_trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
+        };
+        match (&base, &gated) {
+            (ToolDecision::Deny { reason }, _) => ToolDecision::Deny { reason: reason.clone() },
+            (_, ToolDecision::Deny { reason }) => ToolDecision::Deny { reason: reason.clone() },
+            (ToolDecision::Ask { reason }, _) => ToolDecision::Ask { reason: reason.clone() },
+            (_, ToolDecision::Ask { reason }) => ToolDecision::Ask { reason: reason.clone() },
+            (ToolDecision::Allow, ToolDecision::Allow) => ToolDecision::Allow,
+        }
+    }
+
+    fn decision_for(
+        &self,
+        spec: &ToolSpec,
+        arguments: &Value,
+        origin: crate::lifecycle::Origin,
+    ) -> ToolDecision {
         let base = self.policy.evaluate(spec);
+        // The trust gate is folded in here rather than checked separately, so there is
+        // one decision per call and the strictest answer wins. A gate that runs beside
+        // the policy can disagree with it, and two disagreeing answers is one too many.
+        let base = self.fold_gate(base, spec, arguments, origin);
         if spec.name == "skill_manage"
             && self.skill_write_approval
             && arguments.get("action").and_then(Value::as_str) != Some("list")
@@ -996,6 +1066,7 @@ impl ToolRegistry {
             cancellation,
             thread_id,
             run_id,
+            origin,
         } = invocation;
         let context = InvocationContext { thread_id, run_id };
         let Some(spec) = self.specs.iter().find(|spec| spec.name == tool) else {
@@ -1010,7 +1081,7 @@ impl ToolRegistry {
                 result: ToolCallResult::Denied { reason },
             };
         };
-        let decision = self.decision_for(spec, &arguments);
+        let decision = self.decision_for(spec, &arguments, origin);
         // A human denial is terminal: it outranks the policy, current or future.
         if approval == ApprovalState::Denied {
             return ToolOutcome {
@@ -3959,6 +4030,100 @@ mod tests {
         assert!(validate_json_schema(&array_schema, &json!([1, 2, 3]))
             .unwrap_err()
             .contains("maxItems"));
+    }
+
+    #[tokio::test]
+    async fn the_gate_refuses_a_capability_at_an_origin_it_forbids() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "hello").unwrap();
+
+        // The gate classifies exactly one capability. Everything else is forbidden,
+        // because an unclassified capability folds to Forbidden.
+        let mut matrix = phoenix_trust::OriginGateMatrix::new();
+        matrix.set("fs_read", Origin::LoopRun, phoenix_trust::GateRequirement::Ungated);
+        let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
+            phoenix_trust::HostTrustPolicy::new(),
+            matrix,
+            phoenix_trust::CapabilityOverridePolicy::new(),
+            phoenix_trust::PersistentApprovalPolicy::new(),
+            phoenix_trust::AutoApproveSetting::default(),
+        ));
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            gate: Some(gate),
+            ..Default::default()
+        })
+        .unwrap();
+
+        // The interactive origin is classified, so the call runs.
+        let allowed = registry
+            .invoke(
+                ToolInvocation::new("c1", "fs_read", json!({"path": "note.txt"}))
+                    .with_origin(Origin::LoopRun),
+            )
+            .await;
+        assert!(
+            matches!(allowed.result, ToolCallResult::Output { .. }),
+            "the classified origin should be allowed, got {:?}",
+            allowed.result
+        );
+
+        // The automation origin is not classified, so the call is refused.
+        let refused = registry
+            .invoke(
+                ToolInvocation::new("c2", "fs_read", json!({"path": "note.txt"}))
+                    .with_origin(Origin::Automation),
+            )
+            .await;
+        assert!(
+            matches!(refused.result, ToolCallResult::Denied { .. }),
+            "an unclassified origin should be refused, got {:?}",
+            refused.result
+        );
+    }
+
+    #[tokio::test]
+    async fn the_gate_never_widens_a_policy_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut matrix = phoenix_trust::OriginGateMatrix::new();
+        matrix.set("fs_write", Origin::LoopRun, phoenix_trust::GateRequirement::Allow);
+        let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
+            phoenix_trust::HostTrustPolicy::new(),
+            matrix,
+            phoenix_trust::CapabilityOverridePolicy::new(),
+            phoenix_trust::PersistentApprovalPolicy::new(),
+            phoenix_trust::AutoApproveSetting::default(),
+        ));
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            // The policy refuses writes; the gate permits them. The stricter answer wins.
+            read_only: true,
+            gate: Some(gate),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new("c1", "fs_write", json!({"path": "out.txt", "content": "x"}))
+                    .with_origin(Origin::LoopRun),
+            )
+            .await;
+        assert!(
+            matches!(outcome.result, ToolCallResult::Denied { .. }),
+            "the gate must not widen a policy denial, got {:?}",
+            outcome.result
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_fingerprint_identifies_the_call_not_the_capability() {
+        let first = call_fingerprint("fs_read", &json!({"path": "a.txt"}));
+        let second = call_fingerprint("fs_read", &json!({"path": "b.txt"}));
+        let same = call_fingerprint("fs_read", &json!({"path": "a.txt"}));
+        assert_ne!(first, second);
+        assert_eq!(first, same);
+        assert_ne!(first, call_fingerprint("fs_write", &json!({"path": "a.txt"})));
     }
 
     #[tokio::test]

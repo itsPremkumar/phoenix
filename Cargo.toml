@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/phoenix-core",
     "crates/phoenix-arch-tests",
+    "crates/phoenix-trust",
     "crates/phoenix-config",
     "crates/phoenix-evolution",
     "crates/phoenix-identity",
@@ -46,6 +47,7 @@ authors = ["Phoenix Contributors"]
 [workspace.dependencies]
 phoenix-core = { path = "crates/phoenix-core" }
 phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
+phoenix-trust = { path = "crates/phoenix-trust" }
 phoenix-config = { path = "crates/phoenix-config" }
 phoenix-evolution = { path = "crates/phoenix-evolution" }
 phoenix-identity = { path = "crates/phoenix-identity" }

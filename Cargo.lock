@@ -1636,6 +1636,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "phoenix-trust",
  "ratatui",
  "reqwest",
  "serde",
@@ -2024,6 +2025,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hex",
  "phoenix-apply-patch",
  "phoenix-automations",
  "phoenix-checkpoint",
@@ -2042,6 +2044,7 @@ dependencies = [
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
+ "phoenix-trust",
  "phoenix-unified-exec",
  "regex",
  "reqwest",
@@ -2056,6 +2059,17 @@ dependencies = [
  "tracing",
  "url",
  "walkdir",
+]
+
+[[package]]
+name = "phoenix-trust"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
