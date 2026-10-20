@@ -17,6 +17,7 @@
 pub mod batch;
 pub mod compaction;
 pub mod compress;
+pub mod forensics;
 pub mod provider;
 pub mod search;
 pub mod tokens;
@@ -30,6 +31,9 @@ pub use compaction::{
     generate_questions, run, score, Answer, RecallModel, RecallQuestion, RecallReport,
 };
 pub use compress::{compress, plain_summary, CompressConfig, CompressedTrajectory};
+pub use forensics::{
+    analyse, Evidence, Figure, ForensicsReport, Provenance, ToolCallRow, UsageRow,
+};
 pub use provider::{FallbackDecision, FallbackPolicy, ProviderWireReport};
 pub use search::{SchemaCheck, SearchSchemaReport};
 pub use tokens::{TokenAccount, TokenReport, TokenUsage};

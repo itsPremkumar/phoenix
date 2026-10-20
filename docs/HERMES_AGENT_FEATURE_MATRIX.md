@@ -140,7 +140,7 @@ name, a file path, or a recorded run. No exceptions.
 | 7.4 | Session-search schema harness | `evals/session_search_schema/` | `crates/phoenix-evals/src/search.rs` | IMPLEMENTED | the index and its triggers are checked against the live database |
 | 7.5 | Token accounting harness | `evals/token_accounting/` | `crates/phoenix-evals/src/tokens.rs` | IMPLEMENTED | an estimate is never recorded as an observation |
 | 7.6 | Provider wire/fallback harness | `evals/provider_wire/` | `crates/phoenix-evals/src/provider.rs` | IMPLEMENTED | a bad request and refused credentials are terminal |
-| 7.7 | Postmortem forensics | `evals/postmortem/forensics/` | `crates/phoenix-evals/src/forensics.rs` | NOT_STARTED | — |
+| 7.7 | Postmortem forensics | `evals/postmortem/forensics/` | `crates/phoenix-evals/src/forensics.rs` | IMPLEMENTED | every figure is labelled observed or modelled; the two are never mixed |
 | 7.8 | Tool-search harness | `evals/tool_search/` | `crates/phoenix-evals/src/toolsearch.rs` | IMPLEMENTED | a tool that is neither visible nor findable is lost |
 
 ---
@@ -173,7 +173,7 @@ name, a file path, or a recorded run. No exceptions.
 | 4. Providers | 9 | 3 | 2 | 2 | 2 |
 | 5. Delegation, scheduling, execution | 20 | 6 | 4 | 7 | 0 |
 | 6. Ecosystem and surfaces | 18 | 5 | 3 | 7 | 3 |
-| 7. Research and evaluation | 8 | 7 | 0 | 1 | 0 |
+| 7. Research and evaluation | 8 | 8 | 0 | 0 | 0 |
 | **Total** | **93** | **42** | **17** | **29** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
