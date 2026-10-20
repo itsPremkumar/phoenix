@@ -13,6 +13,7 @@ phoenix-core.workspace = true
 phoenix-execpolicy.workspace = true
 phoenix-unified-exec.workspace = true
 phoenix-mcp.workspace = true
+phoenix-models.workspace = true
 phoenix-hooks.workspace = true
 phoenix-memory.workspace = true
 phoenix-python.workspace = true

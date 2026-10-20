@@ -1004,6 +1004,13 @@ pub struct ToolsConfig {
     /// `{"results": [{"title", "url", "snippet"}]}`.
     #[serde(default = "default_web_search_backend")]
     pub web_search_backend: String,
+    /// Whether the `image_generate` tool is available. Off by default: it reaches a provider
+    /// and costs money.
+    #[serde(default)]
+    pub image_generation: bool,
+    /// The `[[models]]` id used for image generation.
+    #[serde(default)]
+    pub image_model: Option<String>,
 }
 
 impl Default for ToolsConfig {
@@ -1019,6 +1026,8 @@ impl Default for ToolsConfig {
             hooks: Vec::new(),
             web_search: false,
             web_search_backend: default_web_search_backend(),
+            image_generation: false,
+            image_model: None,
         }
     }
 }

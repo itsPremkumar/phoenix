@@ -112,6 +112,50 @@ impl ModelRouter {
         self.providers.len()
     }
 
+    /// Generate images with the provider that serves `model_id`.
+    ///
+    /// The request goes through the same registry and circuit breaker as a chat completion,
+    /// so an unknown model or an open breaker fails the same way.
+    pub async fn generate_images(
+        &self,
+        model_id: &str,
+        request: &crate::images::ImageRequest,
+    ) -> PResult<crate::images::ImageResponse> {
+        let desc = self
+            .registry
+            .get(model_id)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown model id `{model_id}`")))?
+            .clone();
+        let entry = self.providers.get(&desc.provider).ok_or_else(|| {
+            PhoenixError::Unavailable(format!("provider `{}` is not configured", desc.provider))
+        })?;
+        let breaker = self.breakers.get(&desc.provider);
+        if let Some(b) = breaker {
+            if !b.allow() {
+                return Err(PhoenixError::Unavailable(format!(
+                    "provider `{}` circuit breaker is open",
+                    desc.provider
+                )));
+            }
+        }
+        let mut upstream = request.clone();
+        upstream.model = desc.upstream_model.clone();
+        match entry.adapter.generate_images(&upstream).await {
+            Ok(response) => {
+                if let Some(b) = breaker {
+                    b.record_success();
+                }
+                Ok(response)
+            }
+            Err(error) => {
+                if let Some(b) = breaker {
+                    b.record_failure();
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// One non-streaming completion, with retry, backoff, breaker and fallback.
     pub async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
         self.complete_with(req, None).await

@@ -151,6 +151,11 @@ shell_allowlist = []
 # args = ["diff", "--quiet"]
 # tools = ["fs_write"]
 
+# Image generation. Off by default: it reaches a provider and costs money. The model id
+# must name a configured [[models]] entry whose provider serves /images/generations.
+# image_generation = true
+# image_model = "dall-e-3"
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the

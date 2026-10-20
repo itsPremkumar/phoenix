@@ -480,6 +480,37 @@ impl ChatProvider for ProviderAdapter {
             )),
         }
     }
+
+    async fn generate_images(
+        &self,
+        request: &crate::images::ImageRequest,
+    ) -> PResult<crate::images::ImageResponse> {
+        match self.inner.kind {
+            ProviderKind::OpenAiCompatible => {
+                let body = request.body();
+                let resp = self
+                    .request_builder("/images/generations")
+                    .json(&body)
+                    .send()
+                    .await
+                    .map_err(|e| {
+                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                    })?;
+                let status = resp.status();
+                if !status.is_success() {
+                    return Err(map_http_error(&self.inner.id, resp).await);
+                }
+                let value: Value = resp.json().await.map_err(|e| {
+                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+                })?;
+                crate::images::parse_response(value)
+            }
+            other => Err(phoenix_core::PhoenixError::provider(
+                self.inner.id.clone(),
+                format!("{other:?} does not implement image generation"),
+            )),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

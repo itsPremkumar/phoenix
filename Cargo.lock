@@ -1890,6 +1890,7 @@ dependencies = [
  "phoenix-hooks",
  "phoenix-mcp",
  "phoenix-memory",
+ "phoenix-models",
  "phoenix-plugins",
  "phoenix-python",
  "phoenix-sandbox",

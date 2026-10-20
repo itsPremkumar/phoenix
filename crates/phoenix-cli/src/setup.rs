@@ -58,6 +58,9 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             &config.tools.web_search_backend,
         )
         .map_err(|error| format!("tools.web_search_backend: {error}"))?,
+        image_generation_enabled: config.tools.image_generation,
+        image_model: config.tools.image_model.clone(),
+        image_model_id: config.tools.image_model.clone(),
         memory: None,
     })
 }
@@ -254,6 +257,13 @@ pub async fn build_tooling(
     let mut plugin_host = phoenix_plugins::PluginHost::new();
     plugin_host.mount(linked_plugins, &plugin_config).await?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
+    // The image generation tool needs the model router to reach a provider.
+    if tool_policy.image_generation_enabled {
+        let usage_sink = std::sync::Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
+        let models = phoenix_models::build_router(config, Some(usage_sink), None)
+            .map_err(|error| format!("cannot build the model router: {error}"))?;
+        tools = tools.with_models(std::sync::Arc::new(models));
+    }
     for tool in plugin_host.tools() {
         tools.register_plugin_tool(tool)?;
     }
