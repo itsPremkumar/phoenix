@@ -111,9 +111,9 @@ name, a file path, or a recorded run. No exceptions.
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 6.1 | External plugin loader | `hermes_cli/plugins_loader.py` | `crates/phoenix-plugins/src/manifest.rs` | PARTIAL | the manifest and the catalog pin; the process host is not written |
-| 6.2 | Plugin catalog + SHA pin | `plugin-catalog/` | `crates/phoenix-plugins/src/catalog.rs` | NOT_STARTED | — |
-| 6.3 | Process-isolated plugin host | `plugins/plugin_host.py` | `crates/phoenix-plugins/src/host.rs` | NOT_STARTED | — |
+| 6.1 | External plugin loader | `hermes_cli/plugins_loader.py` | `crates/phoenix-plugins/src/manifest.rs` | IMPLEMENTED | the manifest, the discovery and the SHA pin |
+| 6.2 | Plugin catalog + SHA pin | `plugin-catalog/` | `crates/phoenix-plugins/src/catalog.rs` | IMPLEMENTED | a tree that does not match its pin is reported |
+| 6.3 | Process-isolated plugin host | `plugins/plugin_host.py` | `crates/phoenix-plugins/src/host.rs` | IMPLEMENTED | JSON-RPC over stdio; the plugin's tools are proxied |
 | 6.4 | Capability registries | `agent/*_registry.py` | `crates/phoenix-plugins/src/registry.rs` | NOT_STARTED | — |
 | 6.5 | React + TS web app | `web/` (21 pages) | `apps/web/src/` | IMPLEMENTED | Vite + React 18 + TypeScript; 7 pages; typechecks clean |
 | 6.6 | Chat over SSE | — | `apps/web/src/pages/Chat.tsx` | IMPLEMENTED | the turn is streamed, not polled every 700 ms |

@@ -8,7 +8,6 @@
 //! turn is over; the answer arrives as `session/update` notifications while it runs, so the
 //! editor can show the work as it happens rather than after it.
 
-use std::io::Write;
 use std::sync::Arc;
 
 use anyhow::Result;

@@ -115,6 +115,8 @@ pub struct ToolPolicyConfig {
     pub scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The environment the shell tools run in. `None` means the local machine.
     pub environment: Option<std::sync::Arc<dyn phoenix_environments::Environment>>,
+    /// The external plugins whose tools are proxied.
+    pub external_plugins: Option<std::sync::Arc<phoenix_plugins::ExternalPluginHost>>,
     /// Whether the `checkpoint` tool is advertised.
     pub checkpoints_enabled: bool,
     /// The models the `mixture` tool asks.
@@ -401,6 +403,8 @@ pub struct ToolRegistry {
     scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The environment the shell tools run in. `None` means the local machine.
     environment: Option<std::sync::Arc<dyn phoenix_environments::Environment>>,
+    /// The external plugins whose tools are proxied.
+    external_plugins: Option<std::sync::Arc<phoenix_plugins::ExternalPluginHost>>,
     /// The repository the checkpoints belong to.
     checkpoint_root: Option<PathBuf>,
     /// The web search backend used by the `web_search` tool.
@@ -465,6 +469,7 @@ impl ToolRegistry {
             store: config.store.clone(),
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
+            external_plugins: config.external_plugins.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
             syntax_guard: config.syntax_guard,
@@ -742,6 +747,7 @@ impl ToolRegistry {
             store: config.store.clone(),
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
+            external_plugins: config.external_plugins.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
             mixture_models: config.mixture_models.clone(),
             syntax_guard: config.syntax_guard,
@@ -942,7 +948,8 @@ impl ToolRegistry {
     /// exception — it is advertised *while asking*, because calling it is what triggers the
     /// approval.
     pub fn specs(&self) -> Vec<ToolSpec> {
-        self.specs
+        let mut specs: Vec<ToolSpec> = self
+            .specs
             .iter()
             .filter(|spec| match self.policy.evaluate(spec) {
                 ToolDecision::Allow => true,
@@ -950,7 +957,41 @@ impl ToolRegistry {
                 ToolDecision::Deny { .. } => false,
             })
             .cloned()
-            .collect()
+            .collect();
+        // The external plugins' tools are part of the catalogue. They are namespaced by the
+        // plugin's id, so two plugins cannot claim the same name.
+        specs.extend(self.external_tool_specs());
+        specs
+    }
+
+    /// Find a tool's spec, including the external plugins' tools.
+    ///
+    /// An external plugin's tool is a real tool: it has a spec, a risk and a timeout, and it
+    /// goes through the same policy as a built-in one.
+    fn find_spec(&self, name: &str) -> Option<ToolSpec> {
+        if let Some(spec) = self.specs.iter().find(|spec| spec.name == name) {
+            return Some(spec.clone());
+        }
+        self.external_plugins.as_ref().and_then(|host| {
+            host.plugins()
+                .iter()
+                .flat_map(|plugin| {
+                    plugin
+                        .tools
+                        .iter()
+                        .map(|tool| tool.spec(&plugin.manifest.id))
+                        .collect::<Vec<_>>()
+                })
+                .find(|spec| spec.name == name)
+        })
+    }
+
+    /// The tool specs of the external plugins, so the model can see them.
+    pub fn external_tool_specs(&self) -> Vec<ToolSpec> {
+        self.external_plugins
+            .as_ref()
+            .map(|host| host.tools())
+            .unwrap_or_default()
     }
 
     /// The tools the model may call, after the toolset selection and the tool search bridge.
@@ -1089,17 +1130,17 @@ impl ToolRegistry {
     /// Read the current runtime policy decision for an invocation. Tool discovery is advisory;
     /// callers that resume deferred work must re-check this immediately before dispatch.
     pub fn decision(&self, name: &str) -> ToolDecision {
-        let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
+        let Some(spec) = self.find_spec(name) else {
             return ToolDecision::Deny {
                 reason: "tool is not registered".into(),
             };
         };
-        self.policy.evaluate(spec)
+        self.policy.evaluate(&spec)
     }
 
     /// Validate bounded arguments before persisting a deferred invocation for human review.
     pub fn validate_arguments(&self, name: &str, arguments: &Value) -> Result<(), String> {
-        let Some(spec) = self.specs.iter().find(|spec| spec.name == name) else {
+        let Some(spec) = self.find_spec(name) else {
             return Err("tool is not registered".into());
         };
         if serde_json::to_vec(arguments)
@@ -1111,7 +1152,6 @@ impl ToolRegistry {
         }
         validate_tool_arguments(&spec.input_schema, arguments, 0)
     }
-
     /// Execute one unapproved invocation and return just its recorded output.
     ///
     /// This is the compatibility path for callers that do not need the full typed outcome
@@ -1167,7 +1207,7 @@ impl ToolRegistry {
             run_id,
         } = invocation;
         let context = InvocationContext { thread_id, run_id };
-        let Some(spec) = self.specs.iter().find(|spec| spec.name == tool) else {
+        let Some(spec) = self.find_spec(&tool) else {
             let reason = "tool is not registered".to_string();
             return ToolOutcome {
                 call_id,
@@ -1179,7 +1219,7 @@ impl ToolRegistry {
                 result: ToolCallResult::Denied { reason },
             };
         };
-        let decision = self.decision_for(spec, &arguments);
+        let decision = self.decision_for(&spec, &arguments);
         // A human denial is terminal: it outranks the policy, current or future.
         if approval == ApprovalState::Denied {
             return ToolOutcome {
@@ -1329,6 +1369,9 @@ impl ToolRegistry {
             "memory_read" => self.execute_memory_read(arguments).await,
             "session_search" => self.execute_session_search(arguments).await,
             "cronjob_manage" => self.execute_cronjob_manage(arguments).await,
+            other if other.contains('.') && self.is_external_tool(other) => {
+                self.execute_external_tool(other, arguments).await
+            }
             "memory_write" => self.execute_memory_write(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
@@ -2328,6 +2371,35 @@ impl ToolRegistry {
                 }
             }
             other => ToolOutput::error(format!("`{other}` is not a cronjob action")),
+        }
+    }
+
+    /// Whether a qualified name belongs to an external plugin.
+    fn is_external_tool(&self, name: &str) -> bool {
+        self.external_plugins
+            .as_ref()
+            .map(|host| {
+                host.plugins().iter().any(|plugin| {
+                    plugin
+                        .tools
+                        .iter()
+                        .any(|tool| name == format!("{}.{}", plugin.manifest.id, tool.name))
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    /// Run an external plugin's tool.
+    ///
+    /// The call goes to the plugin's process. A plugin that is not running, or that does not
+    /// have the tool, is an error the model can read and act on.
+    async fn execute_external_tool(&self, name: &str, arguments: &Value) -> ToolOutput {
+        let Some(host) = &self.external_plugins else {
+            return ToolOutput::error("no external plugins are running");
+        };
+        match host.call(name, arguments) {
+            Ok(output) => output,
+            Err(error) => ToolOutput::error(error.to_string()),
         }
     }
 
@@ -6330,6 +6402,92 @@ mod tests {
                 &json!({"action": "add", "prompt": "do it", "schedule": "whenever"}),
             )
             .await;
+        assert!(output.is_error);
+    }
+
+    // --- External plugins ---
+
+    /// A transport that answers from a table, standing in for a plugin process.
+    struct FakePluginTransport;
+
+    impl phoenix_plugins::PluginTransport for FakePluginTransport {
+        fn call(
+            &self,
+            method: &str,
+            _params: serde_json::Value,
+        ) -> Result<serde_json::Value, phoenix_plugins::HostError> {
+            Ok(match method {
+                "initialize" => json!({ "protocolVersion": 1 }),
+                "tools/list" => json!({
+                    "tools": [{ "name": "echo", "description": "Echoes.", "inputSchema": {"type":"object"} }]
+                }),
+                "tools/call" => json!({
+                    "content": [{ "type": "text", "text": "echoed" }],
+                    "isError": false
+                }),
+                other => panic!("unexpected method {other}"),
+            })
+        }
+    }
+
+    fn fake_plugin_host() -> Arc<phoenix_plugins::ExternalPluginHost> {
+        let manifest = phoenix_plugins::ExternalPluginManifest {
+            id: "demo".into(),
+            version: "1.0.0".into(),
+            api_version: phoenix_plugins::EXTERNAL_API_VERSION,
+            description: "A demo plugin.".into(),
+            command: "demo-server".into(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+            tools: Vec::new(),
+            permissions: vec!["tools.register".into()],
+        };
+        let plugin =
+            phoenix_plugins::HostedPlugin::with_transport(manifest, Box::new(FakePluginTransport))
+                .unwrap();
+        let mut host = phoenix_plugins::ExternalPluginHost::new();
+        host.mount_plugin(plugin);
+        Arc::new(host)
+    }
+
+    #[test]
+    fn an_external_plugin_tool_is_in_the_catalogue() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            external_plugins: Some(fake_plugin_host()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry.specs().iter().any(|spec| spec.name == "demo.echo"));
+    }
+
+    #[tokio::test]
+    async fn an_external_plugin_tool_is_called_through_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            external_plugins: Some(fake_plugin_host()),
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute("demo.echo", &json!({ "text": "hi" }))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert_eq!(output.content, "echoed");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_external_tool_is_not_routed_to_a_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            external_plugins: Some(fake_plugin_host()),
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry.execute("demo.nope", &json!({})).await;
         assert!(output.is_error);
     }
 

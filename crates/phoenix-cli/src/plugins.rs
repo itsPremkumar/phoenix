@@ -3,6 +3,9 @@
 //! The catalog is the operator's view of what is linked, what it may do and what it was
 //! granted. It is the local equivalent of the upstream plugin catalog: there is no remote
 //! source, and nothing is enabled that the operator did not configure.
+//!
+//! The listing also shows the *external* plugins: the ones that run as their own process
+//! and expose their tools over the JSON-RPC host protocol.
 
 use anyhow::Result;
 use phoenix_config::Config;
@@ -56,6 +59,24 @@ pub async fn list(json: bool) -> Result<()> {
                 })
                 .unwrap_or_default()
         );
+    }
+    // The external plugins live in their own directory and run as their own processes.
+    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
+        if directory.is_dir() {
+            let (manifests, errors) = phoenix_plugins::discover(&directory);
+            if !manifests.is_empty() {
+                println!("\nexternal plugins ({}):", directory.display());
+                for manifest in &manifests {
+                    println!(
+                        "{:<40} {:<10} {}",
+                        manifest.id, "process", manifest.description
+                    );
+                }
+            }
+            for error in &errors {
+                eprintln!("plugin error: {error}");
+            }
+        }
     }
     Ok(())
 }

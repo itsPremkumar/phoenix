@@ -86,6 +86,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         memory: None,
         scheduler: None,
         environment: None,
+        external_plugins: None,
         enabled_toolsets: config.tools.enabled_toolsets.clone(),
         disabled_toolsets: config.tools.disabled_toolsets.clone(),
         tool_search: tool_search_config(config)?,
@@ -335,6 +336,23 @@ pub async fn build_tooling(
             Err(error) => {
                 tracing::warn!(%error, "the default execution environment is unavailable; the shell tools stay local");
             }
+        }
+    }
+    // The external plugins run as their own processes. A plugin that will not start is
+    // reported and skipped: one broken plugin must not take the whole catalogue down.
+    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
+        if directory.is_dir() {
+            let (manifests, errors) = phoenix_plugins::discover(&directory);
+            for error in errors {
+                tracing::warn!(%error, "an external plugin was not loaded");
+            }
+            let mut host = phoenix_plugins::ExternalPluginHost::new();
+            for manifest in manifests {
+                if let Err(error) = host.mount(manifest) {
+                    tracing::warn!(%error, "an external plugin could not be started");
+                }
+            }
+            tool_policy.external_plugins = Some(std::sync::Arc::new(host));
         }
     }
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;

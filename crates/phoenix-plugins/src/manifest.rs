@@ -103,7 +103,11 @@ pub struct CatalogEntry {
     pub id: String,
     /// Where the plugin comes from: a git URL or a local path.
     pub source: String,
-    /// The SHA-256 of the pinned tree. A catalog entry without one is refused.
+    /// The SHA-256 of the pinned tree.
+    ///
+    /// It defaults to empty so a catalog entry that leaves it out is caught by the *pin
+    /// check* rather than by the parser: the two failures mean different things.
+    #[serde(default)]
     pub sha256: String,
     /// The subdirectory inside the tree that holds the plugin.
     #[serde(default)]
