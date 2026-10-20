@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod capability_mesh;
+pub mod evolution;
 pub mod groups;
 pub mod memory;
 pub mod operations;

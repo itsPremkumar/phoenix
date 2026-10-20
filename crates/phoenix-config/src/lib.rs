@@ -82,10 +82,184 @@ pub struct Config {
     pub orchestrator: OrchestratorConfig,
     #[serde(default)]
     pub auth: AuthConfig,
+    /// Settings for the self-evolution subsystem.
+    ///
+    /// The subsystem is off until a target is named explicitly, but its bounds are always
+    /// validated: an evolution run that cannot be bounded is refused at load time rather than
+    /// at run time.
+    #[serde(default)]
+    pub evolution: EvolutionSettings,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+}
+
+/// Settings for the self-evolution subsystem.
+///
+/// Every field has a bound. A run that exceeds its iteration, time, token or cost budget
+/// stops rather than continuing, and a promoted candidate always keeps the previous version so
+/// it can be restored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvolutionSettings {
+    /// How many optimisation iterations a run performs.
+    #[serde(default = "default_evolution_iterations")]
+    pub iterations: usize,
+    /// How many candidates are generated per iteration.
+    #[serde(default = "default_evolution_population")]
+    pub population_size: usize,
+    /// The model that generates candidates and writes the reflections.
+    ///
+    /// Empty means "use the evaluation model".
+    #[serde(default)]
+    pub optimizer_model: String,
+    /// The model that evaluates a candidate.
+    #[serde(default)]
+    pub eval_model: String,
+    /// The model that generates the evaluation dataset.
+    ///
+    /// Empty means "use the evaluation model".
+    #[serde(default)]
+    pub judge_model: String,
+
+    /// The largest a skill file may be, in characters.
+    #[serde(default = "default_evolution_max_skill_size")]
+    pub max_skill_size: usize,
+    /// The largest a tool description may be, in characters.
+    #[serde(default = "default_evolution_max_tool_desc_size")]
+    pub max_tool_desc_size: usize,
+    /// The largest relative growth a candidate may show against the baseline, as a fraction.
+    #[serde(default = "default_evolution_max_growth")]
+    pub max_growth: f64,
+
+    /// How many examples the evaluation dataset holds.
+    #[serde(default = "default_evolution_dataset_size")]
+    pub eval_dataset_size: usize,
+    /// The fraction of examples used for training.
+    #[serde(default = "default_evolution_train_ratio")]
+    pub train_ratio: f64,
+    /// The fraction used for validation.
+    #[serde(default = "default_evolution_val_ratio")]
+    pub val_ratio: f64,
+    /// The fraction held out for the final comparison.
+    #[serde(default = "default_evolution_holdout_ratio")]
+    pub holdout_ratio: f64,
+
+    /// The minimum improvement a candidate must show.
+    #[serde(default)]
+    pub min_improvement: f64,
+    /// The largest regression the gate tolerates, as a fraction of the baseline.
+    #[serde(default = "default_evolution_max_regression")]
+    pub max_regression: f64,
+    /// The number of standard deviations below which a score difference is treated as noise.
+    #[serde(default)]
+    pub confidence_threshold: f64,
+
+    /// The wall-clock budget for one iteration, in seconds.
+    #[serde(default = "default_evolution_iteration_timeout")]
+    pub iteration_timeout_secs: u64,
+    /// The wall-clock budget for one run, in seconds.
+    #[serde(default = "default_evolution_run_timeout")]
+    pub run_timeout_secs: u64,
+    /// How many times a failed provider call is retried.
+    #[serde(default = "default_evolution_max_retries")]
+    pub max_retries: u32,
+    /// How many evolution jobs may run at once.
+    #[serde(default = "default_evolution_max_concurrent")]
+    pub max_concurrent_jobs: usize,
+    /// The token budget for one run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<i64>,
+    /// The spending budget for one run, in micro-units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cost_micros: Option<i64>,
+
+    /// Require an explicit approval before a candidate is promoted.
+    ///
+    /// On by default. Turning it off is only meaningful for narrowly scoped, low-risk targets;
+    /// the promotion gate still refuses a candidate that fails a constraint or regresses.
+    #[serde(default = "default_true")]
+    pub require_approval: bool,
+    /// Allow historical session transcripts to be used as evaluation examples.
+    ///
+    /// Off by default: private conversation history must not be used for optimization without
+    /// an explicit authorization.
+    #[serde(default)]
+    pub allow_session_history: bool,
+}
+
+fn default_evolution_iterations() -> usize {
+    10
+}
+fn default_evolution_population() -> usize {
+    5
+}
+fn default_evolution_max_skill_size() -> usize {
+    15_000
+}
+fn default_evolution_max_tool_desc_size() -> usize {
+    500
+}
+fn default_evolution_max_growth() -> f64 {
+    0.2
+}
+fn default_evolution_dataset_size() -> usize {
+    20
+}
+fn default_evolution_train_ratio() -> f64 {
+    0.5
+}
+fn default_evolution_val_ratio() -> f64 {
+    0.25
+}
+fn default_evolution_holdout_ratio() -> f64 {
+    0.25
+}
+fn default_evolution_max_regression() -> f64 {
+    0.02
+}
+fn default_evolution_iteration_timeout() -> u64 {
+    300
+}
+fn default_evolution_run_timeout() -> u64 {
+    3_600
+}
+fn default_evolution_max_retries() -> u32 {
+    2
+}
+fn default_evolution_max_concurrent() -> usize {
+    1
+}
+
+impl Default for EvolutionSettings {
+    fn default() -> Self {
+        Self {
+            iterations: default_evolution_iterations(),
+            population_size: default_evolution_population(),
+            optimizer_model: String::new(),
+            eval_model: String::new(),
+            judge_model: String::new(),
+            max_skill_size: default_evolution_max_skill_size(),
+            max_tool_desc_size: default_evolution_max_tool_desc_size(),
+            max_growth: default_evolution_max_growth(),
+            eval_dataset_size: default_evolution_dataset_size(),
+            train_ratio: default_evolution_train_ratio(),
+            val_ratio: default_evolution_val_ratio(),
+            holdout_ratio: default_evolution_holdout_ratio(),
+            min_improvement: 0.0,
+            max_regression: default_evolution_max_regression(),
+            confidence_threshold: 0.0,
+            iteration_timeout_secs: default_evolution_iteration_timeout(),
+            run_timeout_secs: default_evolution_run_timeout(),
+            max_retries: default_evolution_max_retries(),
+            max_concurrent_jobs: default_evolution_max_concurrent(),
+            max_tokens: None,
+            max_cost_micros: None,
+            require_approval: true,
+            allow_session_history: false,
+        }
+    }
 }
 
 /// Identity and authorization settings.
@@ -427,6 +601,57 @@ impl Config {
         }
         let mut model_ids = std::collections::HashSet::new();
         let mut model_aliases = std::collections::HashSet::new();
+        // Self-evolution settings. A run that cannot be bounded is refused at load time.
+        if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
+            errs.push(ValidationError {
+                path: "evolution.iterations".into(),
+                message: "must be between 1 and 1000".into(),
+            });
+        }
+        if self.evolution.population_size == 0 || self.evolution.population_size > 64 {
+            errs.push(ValidationError {
+                path: "evolution.population_size".into(),
+                message: "must be between 1 and 64".into(),
+            });
+        }
+        if self.evolution.max_skill_size == 0 || self.evolution.max_tool_desc_size == 0 {
+            errs.push(ValidationError {
+                path: "evolution.max_skill_size".into(),
+                message: "the size limits must be greater than zero".into(),
+            });
+        }
+        if !(0.0..=1.0).contains(&self.evolution.max_growth) {
+            errs.push(ValidationError {
+                path: "evolution.max_growth".into(),
+                message: "must be between 0 and 1".into(),
+            });
+        }
+        let ratio_sum =
+            self.evolution.train_ratio + self.evolution.val_ratio + self.evolution.holdout_ratio;
+        if (ratio_sum - 1.0).abs() > 0.01 {
+            errs.push(ValidationError {
+                path: "evolution.holdout_ratio".into(),
+                message: "the train, val and holdout ratios must sum to 1".into(),
+            });
+        }
+        if self.evolution.eval_dataset_size == 0 {
+            errs.push(ValidationError {
+                path: "evolution.eval_dataset_size".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.evolution.max_concurrent_jobs == 0 {
+            errs.push(ValidationError {
+                path: "evolution.max_concurrent_jobs".into(),
+                message: "must be at least one".into(),
+            });
+        }
+        if self.evolution.max_regression < 0.0 {
+            errs.push(ValidationError {
+                path: "evolution.max_regression".into(),
+                message: "must not be negative".into(),
+            });
+        }
         for m in &self.models {
             if !model_ids.insert(m.id.clone()) {
                 errs.push(ValidationError {
@@ -1313,6 +1538,105 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_evolution_section_uses_the_same_defaults_as_a_missing_section() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let defaults = Config::default();
+        assert_eq!(config.evolution.iterations, defaults.evolution.iterations);
+        assert_eq!(
+            config.evolution.population_size,
+            defaults.evolution.population_size
+        );
+        assert_eq!(config.evolution.max_skill_size, 15_000);
+        assert_eq!(config.evolution.max_tool_desc_size, 500);
+        assert_eq!(config.evolution.max_growth, 0.2);
+        assert_eq!(config.evolution.eval_dataset_size, 20);
+        assert!(config.evolution.require_approval);
+        assert!(!config.evolution.allow_session_history);
+        // The default configuration is valid.
+        assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn the_evolution_section_is_read_from_the_configuration_file() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+
+            [evolution]
+            iterations = 3
+            population_size = 2
+            eval_model = "default-chat"
+            max_growth = 0.5
+            require_approval = false
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        assert_eq!(config.evolution.iterations, 3);
+        assert_eq!(config.evolution.population_size, 2);
+        assert_eq!(config.evolution.eval_model, "default-chat");
+        assert_eq!(config.evolution.max_growth, 0.5);
+        assert!(!config.evolution.require_approval);
+        assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn an_unusable_evolution_configuration_is_refused() {
+        let cases: &[(&str, &str)] = &[
+            ("iterations = 0\n", "evolution.iterations"),
+            ("population_size = 0\n", "evolution.population_size"),
+            ("max_growth = 2.0\n", "evolution.max_growth"),
+            ("max_skill_size = 0\n", "evolution.max_skill_size"),
+            ("eval_dataset_size = 0\n", "evolution.eval_dataset_size"),
+            ("max_concurrent_jobs = 0\n", "evolution.max_concurrent_jobs"),
+            ("max_regression = -1.0\n", "evolution.max_regression"),
+            (
+                "train_ratio = 0.5\nval_ratio = 0.5\nholdout_ratio = 0.5\n",
+                "evolution.holdout_ratio",
+            ),
+        ];
+        for (section, expected_path) in cases {
+            let raw = format!(
+                "[[providers]]\nid = \"openai\"\nkind = \"open_ai_compatible\"\n\
+                 base_url = \"https://api.openai.com/v1\"\napi_key = \"test\"\n\
+                 \n[evolution]\n{section}"
+            );
+            let config: Config = toml::from_str(&raw).unwrap();
+            let errors = config.validate();
+            assert!(
+                errors.iter().any(|error| error.path == *expected_path),
+                "expected an error on {expected_path}, got {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_evolution_setting_is_refused() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+
+            [evolution]
+            iterations = 3
+            iteration = 3
+        "#;
+        // The section denies unknown fields, so a typo is a load error rather than a
+        // silently ignored setting.
+        assert!(toml::from_str::<Config>(raw).is_err());
+    }
 
     #[test]
     fn missing_sections_use_the_same_defaults_as_empty_sections() {

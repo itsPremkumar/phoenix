@@ -104,6 +104,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0021_workforce_surface",
         include_str!("../../../migrations/0021_workforce_surface.sql"),
     ),
+    (
+        "0023_self_evolution",
+        include_str!("../../../migrations/0023_self_evolution.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

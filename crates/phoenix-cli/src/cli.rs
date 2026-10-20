@@ -59,8 +59,104 @@ pub enum Command {
     Worktree(WorktreeArgs),
     /// Manage Phoenix accounts, sessions and personal access tokens.
     Auth(AuthArgs),
+    /// Run and inspect self-evolution jobs.
+    Evolution(EvolutionArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix evolution`.
+#[derive(Debug, Args)]
+pub struct EvolutionArgs {
+    #[command(subcommand)]
+    pub command: EvolutionSubcommand,
+}
+
+/// The `phoenix evolution` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum EvolutionSubcommand {
+    /// List the evolution experiments.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one experiment.
+    Show {
+        /// The experiment's id.
+        experiment_id: String,
+    },
+    /// Show an experiment's candidates.
+    Candidates {
+        /// The experiment's id.
+        experiment_id: String,
+    },
+    /// Start an evolution run.
+    Start {
+        /// What to optimise: `skill`, `prompt` or `tool_description`.
+        #[arg(long, default_value = "skill")]
+        kind: String,
+        /// The artifact's name, such as a skill's name.
+        #[arg(long)]
+        name: String,
+        /// Where the evaluation examples come from: `synthetic` or `golden`.
+        #[arg(long)]
+        dataset_source: Option<String>,
+        /// A JSON file of golden evaluation examples.
+        #[arg(long)]
+        dataset: Option<String>,
+        /// How many iterations to run.
+        #[arg(long)]
+        iterations: Option<usize>,
+        /// How many candidates to generate per iteration.
+        #[arg(long)]
+        population_size: Option<usize>,
+        /// The current text of a prompt or tool-description target.
+        #[arg(long)]
+        baseline: Option<String>,
+    },
+    /// Approve a candidate.
+    Approve {
+        /// The experiment's id.
+        experiment_id: String,
+        /// The candidate to approve. The best candidate is used when omitted.
+        #[arg(long)]
+        candidate_id: Option<String>,
+        /// A note recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Promote an approved candidate.
+    Promote {
+        /// The experiment's id.
+        experiment_id: String,
+        /// The candidate to promote. The approved candidate is used when omitted.
+        #[arg(long)]
+        candidate_id: Option<String>,
+        /// A note recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Restore a previous version of a target.
+    Rollback {
+        /// The experiment's id.
+        experiment_id: String,
+        /// The version to restore. The previous version is used when omitted.
+        #[arg(long)]
+        version: Option<i64>,
+        /// A note recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Export an experiment's JSON report.
+    Report {
+        /// The experiment's id.
+        experiment_id: String,
+    },
+    /// Show the configured bounds.
+    Config,
+    /// List the artifacts that can be optimised.
+    Targets,
 }
 
 /// Arguments for `phoenix auth`.

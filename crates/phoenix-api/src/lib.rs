@@ -45,6 +45,12 @@ pub struct AppState {
     pub(crate) tools: ToolRegistry,
     pub(crate) plugin_statuses: Vec<PluginStatus>,
     pub(crate) memory: MemoryService,
+    /// The universal provider abstraction.
+    ///
+    /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
+    /// the configured cloud and local models, the circuit breaker and the usage accounting
+    /// with the agent runtime.
+    pub(crate) models: ModelRouter,
     /// Identity and authorization.
     pub(crate) auth: AuthService,
 }
@@ -252,6 +258,7 @@ pub fn router_with_plugin_status(
         .merge(routes::threads::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
+        .merge(routes::evolution::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
@@ -277,10 +284,11 @@ pub fn router_with_plugin_status(
         .with_state(AppState {
             store: store.clone(),
             config: config.clone(),
-            agent: AgentRunner::new(store.clone(), config, model_router, tools.clone()),
+            agent: AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone()),
             tools,
             plugin_statuses,
             memory,
+            models: model_router,
             auth,
         });
     app
