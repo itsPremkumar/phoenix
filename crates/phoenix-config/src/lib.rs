@@ -15,6 +15,13 @@ use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
 use phoenix_security::Secret;
 
+pub mod profile;
+
+pub use profile::{
+    apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
+    ProviderProfileRegistry, BUILTIN_PROFILES,
+};
+
 /// Custom (de)serialization for credentials in config files: resolves env/file references on
 /// load, redacts on save.
 pub mod serde_secret {
@@ -103,6 +110,9 @@ pub struct Config {
     /// a narrow view of the catalogue.
     #[serde(default)]
     pub toolsets: BTreeMap<String, ToolsetConfig>,
+    /// Operator-defined provider profiles. A profile replaces the built-in of the same name.
+    #[serde(default)]
+    pub provider_profiles: BTreeMap<String, profile::ProviderProfileConfig>,
 }
 
 /// An operator-defined toolset.
@@ -805,6 +815,19 @@ impl Config {
                 }
             }
         }
+        // A provider that names a profile nobody defines would silently send its traffic
+        // somewhere else, so the name is checked at load time.
+        let profiles = self.provider_profiles();
+        for provider in &self.providers {
+            if let Some(name) = &provider.profile {
+                if profiles.get(name).is_none() {
+                    errs.push(ValidationError {
+                        path: format!("providers.{}.profile", provider.id),
+                        message: format!("`{name}` is not a known provider profile"),
+                    });
+                }
+            }
+        }
         // Self-evolution settings. A run that cannot be bounded is refused at load time.
         if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
             errs.push(ValidationError {
@@ -1192,6 +1215,41 @@ pub const LMSTUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
+    /// The provider profile catalogue: the built-in profiles with the operator's own
+    /// layered over them.
+    ///
+    /// An operator's profile replaces the built-in of the same name, so a local gateway is
+    /// described exactly like a hosted provider.
+    pub fn provider_profiles(&self) -> ProviderProfileRegistry {
+        let mut registry = ProviderProfileRegistry::builtin();
+        for profile in self.provider_profiles.values() {
+            registry.register(profile.clone());
+        }
+        registry
+    }
+
+    /// Apply the provider profiles to the configured providers.
+    ///
+    /// A provider that names a profile takes its base URL and wire protocol from it, unless
+    /// the operator set those explicitly. A provider that names a profile nobody defines is
+    /// a configuration error: a silent fallback would send the operator's traffic to the
+    /// wrong place.
+    pub fn resolve_providers(&self) -> Result<Vec<ProviderConfig>, String> {
+        let registry = self.provider_profiles();
+        let mut resolved = Vec::with_capacity(self.providers.len());
+        for provider in &self.providers {
+            let mut provider = provider.clone();
+            if let Some(name) = &provider.profile {
+                let profile = registry.get(name).ok_or_else(|| {
+                    format!("`{name}` is not a known provider profile")
+                })?;
+                apply_profile(&mut provider, profile)?;
+            }
+            resolved.push(provider);
+        }
+        Ok(resolved)
+    }
+
     /// Resolve a model name to a configured model id, accepting ids and aliases.
     pub fn resolve_model_id(&self, name: &str) -> Option<String> {
         if self.models.iter().any(|model| model.id == name) {
@@ -1350,6 +1408,12 @@ pub struct ProviderConfig {
     /// `OpenAiCompatible` providers; other kinds have fixed shapes.
     #[serde(default)]
     pub wire_api: WireApi,
+    /// The provider profile to take the base URL and the wire protocol from.
+    ///
+    /// A profile is a *default*: a field the operator set explicitly always wins. An
+    /// operator-defined profile replaces the built-in of the same name.
+    #[serde(default)]
+    pub profile: Option<String>,
     #[serde(default)]
     pub base_url: String,
     #[serde(default, with = "serde_secret")]
@@ -1369,6 +1433,7 @@ impl Default for ProviderConfig {
             enabled: true,
             kind: ProviderKind::OpenAiCompatible,
             wire_api: WireApi::default(),
+            profile: None,
             base_url: String::new(),
             api_key: Secret::new(String::new()),
             timeout_ms: default_timeout_ms(),
@@ -2484,6 +2549,106 @@ read_only = true
             .validate()
             .iter()
             .any(|error| error.path == "toolsets.mine"));
+    }
+
+    #[test]
+    fn a_provider_takes_its_base_url_from_its_profile() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-openai".into(),
+            profile: Some("openai".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(
+            resolved[0].base_url,
+            "https://api.openai.com/v1",
+            "the profile's base URL should have been applied"
+        );
+    }
+
+    #[test]
+    fn an_explicit_base_url_beats_the_profile() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-openai".into(),
+            profile: Some("openai".into()),
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:8080/v1");
+    }
+
+    #[test]
+    fn a_profile_sets_the_provider_kind_for_a_non_openai_wire() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-anthropic".into(),
+            profile: Some("anthropic".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].kind, ProviderKind::Anthropic);
+    }
+
+    #[test]
+    fn an_unknown_profile_is_refused() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "mystery".into(),
+            profile: Some("nope".into()),
+            ..Default::default()
+        });
+        assert!(config.resolve_providers().is_err());
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "providers.mystery.profile"));
+    }
+
+    #[test]
+    fn an_operator_profile_replaces_a_builtin_one() {
+        let mut config = Config::default();
+        config.provider_profiles.insert(
+            "openai".to_string(),
+            profile::ProviderProfile {
+                name: "openai".into(),
+                display_name: "My gateway".into(),
+                description: String::new(),
+                aliases: Vec::new(),
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+                models_url: None,
+                auth_type: profile::AuthType::None,
+                env_vars: Vec::new(),
+                wire_api: profile::ProfileWireApi::ChatCompletions,
+                signup_url: None,
+                hidden: false,
+                supports_health_check: false,
+                supports_model_listing: false,
+                supports_vision: false,
+                default_model: None,
+            },
+        );
+        config.providers.push(ProviderConfig {
+            id: "gateway".into(),
+            profile: Some("openai".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:9/v1");
+    }
+
+    #[test]
+    fn a_provider_without_a_profile_is_untouched() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "custom".into(),
+            base_url: "http://127.0.0.1:7/v1".into(),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:7/v1");
     }
 
     #[test]

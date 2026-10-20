@@ -41,9 +41,14 @@ impl ModelRouter {
         usage_sink: Option<Arc<dyn UsageSink>>,
         metrics: Option<Arc<Metrics>>,
     ) -> PResult<Self> {
+        // The provider profiles are resolved first: a provider that names a profile takes
+        // its base URL and wire protocol from it.
+        let resolved = config
+            .resolve_providers()
+            .map_err(|error| PhoenixError::Config(error))?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
-        for cfg in adapter_configs(&config.providers) {
+        for cfg in adapter_configs(&resolved) {
             let adapter = Arc::new(ProviderAdapter::new(cfg.clone())?);
             let id = cfg.id.clone();
             providers.insert(
@@ -55,7 +60,7 @@ impl ModelRouter {
             );
             breakers.insert(id, CircuitBreaker::new(3, Duration::from_secs(30)));
         }
-        let registry = Arc::new(ModelRegistry::build(&config.models, &config.providers));
+        let registry = Arc::new(ModelRegistry::build(&config.models, &resolved));
         Ok(Self {
             providers: Arc::new(providers),
             registry,

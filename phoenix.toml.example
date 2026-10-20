@@ -107,6 +107,23 @@ base_url = "https://api.openai.com/v1"
 # `phoenix login --provider NAME`) or a literal value.
 api_key = "env:OPENAI_API_KEY"
 
+# A provider profile supplies the base URL and the wire protocol, so a provider entry can
+# be three lines. A profile is a *default*: an explicit `base_url`, `kind` or `wire_api`
+# always wins. List the catalogue with `phoenix models providers`.
+# [[providers]]
+# id = "anthropic"
+# profile = "anthropic"
+# api_key = "env:ANTHROPIC_API_KEY"
+
+# An operator-defined provider profile replaces the built-in of the same name.
+# [provider_profiles.my-gateway]
+# display_name = "My gateway"
+# description = "A local OpenAI-compatible gateway."
+# base_url = "http://127.0.0.1:8080/v1"
+# auth_type = "none"
+# wire_api = "chat_completions"
+# env_vars = []
+
 # Keyless local providers. `phoenix exec --oss` selects Ollama; `--local-provider lmstudio`
 # selects LM Studio. Both synthesize the provider and its default model on demand.
 # [[providers]]

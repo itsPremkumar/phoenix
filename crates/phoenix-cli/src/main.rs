@@ -120,13 +120,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Models(args)) => {
-            let json = matches!(
-                args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
-                    json: true
-                }))
-            );
-            match models::list(json) {
+            let (json, providers) = match &args.command {
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json })) => (*json, false),
+                Some(cli::ModelsSubcommand::Providers(cli::ModelsListArgs { json })) => {
+                    (*json, true)
+                }
+                None => (false, false),
+            };
+            let outcome = if providers {
+                models::providers(json)
+            } else {
+                models::list(json)
+            };
+            match outcome {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     eprintln!("error: {error}");

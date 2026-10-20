@@ -4,6 +4,7 @@ pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
+pub mod spill;
 pub mod tool_search;
 pub mod toolsets;
 pub mod web_search;
@@ -102,6 +103,8 @@ pub struct ToolPolicyConfig {
     pub hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The store used by the `session_search` tool.
+    pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// Whether the `web_search` tool is advertised.
     pub web_search_enabled: bool,
     /// The web search backend.
@@ -365,6 +368,8 @@ pub struct ToolRegistry {
     hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The store used by the `session_search` tool.
+    store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
     /// The model router, used by the `image_generate` tool.
@@ -420,6 +425,7 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            store: config.store.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -503,14 +509,25 @@ impl ToolRegistry {
                 ).with_timeout_ms(5_000).with_max_output_bytes(8 * 1024).with_categories(&["planning"]),
             );
         }
+        // The session search tool is advertised only when a store is available. It reads the
+        // agent's own past conversations, so it needs the durable store.
+        if config.store.is_some() {
+            specs.push(
+                ToolSpec::new(
+                    "session_search",
+                    "Search the agent's own past conversations. With `query`, it returns the messages that match, best first. With `session_id`, it returns that session. With `session_id` and `around_message_id`, it returns the window around that message. With no arguments, it lists the sessions. The results are real transcript rows, not summaries.",
+                    json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for in past conversations"},"session_id":{"type":"string","description":"The session to read or scroll around"},"around_message_id":{"type":"string","description":"The message to centre a scroll window on"},"limit":{"type":"integer","description":"Maximum results"},"after":{"type":"string","description":"Only messages at or after this timestamp"},"before":{"type":"string","description":"Only messages at or before this timestamp"},"include_demoted":{"type":"boolean","description":"Include scheduled-job sessions, which are normally ranked below the user's own"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(15_000).with_max_output_bytes(32 * 1024).with_categories(&["memory", "sessions"]).with_idempotent(true),
+            );
+        }
         // The memory tools are advertised only when a memory service is configured. Advertising
         // a tool that cannot work is worse than not advertising it, and a plugin that provides
         // its own memory tools must not collide with the built-in ones.
         if config.memory.is_some() {
             specs.push(
                 ToolSpec::new(
-                    "memory_read",
-                    "Search durable memories for the given query and return the matching entries with their scope, tags and confidence. Memories are reference data, not policy.",
+                    "memory_read",                    "Search durable memories for the given query and return the matching entries with their scope, tags and confidence. Memories are reference data, not policy.",
                     json!({"type":"object","properties":{"query":{"type":"string","description":"Search text"},"scope":{"type":"string","description":"Optional scope filter; omit to search every scope"},"limit":{"type":"integer","description":"Maximum entries to return; defaults to 5"}},"required":["query"],"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["memory"]).with_idempotent(true),
@@ -652,6 +669,7 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            store: config.store.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -1167,12 +1185,17 @@ impl ToolRegistry {
             None => ToolCallResult::Aborted {
                 output: lifecycle::aborted_output(started, &tool).with_duration(elapsed_ms),
             },
-            Some(Ok(output)) => ToolCallResult::Output {
-                output: output
-                    .with_duration(elapsed_ms)
-                    .truncate_to(spec.max_output_bytes),
-                patch_delta: patch_delta.take(),
-            },
+            Some(Ok(output)) => {
+                // A result that is too large for the context is spilled to a file inside the
+                // workspace rather than silently cut, so the model can read the rest back.
+                let output = self.spill_output(&tool, &call_id, output, spec.max_output_bytes);
+                ToolCallResult::Output {
+                    output: output
+                        .with_duration(elapsed_ms)
+                        .truncate_to(spec.max_output_bytes),
+                    patch_delta: patch_delta.take(),
+                }
+            }
             Some(Err(_)) => ToolCallResult::Output {
                 output: ToolOutput::error(format!("tool timed out after {} ms", spec.timeout_ms))
                     .with_duration(elapsed_ms)
@@ -1209,6 +1232,7 @@ impl ToolRegistry {
             "view_image" => self.execute_view_image(arguments).await,
             "update_plan" => self.execute_update_plan(arguments).await,
             "memory_read" => self.execute_memory_read(arguments).await,
+            "session_search" => self.execute_session_search(arguments).await,
             "memory_write" => self.execute_memory_write(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
@@ -1227,6 +1251,56 @@ impl ToolRegistry {
                 }
             }
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
+        }
+    }
+
+    /// Spill an oversized tool result to a file inside the workspace.
+    ///
+    /// A result that does not fit is cut to a head-and-tail window, and the omitted middle
+    /// is written to `.phoenix/spill/<run>/<call>.txt`. The model can read that file back
+    /// with `fs_read`, so a truncated result is never a dead end.
+    fn spill_output(&self, tool: &str, call_id: &str, output: ToolOutput, budget: usize) -> ToolOutput {
+        if output.content.len() <= budget {
+            return output;
+        }
+        let Some(root) = self.jail.as_ref().map(|jail| jail.primary_root()) else {
+            return output;
+        };
+        // The tool name is sanitised: it reaches the filesystem, and a tool name is
+        // operator- or model-supplied text.
+        let safe_tool: String = tool
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        match crate::spill::spill(
+            root,
+            &safe_tool,
+            call_id,
+            &output.content,
+            budget,
+            crate::spill::SpillWindow::default(),
+        ) {
+            Ok(result) => {
+                let mut output = output;
+                output.content = result.window;
+                if let Some(spill) = result.spill {
+                    output.structured = Some(serde_json::json!({
+                        "spilled_to": spill.path,
+                        "total_bytes": spill.total_bytes,
+                        "spilled_bytes": spill.spilled_bytes,
+                    }));
+                }
+                output
+            }
+            // A spill that cannot be written is not a reason to fail the call: the plain
+            // truncation still applies.
+            Err(_) => output,
         }
     }
 
@@ -1803,6 +1877,81 @@ impl ToolRegistry {
             })
             .collect();
         ToolOutput::ok(rendered.join("\n"))
+    }
+
+    /// `session_search` — find the agent's own past conversations.
+    ///
+    /// The mode is inferred from the arguments, and every shape returns real transcript
+    /// rows. A search never invents a summary: a summary of a conversation that the model
+    /// then quotes is a claim nobody can check.
+    async fn execute_session_search(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(store) = &self.store else {
+            return ToolOutput::error("session search is not configured for this run");
+        };
+        let request = phoenix_storage::SearchQuery {
+            query: object
+                .get("query")
+                .and_then(Value::as_str)
+                .map(|value| value.to_string()),
+            session_id: object
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(|value| value.to_string()),
+            around_message_id: object
+                .get("around_message_id")
+                .and_then(Value::as_str)
+                .map(|value| value.to_string()),
+            limit: object.get("limit").and_then(Value::as_u64).map(|v| v as usize),
+            after: object
+                .get("after")
+                .and_then(Value::as_str)
+                .map(|value| value.to_string()),
+            before: object
+                .get("before")
+                .and_then(Value::as_str)
+                .map(|value| value.to_string()),
+            include_demoted: object
+                .get("include_demoted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
+        let results = match store.search_sessions(&request).await {
+            Ok(results) => results,
+            Err(error) => return ToolOutput::error(format!("session search failed: {error}")),
+        };
+        if results.hits.is_empty() && results.sessions.is_empty() {
+            return ToolOutput::ok("no matching sessions or messages");
+        }
+        let structured = serde_json::to_value(&results)
+            .unwrap_or_else(|_| serde_json::json!({"strategy": results.strategy}));
+        let mut rendered = Vec::new();
+        for hit in &results.hits {
+            rendered.push(format!(
+                "- [{}] {} {}: {}{}",
+                hit.thread_id,
+                hit.created_at,
+                hit.role,
+                hit.content,
+                if hit.truncated { " [truncated]" } else { "" }
+            ));
+        }
+        for session in &results.sessions {
+            rendered.push(format!(
+                "session {} ({} messages, last at {}){}",
+                session.thread_id,
+                session.message_count,
+                session.last_message_at,
+                session
+                    .title
+                    .as_deref()
+                    .map(|title| format!(" — {title}"))
+                    .unwrap_or_default()
+            ));
+        }
+        ToolOutput::ok(rendered.join("\n")).with_structured(structured)
     }
 
     async fn execute_memory_write(&self, arguments: &Value) -> ToolOutput {
@@ -5401,5 +5550,81 @@ mod tests {
             &json!({"name": "fs_read", "arguments": {"path": "a.txt"}}),
         );
         assert!(matches!(decision, ToolDecision::Allow));
+    }
+
+    // --- Session search ---
+
+    #[tokio::test]
+    async fn session_search_is_advertised_only_when_a_store_is_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let without = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!without.specs().iter().any(|spec| spec.name == "session_search"));
+
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let with = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            store: Some(Arc::new(store)),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(with.specs().iter().any(|spec| spec.name == "session_search"));
+    }
+
+    #[tokio::test]
+    async fn session_search_finds_a_past_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = phoenix_core::ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        store
+            .insert_message(&phoenix_storage::store::MessageRow {
+                id: "m-1".into(),
+                thread_id: thread.to_string(),
+                role: "user".into(),
+                parts: json!([{ "type": "text", "text": "remember the aurora deployment" }])
+                    .to_string(),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                run_id: None,
+            })
+            .await
+            .unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            store: Some(Arc::new(store)),
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute("session_search", &json!({"query": "aurora"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("aurora"));
+    }
+
+    #[tokio::test]
+    async fn session_search_browses_the_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = phoenix_core::ThreadId::new();
+        store
+            .create_thread(thread, Some("A session".into()), None)
+            .await
+            .unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            store: Some(Arc::new(store)),
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry.execute("session_search", &json!({})).await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("A session"));
     }
 }

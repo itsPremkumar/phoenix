@@ -12,6 +12,9 @@ pub mod types;
 pub use adapters::{AdapterConfig, ProviderAdapter};
 pub use circuit::CircuitBreaker;
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
+pub use phoenix_config::{
+    AuthType, ProfileWireApi, ProviderProfile, ProviderProfileRegistry, BUILTIN_PROFILES,
+};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use router::ModelRouter;

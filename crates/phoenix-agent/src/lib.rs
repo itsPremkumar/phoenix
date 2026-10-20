@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+pub mod compaction;
 pub mod context_files;
 pub mod personality;
 pub use approvals::{
@@ -2206,25 +2207,31 @@ impl AgentRunner {
         // are replaced by a summary and only the recent window is sent. The summary is
         // written by the model when one is available; the deterministic transcript
         // extraction is the fallback, so compaction never depends on a provider.
+        //
+        // The order is the point: old tool results are pruned first, without a model call,
+        // because they are most of the bulk and the cheapest thing to lose. Only what is
+        // left is summarized.
         let mut compaction_summary: Option<String> = None;
         let threshold = self.config.agent.compaction_threshold;
         let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
-        if threshold > 0 && history.len() > threshold && history.len() > keep_recent {
-            let split_at = history.len() - keep_recent;
-            let older = history[..split_at].to_vec();
-            let recent = history[split_at..].to_vec();
-            let (summary, model_written) = self
-                .summarize_for_compaction(&older, &model_id, run_id)
-                .await;
-            let _ =
-                append_compaction_event(&self.store, run_id, &summary, older.len(), model_written)
+        if threshold > 0 && history.len() > threshold {
+            if let Some(plan) = compaction::plan(&history, keep_recent, compaction::DEFAULT_PROTECTED_HEAD)
+            {
+                let older_count = plan.summarized.len();
+                let (summary, model_written) = self
+                    .summarize_for_compaction(&plan.summarized, &model_id, run_id)
                     .await;
-            compaction_summary = Some(summary.clone());
-            history = vec![Message::system(format!(
-                "Summary of {older_count} earlier messages in this conversation:\n{summary}",
-                older_count = older.len()
-            ))];
-            history.extend(recent);
+                let _ =
+                    append_compaction_event(&self.store, run_id, &summary, older_count, model_written)
+                        .await;
+                compaction_summary = Some(summary.clone());
+                let mut compacted = vec![Message::system(format!(
+                    "Summary of {older_count} earlier messages in this conversation:\n{summary}",
+                    older_count = older_count
+                ))];
+                compacted.extend(plan.kept);
+                history = compacted;
+            }
         }
         let memory_context = if self.config.memory.retrieval_enabled {
             let query = history
@@ -3031,16 +3038,25 @@ impl AgentRunner {
         model_id: &str,
         run_id: RunId,
     ) -> (String, bool) {
-        let fallback = summarize_history(older);
-        let transcript = summarize_history(older);
+        let fallback = compaction::deterministic_summary(older);
+        let transcript = compaction::deterministic_summary(older);
+        // A turn that was mostly tool output gets the tool-heavy prompt, which asks for
+        // what was looked at and what was changed rather than for a narrative.
+        let tool_heavy = older
+            .iter()
+            .filter(|message| message.role == Role::Tool)
+            .count()
+            * 2
+            > older.len();
+        let system = if tool_heavy {
+            compaction::TOOL_HEAVY_SUMMARY_PROMPT
+        } else {
+            compaction::SUMMARY_SYSTEM_PROMPT
+        };
         let request = phoenix_models::ChatRequest::new(
             model_id.to_string(),
             vec![
-                phoenix_core::Message::system(
-                    "You summarize a conversation so it can continue without the earlier \
-                     turns. Keep decisions, file names, commands and open questions. Answer \
-                     with the summary only.",
-                ),
+                phoenix_core::Message::system(system),
                 phoenix_core::Message::user(transcript),
             ],
         );

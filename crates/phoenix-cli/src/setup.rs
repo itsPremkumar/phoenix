@@ -74,6 +74,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .first()
             .map(|root| root.join(".phoenix").join("outputs")),
         memory: None,
+        store: None,
         enabled_toolsets: config.tools.enabled_toolsets.clone(),
         disabled_toolsets: config.tools.disabled_toolsets.clone(),
         tool_search: tool_search_config(config)?,
@@ -300,6 +301,9 @@ pub async fn build_tooling(
     tool_policy.memory = Some(std::sync::Arc::new(phoenix_memory::MemoryService::new(
         std::sync::Arc::new(store.clone()),
     )));
+    // The store backs the `session_search` tool, which reads the agent's own past
+    // conversations.
+    tool_policy.store = Some(std::sync::Arc::new(store.clone()));
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

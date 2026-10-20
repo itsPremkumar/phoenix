@@ -176,6 +176,7 @@ pub fn router_with_plugin_status(
         .route("/api/tools/visible", get(list_visible_tools))
         .route("/api/toolsets", get(list_toolsets))
         .route("/api/learning/graph", get(list_learning_graph))
+        .route("/api/sessions/search", get(search_sessions))
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
         .route("/api/memory", get(search_memory).post(create_memory))
@@ -471,7 +472,40 @@ async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
 
 /// The learning graph: the skills and memories the agent has accumulated, and how they
 /// relate.
-async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
+/// Search the agent's own past conversations.
+///
+/// The mode is inferred from the query string: a `query` searches, a `session_id` reads,
+/// a `session_id` with `around_message_id` scrolls, and no arguments browse.
+async fn search_sessions(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<SessionSearchParams>,
+) -> Json<Value> {
+    let request = phoenix_storage::SearchQuery {
+        query: params.query,
+        session_id: params.session_id,
+        around_message_id: params.around_message_id,
+        limit: params.limit.map(|value| value as usize),
+        after: params.after,
+        before: params.before,
+        include_demoted: params.include_demoted.unwrap_or(false),
+    };
+    match state.store.search_sessions(&request).await {
+        Ok(results) => Json(json!({"data": results})),
+        Err(error) => Json(json!({"error": error.to_string()})),
+    }
+}
+
+/// The query parameters of a session search.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct SessionSearchParams {
+    pub query: Option<String>,
+    pub session_id: Option<String>,
+    pub around_message_id: Option<String>,
+    pub limit: Option<u64>,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub include_demoted: Option<bool>,
+}async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
     let Some(root) = state
         .config
         .security

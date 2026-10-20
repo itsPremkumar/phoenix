@@ -633,6 +633,8 @@ pub struct ModelsArgs {
 pub enum ModelsSubcommand {
     /// List configured models.
     List(ModelsListArgs),
+    /// List the provider profile catalogue.
+    Providers(ModelsListArgs),
 }
 
 #[derive(Debug, Args)]

@@ -30,8 +30,8 @@ name, a file path, or a recorded run. No exceptions.
 | 1.6 | Memory nudge (every N turns) | `agent/turn_context.py:758` | `crates/phoenix-learning/src/nudge.rs` | IMPLEMENTED | rides the user message, never the system prompt |
 | 1.7 | Skill nudge (every N turns) | `agent/agent_init.py:1388` | `crates/phoenix-learning/src/nudge.rs` | IMPLEMENTED | 7 tests in `phoenix_learning::nudge` |
 | 1.8 | `MEMORY.md` / `USER.md` dual store | `tools/memory_tool_store.py` | `crates/phoenix-learning/src/store.rs` | IMPLEMENTED | 11 tests; capped on write; frozen snapshot |
-| 1.9 | FTS5 session index | `hermes_state_fts.py` | `crates/phoenix-search/` | NOT_STARTED | — |
-| 1.10 | `session_search` tool | `tools/session_search_tool.py` | `crates/phoenix-search/src/tool.rs` | NOT_STARTED | — |
+| 1.9 | FTS5 session index | `hermes_state_fts.py` | `migrations/0026_session_search.sql` | IMPLEMENTED | external-content FTS5; triggers; rebuild drops them first |
+| 1.10 | `session_search` tool | `tools/session_search_tool.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | discovery/scroll/read/browse; no LLM calls |
 | 1.11 | Learning graph / journey | `agent/learning_graph.py` | `crates/phoenix-learning/src/graph.rs` | IMPLEMENTED | 9 tests; `/api/learning/graph`; `phoenix learn graph` |
 | 1.12 | Skill usage telemetry | `tools/skill_usage.py` | `crates/phoenix-learning/src/usage.rs` | PARTIAL | `.phoenix-skill-library.json` counters |
 
@@ -42,7 +42,7 @@ name, a file path, or a recorded run. No exceptions.
 | 2.1 | Toolset system | `toolsets.py` | `crates/phoenix-tools/src/toolsets.rs` | IMPLEMENTED | 8 tests; `/api/toolsets`; `[tools] enabled_toolsets` |
 | 2.2 | Progressive tool disclosure | `tools/tool_search.py` | `crates/phoenix-tools/src/tool_search.rs` | IMPLEMENTED | 9 tests; `tool_search`/`tool_describe`/`tool_call` |
 | 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | PARTIAL | inline `match` at `crates/phoenix-tools/src/lib.rs:1045` |
-| 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | NOT_STARTED | — |
+| 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | IMPLEMENTED | head+tail window; the overflow is recoverable with `fs_read` |
 | 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/todo.rs` | NOT_STARTED | — |
 | 2.6 | `clarify` | `tools/` | `crates/phoenix-tools/src/clarify.rs` | NOT_STARTED | — |
 | 2.7 | `execute_code` kernel | `tools/code_execution_tool.py` | `crates/phoenix-tools/src/code_exec.rs` | NOT_STARTED | — |
@@ -74,8 +74,8 @@ name, a file path, or a recorded run. No exceptions.
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 4.1 | `ProviderProfile` registry | `providers/base.py` | `crates/phoenix-models/src/profile.rs` | NOT_STARTED | — |
-| 4.2 | 26 bundled provider profiles | `plugins/model-providers/` | `crates/phoenix-models/profiles/` | NOT_STARTED | — |
+| 4.1 | `ProviderProfile` registry | `providers/base.py` | `crates/phoenix-config/src/profile.rs` | IMPLEMENTED | the catalogue is TOML; `[[providers]] profile = "..."` |
+| 4.2 | 26 bundled provider profiles | `plugins/model-providers/` | `crates/phoenix-config/profiles/providers.toml` | PARTIAL | 18 shipped; the loader takes any number |
 | 4.3 | Credential pool | `agent/credential_pool.py` | `crates/phoenix-models/src/credentials.rs` | NOT_STARTED | — |
 | 4.4 | Auxiliary LLM routing | `agent/auxiliary_client.py` | `crates/phoenix-models/src/auxiliary.rs` | NOT_STARTED | — |
 | 4.5 | Model switching mid-session | `hermes_cli/model_switch.py` | `crates/phoenix-cli/src/model.rs` | PARTIAL | `-m` at start only |

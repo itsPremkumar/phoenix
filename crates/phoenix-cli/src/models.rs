@@ -51,3 +51,44 @@ pub fn list(json: bool) -> Result<()> {
     }
     Ok(())
 }
+
+/// Run `phoenix models providers` — the provider profile catalogue.
+pub fn providers(json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let registry = config.provider_profiles();
+    if json {
+        let payload = serde_json::json!({
+            "providers": registry.all().iter().map(|profile| serde_json::json!({
+                "name": profile.name,
+                "display_name": profile.label(),
+                "description": profile.description,
+                "base_url": profile.base_url,
+                "auth_type": profile.auth_type.as_str(),
+                "env_vars": profile.env_vars,
+                "wire_api": profile.wire_api.as_str(),
+                "aliases": profile.aliases,
+                "hidden": profile.hidden,
+                "default_model": profile.default_model,
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    println!(
+        "{:<20} {:<22} {:<22} {}",
+        "NAME", "BASE URL", "AUTH", "ENV"
+    );
+    for profile in registry.all() {
+        println!(
+            "{:<20} {:<22} {:<22} {}",
+            profile.name,
+            profile.base_url.clone().unwrap_or_else(|| "-".into()),
+            profile.auth_type.as_str(),
+            profile.env_vars.join(", ")
+        );
+    }
+    if registry.all().is_empty() {
+        println!("(no provider profiles)");
+    }
+    Ok(())
+}
