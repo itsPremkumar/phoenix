@@ -16,7 +16,7 @@ use phoenix_storage::{MemoryRow, PendingMemoryProposalRow, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
-use crate::policy::{MemoryState, Provenance, ProvenanceSource, RelationKind};
+use crate::policy::{Affect, MemoryState, Provenance, ProvenanceSource, RelationKind};
 use crate::types::MemoryType;
 
 /// Classification of a stored memory.
@@ -87,6 +87,8 @@ pub struct MemoryItem {
     pub importance: f64,
     /// How unsure the system is about the record, in `[0, 1]`.
     pub uncertainty: f64,
+    /// The emotional tone of the record.
+    pub affect: Affect,
     /// The lifecycle state of the record.
     pub state: MemoryState,
     /// The chain of sources that produced the record.
@@ -101,6 +103,12 @@ pub struct MemoryItem {
     pub accessed_at: Option<String>,
     /// How often the record has been retrieved.
     pub access_count: i64,
+    /// How many times a procedure was followed successfully.
+    pub success_count: i64,
+    /// How many times a procedure was followed unsuccessfully.
+    pub failure_count: i64,
+    /// When the record was last used. This resets its decay.
+    pub last_reinforced_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     pub expires_at: Option<String>,
@@ -139,11 +147,10 @@ pub struct MemoryContext {
 }
 
 /// Optional embedder used to rerank keyword candidates semantically.
-#[async_trait::async_trait]
-pub trait Embedder: Send + Sync {
-    /// Returns a single embedding vector for the given text.
-    async fn embed(&self, text: &str) -> Result<Vec<f32>>;
-}
+///
+/// The trait lives in `phoenix-models`, beside the other provider abstractions, and is
+/// re-exported here so the memory crate's callers have one import.
+pub use phoenix_models::embeddings::Embedder;
 
 /// Cosine similarity between two equal-length vectors.
 pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
@@ -200,6 +207,8 @@ pub struct MemoryWrite {
     pub provenance: Provenance,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
+    /// The emotional tone of the record.
+    pub affect: Affect,
     pub expires_at: Option<String>,
 }
 
@@ -244,6 +253,8 @@ pub struct MemoryService {
     store: Arc<Store>,
     embedder: Option<Arc<dyn Embedder>>,
     retention_days: Option<u64>,
+    /// Whether a record fades when it is not used.
+    decay_enabled: bool,
 }
 
 impl MemoryService {
@@ -252,7 +263,22 @@ impl MemoryService {
             store,
             embedder: None,
             retention_days: None,
+            decay_enabled: true,
         }
+    }
+
+    /// Turn the forgetting curve on or off.
+    ///
+    /// With the curve off, every record keeps its full strength and a memory store
+    /// behaves like an append-only log.
+    pub fn with_decay_enabled(mut self, enabled: bool) -> Self {
+        self.decay_enabled = enabled;
+        self
+    }
+
+    /// Whether records fade when they are not used.
+    pub fn decay_enabled(&self) -> bool {
+        self.decay_enabled
     }
 
     /// Apply the configured lifetime to newly written memory. Zero disables expiry.
@@ -326,6 +352,8 @@ impl MemoryService {
                                 expires_at: row.expires_at.clone(),
                                 valid_from: row.valid_from.clone(),
                                 valid_to: row.valid_to.clone(),
+                                affect_valence: Some(row.affect_valence),
+                                affect_arousal: Some(row.affect_arousal),
                             },
                         )
                         .await?;
@@ -347,6 +375,7 @@ impl MemoryService {
 
         // The vector half of hybrid retrieval is best-effort: a record without an
         // embedding is still fully retrievable by keyword.
+        let mut row = row;
         if let Some(embedder) = &self.embedder {
             if let Ok(vector) = embedder.embed(&row.content).await {
                 if !vector.is_empty() {
@@ -354,6 +383,10 @@ impl MemoryService {
                         .store
                         .set_memory_record_embedding(&row.id, &vector, "embedder")
                         .await;
+                    // The returned record must show the vector it actually carries.
+                    row.embedding_dim = Some(vector.len() as i64);
+                    row.embedding_model = Some("embedder".to_string());
+                    row.embedding = Some(phoenix_storage::memory_records::encode_embedding(&vector));
                 }
             }
         }
@@ -436,6 +469,7 @@ impl MemoryService {
         if source_kind.trim().is_empty() || source_kind.len() > 64 {
             return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
         }
+        let affect = request.affect.clamped();
 
         let now = chrono::Utc::now();
         let created_at = now.to_rfc3339();
@@ -485,6 +519,11 @@ impl MemoryService {
             embedding: None,
             embedding_dim: None,
             embedding_model: None,
+            affect_valence: affect.valence,
+            affect_arousal: affect.arousal,
+            success_count: 0,
+            failure_count: 0,
+            last_reinforced_at: None,
         })
     }
 
@@ -867,10 +906,34 @@ impl MemoryService {
         relation: RelationKind,
         weight: f64,
     ) -> Result<String> {
+        self.link_with_validity(from_id, to_id, relation, weight, None, None)
+            .await
+    }
+
+    /// Link two records, with an interval during which the edge holds.
+    ///
+    /// A temporal edge is how the system answers "what did the agent believe then":
+    /// the edge is history, and a recall about the present must not follow it.
+    pub async fn link_with_validity(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        relation: RelationKind,
+        weight: f64,
+        valid_from: Option<&str>,
+        valid_to: Option<&str>,
+    ) -> Result<String> {
         if from_id == to_id {
             return Err(PhoenixError::Invalid(
                 "a memory record cannot be linked to itself".into(),
             ));
+        }
+        if let (Some(from), Some(to)) = (valid_from, valid_to) {
+            if from > to {
+                return Err(PhoenixError::Invalid(
+                    "a relation's validity interval ends before it begins".into(),
+                ));
+            }
         }
         let id = MemoryId::new().to_string();
         self.store
@@ -881,6 +944,8 @@ impl MemoryService {
                 relation: relation.as_str().to_string(),
                 weight: weight.clamp(0.0, 1.0),
                 metadata: "{}".to_string(),
+                valid_from: valid_from.map(str::to_string),
+                valid_to: valid_to.map(str::to_string),
                 created_at: chrono::Utc::now().to_rfc3339(),
             })
             .await?;
@@ -898,11 +963,32 @@ impl MemoryService {
             .collect())
     }
 
+    /// The edges that held at a given instant.
+    pub async fn links_at(&self, from_id: &str, valid_at: &str) -> Result<Vec<MemoryRelation>> {
+        Ok(self
+            .store
+            .list_memory_relations_at(from_id, Some(valid_at))
+            .await?
+            .into_iter()
+            .map(MemoryRelation::from_row)
+            .collect())
+    }
+
     /// The records reachable from a record by following the graph.
     ///
     /// The walk is bounded in both breadth and depth: a memory system that can follow
     /// an unbounded graph is a memory system that can hang.
     pub async fn related(&self, from_id: &str, depth: usize) -> Result<Vec<MemoryItem>> {
+        self.related_at(from_id, depth, None).await
+    }
+
+    /// The records reachable from a record at a given instant.
+    pub async fn related_at(
+        &self,
+        from_id: &str,
+        depth: usize,
+        valid_at: Option<&str>,
+    ) -> Result<Vec<MemoryItem>> {
         let depth = depth.clamp(1, 3);
         let mut seen: HashSet<String> = HashSet::new();
         seen.insert(from_id.to_string());
@@ -911,7 +997,11 @@ impl MemoryService {
         for _ in 0..depth {
             let mut next = Vec::new();
             for id in &frontier {
-                for edge in self.store.list_memory_relations(id).await? {
+                for edge in self
+                    .store
+                    .list_memory_relations_at(id, valid_at)
+                    .await?
+                {
                     let relation = RelationKind::parse(&edge.relation);
                     let follow = relation
                         .map(|kind| kind.is_traversable())
@@ -1034,6 +1124,39 @@ impl MemoryService {
             .update_memory_record(id, &phoenix_storage::MemoryRecordPatch::with_state(state.as_str()))
             .await
     }
+
+    /// Record that a memory was used.
+    ///
+    /// Reinforcement is what keeps a memory alive: it raises the record's importance,
+    /// counts the use and resets the decay clock. A memory that is never used is
+    /// allowed to fade.
+    pub async fn reinforce(&self, id: &str) -> Result<bool> {
+        self.store.reinforce_memory_record(id).await
+    }
+
+    /// Record the outcome of following a procedure.
+    ///
+    /// A procedure that keeps failing loses confidence and one that keeps working
+    /// gains it. The counters are the evidence for both, and the outcome is what
+    /// makes a procedure a *learned* procedure rather than a note about one.
+    pub async fn record_procedure_outcome(&self, id: &str, success: bool) -> Result<bool> {
+        self.store.record_procedure_outcome(id, success).await
+    }
+
+    /// Set the emotional tone of a memory.
+    pub async fn set_affect(&self, id: &str, affect: Affect) -> Result<bool> {
+        let affect = affect.clamped();
+        self.store
+            .update_memory_record(
+                id,
+                &phoenix_storage::MemoryRecordPatch {
+                    affect_valence: Some(affect.valence),
+                    affect_arousal: Some(affect.arousal),
+                    ..phoenix_storage::MemoryRecordPatch::default()
+                },
+            )
+            .await
+    }
 }
 
 /// One edge of the memory knowledge graph.
@@ -1044,6 +1167,10 @@ pub struct MemoryRelation {
     pub to_id: String,
     pub relation: String,
     pub weight: f64,
+    /// When the edge started holding.
+    pub valid_from: Option<String>,
+    /// When the edge stopped holding.
+    pub valid_to: Option<String>,
     pub created_at: String,
 }
 
@@ -1055,6 +1182,8 @@ impl MemoryRelation {
             to_id: row.to_id,
             relation: row.relation,
             weight: row.weight,
+            valid_from: row.valid_from,
+            valid_to: row.valid_to,
             created_at: row.created_at,
         }
     }
@@ -1162,6 +1291,15 @@ fn unit_interval(value: f64) -> f64 {
     }
 }
 
+/// Clamp a signed score into `[-1, 1]`.
+fn unit_signed(value: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 pub fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     if value.len() <= max_bytes {
         return value;
@@ -1206,6 +1344,10 @@ pub fn row_to_item(row: MemoryRow) -> MemoryItem {
         salience: unit_interval(row.salience),
         importance: unit_interval(row.importance),
         uncertainty: unit_interval(row.uncertainty),
+        affect: Affect {
+            valence: unit_signed(row.affect_valence),
+            arousal: unit_interval(row.affect_arousal),
+        },
         state,
         provenance: row
             .provenance
@@ -1217,6 +1359,9 @@ pub fn row_to_item(row: MemoryRow) -> MemoryItem {
         observed_at: row.observed_at,
         accessed_at: row.accessed_at,
         access_count: row.access_count,
+        success_count: row.success_count,
+        failure_count: row.failure_count,
+        last_reinforced_at: row.last_reinforced_at,
         created_at: row.created_at,
         updated_at: row.updated_at,
         expires_at: row.expires_at,

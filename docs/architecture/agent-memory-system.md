@@ -264,7 +264,110 @@ hang. `MemoryService::related` follows only the traversable edge kinds
 
 ---
 
-## 9. Configuration
+## 9. Forgetting, reinforcement and affect
+
+### The forgetting curve
+
+A memory system that only ever writes is a log, not a memory. Phoenix applies an
+exponential forgetting curve, anchored on **the last time the record was used** rather
+than the last time it was written:
+
+```
+factor = exp(-rate × days_since_last_use)
+```
+
+A memory the agent keeps reaching for stays sharp. A memory nobody touches fades. The
+rate is per type: a scratch note fades over days, an episodic memory over months, a
+durable fact over years. The standing profile has a rate of zero — it is current by
+construction.
+
+Two records fade at different rates. A **strongly felt** one fades more slowly,
+because its arousal is itself evidence that it mattered. This is where the affect
+dimension earns its place.
+
+### Affect
+
+Every record carries an emotional tone: a `valence` in `[-1, 1]` and an `arousal` in
+`[0, 1]`. A memory about a failed deployment is unpleasant and strongly felt; a
+memory about a punctuation preference is neither.
+
+Affect is not decoration. It changes the decay rate, and it is what lets the
+consolidation policy keep the memorable thing when it has to drop something else. The
+model judges the tone of what it writes — the `memory_write` tool takes an optional
+`affect` — and a missing tone is neutral.
+
+### Reinforcement
+
+Retrieval *is* reinforcement. When a record is returned by a recall, its importance
+rises, its access counter ticks and its decay clock resets. A record that is used is a
+record that stays; a record that is never used is one the system is allowed to forget.
+
+`MemoryService::reinforce` does the same thing explicitly, and the operator can call
+it from the API and the CLI.
+
+### Procedure outcomes
+
+A procedure that keeps failing should lose confidence and one that keeps working
+should gain it. `record_procedure_outcome` counts the successes and the failures and
+moves the confidence accordingly. The `memory_outcome` tool lets the model report the
+outcome of a procedure it followed, which is the only honest source of that signal.
+
+### A temporal knowledge graph
+
+An edge may hold between two instants. `link_with_validity` writes one, and
+`links_at` / `related_at` read the graph as it was. That is how the system answers
+"what did the agent believe then" rather than only "what does it believe now".
+
+## 10. Compressed context
+
+A conversation that is never compressed grows without bound. The `SummaryService`
+compresses a thread's turns into a `summary`-typed record that stands in for the
+range, records the range it covers, and lists the messages it was distilled from.
+
+The default summarizer is **extractive**: it scores every sentence by the frequency of
+its terms across the conversation and keeps the best ones, preferring the user's turns
+because a request states the intent. It needs no model, is deterministic, and costs
+nothing — so a summary is always available. A model-backed summarizer drops into the
+same seam.
+
+## 11. The retrieval benchmark
+
+The Alpha specification asks for benchmarks of "retrieval quality, latency, storage
+usage, and memory growth", and the ranking constants in this subsystem — the RRF `k`,
+the conflict threshold, the context weights — are reasoned defaults rather than
+measured ones. The benchmark is the instrument that can change that.
+
+`phoenix memory benchmark` builds a synthetic corpus with a known answer for every
+query and measures:
+
+| Metric | What it tells you |
+|---|---|
+| `recall_at_k` | The fraction of the relevant records the retrieval finds |
+| `precision_at_1` | How often the first result is the right one |
+| `mrr` | The mean reciprocal rank of the first relevant result |
+| `ndcg_at_k` | How highly the relevant records are ranked |
+| `latency_p50_ms` / `p95_ms` | The retrieval cost |
+| `write_latency_p50_ms` | The cost of storing a record |
+| `corpus_bytes` / `bytes_per_record` | The storage cost |
+| `embedded` | How many records carried a vector |
+
+A synthetic corpus cannot tell you how the retrieval behaves on *your* data. It can
+tell you that the pipeline finds what it is supposed to find, how long that takes and
+what it costs — which is what a change to the ranking has to be judged against.
+
+## 12. Backup and recovery
+
+`phoenix memory backup <file>` writes a versioned, checksummed JSON document holding
+the records, the preferences, the summaries and the graph edges of a scope.
+`phoenix memory restore <file>` reads it back.
+
+The backup is a document rather than a copy of the database file on purpose: a file
+copy carries the schema with it and only restores into a database at exactly the same
+version, while the document carries the *records* and restores into any database that
+knows how to hold them. The SHA-256 checksum makes a truncated or edited backup
+detectable — `restore` refuses one rather than half-restoring it.
+
+## 13. Configuration
 
 ```toml
 [memory]
@@ -274,10 +377,14 @@ context_budget_bytes = 4096
 retention_days = 90
 hybrid_search = true            # fuse the keyword and vector rankings
 local_embedder = true           # the built-in embedder needs no API key
+# embedding_provider = "openai" # a real provider, looked up in the providers table
+# embedding_model = "text-embedding-3-small"
+# embedding_base_url = "https://api.openai.com"
 parametric_budget_bytes = 1024  # the standing profile
 preference_budget_bytes = 512   # the stated preferences
 conflict_detection = true
 record_episodes = true          # a completed turn becomes an episode
+decay_enabled = true            # a memory fades when it is not used
 consolidation_enabled = false
 consolidation_interval_hours = 24
 max_items_per_type = 0          # zero is unbounded
@@ -287,7 +394,7 @@ max_items_per_type = 0          # zero is unbounded
 
 ---
 
-## 10. The operator surfaces
+## 14. The operator surfaces
 
 ### HTTP
 
@@ -306,6 +413,13 @@ max_items_per_type = 0          # zero is unbounded
 | `GET /api/memory/conflicts` | The open contradictions |
 | `POST /api/memory/conflicts/{id}/resolve` | Resolve a contradiction |
 | `POST /api/memory/consolidate` | Run one consolidation pass |
+| `POST /api/memory/records/{id}/reinforce` | Record that a memory was used |
+| `POST /api/memory/records/{id}/outcome` | Record a procedure's outcome |
+| `GET /api/memory/decay` | How much of each record has faded |
+| `POST /api/memory/summarize` | Compress a thread into a summary |
+| `POST /api/memory/benchmark` | Measure the retrieval quality and cost |
+| `POST /api/memory/backup` | Write a checksummed backup of a scope |
+| `POST /api/memory/restore` | Restore a scope from a backup |
 
 ### The CLI
 
@@ -320,38 +434,41 @@ phoenix memory graph <record-id>
 phoenix memory conflicts
 phoenix memory resolve <conflict-id> --keep <id> --refute <id>
 phoenix memory consolidate
-phoenix memory export --scope workspace > memory-backup.json
-phoenix memory import memory-backup.json
+phoenix memory decay                      # how much of each record has faded
+phoenix memory reinforce <record-id>
+phoenix memory outcome <record-id> --success
+phoenix memory summarize <thread-id>
+phoenix memory benchmark --records 500 --queries 50
+phoenix memory backup memory-backup.json
+phoenix memory restore memory-backup.json
+phoenix memory export --scope workspace > memory-export.json
+phoenix memory import memory-export.json
 ```
 
 ### The agent's tools
 
 `memory_read` (hybrid retrieval, optionally restricted to one type), `memory_write`
-(typed, with a source for factual types), `memory_forget` (a withdrawal that keeps the
-provenance) and `memory_preference` (read or record how the user wants to be treated).
+(typed, with a source for factual types and an optional affect), `memory_forget` (a
+withdrawal that keeps the provenance), `memory_outcome` (report whether a procedure
+worked) and `memory_preference` (read or record how the user wants to be treated).
 
 ---
 
-## 11. What is not implemented yet
+## 15. What is not implemented yet
 
 These are the honest gaps. None of them is hidden behind a working-looking API.
 
-- **No external embedding provider.** The `Embedder` trait is the seam and the local
-  embedder fills it, but no provider implementation (OpenAI, Ollama, Gemini) is wired
-  yet, and `[memory] embedding_provider` is still unread.
-- **The consolidation pipeline is not scheduled.** It is opt-in, run by hand with
-  `phoenix memory consolidate`. `phoenix-runtime` still has no memory lifecycle task.
 - **Conflict detection is a heuristic.** It compares significant words and looks for a
   negation. It finds the obvious contradictions and misses the subtle ones. A model
   based detector is the obvious next step.
-- **Summaries are stored, not generated.** The summary table and its API exist, and
-  the agent can record one, but no pass yet compacts a conversation into one
-  automatically.
+- **The summary is extractive.** The default summarizer picks sentences; it does not
+  write prose. The `Summarizer` seam accepts a model-backed one, but none is wired.
 - **Multi-agent memory is a scope, not a protocol.** `shared` is a type and a scope;
   there is no replication, conflict resolution or consensus between agents yet.
 - **The knowledge graph is written but not mined.** Edges are created by consolidation
   and by the API; there is no automatic edge discovery from content.
-- **Retrieval quality is not benchmarked.** The Alpha specification asks for
-  benchmarks of retrieval quality, latency, storage usage and memory growth. Phoenix
-  measures none of these yet, so the ranking constants (the RRF `k`, the conflict
-  threshold, the context weights) are reasoned defaults, not measured ones.
+- **The benchmark is synthetic.** It measures the pipeline, not the operator's data.
+  A benchmark over a real corpus is the next step.
+- **The embedding providers are untested against live services.** The OpenAI-compatible,
+  Ollama and Gemini adapters are implemented and bounded, but the suite does not call a
+  live endpoint.

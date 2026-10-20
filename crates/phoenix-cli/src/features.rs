@@ -165,6 +165,18 @@ pub fn report(config: &Config) -> Vec<Feature> {
         },
     });
 
+    // The forgetting curve.
+    features.push(Feature {
+        name: "memory.decay",
+        state: if config.memory.decay_enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.decay_enabled",
+        note: "a record fades when it is not used; reinforcement resets the clock".into(),
+    });
+
     // The consolidation pipeline.
     features.push(Feature {
         name: "memory.consolidation",

@@ -20,6 +20,10 @@ pub struct MemoryRelationRow {
     pub relation: String,
     pub weight: f64,
     pub metadata: String,
+    /// When the edge started holding.
+    pub valid_from: Option<String>,
+    /// When the edge stopped holding.
+    pub valid_to: Option<String>,
     pub created_at: String,
 }
 
@@ -199,6 +203,8 @@ pub struct MemoryRecordPatch {
     pub expires_at: Option<String>,
     pub valid_from: Option<String>,
     pub valid_to: Option<String>,
+    pub affect_valence: Option<f64>,
+    pub affect_arousal: Option<f64>,
 }
 
 impl MemoryRecordPatch {
@@ -211,13 +217,220 @@ impl MemoryRecordPatch {
     }
 }
 
+/// The affect of a record: its emotional tone and how strongly it is felt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemoryAffect {
+    /// The tone, in `[-1, 1]`. Negative is unpleasant.
+    pub valence: f64,
+    /// The intensity, in `[0, 1]`.
+    pub arousal: f64,
+}
+
+impl Default for MemoryAffect {
+    fn default() -> Self {
+        MemoryAffect {
+            valence: 0.0,
+            arousal: 0.0,
+        }
+    }
+}
+
+/// Write the structured projection of a cognitive-tier record.
+///
+/// The five cognitive tiers have their own tables with their own extra columns. Those
+/// tables are *projections* of the unified record, not a second source of truth: they
+/// are written in the same transaction as the record, so the two can never disagree.
+///
+/// The mapping is deliberate and simple:
+///
+/// | Tier | Projection |
+/// |---|---|
+/// | `episodic` | the trace is the provenance chain, the outcome is the summary, the strength is the salience |
+/// | `semantic` | the subject is the key (or the leading words), the state is `asserted`, the sources are the provenance references |
+/// | `procedural` | the skill is the key, the title is the summary, the steps are the content split on its lines |
+/// | `working` | the task is the part of the key before `:`, the key is the whole key, the value is the content |
+/// | `prospective` | the intent is the content, the trigger is the provenance chain |
+fn write_tier_projection_in_conn(
+    tx: &rusqlite::Transaction<'_>,
+    row: &MemoryRow,
+) -> Result<()> {
+    let sources: Vec<serde_json::Value> = serde_json::from_str::<serde_json::Value>(
+        row.provenance.as_deref().unwrap_or("{}"),
+    )
+    .ok()
+    .and_then(|value| {
+        value
+            .get("sources")
+            .and_then(|sources| serde_json::from_value(sources.clone()).ok())
+    })
+    .unwrap_or_default();
+    let source_refs: Vec<String> = sources
+        .iter()
+        .filter_map(|source| {
+            source
+                .get("reference")
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    let sources_json = serde_json::to_string(&source_refs)
+        .unwrap_or_else(|_| "[]".into());
+    let provenance_json = row.provenance.clone().unwrap_or_else(|| "{}".into());
+
+    match row.kind.as_str() {
+        "episodic" => {
+            tx.execute(
+                "INSERT INTO memory_episodic(id, scope, trace, content, outcome, strength, sources, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    row.id,
+                    row.scope,
+                    provenance_json,
+                    row.content,
+                    row.summary,
+                    row.salience,
+                    sources_json,
+                    row.created_at,
+                    row.expires_at
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        }
+        "semantic" | "declarative" => {
+            let subject = row
+                .memory_key
+                .clone()
+                .unwrap_or_else(|| leading_words(&row.content, 3));
+            tx.execute(
+                "INSERT INTO memory_semantic(id, scope, subject, predicate, object, content, state, confidence, sources, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'asserted', ?7, ?8, ?9, ?10)",
+                params![
+                    row.id,
+                    row.scope,
+                    subject,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    row.content,
+                    row.confidence,
+                    sources_json,
+                    row.created_at,
+                    row.updated_at
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        }
+        "procedural" => {
+            let skill_id = row
+                .memory_key
+                .clone()
+                .unwrap_or_else(|| leading_words(&row.summary.as_deref().unwrap_or(&row.content), 4).replace(' ', "-"));
+            let title = row
+                .summary
+                .clone()
+                .unwrap_or_else(|| leading_words(&row.content, 8));
+            let steps = serde_json::to_string(
+                &row.content
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect::<Vec<&str>>(),
+            )
+            .unwrap_or_else(|_| "[]".into());
+            tx.execute(
+                "INSERT INTO memory_procedural(id, scope, skill_id, title, steps, success_count, failure_count, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(scope, skill_id) DO UPDATE SET
+                     title = excluded.title,
+                     steps = excluded.steps,
+                     success_count = excluded.success_count,
+                     failure_count = excluded.failure_count,
+                     updated_at = excluded.updated_at",
+                params![
+                    row.id,
+                    row.scope,
+                    skill_id,
+                    title,
+                    steps,
+                    row.success_count,
+                    row.failure_count,
+                    row.created_at,
+                    row.updated_at
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        }
+        "working" => {
+            let key = row
+                .memory_key
+                .clone()
+                .unwrap_or_else(|| leading_words(&row.content, 3).replace(' ', "-"));
+            let task_id = key
+                .split_once(':')
+                .map(|(task, _)| task.to_string())
+                .unwrap_or_else(|| "default".to_string());
+            tx.execute(
+                "INSERT INTO memory_working(id, scope, task_id, key, value, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(scope, task_id, key) DO UPDATE SET
+                     value = excluded.value,
+                     expires_at = excluded.expires_at",
+                params![
+                    row.id,
+                    row.scope,
+                    task_id,
+                    key,
+                    row.content,
+                    row.created_at,
+                    row.expires_at
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        }
+        "prospective" => {
+            tx.execute(
+                "INSERT INTO memory_prospective(id, scope, intent, state, trigger, due_at, created_at, completed_at)
+                 VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6, ?7)",
+                params![
+                    row.id,
+                    row.scope,
+                    row.content,
+                    provenance_json,
+                    row.valid_to,
+                    row.created_at,
+                    Option::<String>::None
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The leading significant words of a text.
+fn leading_words(text: &str, count: usize) -> String {
+    const STOP: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
+        "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
+        "with", "not", "no",
+    ];
+    text.split(|character: char| !character.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|word| word.chars().count() >= 2)
+        .filter(|word| !STOP.contains(&word.as_str()))
+        .take(count)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl Store {
     // ---- typed records -----------------------------------------------------
-
     /// Insert a typed record and index it for lexical retrieval, atomically.
     ///
-    /// The record and its full-text entry are written in one transaction: a record that
-    /// exists but cannot be found by keyword search is a silent hole in the memory.
+    /// The record, its full-text entry and — for the five cognitive tiers — its
+    /// structured projection are written in one transaction. A record that exists but
+    /// cannot be found by keyword search is a silent hole in the memory, and a record
+    /// whose projection disagrees with it is a memory that lies twice.
     pub async fn insert_memory_record(&self, row: &MemoryRow, index_body: &str) -> Result<()> {
         let pool = self.pool.clone();
         let row = row.clone();
@@ -233,6 +446,7 @@ impl Store {
                     params![row.id, index_body],
                 )
                 .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                write_tier_projection_in_conn(&tx, &row)?;
                 tx.commit()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(())
@@ -393,7 +607,9 @@ impl Store {
                              expires_at = COALESCE(?9, expires_at),
                              valid_from = COALESCE(?10, valid_from),
                              valid_to = COALESCE(?11, valid_to),
-                             updated_at = ?12
+                             affect_valence = COALESCE(?12, affect_valence),
+                             affect_arousal = COALESCE(?13, affect_arousal),
+                             updated_at = ?14
                          WHERE id = ?1",
                         params![
                             id,
@@ -407,6 +623,73 @@ impl Store {
                             patch.expires_at,
                             patch.valid_from,
                             patch.valid_to,
+                            patch.affect_valence,
+                            patch.affect_arousal,
+                            chrono::Utc::now().to_rfc3339(),
+                        ],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Record that a memory was used.
+    ///
+    /// Reinforcement is what keeps a memory alive: it raises the record's importance,
+    /// counts the use and resets the decay clock. A memory that is never used is
+    /// allowed to fade.
+    pub async fn reinforce_memory_record(&self, id: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE memory_items SET
+                             last_reinforced_at = ?2,
+                             accessed_at = ?2,
+                             access_count = access_count + 1,
+                             importance = MIN(1.0, importance + 0.05),
+                             updated_at = ?2
+                         WHERE id = ?1",
+                        params![id, chrono::Utc::now().to_rfc3339()],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Record the outcome of following a procedure.
+    ///
+    /// A procedure that keeps failing should lose confidence, and one that keeps
+    /// working should gain it. The counters are the evidence for both.
+    pub async fn record_procedure_outcome(&self, id: &str, success: bool) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE memory_items SET
+                             success_count = success_count + ?2,
+                             failure_count = failure_count + ?3,
+                             confidence = MAX(0.0, MIN(1.0, confidence + ?4)),
+                             last_reinforced_at = ?5,
+                             accessed_at = ?5,
+                             access_count = access_count + 1,
+                             updated_at = ?5
+                         WHERE id = ?1",
+                        params![
+                            id,
+                            i64::from(success),
+                            i64::from(!success),
+                            if success { 0.05 } else { -0.1 },
                             chrono::Utc::now().to_rfc3339(),
                         ],
                     )
@@ -500,6 +783,18 @@ impl Store {
                     params![id],
                 )
                 .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                // The tier projections are removed with the record: a projection that
+                // outlives its record is a memory that lies twice.
+                for table in [
+                    "memory_episodic",
+                    "memory_semantic",
+                    "memory_procedural",
+                    "memory_working",
+                    "memory_prospective",
+                ] {
+                    tx.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                }
                 let changed = tx
                     .execute("DELETE FROM memory_items WHERE id = ?1", params![id])
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -729,8 +1024,8 @@ impl Store {
             pool.with_conn(|connection| {
                 connection
                     .execute(
-                        "INSERT INTO memory_relations (id, from_id, to_id, relation, weight, metadata, created_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        "INSERT INTO memory_relations (id, from_id, to_id, relation, weight, metadata, valid_from, valid_to, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             row.id,
                             row.from_id,
@@ -738,6 +1033,8 @@ impl Store {
                             row.relation,
                             row.weight,
                             row.metadata,
+                            row.valid_from,
+                            row.valid_to,
                             row.created_at
                         ],
                     )
@@ -751,28 +1048,48 @@ impl Store {
 
     /// List the edges leaving a record.
     pub async fn list_memory_relations(&self, from_id: &str) -> Result<Vec<MemoryRelationRow>> {
+        self.list_memory_relations_at(from_id, None).await
+    }
+
+    /// List the edges leaving a record that hold at a given instant.
+    ///
+    /// An edge with no validity interval always holds. An edge whose interval has
+    /// passed is history, and a recall that only asks about the present must not
+    /// follow it.
+    pub async fn list_memory_relations_at(
+        &self,
+        from_id: &str,
+        valid_at: Option<&str>,
+    ) -> Result<Vec<MemoryRelationRow>> {
         let pool = self.pool.clone();
         let from_id = from_id.to_string();
+        let valid_at = valid_at.map(str::to_string);
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
+                let sql = "SELECT id, from_id, to_id, relation, weight, metadata, valid_from, valid_to, created_at
+                         FROM memory_relations WHERE from_id = ?1
+                           AND (?2 IS NULL
+                                OR ((valid_from IS NULL OR valid_from <= ?2)
+                                    AND (valid_to IS NULL OR valid_to > ?2)))
+                         ORDER BY weight DESC, created_at DESC";
                 let mut statement = connection
-                    .prepare(
-                        "SELECT id, from_id, to_id, relation, weight, metadata, created_at
-                         FROM memory_relations WHERE from_id = ?1 ORDER BY weight DESC, created_at DESC",
-                    )
+                    .prepare(sql)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                let rows = statement
-                    .query_map(params![from_id], |row| {
-                        Ok(MemoryRelationRow {
-                            id: row.get(0)?,
-                            from_id: row.get(1)?,
-                            to_id: row.get(2)?,
-                            relation: row.get(3)?,
-                            weight: row.get(4)?,
-                            metadata: row.get(5)?,
-                            created_at: row.get(6)?,
-                        })
+                let map = |row: &rusqlite::Row<'_>| {
+                    Ok(MemoryRelationRow {
+                        id: row.get(0)?,
+                        from_id: row.get(1)?,
+                        to_id: row.get(2)?,
+                        relation: row.get(3)?,
+                        weight: row.get(4)?,
+                        metadata: row.get(5)?,
+                        valid_from: row.get(6)?,
+                        valid_to: row.get(7)?,
+                        created_at: row.get(8)?,
                     })
+                };
+                let rows = statement
+                    .query_map(params![from_id, valid_at], map)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -793,7 +1110,7 @@ impl Store {
             pool.with_conn(|connection| {
                 let mut statement = connection
                     .prepare(
-                        "SELECT id, from_id, to_id, relation, weight, metadata, created_at
+                        "SELECT id, from_id, to_id, relation, weight, metadata, valid_from, valid_to, created_at
                          FROM memory_relations WHERE to_id = ?1 ORDER BY weight DESC, created_at DESC",
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -806,7 +1123,9 @@ impl Store {
                             relation: row.get(3)?,
                             weight: row.get(4)?,
                             metadata: row.get(5)?,
-                            created_at: row.get(6)?,
+                            valid_from: row.get(6)?,
+                            valid_to: row.get(7)?,
+                            created_at: row.get(8)?,
                         })
                     })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;

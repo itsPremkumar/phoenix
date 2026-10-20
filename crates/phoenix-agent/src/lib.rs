@@ -12,8 +12,8 @@ use phoenix_core::{
     ToolCall, ToolDecision, ToolOutput, ToolSpec,
 };
 use phoenix_memory::{
-    ContextAssembler, HashingEmbedder, HybridRetriever, MemoryService, MemoryType, PreferenceService,
-    Provenance, ProvenanceSource, RetrievalOptions, UNTRUSTED_PREFIX,
+    ContextAssembler, HybridRetriever, MemoryService, MemoryType, PreferenceService, Provenance,
+    ProvenanceSource, RetrievalOptions, UNTRUSTED_PREFIX,
 };
 use phoenix_models::{ChatChunk, ChatRequest, ModelRouter};
 use phoenix_runtime::turn_diff::TurnDiffTracker;
@@ -116,15 +116,11 @@ pub struct AgentRunner {
 impl AgentRunner {
     pub fn new(store: Store, config: Config, models: ModelRouter, tools: ToolRegistry) -> Self {
         let memory = MemoryService::new(Arc::new(store.clone()))
-            .with_retention_days(config.memory.retention_days);
-        // Without a configured embedding provider, the built-in local embedder makes
-        // hybrid retrieval work with no API key and no network round trip.
-        let memory = if config.memory.local_embedder && config.memory.embedding_provider.is_none()
-        {
-            memory.with_embedder(Arc::new(HashingEmbedder::default()))
-        } else {
-            memory
-        };
+            .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled);
+        // The embedder the configuration names makes the semantic half of hybrid
+        // retrieval work; the local embedder is the fallback when none is configured.
+        let memory = memory.with_embedder(phoenix_memory::embedder_for(&config));
         let retriever = HybridRetriever::new(memory.clone());
         let assembler = ContextAssembler::new(memory.clone());
         let preferences = PreferenceService::new(memory.clone());

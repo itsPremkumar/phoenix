@@ -404,3 +404,155 @@ async fn a_record_can_be_forgotten() {
     let response = client.get(&format!("/api/memory/records/{id}")).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_record_can_be_reinforced_and_its_outcome_recorded() {
+    let (client, _store, _dir) = Client::new().await;
+    let body = body_json(
+        client
+            .post(
+                "/api/memory/records",
+                json!({
+                    "content": "run the migration before the deploy",
+                    "type": "procedural",
+                    "source": "the runbook"
+                }),
+            )
+            .await,
+    )
+    .await;
+    let id = body["data"]["id"].as_str().unwrap().to_string();
+
+    let response = client
+        .post(&format!("/api/memory/records/{id}/reinforce"), json!({}))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = client
+        .post(
+            &format!("/api/memory/records/{id}/outcome"),
+            json!({"success": true}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["success"], true);
+
+    let body = body_json(client.get(&format!("/api/memory/records/{id}")).await).await;
+    assert_eq!(body["data"]["success_count"], 1);
+    assert_eq!(body["data"]["failure_count"], 0);
+}
+
+#[tokio::test]
+async fn the_decay_report_shows_how_much_of_each_record_has_faded() {
+    let (client, _store, _dir) = Client::new().await;
+    client
+        .post(
+            "/api/memory/records",
+            json!({"content": "a short-lived observation", "type": "short_term"}),
+        )
+        .await;
+    let response = client.get("/api/memory/decay").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let data = body["data"].as_array().unwrap();
+    assert_eq!(data.len(), 1);
+    assert!(data[0]["decay_factor"].as_f64().unwrap() <= 1.0);
+    assert!(data[0]["decayed_salience"].is_number());
+}
+
+#[tokio::test]
+async fn a_scope_can_be_backed_up_and_restored() {
+    let (client, store, _dir) = Client::new().await;
+    client
+        .post(
+            "/api/memory/records",
+            json!({
+                "content": "the project stores its state in SQLite",
+                "type": "semantic",
+                "source": "the operator"
+            }),
+        )
+        .await;
+
+    let response = client.post("/api/memory/backup", json!({})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let backup = body["data"].clone();
+    assert_eq!(backup["records"].as_array().unwrap().len(), 1);
+    assert!(backup["checksum"].as_str().unwrap().len() == 64);
+
+    // A tampered backup is refused.
+    let mut tampered = backup.clone();
+    tampered["records"][0]["content"] = json!("something else");
+    let response = client
+        .post("/api/memory/restore", json!({"backup": tampered}))
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    // The real one restores.
+    let response = client
+        .post("/api/memory/restore", json!({"backup": backup}))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert!(body["data"]["records"].as_u64().unwrap() >= 1);
+    let _ = store;
+}
+
+#[tokio::test]
+async fn the_benchmark_measures_the_retrieval_quality() {
+    let (client, _store, _dir) = Client::new().await;
+    let response = client
+        .post(
+            "/api/memory/benchmark",
+            json!({"records": 40, "topics": 4, "queries": 8, "top_k": 5}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let data = &body["data"];
+    assert_eq!(data["records"], 40);
+    assert_eq!(data["queries"], 8);
+    assert!(data["recall_at_k"].as_f64().unwrap() > 0.0);
+    assert!(data["mrr"].as_f64().unwrap() > 0.0);
+    assert!(data["latency_p50_ms"].as_f64().is_some());
+    assert!(data["corpus_bytes"].as_u64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn a_thread_is_compressed_into_a_summary() {
+    let (client, store, _dir) = Client::new().await;
+    let thread = phoenix_core::ThreadId::new();
+    store.create_thread(thread, None, None).await.unwrap();
+    for text in [
+        "the release pipeline is failing on the windows runner",
+        "the windows runner is missing the build tools",
+        "please fix the release pipeline",
+    ] {
+        store
+            .insert_message(&phoenix_storage::MessageRow {
+                id: phoenix_core::MessageId::new().to_string(),
+                thread_id: thread.to_string(),
+                run_id: None,
+                role: "user".into(),
+                parts: text.into(),
+                name: None,
+                tool_call_id: None,
+                tool_calls: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await
+            .unwrap();
+    }
+    let response = client
+        .post(
+            "/api/memory/summarize",
+            json!({"thread_id": thread.to_string()}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["data"]["message_count"], 3);
+    assert!(!body["data"]["content"].as_str().unwrap().is_empty());
+}

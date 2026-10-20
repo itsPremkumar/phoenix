@@ -267,6 +267,67 @@ impl Provenance {
     }
 }
 
+/// The emotional tone of a memory.
+///
+/// Not every memory has a tone — a preference about punctuation has none — but the
+/// ones that do carry information the agent can use. A record about a failed
+/// deployment is unpleasant and arousing; a record about a fact is neither. The
+/// tone is what lets the system keep the memorable thing and drop the flat one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct Affect {
+    /// The tone, in `[-1, 1]`. Negative is unpleasant.
+    pub valence: f64,
+    /// The intensity, in `[0, 1]`.
+    pub arousal: f64,
+}
+
+impl Affect {
+    /// A neutral record.
+    pub fn neutral() -> Self {
+        Affect::default()
+    }
+
+    /// An unpleasant, strongly felt record.
+    pub fn negative() -> Self {
+        Affect {
+            valence: -0.7,
+            arousal: 0.7,
+        }
+    }
+
+    /// A pleasant, calm record.
+    pub fn positive() -> Self {
+        Affect {
+            valence: 0.6,
+            arousal: 0.3,
+        }
+    }
+
+    /// The record with its tone clamped into range.
+    pub fn clamped(self) -> Self {
+        Affect {
+            valence: if self.valence.is_finite() {
+                self.valence.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
+            arousal: if self.arousal.is_finite() {
+                self.arousal.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// How much the record is felt, in `[0, 1]`.
+    ///
+    /// Arousal dominates: a strongly felt memory survives longer than a calm one,
+    /// whether it is pleasant or not.
+    pub fn intensity(&self) -> f64 {
+        self.arousal.clamp(0.0, 1.0)
+    }
+}
+
 /// The retention policy for one memory type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RetentionPolicy {

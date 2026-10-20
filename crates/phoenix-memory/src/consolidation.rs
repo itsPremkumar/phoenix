@@ -207,6 +207,8 @@ impl ConsolidationService {
                         relation: RelationKind::DerivedFrom.as_str().to_string(),
                         weight: member.salience,
                         metadata: "{}".to_string(),
+                        valid_from: None,
+                        valid_to: None,
                         created_at: chrono::Utc::now().to_rfc3339(),
                     })
                     .await?;

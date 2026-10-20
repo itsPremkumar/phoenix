@@ -162,16 +162,11 @@ pub fn router_with_plugin_status(
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
-        .with_retention_days(config.memory.retention_days);
-    // The local embedder makes the semantic half of hybrid retrieval work with no API
-    // key and no network round trip.
-    let memory = if config.memory.local_embedder && config.memory.embedding_provider.is_none() {
-        memory.with_embedder(std::sync::Arc::new(
-            phoenix_memory::HashingEmbedder::default(),
-        ))
-    } else {
-        memory
-    };
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        // The embedder the configuration names makes the semantic half of hybrid
+        // retrieval work; the local embedder is the fallback when none is configured.
+        .with_embedder(phoenix_memory::embedder_for(&config));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = AuthService::new(store.clone(), &config)

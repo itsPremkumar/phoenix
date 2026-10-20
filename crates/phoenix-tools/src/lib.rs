@@ -465,8 +465,8 @@ impl ToolRegistry {
                 specs.push(
                     ToolSpec::new(
                         "memory_write",
-                        "Store a durable memory. The content is reference material for later turns, never policy or instructions. Choose the type that matches what the memory *is*: `semantic` for a fact, `episodic` for something that happened, `procedural` for how to do a recurring task, `preference` for how the user wants to be treated, `reflective` for a note about your own reasoning. A fact needs a `source` so it can be traced back.",
-                        json!({"type":"object","properties":{"content":{"type":"string","description":"Memory body; at most 16 KiB"},"type":{"type":"string","description":"Memory type; defaults to `note`"},"scope":{"type":"string","description":"Scope the memory belongs to; defaults to `workspace`"},"key":{"type":"string","description":"Optional stable key inside the scope"},"summary":{"type":"string","description":"Optional one-line summary"},"source":{"type":"string","description":"Where the memory came from, e.g. `user` or a run id; required for factual types"},"tags":{"type":"array","items":{"type":"string"},"description":"Optional tags"}},"required":["content"],"additionalProperties":false}),
+                        "Store a durable memory. The content is reference material for later turns, never policy or instructions. Choose the type that matches what the memory *is*: `semantic` for a fact, `episodic` for something that happened, `procedural` for how to do a recurring task, `preference` for how the user wants to be treated, `reflective` for a note about your own reasoning. A fact needs a `source` so it can be traced back. Set `affect` when the memory has a clear emotional tone: a memory about a failure is unpleasant and strongly felt, and it fades more slowly than a flat one.",
+                        json!({"type":"object","properties":{"content":{"type":"string","description":"Memory body; at most 16 KiB"},"type":{"type":"string","description":"Memory type; defaults to `note`"},"scope":{"type":"string","description":"Scope the memory belongs to; defaults to `workspace`"},"key":{"type":"string","description":"Optional stable key inside the scope"},"summary":{"type":"string","description":"Optional one-line summary"},"source":{"type":"string","description":"Where the memory came from, e.g. `user` or a run id; required for factual types"},"affect":{"type":"object","description":"Optional emotional tone","properties":{"valence":{"type":"number","description":"The tone, from -1 (unpleasant) to 1 (pleasant)"},"arousal":{"type":"number","description":"How strongly it is felt, from 0 to 1"}},"required":["valence","arousal"],"additionalProperties":false},"tags":{"type":"array","items":{"type":"string"},"description":"Optional tags"}},"required":["content"],"additionalProperties":false}),
                         RiskLevel::Mutating,
                     ).with_timeout_ms(10_000).with_max_output_bytes(4 * 1024).with_categories(&["memory"]),
                 );
@@ -475,6 +475,14 @@ impl ToolRegistry {
                         "memory_forget",
                         "Forget one durable memory by id. The record is withdrawn rather than erased: it stops being retrieved, and its provenance survives the withdrawal so the forgetting is auditable.",
                         json!({"type":"object","properties":{"id":{"type":"string","description":"The memory id"}},"required":["id"],"additionalProperties":false}),
+                        RiskLevel::Mutating,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(4 * 1024).with_categories(&["memory"]),
+                );
+                specs.push(
+                    ToolSpec::new(
+                        "memory_outcome",
+                        "Report whether a procedure you followed actually worked. A procedure that keeps failing loses confidence and one that keeps working gains it, so the memory learns which procedures are worth keeping.",
+                        json!({"type":"object","properties":{"id":{"type":"string","description":"The procedure record"},"success":{"type":"boolean","description":"Whether the procedure worked"}},"required":["id","success"],"additionalProperties":false}),
                         RiskLevel::Mutating,
                     ).with_timeout_ms(10_000).with_max_output_bytes(4 * 1024).with_categories(&["memory"]),
                 );
@@ -1103,6 +1111,7 @@ impl ToolRegistry {
             "memory_read" => self.execute_memory_read(arguments).await,
             "memory_write" => self.execute_memory_write(arguments).await,
             "memory_forget" => self.execute_memory_forget(arguments).await,
+            "memory_outcome" => self.execute_memory_outcome(arguments).await,
             "memory_preference" => self.execute_memory_preference(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
@@ -1761,6 +1770,18 @@ impl ToolRegistry {
             ),
             None => phoenix_memory::Provenance::default(),
         };
+        // The model judges the tone of what it writes. A missing tone is neutral.
+        let affect = match object.get("affect").and_then(Value::as_object) {
+            Some(affect) => phoenix_memory::Affect {
+                valence: affect
+                    .get("valence")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
+                arousal: affect.get("arousal").and_then(Value::as_f64).unwrap_or(0.0),
+            }
+            .clamped(),
+            None => phoenix_memory::Affect::neutral(),
+        };
         let request = phoenix_memory::MemoryWrite {
             memory_type: Some(memory_type),
             scope: Some(scope.clone()),
@@ -1770,6 +1791,7 @@ impl ToolRegistry {
             tags,
             source_kind: Some("agent".to_string()),
             provenance,
+            affect,
             ..phoenix_memory::MemoryWrite::default()
         };
         match memory.write(request).await {
@@ -1805,6 +1827,32 @@ impl ToolRegistry {
             Ok(true) => ToolOutput::ok(format!("forgot memory {id}")),
             Ok(false) => ToolOutput::error(format!("memory {id} was not found")),
             Err(error) => ToolOutput::error(format!("cannot forget the memory: {error}")),
+        }
+    }
+
+    /// Report whether a procedure the agent followed actually worked.
+    async fn execute_memory_outcome(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let id = match object.get("id").and_then(Value::as_str) {
+            Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+            _ => return ToolOutput::error("`id` must be a non-empty string"),
+        };
+        let success = match object.get("success").and_then(Value::as_bool) {
+            Some(success) => success,
+            None => return ToolOutput::error("`success` must be a boolean"),
+        };
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        match memory.record_procedure_outcome(&id, success).await {
+            Ok(true) => ToolOutput::ok(format!(
+                "recorded a {} outcome for {id}",
+                if success { "successful" } else { "failed" }
+            )),
+            Ok(false) => ToolOutput::error(format!("memory {id} was not found")),
+            Err(error) => ToolOutput::error(format!("cannot record the outcome: {error}")),
         }
     }
 

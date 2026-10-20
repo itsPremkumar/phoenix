@@ -831,9 +831,9 @@ async fn an_expired_record_is_marked_rather_than_deleted() {
     assert!(!record.content.is_empty());
 }
 
-#[test]
-fn contradiction_detection_compares_subjects_and_wording() {
-    let first = crate::service::MemoryItem {
+/// A record with neutral defaults, for the tests that need one in their hand.
+fn item(content: &str) -> crate::service::MemoryItem {
+    crate::service::MemoryItem {
         id: "a".into(),
         memory_type: MemoryType::Semantic,
         kind: crate::service::MemoryKind::Semantic,
@@ -841,7 +841,7 @@ fn contradiction_detection_compares_subjects_and_wording() {
         workspace: None,
         agent_id: None,
         key: Some("db.engine".into()),
-        content: "the engine is sqlite".into(),
+        content: content.into(),
         summary: None,
         tags: vec![],
         source_kind: None,
@@ -850,6 +850,7 @@ fn contradiction_detection_compares_subjects_and_wording() {
         salience: 0.5,
         importance: 0.5,
         uncertainty: 0.5,
+        affect: crate::policy::Affect::neutral(),
         state: MemoryState::Active,
         provenance: Provenance::default(),
         valid_from: None,
@@ -857,12 +858,20 @@ fn contradiction_detection_compares_subjects_and_wording() {
         observed_at: None,
         accessed_at: None,
         access_count: 0,
+        success_count: 0,
+        failure_count: 0,
+        last_reinforced_at: None,
         created_at: "now".into(),
         updated_at: "now".into(),
         expires_at: None,
         content_hash: None,
         embedded: false,
-    };
+    }
+}
+
+#[test]
+fn contradiction_detection_compares_subjects_and_wording() {
+    let first = item("the engine is sqlite");
     let mut second = first.clone();
     second.id = "b".into();
     second.content = "the engine is postgres".into();
@@ -874,7 +883,355 @@ fn contradiction_detection_compares_subjects_and_wording() {
     assert!(!subjects_collide(&first, &different));
 }
 
-// ---- preferences -----------------------------------------------------------
+// ---- the second wave: affect, decay, procedures, summaries, benchmarks, backups ---
+
+#[tokio::test]
+async fn a_record_carries_its_affect() {
+    let service = service().await;
+    let item = service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Episodic),
+                scope: Some("workspace".into()),
+                content: "the release pipeline failed again".into(),
+                affect: crate::policy::Affect::negative(),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(item.affect.valence, -0.7);
+    assert_eq!(item.affect.arousal, 0.7);
+    let read = service.get(&item.id).await.unwrap().unwrap();
+    assert_eq!(read.affect.valence, -0.7);
+}
+
+#[tokio::test]
+async fn an_out_of_range_affect_is_clamped() {
+    let service = service().await;
+    let item = service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Note),
+                scope: Some("workspace".into()),
+                content: "an out of range tone".into(),
+                affect: crate::policy::Affect {
+                    valence: 5.0,
+                    arousal: -2.0,
+                },
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(item.affect.valence, 1.0);
+    assert_eq!(item.affect.arousal, 0.0);
+}
+
+#[tokio::test]
+async fn reinforcement_raises_importance_and_resets_the_decay_clock() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "a memory worth keeping").in_scope("workspace"))
+        .await
+        .unwrap();
+    let before = item.importance;
+    assert!(service.reinforce(&item.id).await.unwrap());
+    let after = service.get(&item.id).await.unwrap().unwrap();
+    assert!(after.importance > before);
+    assert_eq!(after.access_count, 1);
+    assert!(after.last_reinforced_at.is_some());
+}
+
+#[tokio::test]
+async fn a_procedure_outcome_moves_its_confidence() {
+    let service = service().await;
+    let item = service
+        .write(
+            MemoryWrite::new(MemoryType::Procedural, "run the migration before the deploy")
+                .in_scope("workspace")
+                .with_provenance(provenance("user")),
+        )
+        .await
+        .unwrap();
+    assert!(service.record_procedure_outcome(&item.id, true).await.unwrap());
+    let after_success = service.get(&item.id).await.unwrap().unwrap();
+    assert_eq!(after_success.success_count, 1);
+    assert_eq!(after_success.failure_count, 0);
+    assert!(after_success.confidence > item.confidence);
+
+    assert!(service.record_procedure_outcome(&item.id, false).await.unwrap());
+    let after_failure = service.get(&item.id).await.unwrap().unwrap();
+    assert_eq!(after_failure.success_count, 1);
+    assert_eq!(after_failure.failure_count, 1);
+    assert!(after_failure.confidence < after_success.confidence);
+}
+
+#[tokio::test]
+async fn a_record_fades_when_it_is_not_used_and_stays_sharp_when_it_is() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::ShortTerm, "a fading note").in_scope("workspace"))
+        .await
+        .unwrap();
+
+    // A record that was just written keeps all of its salience.
+    assert_eq!(crate::decay::decayed_salience(&item), item.salience);
+
+    // A record nobody has touched for a week keeps much less of it.
+    let mut old = item.clone();
+    old.created_at = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+    old.accessed_at = None;
+    old.last_reinforced_at = None;
+    let decayed = crate::decay::decayed_salience(&old);
+    assert!(decayed < old.salience, "{decayed} should be below {}", old.salience);
+
+    // A reinforced record keeps its salience.
+    let mut reinforced = old.clone();
+    reinforced.last_reinforced_at = Some(chrono::Utc::now().to_rfc3339());
+    assert_eq!(crate::decay::decayed_salience(&reinforced), reinforced.salience);
+}
+
+#[tokio::test]
+async fn a_strongly_felt_memory_fades_more_slowly_than_a_flat_one() {
+    let mut flat = item("a flat note");
+    flat.memory_type = MemoryType::ShortTerm;
+    flat.created_at = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+    flat.accessed_at = None;
+    flat.last_reinforced_at = None;
+
+    let mut felt = flat.clone();
+    felt.affect = crate::policy::Affect::negative();
+
+    assert!(crate::decay::decayed_salience(&felt) > crate::decay::decayed_salience(&flat));
+}
+
+#[tokio::test]
+async fn the_standing_profile_never_fades() {
+    let mut profile = item("the project uses SQLite");
+    profile.memory_type = MemoryType::Parametric;
+    profile.created_at = (chrono::Utc::now() - chrono::Duration::days(365)).to_rfc3339();
+    profile.accessed_at = None;
+    profile.last_reinforced_at = None;
+    assert_eq!(crate::decay::daily_decay_rate(MemoryType::Parametric), 0.0);
+    assert_eq!(crate::decay::decayed_salience(&profile), profile.salience);
+}
+
+#[tokio::test]
+async fn a_tier_record_writes_its_structured_projection() {
+    let service = service().await;
+    let item = service
+        .write(
+            MemoryWrite::new(MemoryType::Episodic, "the integration test failed on the runner")
+                .in_scope("workspace")
+                .with_key("runner.failure"),
+        )
+        .await
+        .unwrap();
+    let episodes = service.store().list_episodic("workspace", 10).await.unwrap();
+    assert_eq!(episodes.len(), 1);
+    assert_eq!(episodes[0].id, item.id);
+    assert!(episodes[0].content.contains("integration test failed"));
+}
+
+#[tokio::test]
+async fn a_procedural_record_writes_its_projection_with_the_steps() {
+    let service = service().await;
+    service
+        .write(
+            MemoryWrite::new(
+                MemoryType::Procedural,
+                "run the migration\nwait for the backfill\ndeploy the api",
+            )
+            .in_scope("workspace")
+            .with_key("release:runbook")
+            .with_summary("the release runbook")
+            .with_provenance(provenance("user")),
+        )
+        .await
+        .unwrap();
+    let procedures = service.store().list_procedural("workspace").await.unwrap();
+    assert_eq!(procedures.len(), 1);
+    assert_eq!(procedures[0].skill_id, "release:runbook");
+    assert_eq!(procedures[0].title, "the release runbook");
+    let steps: Vec<String> = serde_json::from_str(&procedures[0].steps).unwrap();
+    assert_eq!(steps.len(), 3);
+}
+
+#[tokio::test]
+async fn a_temporal_edge_only_holds_inside_its_interval() {
+    let service = service().await;
+    let first = service
+        .write(MemoryWrite::new(MemoryType::Note, "the old belief").in_scope("workspace"))
+        .await
+        .unwrap();
+    let second = service
+        .write(MemoryWrite::new(MemoryType::Note, "the new belief").in_scope("workspace"))
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    service
+        .link_with_validity(
+            &second.id,
+            &first.id,
+            crate::policy::RelationKind::Supersedes,
+            1.0,
+            Some(&(now - chrono::Duration::days(1)).to_rfc3339()),
+            Some(&(now + chrono::Duration::days(1)).to_rfc3339()),
+        )
+        .await
+        .unwrap();
+
+    // The edge holds now.
+    let holding = service.links_at(&second.id, &now.to_rfc3339()).await.unwrap();
+    assert_eq!(holding.len(), 1);
+
+    // It did not hold a week ago.
+    let earlier = (now - chrono::Duration::days(7)).to_rfc3339();
+    assert!(service.links_at(&second.id, &earlier).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_conversation_is_compressed_into_a_summary_memory() {
+    let service = service().await;
+    let turns = vec![
+        crate::summarize::Turn::user("the release pipeline is failing on the windows runner"),
+        crate::summarize::Turn::assistant("the windows runner is missing the visual studio build tools"),
+        crate::summarize::Turn::user("please fix the release pipeline so the windows runner works"),
+        crate::summarize::Turn::assistant("I installed the build tools and the pipeline passes now"),
+    ];
+    let summaries = crate::summarize::SummaryService::new(service.clone());
+    let summary = summaries
+        .summarize("workspace", Some("thr_1"), &turns)
+        .await
+        .unwrap();
+    assert_eq!(summary.message_count, 4);
+    assert!(!summary.content.is_empty());
+    // The summary is also a retrievable memory record.
+    let records = service
+        .list_typed(MemoryType::Summary, "workspace", 10)
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].content, summary.content);
+}
+
+#[tokio::test]
+async fn the_extractive_summary_keeps_the_intent() {
+    let turns = vec![
+        crate::summarize::Turn::user("please migrate the database to postgres before friday"),
+        crate::summarize::Turn::assistant("the sqlite migration script is in the repository"),
+    ];
+    let summary = crate::summarize::extractive_summary(&turns, 4, 2_000);
+    assert!(summary.contains("migrate") || summary.contains("postgres"));
+    assert!(summary.len() < 2_000);
+}
+
+#[tokio::test]
+async fn the_retrieval_benchmark_measures_quality_latency_and_storage() {
+    let service = service_with_embedder().await;
+    let options = crate::benchmark::BenchmarkOptions {
+        records: 60,
+        topics: 6,
+        queries: 12,
+        // Ten records per topic, so a depth of ten can reach all of them.
+        top_k: 10,
+        scope: "benchmark".into(),
+        cleanup: true,
+    };
+    let report = crate::benchmark::run_benchmark(&service, &options).await.unwrap();
+    assert_eq!(report.records, 60);
+    assert_eq!(report.queries, 12);
+    // The queries ask for a topic by its marker, and every record of that topic
+    // carries it, so the retrieval should find all of them.
+    assert!(
+        report.recall_at_k > 0.9,
+        "the recall was {}",
+        report.recall_at_k
+    );
+    assert!(report.recall_at_k <= 1.0, "the recall was {}", report.recall_at_k);
+    assert!(report.precision_at_1 > 0.9);
+    assert!(report.mrr > 0.9);
+    assert!(report.ndcg_at_k > 0.9);
+    assert!(report.latency_p50_ms >= 0.0);
+    assert!(report.corpus_bytes > 0);
+    assert!(report.bytes_per_record > 0.0);
+    // Every record carried a vector, because the service had an embedder.
+    assert_eq!(report.embedded, 60);
+    assert_eq!(report.empty_recalls, 0);
+    // The corpus is cleaned up afterwards.
+    let left = service
+        .list_typed(MemoryType::Note, "benchmark", 10)
+        .await
+        .unwrap();
+    assert!(left.is_empty());
+}
+
+#[tokio::test]
+async fn a_backup_round_trips_through_a_checksum() {
+    let service = service().await;
+    service
+        .write(
+            MemoryWrite::new(MemoryType::Semantic, "the project stores its state in SQLite")
+                .in_scope("workspace")
+                .with_provenance(provenance("user")),
+        )
+        .await
+        .unwrap();
+    crate::preferences::PreferenceService::new(service.clone())
+        .set(
+            "workspace",
+            "user",
+            "response_style",
+            "concise",
+            crate::policy::Sensitivity::Normal,
+            crate::policy::Consent::Granted,
+        )
+        .await
+        .unwrap();
+
+    let document = crate::backup::export(&service, "workspace").await.unwrap();
+    assert_eq!(document.records.len(), 1);
+    assert_eq!(document.preferences.len(), 1);
+    assert!(document.verify());
+
+    // A backup that was edited is refused.
+    let mut tampered = document.clone();
+    tampered.records[0].content = "something else entirely".into();
+    assert!(!tampered.verify());
+    assert!(crate::backup::parse_backup(&serde_json::to_string(&tampered).unwrap()).is_err());
+
+    // And a good one restores into a fresh store.
+    let restored = service_with_embedder().await;
+    let report = crate::backup::import(&restored, &document).await.unwrap();
+    assert_eq!(report.records, 1);
+    assert_eq!(report.preferences, 1);
+    let items = restored
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(items[0].content.contains("SQLite"));
+}
+
+#[tokio::test]
+async fn the_retrieval_of_a_used_record_reinforces_it() {
+    let service = service_with_embedder().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "the release notes live in the changelog").in_scope("workspace"))
+        .await
+        .unwrap();
+    let retriever = HybridRetriever::new(service.clone());
+    let hits = retriever
+        .retrieve("release notes changelog", Some("workspace"), &RetrievalOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    let after = service.get(&item.id).await.unwrap().unwrap();
+    assert_eq!(after.access_count, 1);
+    assert!(after.last_reinforced_at.is_some());
+}
+
 
 #[tokio::test]
 async fn preferences_respect_sensitivity_and_consent() {

@@ -13,15 +13,20 @@ use phoenix_memory::{
 use serde_json::json;
 
 use crate::cli::{
-    MemoryArgs, MemoryIdArgs, MemoryImportArgs, MemoryListArgs, MemoryPreferenceSubcommand,
-    MemoryRecallArgs, MemoryResolveArgs, MemoryScopeArgs, MemorySubcommand,
+    MemoryArgs, MemoryBackupArgs, MemoryBenchmarkArgs, MemoryIdArgs, MemoryImportArgs,
+    MemoryListArgs, MemoryOutcomeArgs, MemoryPreferenceSubcommand, MemoryRecallArgs,
+    MemoryRestoreArgs, MemoryResolveArgs, MemoryScopeArgs, MemorySummarizeArgs, MemorySubcommand,
 };
 
 /// Open the memory service over the configured database.
 fn open_memory(config: &Config) -> Result<MemoryService> {
     let (store, _) = crate::exec::open_store(config, false)?;
     Ok(MemoryService::new(std::sync::Arc::new(store))
-        .with_retention_days(config.memory.retention_days))
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        // The embedder the configuration names makes the semantic half of hybrid
+        // retrieval work; the local embedder is the fallback when none is configured.
+        .with_embedder(phoenix_memory::embedder_for(config)))
 }
 
 fn scope_of(config: &Config, scope: &Option<String>) -> String {
@@ -63,6 +68,191 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         MemorySubcommand::Consolidate(args) => consolidate(&memory, &config, args).await?,
         MemorySubcommand::Export(args) => export(&memory, &config, args).await?,
         MemorySubcommand::Import(args) => import(&memory, &config, args).await?,
+        MemorySubcommand::Backup(args) => backup(&memory, &config, args).await?,
+        MemorySubcommand::Restore(args) => restore(&memory, &config, args).await?,
+        MemorySubcommand::Benchmark(args) => benchmark(&memory, args).await?,
+        MemorySubcommand::Reinforce(args) => reinforce(&memory, args).await?,
+        MemorySubcommand::Outcome(args) => outcome(&memory, args).await?,
+        MemorySubcommand::Summarize(args) => summarize(&memory, &config, args).await?,
+        MemorySubcommand::Decay(args) => decay(&memory, &config, args).await?,
+    }
+    Ok(())
+}
+
+/// Write a checksummed backup of a scope.
+async fn backup(
+    memory: &MemoryService,
+    config: &Config,
+    args: MemoryBackupArgs,
+) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let document = phoenix_memory::backup::export(memory, &scope).await?;
+    let payload = serde_json::to_string_pretty(&document)?;
+    if args.path == "-" {
+        println!("{payload}");
+        return Ok(());
+    }
+    std::fs::write(&args.path, payload)
+        .with_context(|| format!("cannot write `{}`", args.path))?;
+    println!(
+        "backed up {} records, {} preferences, {} summaries and {} edges from scope {scope} to {}",
+        document.records.len(),
+        document.preferences.len(),
+        document.summaries.len(),
+        document.relations.len(),
+        args.path
+    );
+    Ok(())
+}
+
+/// Restore a scope from a checksummed backup.
+async fn restore(
+    memory: &MemoryService,
+    config: &Config,
+    args: MemoryRestoreArgs,
+) -> Result<()> {
+    let raw = if args.path == "-" {
+        let mut buffer = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)?;
+        buffer
+    } else {
+        std::fs::read_to_string(&args.path)
+            .with_context(|| format!("cannot read `{}`", args.path))?
+    };
+    let document = phoenix_memory::backup::parse_backup(&raw)?;
+    let report = phoenix_memory::backup::import(memory, &document).await?;
+    let _ = config;
+    println!(
+        "restored {} records, {} preferences, {} summaries and {} edges ({} skipped)",
+        report.records, report.preferences, report.summaries, report.relations, report.skipped
+    );
+    Ok(())
+}
+
+/// Measure the retrieval quality, latency and storage cost of the memory store.
+async fn benchmark(memory: &MemoryService, args: MemoryBenchmarkArgs) -> Result<()> {
+    let options = phoenix_memory::BenchmarkOptions {
+        records: args.records,
+        topics: args.topics,
+        queries: args.queries,
+        top_k: args.top_k,
+        scope: "benchmark".to_string(),
+        cleanup: args.cleanup,
+    };
+    let report = phoenix_memory::run_benchmark(memory, &options).await?;
+    println!(
+        "retrieval benchmark: {} records, {} queries",
+        report.records, report.queries
+    );
+    println!("  recall@{:<3} {:.3}", options.top_k, report.recall_at_k);
+    println!("  precision@1 {:.3}", report.precision_at_1);
+    println!("  mrr         {:.3}", report.mrr);
+    println!("  ndcg@{:<3} {:.3}", options.top_k, report.ndcg_at_k);
+    println!(
+        "  latency     p50 {:.1} ms, p95 {:.1} ms (write p50 {:.1} ms)",
+        report.latency_p50_ms, report.latency_p95_ms, report.write_latency_p50_ms
+    );
+    println!(
+        "  storage     {} bytes, {:.0} bytes per record, {} embedded",
+        report.corpus_bytes, report.bytes_per_record, report.embedded
+    );
+    println!("  empty       {} recalls found nothing", report.empty_recalls);
+    if args.verbose {
+        for case in report
+            .cases
+            .iter()
+            .filter(|case| !case.hit)
+            .take(20)
+        {
+            println!("  miss: {} ({} ms)", case.query, case.latency_ms);
+        }
+    }
+    Ok(())
+}
+
+/// Record that a memory was used.
+async fn reinforce(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
+    if !memory.reinforce(&args.id).await? {
+        bail!("memory `{}` was not found", args.id);
+    }
+    println!("reinforced memory {}", args.id);
+    Ok(())
+}
+
+/// Record the outcome of following a procedure.
+async fn outcome(memory: &MemoryService, args: MemoryOutcomeArgs) -> Result<()> {
+    if !memory.record_procedure_outcome(&args.id, args.success).await? {
+        bail!("memory `{}` was not found", args.id);
+    }
+    println!(
+        "recorded a {} outcome for {}",
+        if args.success { "successful" } else { "failed" },
+        args.id
+    );
+    Ok(())
+}
+
+/// Compress a thread's turns into a summary memory.
+async fn summarize(
+    memory: &MemoryService,
+    config: &Config,
+    args: MemorySummarizeArgs,
+) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let thread_id: phoenix_core::ThreadId = args.thread_id.parse()?;
+    let messages = memory
+        .store()
+        .list_messages(thread_id, args.turns.clamp(1, 500))
+        .await?;
+    let turns: Vec<phoenix_memory::Turn> = messages
+        .iter()
+        .map(|message| phoenix_memory::Turn {
+            role: message.role.clone(),
+            text: message.parts.clone(),
+            message_id: Some(message.id.clone()),
+        })
+        .collect();
+    if turns.is_empty() {
+        bail!("thread {} has no messages to summarize", args.thread_id);
+    }
+    let summaries = phoenix_memory::SummaryService::new(memory.clone());
+    let summary = summaries
+        .summarize(&scope, Some(&args.thread_id), &turns)
+        .await?;
+    println!(
+        "summarized {} turns of thread {} into memory {}",
+        summary.message_count, args.thread_id, summary.id
+    );
+    Ok(())
+}
+
+/// Show how much of each memory's salience has faded.
+async fn decay(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let filter = phoenix_storage::MemoryRecordFilter {
+        scope: Some(scope.clone()),
+        state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
+        ..phoenix_storage::MemoryRecordFilter::default()
+    };
+    let rows = memory.store().list_memory_records(&filter, 500).await?;
+    if rows.is_empty() {
+        println!("no memories in scope {scope}");
+        return Ok(());
+    }
+    for row in rows {
+        let item = phoenix_memory::row_to_item(row);
+        let factor = phoenix_memory::decay_factor(
+            &item,
+            phoenix_memory::daily_decay_rate(item.memory_type),
+        );
+        println!(
+            "{} [{}] salience {:.2} -> {:.2} ({:.0}% kept)",
+            item.id,
+            item.memory_type.as_str(),
+            item.salience,
+            phoenix_memory::decayed_salience(&item),
+            factor * 100.0
+        );
     }
     Ok(())
 }

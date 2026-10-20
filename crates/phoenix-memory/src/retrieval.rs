@@ -232,6 +232,46 @@ impl HashingEmbedder {
     }
 }
 
+/// The embedder the configuration names.
+///
+/// A configured provider wins. The local embedder is the fallback, so hybrid
+/// retrieval works with no configuration at all; and when the operator has turned
+/// the local embedder off too, the service still runs with the lexical half alone.
+pub fn embedder_for(config: &phoenix_config::Config) -> std::sync::Arc<dyn Embedder> {
+    match phoenix_models::embeddings::embedder_from_config(config) {
+        Ok(Some(embedder)) => std::sync::Arc::from(embedder),
+        Ok(None) => {
+            if config.memory.local_embedder {
+                std::sync::Arc::new(HashingEmbedder::default())
+            } else {
+                std::sync::Arc::new(NullEmbedder)
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "the configured embedding provider could not be built; using the local embedder"
+            );
+            std::sync::Arc::new(HashingEmbedder::default())
+        }
+    }
+}
+
+/// An embedder that produces nothing, for a run with no vector index.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullEmbedder;
+
+#[async_trait]
+impl Embedder for NullEmbedder {
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>> {
+        Ok(Vec::new())
+    }
+
+    fn model_name(&self) -> &str {
+        "none"
+    }
+}
+
 /// Builds the FTS5 match expression for a free-text query.
 ///
 /// Every term is quoted, so a query can never be read as FTS5 syntax. A query with no
@@ -405,7 +445,7 @@ impl HybridRetriever {
         for (id, item) in items {
             let raw = fusion.get(&id).copied().unwrap_or(0.0);
             let normalized = if max_fusion > 0.0 { raw / max_fusion } else { 0.0 };
-            let signal = signal_score(&item);
+            let signal = signal_score(&item, self.service.decay_enabled());
             let score = normalized * (1.0 - options.signal_weight.min(1.0))
                 + signal * options.signal_weight.min(1.0);
             hits.push(HybridHit {
@@ -443,9 +483,10 @@ impl HybridRetriever {
             .journal_recall(&journal_scope, query, &tier_names, &hit_ids)
             .await;
 
-        // Access is recorded so frequency and recency can be scored later.
+        // Retrieval is reinforcement: a record the agent keeps reaching for stays
+        // sharp, and one it never touches is allowed to fade.
         for hit in &hits {
-            let _ = self.service.store().touch_memory_record(&hit.item.id).await;
+            let _ = self.service.store().reinforce_memory_record(&hit.item.id).await;
         }
 
         Ok(hits)
@@ -454,11 +495,23 @@ impl HybridRetriever {
 
 /// The record's own relevance signals: how important it is, how confident the system
 /// is, and how recently it was touched.
-fn signal_score(item: &MemoryItem) -> f64 {
-    let importance = item.importance.clamp(0.0, 1.0);
+///
+/// The signals are the *decayed* ones. A record nobody has touched for a month has
+/// faded, and the retrieval must see it that way — otherwise a memory that was
+/// written once and never used would outrank a memory the agent keeps reaching for.
+fn signal_score(item: &MemoryItem, decay_enabled: bool) -> f64 {
+    let importance = if decay_enabled {
+        crate::decay::decayed_importance(item)
+    } else {
+        item.importance.clamp(0.0, 1.0)
+    };
     let confidence = item.confidence.clamp(0.0, 1.0);
     let uncertainty = item.uncertainty.clamp(0.0, 1.0);
-    let salience = item.salience.clamp(0.0, 1.0);
+    let salience = if decay_enabled {
+        crate::decay::decayed_salience(item)
+    } else {
+        item.salience.clamp(0.0, 1.0)
+    };
     let recency = recency_score(item.updated_at.as_str());
     let base = importance * 0.3 + confidence * 0.25 + salience * 0.15 + recency * 0.3;
     (base * (1.0 - uncertainty * 0.5)).clamp(0.0, 1.0)

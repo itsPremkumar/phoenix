@@ -24,7 +24,7 @@ const POOL_SIZE: usize = 4;
 /// The typed-record columns (migration 0027) live in the same table on purpose: Phoenix
 /// keeps one record store for agent memory, so a record cannot be half-written to the flat
 /// note store and half to the typed store.
-pub(crate) const MEMORY_ITEM_COLUMNS: &str = "id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata, memory_key, provenance, state, importance, uncertainty, valid_from, valid_to, observed_at, accessed_at, access_count, embedding, embedding_dim, embedding_model";
+pub(crate) const MEMORY_ITEM_COLUMNS: &str = "id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata, memory_key, provenance, state, importance, uncertainty, valid_from, valid_to, observed_at, accessed_at, access_count, embedding, embedding_dim, embedding_model, affect_valence, affect_arousal, success_count, failure_count, last_reinforced_at";
 
 /// Embedded migration scripts. Each tuple is (name, sql).
 const MIGRATIONS: &[(&str, &str)] = &[
@@ -135,6 +135,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0027_typed_agent_memory",
         include_str!("../../../migrations/0027_typed_agent_memory.sql"),
+    ),
+    (
+        "0028_memory_evolution",
+        include_str!("../../../migrations/0028_memory_evolution.sql"),
     ),
 ];
 
@@ -3533,7 +3537,7 @@ pub(crate) fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -
     connection
         .execute(
             &format!(
-                "INSERT INTO memory_items ({MEMORY_ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)"
+                "INSERT INTO memory_items ({MEMORY_ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)"
             ),
             params![
                 item.id,
@@ -3570,6 +3574,11 @@ pub(crate) fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -
                 item.embedding,
                 item.embedding_dim,
                 item.embedding_model,
+                item.affect_valence,
+                item.affect_arousal,
+                item.success_count,
+                item.failure_count,
+                item.last_reinforced_at,
             ],
         )
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -4046,6 +4055,16 @@ pub struct MemoryRow {
     pub embedding: Option<Vec<u8>>,
     pub embedding_dim: Option<i64>,
     pub embedding_model: Option<String>,
+    /// The emotional tone of the record, in `[-1, 1]`. Negative is unpleasant.
+    pub affect_valence: f64,
+    /// How strongly the record is felt, in `[0, 1]`.
+    pub affect_arousal: f64,
+    /// How many times a procedure was followed successfully.
+    pub success_count: i64,
+    /// How many times a procedure was followed unsuccessfully.
+    pub failure_count: i64,
+    /// When the record was last used. This resets its decay.
+    pub last_reinforced_at: Option<String>,
 }
 
 impl MemoryRow {
@@ -4092,6 +4111,11 @@ impl MemoryRow {
             embedding: None,
             embedding_dim: None,
             embedding_model: None,
+            affect_valence: 0.0,
+            affect_arousal: 0.0,
+            success_count: 0,
+            failure_count: 0,
+            last_reinforced_at: None,
         }
     }
 
@@ -4132,6 +4156,11 @@ impl MemoryRow {
             embedding: row.get("embedding")?,
             embedding_dim: row.get("embedding_dim")?,
             embedding_model: row.get("embedding_model")?,
+            affect_valence: row.get("affect_valence")?,
+            affect_arousal: row.get("affect_arousal")?,
+            success_count: row.get("success_count")?,
+            failure_count: row.get("failure_count")?,
+            last_reinforced_at: row.get("last_reinforced_at")?,
         })
     }
 }

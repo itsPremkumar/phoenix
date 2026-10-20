@@ -1459,6 +1459,16 @@ pub struct MemoryConfig {
     /// The scope the runtime reads and writes agent memory in.
     #[serde(default)]
     pub scope: Option<String>,
+    /// The base URL of the embedding provider. Defaults to the base URL of the
+    /// provider named by `embedding_provider`.
+    #[serde(default)]
+    pub embedding_base_url: Option<String>,
+    /// The request timeout for an embedding call, in milliseconds.
+    #[serde(default = "default_memory_embedding_timeout_ms")]
+    pub embedding_timeout_ms: u64,
+    /// Whether a record fades when it is not used.
+    #[serde(default = "default_true")]
+    pub decay_enabled: bool,
 }
 
 impl MemoryConfig {
@@ -1491,6 +1501,9 @@ impl Default for MemoryConfig {
             consolidation_interval_hours: default_memory_consolidation_interval_hours(),
             max_items_per_type: 0,
             scope: None,
+            embedding_base_url: None,
+            embedding_timeout_ms: default_memory_embedding_timeout_ms(),
+            decay_enabled: true,
         }
     }
 }
@@ -1719,6 +1732,9 @@ fn default_memory_preference_budget_bytes() -> usize {
 }
 fn default_memory_consolidation_interval_hours() -> u64 {
     24
+}
+fn default_memory_embedding_timeout_ms() -> u64 {
+    30_000
 }
 fn default_log_level() -> String {
     "info".into()

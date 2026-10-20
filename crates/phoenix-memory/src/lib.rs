@@ -22,35 +22,43 @@ use std::sync::Arc;
 use phoenix_storage::Store;
 use serde::{Deserialize, Serialize};
 
+pub mod backup;
+pub mod benchmark;
 pub mod consolidation;
 pub mod context;
+pub mod decay;
 pub mod policy;
 pub mod preferences;
 pub mod retrieval;
 pub mod service;
+pub mod summarize;
 pub mod types;
 
 #[cfg(test)]
 mod tests;
 
+pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
+pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
 pub use consolidation::{
     Conflict, ConsolidationPolicy, ConsolidationReport, ConsolidationService, Promotion,
 };
 pub use context::{compress, items_of, ContextAssembler, PARAMETRIC_PREFIX, UNTRUSTED_PREFIX};
+pub use decay::{daily_decay_rate, decay_factor, decayed_importance, decayed_salience};
 pub use policy::{
-    Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, RetentionPolicy,
+    Affect, Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, RetentionPolicy,
     Sensitivity,
 };
 pub use preferences::{MemoryPreference, PreferenceService};
 pub use retrieval::{
-    match_expression, HashingEmbedder, HybridHit, HybridRetriever, NoReranker, Reranker,
-    RetrievalOptions, TrustReranker,
+    embedder_for, match_expression, HashingEmbedder, HybridHit, HybridRetriever, NoReranker,
+    NullEmbedder, Reranker, RetrievalOptions, TrustReranker,
 };
 pub use service::{
     cosine, row_to_item, truncate_utf8, Embedder, MemoryContext, MemoryItem, MemoryKind,
     MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryWrite,
     PendingMemoryProposal, SearchHit,
 };
+pub use summarize::{ExtractiveSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;
 
 /// Errors raised by the memory subsystem.

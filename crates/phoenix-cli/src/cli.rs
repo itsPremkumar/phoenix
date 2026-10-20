@@ -281,6 +281,86 @@ pub enum MemorySubcommand {
     Export(MemoryScopeArgs),
     /// Import memory records from a JSON export.
     Import(MemoryImportArgs),
+    /// Write a checksummed backup of a scope to a file.
+    Backup(MemoryBackupArgs),
+    /// Restore a scope from a checksummed backup file.
+    Restore(MemoryRestoreArgs),
+    /// Measure the retrieval quality, latency and storage cost of the memory store.
+    Benchmark(MemoryBenchmarkArgs),
+    /// Record that a memory was used, which resets its decay.
+    Reinforce(MemoryIdArgs),
+    /// Record the outcome of following a procedure.
+    Outcome(MemoryOutcomeArgs),
+    /// Compress a thread's turns into a summary memory.
+    Summarize(MemorySummarizeArgs),
+    /// Show how much of each memory's salience has faded.
+    Decay(MemoryScopeArgs),
+}
+
+/// The arguments of a backup.
+#[derive(Debug, Args)]
+pub struct MemoryBackupArgs {
+    /// The file to write the backup to. Use `-` for standard output.
+    pub path: String,
+    /// The scope to back up.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of a restore.
+#[derive(Debug, Args)]
+pub struct MemoryRestoreArgs {
+    /// The backup file to read. Use `-` for standard input.
+    pub path: String,
+    /// The scope to restore into. Defaults to the scope in the backup.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of the retrieval benchmark.
+#[derive(Debug, Args)]
+pub struct MemoryBenchmarkArgs {
+    /// How many records the synthetic corpus holds.
+    #[arg(long, default_value_t = 200)]
+    pub records: usize,
+    /// How many topics the corpus is divided into.
+    #[arg(long, default_value_t = 20)]
+    pub topics: usize,
+    /// How many queries to run.
+    #[arg(long, default_value_t = 40)]
+    pub queries: usize,
+    /// The depth the recall metrics are measured at.
+    #[arg(long, default_value_t = 10)]
+    pub top_k: usize,
+    /// Whether the corpus is removed when the benchmark finishes.
+    #[arg(long, default_value_t = true)]
+    pub cleanup: bool,
+    /// Whether the full per-query detail is printed.
+    #[arg(long)]
+    pub verbose: bool,
+}
+
+/// The arguments of a procedure outcome.
+#[derive(Debug, Args)]
+pub struct MemoryOutcomeArgs {
+    /// The procedure record.
+    pub id: String,
+    /// Whether the procedure worked.
+    #[arg(long)]
+    pub success: bool,
+}
+
+/// The arguments of a thread summary.
+#[derive(Debug, Args)]
+pub struct MemorySummarizeArgs {
+    /// The thread to summarize.
+    pub thread_id: String,
+    /// The scope the summary belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// How many of the thread's most recent turns to cover.
+    #[arg(long, default_value_t = 40)]
+    pub turns: usize,
 }
 
 /// The scope and type a listing covers.

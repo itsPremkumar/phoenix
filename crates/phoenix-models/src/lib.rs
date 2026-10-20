@@ -3,6 +3,7 @@
 
 pub mod adapters;
 pub mod circuit;
+pub mod embeddings;
 pub mod images;
 pub mod provider;
 pub mod registry;
@@ -11,6 +12,10 @@ pub mod types;
 
 pub use adapters::{AdapterConfig, ProviderAdapter};
 pub use circuit::CircuitBreaker;
+pub use embeddings::{
+    build_embedder, Embedder, EmbedderConfig, GeminiEmbedder, OllamaEmbedder,
+    OpenAiCompatibleEmbedder,
+};
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};

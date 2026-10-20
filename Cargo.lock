@@ -1713,6 +1713,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "phoenix-config",
  "phoenix-core",
  "phoenix-models",
  "phoenix-storage",
