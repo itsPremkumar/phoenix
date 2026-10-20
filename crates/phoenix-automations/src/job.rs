@@ -140,6 +140,37 @@ impl DeliveryMode {
     }
 }
 
+/// The bounds an automation's next check may be paced into.
+///
+/// Pacing lets a scheduled turn say "check back in thirty minutes" instead of running on a
+/// fixed cadence. The proposal is clamped into these bounds, so a paced job can never
+/// disappear (the minimum) or stall (the maximum).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PacingBounds {
+    /// The smallest allowed delay, in seconds.
+    pub min_seconds: u64,
+    /// The largest allowed delay, in seconds.
+    pub max_seconds: u64,
+}
+
+impl PacingBounds {
+    /// Build the bounds, refusing an empty or inverted range.
+    pub fn new(min_seconds: u64, max_seconds: u64) -> Option<Self> {
+        if min_seconds == 0 || max_seconds == 0 || min_seconds > max_seconds {
+            return None;
+        }
+        Some(Self {
+            min_seconds,
+            max_seconds,
+        })
+    }
+
+    /// Clamp a proposed delay into the bounds.
+    pub fn clamp(&self, proposed_seconds: u64) -> u64 {
+        proposed_seconds.clamp(self.min_seconds, self.max_seconds)
+    }
+}
+
 /// The outcome of one automation run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -221,6 +252,13 @@ pub struct AutomationState {
     pub auto_disabled: Option<AutoDisableReason>,
     /// When the scheduler disabled the job, as an RFC 3339 timestamp.
     pub auto_disabled_at: Option<String>,
+    /// The delay a run proposed for the next check, in seconds.
+    ///
+    /// A proposal is only honoured after a *successful* run, and only when the job has
+    /// pacing bounds.
+    pub next_check_seconds: Option<u64>,
+    /// When the next run was paced to, as an RFC 3339 timestamp.
+    pub paced_next_run_at: Option<String>,
 }
 
 /// A scheduled automation.
@@ -254,6 +292,9 @@ pub struct AutomationJob {
     pub owner_id: Option<String>,
     /// The mutable runtime state.
     pub state: AutomationState,
+    /// The pacing bounds, when the job may propose its own next check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pacing: Option<PacingBounds>,
     /// When the job was created, as an RFC 3339 timestamp.
     pub created_at: String,
     /// When the job was last changed, as an RFC 3339 timestamp.
@@ -285,6 +326,7 @@ impl AutomationJob {
             delivery_url: None,
             owner_id,
             state: AutomationState::default(),
+            pacing: None,
             created_at: now.clone(),
             updated_at: now,
         }
@@ -322,6 +364,12 @@ pub struct AutomationRun {
     pub output: Option<String>,
     /// The error of a failed run.
     pub error: Option<String>,
+    /// Whether the output was deliberately suppressed.
+    ///
+    /// A command payload that prints only the `NO_REPLY` token produces a result nobody
+    /// should see, and the history says so instead of looking like a run that produced
+    /// nothing.
+    pub silent: bool,
 }
 
 fn first_line(value: &str) -> String {

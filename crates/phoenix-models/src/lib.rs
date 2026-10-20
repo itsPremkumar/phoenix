@@ -2,6 +2,7 @@
 //! circuit breaker, a capability registry, and a resilient router.
 
 pub mod adapters;
+pub mod capture;
 pub mod circuit;
 pub mod images;
 pub mod provider;
@@ -10,6 +11,11 @@ pub mod router;
 pub mod types;
 
 pub use adapters::{AdapterConfig, ProviderAdapter};
+pub use capture::{
+    build_capture, build_event, coverage_report, CaptureEvent, CaptureSink, CoverageEntry,
+    CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink, NoopCaptureSink,
+    TeeCaptureSink,
+};
 pub use circuit::CircuitBreaker;
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};

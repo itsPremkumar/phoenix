@@ -1559,6 +1559,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "phoenix-config",
  "phoenix-core",
  "phoenix-storage",
  "serde",
@@ -1567,6 +1568,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -1964,6 +1966,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

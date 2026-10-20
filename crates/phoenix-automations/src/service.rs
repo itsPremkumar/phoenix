@@ -68,6 +68,8 @@ pub enum AutomationError {
     UnknownTool(String),
     #[error("a webhook delivery needs an https:// URL")]
     InvalidWebhook,
+    #[error("the automation has no pacing bounds, so it cannot propose its own next check")]
+    NoPacing,
     #[error("the automation service is not configured with a store")]
     NoStore,
 }
@@ -117,6 +119,8 @@ pub struct ExecutionOutcome {
     pub output: Option<String>,
     /// The error of a failed run.
     pub error: Option<String>,
+    /// Whether the output was deliberately suppressed.
+    pub silent: bool,
 }
 
 impl ExecutionOutcome {
@@ -125,6 +129,17 @@ impl ExecutionOutcome {
             status: RunStatus::Ok,
             output: Some(output.into()),
             error: None,
+            silent: false,
+        }
+    }
+
+    /// A successful run whose output is deliberately not shown.
+    pub fn silent() -> Self {
+        Self {
+            status: RunStatus::Ok,
+            output: None,
+            error: None,
+            silent: true,
         }
     }
 
@@ -134,6 +149,7 @@ impl ExecutionOutcome {
             status: RunStatus::Error,
             output: None,
             error: Some(message),
+            silent: false,
         }
     }
 
@@ -142,6 +158,7 @@ impl ExecutionOutcome {
             status: RunStatus::Skipped,
             output: None,
             error: Some(reason.into()),
+            silent: false,
         }
     }
 }
@@ -161,6 +178,77 @@ pub trait AutomationExecutor: Send + Sync {
 pub struct AutomationService {
     store: Arc<Store>,
     executor: Option<Arc<dyn AutomationExecutor>>,
+    /// The local endpoints checked before a run, if the operator configured any.
+    preflight: Arc<Preflight>,
+}
+
+/// The cached reachability of the configured local endpoints.
+#[derive(Debug, Default)]
+pub struct Preflight {
+    endpoints: Vec<LocalEndpoint>,
+    /// The last probe of each endpoint, with the instant it was taken.
+    cache: std::sync::Mutex<std::collections::HashMap<String, (bool, DateTime<Utc>)>>,
+}
+
+impl Preflight {
+    /// Build a preflight over the given endpoints.
+    pub fn new(endpoints: Vec<LocalEndpoint>) -> Self {
+        Self {
+            endpoints,
+            cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// The endpoints this preflight checks.
+    pub fn endpoints(&self) -> &[LocalEndpoint] {
+        &self.endpoints
+    }
+
+    /// Check that at least one local endpoint answered.
+    ///
+    /// Returns the reason when none did. The result of each probe is cached, so a burst of
+    /// due jobs costs one probe per endpoint rather than one per job.
+    pub async fn check(&self) -> std::result::Result<(), String> {
+        if self.endpoints.is_empty() {
+            return Ok(());
+        }
+        let now = Utc::now();
+        let mut unreachable: Vec<String> = Vec::new();
+        for endpoint in &self.endpoints {
+            let cached = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&endpoint.address)
+                .copied();
+            let alive = match cached {
+                Some((reachable, at)) if (now - at).num_seconds() < PREFLIGHT_CACHE_SECONDS => {
+                    reachable
+                }
+                _ => {
+                    let reachable = probe_local_endpoint(endpoint).await;
+                    self.cache
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .insert(endpoint.address.clone(), (reachable, now));
+                    reachable
+                }
+            };
+            if !alive {
+                unreachable.push(format!(
+                    "{} ({})",
+                    endpoint.provider, endpoint.base_url
+                ));
+            }
+        }
+        if unreachable.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "no local provider endpoint answered: {}",
+            unreachable.join(", ")
+        ))
+    }
 }
 
 impl AutomationService {
@@ -169,12 +257,22 @@ impl AutomationService {
         Self {
             store,
             executor: None,
+            preflight: Arc::new(Preflight::default()),
         }
     }
 
     /// Attach the executor that runs jobs.
     pub fn with_executor(mut self, executor: Arc<dyn AutomationExecutor>) -> Self {
         self.executor = Some(executor);
+        self
+    }
+
+    /// Check the configured local endpoints before a run.
+    ///
+    /// A run against a local provider whose server is down would burn its whole retry budget
+    /// on a connection error. The preflight turns that into a skipped run with a clear reason.
+    pub fn with_preflight(mut self, endpoints: Vec<LocalEndpoint>) -> Self {
+        self.preflight = Arc::new(Preflight::new(endpoints));
         self
     }
 
@@ -207,14 +305,9 @@ impl AutomationService {
 
         // A job that cannot be scheduled is stored disabled with the reason recorded, rather
         // than silently disappearing. The operator can fix it and re-enable it.
-        match job.schedule.next_after(Utc::now()) {
-            Ok(Some(next)) => job.state.next_run_at = Some(next.to_rfc3339()),
-            Ok(None) => {
-                job.enabled = false;
-                job.state.auto_disabled = Some(crate::job::AutoDisableReason::ScheduleErrors);
-                job.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
-            }
-            Err(_) => {
+        match self.next_occurrence(&job, Utc::now()) {
+            Some(next) => job.state.next_run_at = Some(next.to_rfc3339()),
+            None => {
                 job.enabled = false;
                 job.state.auto_disabled = Some(crate::job::AutoDisableReason::ScheduleErrors);
                 job.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
@@ -224,6 +317,21 @@ impl AutomationService {
         let row = job_to_row(&job)?;
         self.store.insert_automation(&row).await?;
         Ok(job)
+    }
+
+    /// The next time a job should fire, after its stagger.
+    ///
+    /// The stagger is derived from the job's identity, so two jobs with the same expression
+    /// do not fire at the same second, and the same job always fires at the same offset.
+    pub fn next_occurrence(&self, job: &AutomationJob, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let occurrence = job.schedule.next_after(now).ok()??;
+        match job.schedule.stagger_window() {
+            Some(window) if !window.is_zero() => {
+                let offset = stagger_offset(&job.id, window);
+                Some(occurrence + offset)
+            }
+            _ => Some(occurrence),
+        }
     }
 
     /// Fetch one job.
@@ -248,16 +356,17 @@ impl AutomationService {
         job.schedule.validate()?;
         let mut updated = job.clone();
         updated.updated_at = Utc::now().to_rfc3339();
-        updated.state.next_run_at = match updated.schedule.next_after(Utc::now())? {
-            Some(next) => Some(next.to_rfc3339()),
-            None => None,
-        };
+        updated.state.next_run_at = self
+            .next_occurrence(&updated, Utc::now())
+            .map(|next| next.to_rfc3339());
         // A job that an operator re-armed is trusted again: the failure streak is cleared so
         // the new definition gets a clean run.
         updated.state.consecutive_errors = 0;
         updated.state.schedule_error_count = 0;
         updated.state.auto_disabled = None;
         updated.state.auto_disabled_at = None;
+        updated.state.next_check_seconds = None;
+        updated.state.paced_next_run_at = None;
         let row = job_to_row(&updated)?;
         self.store.update_automation(&row).await?;
         Ok(updated)
@@ -277,10 +386,11 @@ impl AutomationService {
             job.state.schedule_error_count = 0;
             job.state.auto_disabled = None;
             job.state.auto_disabled_at = None;
-            job.state.next_run_at = match job.schedule.next_after(Utc::now())? {
-                Some(next) => Some(next.to_rfc3339()),
-                None => None,
-            };
+            job.state.next_check_seconds = None;
+            job.state.paced_next_run_at = None;
+            job.state.next_run_at = self
+                .next_occurrence(&job, Utc::now())
+                .map(|next| next.to_rfc3339());
         } else {
             job.state.next_run_at = None;
         }
@@ -293,6 +403,30 @@ impl AutomationService {
     /// Delete a job and its run history.
     pub async fn remove(&self, id: &str) -> Result<bool> {
         Ok(self.store.delete_automation(id).await?)
+    }
+
+    /// Record a run's proposal for when the job should next run.
+    ///
+    /// The proposal only applies to a job with pacing bounds, and it is clamped into those
+    /// bounds, so a paced job can neither disappear nor stall. A failed or skipped run
+    /// discards the proposal: the normal schedule takes over.
+    pub async fn propose_next_check(
+        &self,
+        id: &str,
+        delay_seconds: u64,
+    ) -> Result<AutomationJob> {
+        let Some(mut job) = self.get(id).await? else {
+            return Err(AutomationError::NotFound(id.to_string()));
+        };
+        let Some(bounds) = job.pacing else {
+            return Err(AutomationError::NoPacing);
+        };
+        let clamped = bounds.clamp(delay_seconds);
+        job.state.next_check_seconds = Some(clamped);
+        job.updated_at = Utc::now().to_rfc3339();
+        let row = job_to_row(&job)?;
+        self.store.update_automation(&row).await?;
+        Ok(job)
     }
 
     /// List a job's recorded runs, newest first.
@@ -312,6 +446,11 @@ impl AutomationService {
     /// The claimed jobs run with a bounded concurrency, so one slow turn does not hold up
     /// every other schedule. Returns the jobs that were claimed. A job with no executor
     /// attached is claimed and recorded as skipped, so the schedule keeps moving.
+    ///
+    /// Each job takes a *receipt* for its occurrence before it runs. An occurrence that
+    /// already has a completed receipt was consumed by an earlier process and is not run
+    /// again: a one-shot job is removed instead, and a recurring job moves on to its next
+    /// occurrence.
     pub async fn run_due(&self, now: DateTime<Utc>) -> Result<Vec<AutomationJob>> {
         let rows = self
             .store
@@ -319,20 +458,38 @@ impl AutomationService {
             .await?;
         let mut jobs = Vec::with_capacity(rows.len());
         for row in rows {
-            jobs.push(row_to_job(&row)?);
+            let job = row_to_job(&row)?;
+            // The occurrence the receipt covers is the run that was due, not the moment the
+            // scheduler noticed it.
+            let occurrence = job
+                .state
+                .next_run_at
+                .clone()
+                .unwrap_or_else(|| now.to_rfc3339());
+            let receipt = self.store.take_automation_receipt(&job.id, &occurrence).await?;
+            if receipt.status == "completed" {
+                // The occurrence was already consumed. Do not replay it.
+                self.finish_consumed_occurrence(&job).await?;
+                continue;
+            }
+            jobs.push((job, receipt.id));
         }
         if jobs.is_empty() {
-            return Ok(jobs);
+            return Ok(Vec::new());
         }
         let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RUNS));
         let mut running = tokio::task::JoinSet::new();
         let claimed = jobs.len();
-        for job in jobs {
+        for (job, receipt_id) in jobs {
             let service = self.clone();
             let permit = permits.clone();
             running.spawn(async move {
                 let _permit = permit.acquire_owned().await.ok();
                 let result = service.run_job(&job, "scheduled").await;
+                let _ = service
+                    .store
+                    .complete_automation_receipt(&receipt_id)
+                    .await;
                 (job, result)
             });
         }
@@ -349,6 +506,29 @@ impl AutomationService {
         Ok(ran)
     }
 
+    /// Retire an occurrence that an earlier process already consumed.
+    ///
+    /// A one-shot job is removed, because its only occurrence is done. A recurring job moves
+    /// on to its next occurrence, and the consumed one is not replayed.
+    async fn finish_consumed_occurrence(&self, job: &AutomationJob) -> Result<()> {
+        tracing::info!(
+            job = %job.id,
+            "an automation occurrence was already consumed and was not replayed"
+        );
+        if matches!(job.schedule, Schedule::At { .. }) && !job.keep_after_run {
+            self.store.delete_automation(&job.id).await?;
+            return Ok(());
+        }
+        let mut updated = job.clone();
+        updated.state.next_run_at = self
+            .next_occurrence(&updated, Utc::now())
+            .map(|next| next.to_rfc3339());
+        updated.updated_at = Utc::now().to_rfc3339();
+        let row = job_to_row(&updated)?;
+        self.store.update_automation(&row).await?;
+        Ok(())
+    }
+
     /// Run one job now, regardless of its schedule.
     pub async fn run_now(&self, id: &str) -> Result<Option<AutomationRun>> {
         let Some(job) = self.get(id).await? else {
@@ -361,11 +541,24 @@ impl AutomationService {
     pub async fn run_job(&self, job: &AutomationJob, trigger: &str) -> Result<AutomationRun> {
         let started_at = Utc::now();
         let run_id = format!("run_{}", uuid_like());
-        let outcome = match &self.executor {
-            Some(executor) => executor.execute(job).await,
-            None => ExecutionOutcome::skipped("no automation executor is attached"),
+        // A job that needs a model is skipped when the local provider it depends on is not
+        // answering, rather than burning its retry budget on a connection error.
+        let needs_model = matches!(job.payload, Payload::AgentMessage { .. });
+        let preflight = if needs_model {
+            match self.preflight.check().await {
+                Ok(()) => None,
+                Err(reason) => Some(reason),
+            }
+        } else {
+            None
         };
-        let finished_at = Utc::now();
+        let outcome = match preflight {
+            Some(reason) => ExecutionOutcome::skipped(reason),
+            None => match &self.executor {
+                Some(executor) => executor.execute(job).await,
+                None => ExecutionOutcome::skipped("no automation executor is attached"),
+            },
+        };        let finished_at = Utc::now();
         let duration_ms = (finished_at - started_at).num_milliseconds().max(0);
         let output = outcome.output.as_deref().map(|value| {
             let mut value = value.to_string();
@@ -385,6 +578,7 @@ impl AutomationService {
             duration_ms: Some(duration_ms),
             output,
             error: outcome.error,
+            silent: outcome.silent,
         };
         self.store
             .insert_automation_run(&AutomationRunRow {
@@ -397,6 +591,7 @@ impl AutomationService {
                 duration_ms: run.duration_ms,
                 output: run.output.clone(),
                 error: run.error.clone(),
+                silent: run.silent,
             })
             .await?;
         self.apply_outcome(job, &run).await?;
@@ -445,10 +640,34 @@ impl AutomationService {
             updated.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
             updated.state.next_run_at = None;
         } else if updated.enabled {
-            updated.state.next_run_at = match updated.schedule.next_after(Utc::now()) {
-                Ok(Some(next)) => Some(next.to_rfc3339()),
+            // A successful run may have proposed its own next check. The proposal was clamped
+            // into the job's pacing bounds when it was made, and it is measured from the
+            // completion of this run.
+            let paced = match (run.status, updated.state.next_check_seconds) {
+                (RunStatus::Ok, Some(seconds)) => {
+                    let next = run
+                        .finished_at
+                        .as_deref()
+                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                        .map(|at| at.with_timezone(&Utc))
+                        .unwrap_or_else(Utc::now)
+                        + Duration::seconds(seconds as i64);
+                    Some(next)
+                }
                 _ => None,
             };
+            match paced {
+                Some(next) => {
+                    updated.state.paced_next_run_at = Some(next.to_rfc3339());
+                    updated.state.next_run_at = Some(next.to_rfc3339());
+                }
+                None => {
+                    updated.state.paced_next_run_at = None;
+                    updated.state.next_run_at = self
+                        .next_occurrence(&updated, Utc::now())
+                        .map(|next| next.to_rfc3339());
+                }
+            }
         }
 
         updated.updated_at = Utc::now().to_rfc3339();
@@ -463,6 +682,95 @@ impl AutomationService {
         let seconds = 30i64.saturating_mul(2i64.saturating_pow(exponent));
         Duration::seconds(seconds.min(MAX_FAILURE_BACKOFF_SECONDS))
     }
+}
+
+/// The deterministic stagger offset of one job.
+///
+/// The offset is derived from the job's identity, so two jobs with the same expression do
+/// not fire at the same second, and the same job always fires at the same offset.
+pub fn stagger_offset(job_id: &str, window: Duration) -> Duration {
+    let window_seconds = window.num_seconds();
+    if window_seconds <= 0 {
+        return Duration::zero();
+    }
+    let mut hash: u64 = 1469598103934665603;
+    for byte in job_id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    Duration::seconds((hash % window_seconds as u64) as i64)
+}
+
+/// How long a local-endpoint probe stays valid.
+///
+/// Many due jobs can share one dead local server, so the probe result is cached per
+/// endpoint. Five minutes is short enough that a restarted server is picked up quickly and
+/// long enough that a burst of due jobs costs one probe.
+pub const PREFLIGHT_CACHE_SECONDS: i64 = 300;
+
+/// A local endpoint the scheduler checks before it starts a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalEndpoint {
+    /// The provider id.
+    pub provider: String,
+    /// The base URL of the provider.
+    pub base_url: String,
+    /// The host and port to probe.
+    pub address: String,
+}
+
+/// The local endpoints a configuration points at.
+///
+/// Only loopback and private-network providers are checked: a hosted provider is reached
+/// over the internet, and a failed preflight there would be a provider outage rather than a
+/// local server that is simply not running.
+pub fn local_endpoints(config: &phoenix_config::Config) -> Vec<LocalEndpoint> {
+    let mut endpoints = Vec::new();
+    for provider in &config.providers {
+        if !provider.enabled {
+            continue;
+        }
+        let is_local = provider.kind == phoenix_core::ProviderKind::Ollama
+            || provider
+                .base_url
+                .contains("127.0.0.1")
+                || provider.base_url.contains("localhost")
+                || provider.base_url.contains("[::1]");
+        if !is_local {
+            continue;
+        }
+        let Ok(url) = url::Url::parse(&provider.base_url) else {
+            continue;
+        };
+        let Some(host) = url.host_str() else {
+            continue;
+        };
+        let port = url.port().unwrap_or(80);
+        endpoints.push(LocalEndpoint {
+            provider: provider.id.clone(),
+            base_url: provider.base_url.clone(),
+            address: format!("{host}:{port}"),
+        });
+    }
+    endpoints
+}
+
+/// Probe a local endpoint and report whether it answered.
+///
+/// The probe is a TCP connect with a short deadline: it answers "is the server there", not
+/// "is the model loaded", which is the question that matters before a scheduled run.
+pub async fn probe_local_endpoint(endpoint: &LocalEndpoint) -> bool {
+    let Ok(address) = endpoint.address.parse::<std::net::SocketAddr>() else {
+        // A host that is not a literal address is resolved by the connect call.
+        return tokio::net::TcpStream::connect(&endpoint.address).await.is_ok();
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_millis(750),
+        tokio::net::TcpStream::connect(address),
+    )
+    .await
+    .map(|result| result.is_ok())
+    .unwrap_or(false)
 }
 
 /// Validate a job's definition.
@@ -565,6 +873,12 @@ pub fn job_to_row(job: &AutomationJob) -> Result<AutomationRow> {
         .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?;
     let state_json = serde_json::to_string(&job.state)
         .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?;
+    let pacing_json = job
+        .pacing
+        .as_ref()
+        .map(|bounds| serde_json::to_string(bounds))
+        .transpose()
+        .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?;
     Ok(AutomationRow {
         id: job.id.clone(),
         name: job.name.clone(),
@@ -580,6 +894,7 @@ pub fn job_to_row(job: &AutomationJob) -> Result<AutomationRow> {
         delivery_url: job.delivery_url.clone(),
         owner_id: job.owner_id.clone(),
         state_json,
+        pacing_json,
         next_run_at: job.state.next_run_at.clone(),
         last_run_at: job.state.last_run_at.clone(),
         last_status: job.state.last_status.map(|status| status.as_str().to_string()),
@@ -637,6 +952,9 @@ pub fn row_to_job(row: &AutomationRow) -> Result<AutomationJob> {
         delivery_url: row.delivery_url.clone(),
         owner_id: row.owner_id.clone(),
         state,
+        pacing: row.pacing_json.as_deref().and_then(|json| {
+            serde_json::from_str::<crate::job::PacingBounds>(json).ok()
+        }),
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
     })
@@ -654,6 +972,7 @@ pub fn run_row_to_run(row: &AutomationRunRow) -> AutomationRun {
         duration_ms: row.duration_ms,
         output: row.output.clone(),
         error: row.error.clone(),
+        silent: row.silent,
     }
 }
 
@@ -957,6 +1276,189 @@ mod tests {
             let runs = service.runs(&job.id, 10).await.unwrap();
             assert_eq!(runs.len(), 1, "{} did not run", job.name);
         }
+    }
+
+    #[tokio::test]
+    async fn a_top_of_hour_schedule_is_staggered_and_a_fixed_one_is_not() {
+        let dir = tempdir().unwrap();
+        let service = service(&dir, None);
+        let top_of_hour = service
+            .create(request("staggered", Schedule::cron("0 * * * *")))
+            .await
+            .unwrap();
+        let fixed = service
+            .create(request("fixed", Schedule::cron("30 7 * * *")))
+            .await
+            .unwrap();
+        let window = top_of_hour.schedule.stagger_window().unwrap();
+        assert_eq!(window.num_seconds(), 300);
+        assert!(fixed.schedule.stagger_window().is_none());
+
+        // The staggered job fires within the window after its cron occurrence.
+        let occurrence = top_of_hour
+            .schedule
+            .next_after(Utc::now())
+            .unwrap()
+            .unwrap();
+        let top = top_of_hour
+            .state
+            .next_run_at
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&chrono::Utc))
+            .unwrap();
+        let offset = (top - occurrence).num_seconds();
+        assert!(offset >= 0 && offset < 300, "offset was {offset}");
+    }
+
+    #[tokio::test]
+    async fn a_stagger_offset_is_stable_and_inside_the_window() {
+        let window = Duration::seconds(300);
+        let first = stagger_offset("auto_one", window);
+        let second = stagger_offset("auto_two", window);
+        assert!(first.num_seconds() >= 0 && first.num_seconds() < 300);
+        assert!(second.num_seconds() >= 0 && second.num_seconds() < 300);
+        assert_eq!(first, stagger_offset("auto_one", window));
+    }
+
+    #[tokio::test]
+    async fn a_paced_job_clamps_its_next_check() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(&dir, Some(executor));
+        let mut job = service
+            .create(request(
+                "paced",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        job.pacing = crate::job::PacingBounds::new(60, 3600);
+        let job = service.update(&job).await.unwrap();
+
+        // A job without pacing cannot propose a next check.
+        let unpaced = service
+            .create(request(
+                "unpaced",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.propose_next_check(&unpaced.id, 120).await.unwrap_err(),
+            AutomationError::NoPacing
+        ));
+
+        // The proposal is clamped into the bounds: 30 seconds becomes the 60 second minimum.
+        let paced = service.propose_next_check(&job.id, 30).await.unwrap();
+        assert_eq!(paced.state.next_check_seconds, Some(60));
+        // A proposal above the maximum is clamped down.
+        let paced = service.propose_next_check(&job.id, 100_000).await.unwrap();
+        assert_eq!(paced.state.next_check_seconds, Some(3600));
+    }
+
+    #[tokio::test]
+    async fn a_consumed_occurrence_is_not_replayed() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(&dir, Some(executor));
+        let job = service
+            .create(request(
+                "consumed",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        make_due(&service, &job).await;
+        // The first tick takes the receipt and runs the job.
+        let ran = service.run_due(Utc::now()).await.unwrap();
+        assert_eq!(ran.len(), 1);
+
+        // The occurrence is now consumed. Re-arming the same occurrence must not run it a
+        // second time.
+        let occurrence = job.state.next_run_at.clone().unwrap();
+        let mut row = job_to_row(&job).unwrap();
+        row.next_run_at = Some(occurrence.clone());
+        service.store().update_automation(&row).await.unwrap();
+        let ran = service.run_due(Utc::now()).await.unwrap();
+        assert!(ran.is_empty(), "the consumed occurrence was replayed");
+        let runs = service.runs(&job.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1, "the job ran twice");
+    }
+
+    #[tokio::test]
+    async fn a_silent_run_is_recorded_as_silent() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::silent());
+        let service = service(&dir, Some(executor));
+        let job = service
+            .create(request(
+                "quiet",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        let run = service.run_now(&job.id).await.unwrap().unwrap();
+        assert_eq!(run.status, RunStatus::Ok);
+        assert!(run.silent);
+        assert!(run.output.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_run_against_an_unreachable_local_provider_is_skipped() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(&dir, Some(executor));
+        // A local endpoint that nothing is listening on.
+        let service = service.with_preflight(vec![crate::service::LocalEndpoint {
+            provider: "ollama".into(),
+            base_url: "http://127.0.0.1:1".into(),
+            address: "127.0.0.1:1".into(),
+        }]);
+        let job = service
+            .create(request(
+                "local",
+                Schedule::every(Duration::minutes(5), Utc::now()),
+            ))
+            .await
+            .unwrap();
+        // The preflight only applies to a job that needs a model.
+        let mut job = job;
+        job.payload = Payload::AgentMessage {
+            message: "say hello".into(),
+            model: None,
+            timeout_seconds: None,
+        };
+        let job = service.update(&job).await.unwrap();
+        let run = service.run_now(&job.id).await.unwrap().unwrap();
+        assert_eq!(run.status, RunStatus::Skipped);
+        assert!(run
+            .error
+            .unwrap()
+            .contains("no local provider endpoint answered"));
+    }
+
+    #[tokio::test]
+    async fn a_command_run_is_not_preflighted() {
+        let dir = tempdir().unwrap();
+        let executor = RecordingExecutor::new(ExecutionOutcome::ok("done"));
+        let service = service(&dir, Some(executor));
+        let service = service.with_preflight(vec![crate::service::LocalEndpoint {
+            provider: "ollama".into(),
+            base_url: "http://127.0.0.1:1".into(),
+            address: "127.0.0.1:1".into(),
+        }]);
+        let mut request = request("command", Schedule::every(Duration::minutes(5), Utc::now()));
+        request.payload = Payload::Command {
+            argv: vec!["echo".into(), "hello".into()],
+            cwd: None,
+            env: Default::default(),
+            timeout_seconds: None,
+            max_output_bytes: None,
+        };
+        let job = service.create(request).await.unwrap();
+        let run = service.run_now(&job.id).await.unwrap().unwrap();
+        assert_eq!(run.status, RunStatus::Ok);
     }
 
     #[tokio::test]

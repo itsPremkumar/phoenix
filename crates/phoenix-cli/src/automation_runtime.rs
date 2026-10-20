@@ -17,6 +17,9 @@ use phoenix_storage::{MessageRow, Store};
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
 
+/// The token a command payload prints when its result should not be shown.
+pub const NO_REPLY: &str = "NO_REPLY";
+
 /// Executes automations against the live runtime.
 pub struct RuntimeExecutor {
     store: Store,
@@ -110,11 +113,14 @@ impl RuntimeExecutor {
         // The tool applies the shell allowlist, the path jail, the sandbox and the output
         // bounds. A scheduled command is never a way around them.
         let output = self.tools.execute("exec_command", &arguments).await;
-        if !output.is_error {
-            ExecutionOutcome::ok(output.content)
-        } else {
-            ExecutionOutcome::error(output.content)
+        if output.is_error {
+            return ExecutionOutcome::error(output.content);
         }
+        // A command that prints only the silent token produced a result nobody should see.
+        if output.content.trim() == NO_REPLY {
+            return ExecutionOutcome::silent();
+        }
+        ExecutionOutcome::ok(output.content)
     }
 }
 
@@ -136,8 +142,13 @@ impl AutomationExecutor for RuntimeExecutor {
             }
             Payload::AgentMessage { message, .. } => {
                 let timeout = std::time::Duration::from_secs(1800);
-                let turn = tokio::time::timeout(timeout, self.agent.execute_turn(thread_id, message))
-                    .await;
+                // The turn runs with the current automation bound, so a next-check proposal
+                // the model makes applies to this job and to no other.
+                let turn = phoenix_automations::scope_current_automation(
+                    Some(job.id.clone()),
+                    self.agent.execute_turn(thread_id, message),
+                );
+                let turn = tokio::time::timeout(timeout, turn).await;
                 match turn {
                     Ok(Ok(row)) => {
                         let text = serde_json::from_str::<serde_json::Value>(&row.parts)

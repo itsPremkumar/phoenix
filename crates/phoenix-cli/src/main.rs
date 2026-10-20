@@ -8,6 +8,7 @@ mod app_server_client;
 mod artifacts;
 mod automations;
 mod automation_runtime;
+mod captures;
 mod checkpoint;
 mod apply;
 mod auth;
@@ -401,6 +402,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Captures(args)) => match captures::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

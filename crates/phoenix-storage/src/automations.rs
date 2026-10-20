@@ -34,6 +34,8 @@ pub struct AutomationRow {
     pub owner_id: Option<String>,
     /// The runtime state, as a JSON document.
     pub state_json: String,
+    /// The pacing bounds, as a JSON document.
+    pub pacing_json: Option<String>,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
@@ -56,12 +58,30 @@ pub struct AutomationRunRow {
     pub duration_ms: Option<i64>,
     pub output: Option<String>,
     pub error: Option<String>,
+    /// Whether the output was deliberately suppressed.
+    pub silent: bool,
 }
 
-const AUTOMATION_COLUMNS: &str = "id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at";
+/// One scheduled occurrence of an automation.
+///
+/// The receipt is the proof that an occurrence was taken. A `completed` receipt for an
+/// occurrence means the work already happened, so the scheduler must not run it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutomationReceiptRow {
+    pub id: String,
+    pub job_id: String,
+    /// The occurrence the receipt covers, as an RFC 3339 timestamp.
+    pub occurrence_at: String,
+    /// `started` or `completed`.
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+const AUTOMATION_COLUMNS: &str = "id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at";
 
 const AUTOMATION_RUN_COLUMNS: &str =
-    "id, job_id, status, trigger, started_at, finished_at, duration_ms, output, error";
+    "id, job_id, status, trigger, started_at, finished_at, duration_ms, output, error, silent";
 
 fn automation_row(row: &Row<'_>) -> rusqlite::Result<AutomationRow> {
     Ok(AutomationRow {
@@ -79,12 +99,13 @@ fn automation_row(row: &Row<'_>) -> rusqlite::Result<AutomationRow> {
         delivery_url: row.get(11)?,
         owner_id: row.get(12)?,
         state_json: row.get(13)?,
-        next_run_at: row.get(14)?,
-        last_run_at: row.get(15)?,
-        last_status: row.get(16)?,
-        consecutive_errors: row.get(17)?,
-        created_at: row.get(18)?,
-        updated_at: row.get(19)?,
+        pacing_json: row.get(14)?,
+        next_run_at: row.get(15)?,
+        last_run_at: row.get(16)?,
+        last_status: row.get(17)?,
+        consecutive_errors: row.get(18)?,
+        created_at: row.get(19)?,
+        updated_at: row.get(20)?,
     })
 }
 
@@ -99,6 +120,7 @@ fn automation_run_row(row: &Row<'_>) -> rusqlite::Result<AutomationRunRow> {
         duration_ms: row.get(6)?,
         output: row.get(7)?,
         error: row.get(8)?,
+        silent: row.get::<_, i64>(9)? != 0,
     })
 }
 
@@ -111,7 +133,7 @@ impl crate::Store {
             pool.with_conn(|connection| {
                 connection
                     .execute(
-                        "INSERT INTO automations(id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                        "INSERT INTO automations(id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                         params![
                             job.id,
                             job.name,
@@ -127,6 +149,7 @@ impl crate::Store {
                             job.delivery_url,
                             job.owner_id,
                             job.state_json,
+                            job.pacing_json,
                             job.next_run_at,
                             job.last_run_at,
                             job.last_status,
@@ -151,7 +174,7 @@ impl crate::Store {
             pool.with_conn(|connection| {
                 let changed = connection
                     .execute(
-                        "UPDATE automations SET name = ?2, schedule_json = ?3, payload_json = ?4, session_target = ?5, thread_id = ?6, enabled = ?7, keep_after_run = ?8, tools = ?9, model = ?10, delivery = ?11, delivery_url = ?12, state_json = ?13, next_run_at = ?14, last_run_at = ?15, last_status = ?16, consecutive_errors = ?17, updated_at = ?18 WHERE id = ?1",
+                        "UPDATE automations SET name = ?2, schedule_json = ?3, payload_json = ?4, session_target = ?5, thread_id = ?6, enabled = ?7, keep_after_run = ?8, tools = ?9, model = ?10, delivery = ?11, delivery_url = ?12, state_json = ?13, pacing_json = ?14, next_run_at = ?15, last_run_at = ?16, last_status = ?17, consecutive_errors = ?18, updated_at = ?19 WHERE id = ?1",
                         params![
                             job.id,
                             job.name,
@@ -166,6 +189,7 @@ impl crate::Store {
                             job.delivery,
                             job.delivery_url,
                             job.state_json,
+                            job.pacing_json,
                             job.next_run_at,
                             job.last_run_at,
                             job.last_status,
@@ -328,7 +352,7 @@ impl crate::Store {
             pool.with_conn(|connection| {
                 connection
                     .execute(
-                        "INSERT INTO automation_runs(id, job_id, status, trigger, started_at, finished_at, duration_ms, output, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        "INSERT INTO automation_runs(id, job_id, status, trigger, started_at, finished_at, duration_ms, output, error, silent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         params![
                             run.id,
                             run.job_id,
@@ -339,6 +363,7 @@ impl crate::Store {
                             run.duration_ms,
                             run.output,
                             run.error,
+                            run.silent as i64,
                         ],
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -424,6 +449,108 @@ impl crate::Store {
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
+
+    /// Take the receipt for one scheduled occurrence.
+    ///
+    /// The insert is idempotent on `(job_id, occurrence_at)`: taking a receipt that already
+    /// exists returns the stored one instead of failing, so a retry after a crash does not
+    /// create a second receipt for the same occurrence.
+    pub async fn take_automation_receipt(
+        &self,
+        job_id: &str,
+        occurrence_at: &str,
+    ) -> Result<AutomationReceiptRow> {
+        let pool = self.pool.clone();
+        let job_id = job_id.to_string();
+        let occurrence_at = occurrence_at.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let now = chrono::Utc::now().to_rfc3339();
+                connection
+                    .execute(
+                        "INSERT OR IGNORE INTO automation_receipts(id, job_id, occurrence_at, status, created_at, updated_at) VALUES (?1, ?2, ?3, 'started', ?4, ?4)",
+                        params![
+                            format!("rcpt_{}", uuid::Uuid::new_v4().simple()),
+                            job_id,
+                            occurrence_at,
+                            now
+                        ],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                connection
+                    .query_row(
+                        "SELECT id, job_id, occurrence_at, status, created_at, updated_at FROM automation_receipts WHERE job_id = ?1 AND occurrence_at = ?2",
+                        params![job_id, occurrence_at],
+                        |row| {
+                            Ok(AutomationReceiptRow {
+                                id: row.get(0)?,
+                                job_id: row.get(1)?,
+                                occurrence_at: row.get(2)?,
+                                status: row.get(3)?,
+                                created_at: row.get(4)?,
+                                updated_at: row.get(5)?,
+                            })
+                        },
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Mark a receipt complete.
+    pub async fn complete_automation_receipt(&self, id: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE automation_receipts SET status = 'completed', updated_at = ?2 WHERE id = ?1",
+                        params![id, chrono::Utc::now().to_rfc3339()],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The receipt for one scheduled occurrence, if there is one.
+    pub async fn get_automation_receipt(
+        &self,
+        job_id: &str,
+        occurrence_at: &str,
+    ) -> Result<Option<AutomationReceiptRow>> {
+        let pool = self.pool.clone();
+        let job_id = job_id.to_string();
+        let occurrence_at = occurrence_at.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .query_row(
+                        "SELECT id, job_id, occurrence_at, status, created_at, updated_at FROM automation_receipts WHERE job_id = ?1 AND occurrence_at = ?2",
+                        params![job_id, occurrence_at],
+                        |row| {
+                            Ok(AutomationReceiptRow {
+                                id: row.get(0)?,
+                                job_id: row.get(1)?,
+                                occurrence_at: row.get(2)?,
+                                status: row.get(3)?,
+                                created_at: row.get(4)?,
+                                updated_at: row.get(5)?,
+                            })
+                        },
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
 }
 
 /// Convenience constructor mirroring the other storage helpers.
@@ -452,6 +579,7 @@ mod tests {
             delivery_url: None,
             owner_id: Some("owner-1".into()),
             state_json: "{}".into(),
+            pacing_json: None,
             next_run_at: next_run_at.map(|value| value.to_string()),
             last_run_at: None,
             last_status: None,
@@ -538,6 +666,7 @@ mod tests {
             duration_ms: None,
             output: None,
             error: None,
+            silent: false,
         };
         store.insert_automation_run(&run).await.unwrap();
         let finished = AutomationRunRow {
@@ -550,6 +679,7 @@ mod tests {
             duration_ms: Some(2000),
             output: Some("done".into()),
             error: None,
+            silent: false,
         };
         assert!(store.update_automation_run(&finished).await.unwrap());
         let runs = store.list_automation_runs("auto_1", 10).await.unwrap();
@@ -574,6 +704,7 @@ mod tests {
                 duration_ms: None,
                 output: None,
                 error: None,
+                silent: false,
             })
             .await
             .unwrap();

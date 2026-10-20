@@ -54,6 +54,13 @@ pub enum Schedule {
     Cron {
         /// The cron expression.
         expr: String,
+        /// The stagger window, in seconds.
+        ///
+        /// `None` means the default: a recurring top-of-hour expression is staggered by
+        /// [`crate::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS`], anything else is not
+        /// staggered at all. `Some(0)` means "run exactly on schedule".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stagger_seconds: Option<u64>,
     },
 }
 
@@ -77,6 +84,40 @@ impl Schedule {
     pub fn cron(expr: &str) -> Self {
         Schedule::Cron {
             expr: expr.trim().to_string(),
+            stagger_seconds: None,
+        }
+    }
+
+    /// A cron schedule with an explicit stagger window.
+    pub fn cron_staggered(expr: &str, stagger_seconds: u64) -> Self {
+        Schedule::Cron {
+            expr: expr.trim().to_string(),
+            stagger_seconds: Some(stagger_seconds),
+        }
+    }
+
+    /// The stagger window of this schedule, if it has one.
+    ///
+    /// A recurring top-of-hour expression is staggered by default, because every operator
+    /// schedules their work for the top of the hour and the provider should not see a spike.
+    /// Any other expression is not staggered unless the operator asked for it.
+    pub fn stagger_window(&self) -> Option<Duration> {
+        match self {
+            Schedule::Cron {
+                expr,
+                stagger_seconds,
+            } => {
+                if let Some(seconds) = stagger_seconds {
+                    return Some(Duration::seconds(*seconds as i64));
+                }
+                if crate::cron::is_recurring_top_of_hour(expr) {
+                    return Some(Duration::seconds(
+                        crate::cron::DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS as i64,
+                    ));
+                }
+                None
+            }
+            _ => None,
         }
     }
 
@@ -88,7 +129,12 @@ impl Schedule {
                 every_seconds,
                 anchor,
             } => format!("every {every_seconds}s from {anchor}"),
-            Schedule::Cron { expr } => format!("cron {expr} (UTC)"),
+            Schedule::Cron { expr, .. } => match self.stagger_window() {
+                Some(window) if !window.is_zero() => {
+                    format!("cron {expr} (UTC, staggered up to {}s)", window.num_seconds())
+                }
+                _ => format!("cron {expr} (UTC)"),
+            },
         }
     }
 
@@ -122,7 +168,7 @@ impl Schedule {
                 let steps = elapsed.num_seconds() / every + 1;
                 Ok(Some(anchor + Duration::seconds(steps * every)))
             }
-            Schedule::Cron { expr } => {
+            Schedule::Cron { expr, .. } => {
                 let parsed = CronExpr::parse(expr)?;
                 Ok(parsed.next_after(now))
             }
@@ -146,7 +192,7 @@ impl Schedule {
                 parse_instant(anchor)?;
                 Ok(())
             }
-            Schedule::Cron { expr } => {
+            Schedule::Cron { expr, .. } => {
                 CronExpr::parse(expr)?;
                 Ok(())
             }

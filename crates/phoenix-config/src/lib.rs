@@ -1542,6 +1542,19 @@ pub struct ObservabilityConfig {
     /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
     #[serde(default)]
     pub otlp_endpoint: String,
+    /// Record the provider traffic in a redacted debug capture.
+    ///
+    /// Off by default: a capture writes provider payloads to disk. Everything it writes is
+    /// redacted, so it never holds a credential.
+    #[serde(default)]
+    pub capture_provider_traffic: bool,
+    /// Where the captures are written.
+    #[serde(default = "default_capture_dir")]
+    pub capture_dir: String,
+}
+
+fn default_capture_dir() -> String {
+    ".phoenix/captures".into()
 }
 
 impl Default for ObservabilityConfig {
@@ -1551,6 +1564,8 @@ impl Default for ObservabilityConfig {
             log_format: default_log_format(),
             metrics_interval_sec: default_metrics_interval_sec(),
             otlp_endpoint: String::new(),
+            capture_provider_traffic: false,
+            capture_dir: default_capture_dir(),
         }
     }
 }

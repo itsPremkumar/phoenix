@@ -37,11 +37,37 @@ pub mod service;
 
 pub use cron::{CronError, CronExpr};
 pub use job::{
-    AutomationJob, AutomationRun, AutomationState, AutoDisableReason, DeliveryMode, Payload,
-    RunStatus, SessionTarget,
+    AutomationJob, AutomationRun, AutomationState, AutoDisableReason, DeliveryMode, PacingBounds,
+    Payload, RunStatus, SessionTarget,
 };
 pub use schedule::{Schedule, ScheduleError};
 pub use service::{
-    AutomationError, AutomationExecutor, AutomationService, CreateAutomation, ExecutionOutcome,
-    MAX_CONSECUTIVE_RUN_FAILURES, MAX_CONSECUTIVE_SCHEDULE_ERRORS,
+    local_endpoints, probe_local_endpoint, AutomationError, AutomationExecutor, AutomationService,
+    CreateAutomation, ExecutionOutcome, LocalEndpoint, Preflight, MAX_CONSECUTIVE_RUN_FAILURES,
+    MAX_CONSECUTIVE_SCHEDULE_ERRORS, PREFLIGHT_CACHE_SECONDS,
 };
+
+tokio::task_local! {
+    /// The automation whose turn is currently running, if any.
+    ///
+    /// The `automation_manage` tool uses this to make a next-check proposal apply to the job
+    /// that is actually running, and to nothing else. A turn that is not an automation has no
+    /// current job, and a proposal is refused.
+    pub static CURRENT_AUTOMATION: Option<String>;
+}
+
+/// Run a future with the current automation bound.
+///
+/// The scope restores the previous value when it ends, so a nested turn cannot inherit the
+/// wrong job.
+pub async fn scope_current_automation<F, T>(job_id: Option<String>, future: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    CURRENT_AUTOMATION.scope(job_id, future).await
+}
+
+/// The automation whose turn is currently running.
+pub fn current_automation() -> Option<String> {
+    CURRENT_AUTOMATION.try_with(|value| value.clone()).ok().flatten()
+}

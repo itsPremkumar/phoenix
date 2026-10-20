@@ -64,7 +64,9 @@ async fn runtime_service(
         tools,
         workspace,
     ));
-    Ok(AutomationService::new(std::sync::Arc::new(store)).with_executor(executor))
+    Ok(AutomationService::new(std::sync::Arc::new(store))
+        .with_executor(executor)
+        .with_preflight(phoenix_automations::local_endpoints(config)))
 }
 
 async fn list(service: &AutomationService, all: bool, json: bool) -> Result<()> {

@@ -47,9 +47,13 @@ fn automation_manage_spec() -> ToolSpec {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "create", "show", "enable", "disable", "remove", "runs"]
+                    "enum": ["list", "create", "show", "enable", "disable", "remove", "runs", "next_check"]
                 },
                 "id": { "type": "string" },
+                "in": {
+                    "type": "string",
+                    "description": "How long until the next check, as a duration such as 30m"
+                },
                 "name": { "type": "string" },
                 "schedule_kind": {
                     "type": "string",
@@ -108,6 +112,7 @@ impl PhoenixTool for AutomationManageTool {
             "disable" => self.set_enabled(arguments, false).await,
             "remove" => self.remove(arguments).await,
             "runs" => self.runs(arguments).await,
+            "next_check" => self.next_check(arguments).await,
             "" => Err("action is required".into()),
             other => Err(format!(
                 "unknown action `{other}`; use list, create, show, enable, disable, remove or runs"
@@ -272,6 +277,66 @@ impl AutomationManageTool {
                 }))
                 .collect::<Vec<_>>()
         }))
+    }
+
+    /// Record a proposal for when the running automation should next check.
+    ///
+    /// The proposal applies to the automation whose turn is running now, and to no other:
+    /// a turn that is not an automation cannot pace anything.
+    async fn next_check(&self, arguments: &Value) -> Result<Value, String> {
+        let Some(current) = phoenix_automations::current_automation() else {
+            return Err(
+                "a next check can only be proposed from inside an automation's own turn".into(),
+            );
+        };
+        // A named id must be the running automation. A turn may not pace somebody else's job.
+        if let Some(id) = arguments.get("id").and_then(Value::as_str) {
+            if !id.trim().is_empty() && id.trim() != current {
+                return Err(format!(
+                    "the running automation is `{current}`; a next check cannot be proposed for another job"
+                ));
+            }
+        }
+        let raw = arguments
+            .get("in")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let seconds = parse_duration_seconds(raw)
+            .ok_or("`in` must be a duration such as 30m, 2h or 1d")?;
+        let job = self
+            .service
+            .propose_next_check(&current, seconds)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(json!({
+            "id": job.id,
+            "next_check_seconds": job.state.next_check_seconds,
+            "pacing": job.pacing,
+        }))
+    }
+}
+
+/// Parse a duration such as `30m`, `2h` or `1d` into seconds.
+fn parse_duration_seconds(value: &str) -> Option<u64> {
+    let trimmed = value.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let split = trimmed
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(split);
+    let amount: u64 = number.parse().ok()?;
+    if amount == 0 {
+        return None;
+    }
+    match unit {
+        "s" | "sec" | "secs" | "second" | "seconds" => Some(amount),
+        "m" | "min" | "mins" | "minute" | "minutes" => Some(amount.saturating_mul(60)),
+        "h" | "hr" | "hrs" | "hour" | "hours" => Some(amount.saturating_mul(3600)),
+        "d" | "day" | "days" => Some(amount.saturating_mul(86_400)),
+        _ => None,
     }
 }
 

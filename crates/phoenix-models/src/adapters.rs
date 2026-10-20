@@ -75,6 +75,14 @@ struct AdapterInner {
     api_key: SecretType,
     client: reqwest::Client,
     headers: HashMap<String, String>,
+    /// The debug capture sink, when one is attached.
+    capture: Option<Arc<CaptureSlot>>,
+}
+
+/// The capture sink and the redactor it applies.
+struct CaptureSlot {
+    sink: Arc<dyn crate::capture::CaptureSink>,
+    redactor: std::sync::Mutex<phoenix_security::redact::Redactor>,
 }
 
 /// A concrete provider adapter implementing [`ChatProvider`].
@@ -98,8 +106,125 @@ impl ProviderAdapter {
                 api_key: cfg.api_key,
                 client,
                 headers: cfg.headers,
+                capture: None,
             }),
         })
+    }
+
+    /// Attach a debug capture sink.
+    ///
+    /// The capture is redacted before it is written, and the capture never changes the
+    /// request: a capture that breaks the call it captured is worse than no capture.
+    pub fn with_capture(
+        mut self,
+        sink: Arc<dyn crate::capture::CaptureSink>,
+        redactor: phoenix_security::redact::Redactor,
+    ) -> Self {
+        self.inner = Arc::new(AdapterInner {
+            id: self.inner.id.clone(),
+            kind: self.inner.kind,
+            wire_api: self.inner.wire_api,
+            base_url: self.inner.base_url.clone(),
+            api_key: self.inner.api_key.clone(),
+            client: self.inner.client.clone(),
+            headers: self.inner.headers.clone(),
+            capture: Some(Arc::new(CaptureSlot {
+                sink,
+                redactor: std::sync::Mutex::new(redactor),
+            })),
+        });
+        self
+    }
+
+    /// Send one request and record the exchange.
+    ///
+    /// The request and the response are read once, so the capture sees exactly what the
+    /// provider saw. The capture is written after the response is read, which means a
+    /// capture always has the status.
+    async fn exchange(&self, path: &str, body: &Value) -> PResult<Value> {
+        let started = std::time::Instant::now();
+        let url = self.endpoint(path);
+        let response = self
+            .request_builder(path)
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| {
+                self.record_capture(path, body, None, None, started, Some(error.to_string()));
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+            })?;
+        let status = response.status();
+        let text = response.text().await.map_err(|error| {
+            self.record_capture(path, body, Some(status.as_u16()), None, started, Some(error.to_string()));
+            phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+        })?;
+        self.record_capture(
+            path,
+            body,
+            Some(status.as_u16()),
+            Some(&text),
+            started,
+            None,
+        );
+        if !status.is_success() {
+            return Err(http_error(&self.inner.id, status.as_u16(), &text));
+        }
+        serde_json::from_str(&text).map_err(|error| {
+            phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+        })
+    }
+
+    /// Record one exchange in the capture sink, if there is one.
+    fn record_capture(
+        &self,
+        path: &str,
+        body: &Value,
+        status: Option<u16>,
+        response_body: Option<&str>,
+        started: std::time::Instant,
+        error: Option<String>,
+    ) {
+        let Some(slot) = self.inner.capture.as_ref() else {
+            return;
+        };
+        let redactor = slot
+            .redactor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut headers: Vec<(String, String)> = Vec::new();
+        for (name, value) in &self.inner.headers {
+            headers.push((name.clone(), value.clone()));
+        }
+        match self.inner.kind {
+            ProviderKind::Anthropic => {
+                headers.push(("x-api-key".into(), self.inner.api_key.expose().to_string()));
+                headers.push(("anthropic-version".into(), "2023-06-01".into()));
+            }
+            ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
+                if !self.inner.api_key.is_empty() {
+                    headers.push((
+                        "Authorization".into(),
+                        format!("Bearer {}", self.inner.api_key.expose()),
+                    ));
+                }
+            }
+            ProviderKind::Gemini => {}
+        }
+        let event = crate::capture::build_event(
+            &self.inner.id,
+            "provider-transport-completion",
+            "POST",
+            &self.endpoint(path),
+            &headers,
+            Some(body),
+            status,
+            response_body,
+            started.elapsed().as_millis() as u64,
+            error,
+            &redactor,
+        );
+        drop(redactor);
+        slot.sink.record(&event);
     }
 
     fn endpoint(&self, path: &str) -> String {
@@ -170,102 +295,30 @@ impl ChatProvider for ProviderAdapter {
             ProviderKind::OpenAiCompatible => {
                 if self.inner.wire_api == phoenix_config::WireApi::Responses {
                     let body = self.to_responses_request(req, false)?;
-                    let resp = self
-                        .request_builder(self.completion_path())
-                        .json(&body)
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            phoenix_core::PhoenixError::provider(
-                                self.inner.id.clone(),
-                                e.to_string(),
-                            )
-                        })?;
-                    let status = resp.status();
-                    if !status.is_success() {
-                        return Err(map_http_error(&self.inner.id, resp).await);
-                    }
-                    let v: Value = resp.json().await.map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                    })?;
-                    return self.from_responses_response(v);
+                    let value = self.exchange(self.completion_path(), &body).await?;
+                    return self.from_responses_response(value);
                 }
                 let body = self.to_openai_request(req, false)?;
-                let resp = self
-                    .request_builder(self.completion_path())
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
-                self.from_openai_response(v)
+                let value = self.exchange(self.completion_path(), &body).await?;
+                self.from_openai_response(value)
             }
             ProviderKind::Anthropic => {
                 let (system, messages) = to_anthropic_messages(&req.messages);
                 let body = self.to_anthropic_request(req, &system, &messages, false)?;
-                let resp = self
-                    .request_builder(self.completion_path())
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
-                self.from_anthropic_response(v)
+                let value = self.exchange(self.completion_path(), &body).await?;
+                self.from_anthropic_response(value)
             }
             ProviderKind::Gemini => {
                 let body = self.to_gemini_request(req)?;
                 // model name is embedded in the request body; endpoint uses a fixed path.
-                let resp = self
-                    .request_builder(&format!("/v1beta/models/{}:generateContent", req.model))
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
-                self.from_gemini_response(v)
+                let path = format!("/v1beta/models/{}:generateContent", req.model);
+                let value = self.exchange(&path, &body).await?;
+                self.from_gemini_response(value)
             }
             ProviderKind::Ollama => {
                 let body = self.to_ollama_request(req)?;
-                let resp = self
-                    .request_builder(self.completion_path())
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                    })?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
-                }
-                let v: Value = resp.json().await.map_err(|e| {
-                    phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                })?;
-                self.from_ollama_response(v)
+                let value = self.exchange(self.completion_path(), &body).await?;
+                self.from_ollama_response(value)
             }
         }
     }
@@ -1281,6 +1334,11 @@ impl ProviderAdapter {
 async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core::PhoenixError {
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
+    http_error(provider, status, &text)
+}
+
+/// Build the provider error for a failed response.
+fn http_error(provider: &str, status: u16, text: &str) -> phoenix_core::PhoenixError {
     let retryable = status == 408 || status == 409 || status == 429 || status >= 500;
     if status == 429 {
         phoenix_core::PhoenixError::RateLimited {

@@ -80,10 +80,39 @@ pub enum Command {
     /// Manage scheduled automations.
     #[command(visible_alias = "cron")]
     Automations(AutomationsArgs),
+    /// Inspect the recorded provider traffic.
+    Captures(CapturesArgs),
     /// Detect the AI access this machine already has and write a working configuration.
     Onboard(OnboardArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix captures`.
+#[derive(Debug, Args)]
+pub struct CapturesArgs {
+    #[command(subcommand)]
+    pub command: CapturesSubcommand,
+}
+
+/// The `phoenix captures` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum CapturesSubcommand {
+    /// List the recorded exchanges.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recorded exchange.
+    Show {
+        /// The capture id.
+        id: String,
+    },
+    /// Report which transport seams are recorded.
+    Coverage,
+    /// Delete every recorded exchange.
+    Clear,
 }
 
 /// Arguments for `phoenix automations`.

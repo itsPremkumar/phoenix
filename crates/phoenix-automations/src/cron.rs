@@ -531,6 +531,55 @@ fn end_of_previous_minute(at: DateTime<Utc>) -> DateTime<Utc> {
     }
 }
 
+/// The default stagger window applied to recurring top-of-hour cron schedules.
+///
+/// Many operators schedule their work for the top of the hour. Without a stagger, every
+/// one of those jobs fires at the same second and the provider sees a spike.
+pub const DEFAULT_TOP_OF_HOUR_STAGGER_SECONDS: u64 = 300;
+
+/// Does the expression fire at the top of every hour?
+///
+/// A five-field expression is top-of-hour when the minute field is `0` and the hour field is
+/// a wildcard (or a list of wildcards). A six-field expression must also pin the seconds to
+/// `0`.
+pub fn is_recurring_top_of_hour(expr: &str) -> bool {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    let (second, minute, hour) = match fields.len() {
+        5 => (None, fields[0], fields[1]),
+        6 => (Some(fields[0]), fields[1], fields[2]),
+        _ => return false,
+    };
+    if minute != "0" {
+        return false;
+    }
+    if let Some(second) = second {
+        if second != "0" {
+            return false;
+        }
+    }
+    is_wildcard_hour(hour)
+}
+
+/// Does the hour field name every hour?
+///
+/// `*`, `*/2` and `*, 9` all name every hour; `9` and `9-17` do not.
+fn is_wildcard_hour(field: &str) -> bool {
+    let mut parts = field.split(',');
+    let mut any = false;
+    for part in parts.by_ref() {
+        let part = part.trim();
+        if part.is_empty() {
+            return false;
+        }
+        let base = part.split('/').next().unwrap_or(part);
+        if base != "*" && base != "?" {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -706,5 +755,17 @@ mod tests {
             expr.previous_at_or_before(at("2026-03-02T00:00:00Z")),
             Some(at("2026-03-01T07:00:00Z"))
         );
+    }
+
+    #[test]
+    fn top_of_hour_expressions_are_recognized() {
+        assert!(is_recurring_top_of_hour("0 * * * *"));
+        assert!(is_recurring_top_of_hour("0 */2 * * *"));
+        assert!(is_recurring_top_of_hour("0 0 * * * *"));
+        assert!(!is_recurring_top_of_hour("30 * * * *"));
+        assert!(!is_recurring_top_of_hour("0 9 * * *"));
+        assert!(!is_recurring_top_of_hour("0 9-17 * * *"));
+        assert!(!is_recurring_top_of_hour("0 * * *"));
+        assert!(!is_recurring_top_of_hour("30 0 * * * *"));
     }
 }

@@ -49,7 +49,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The model router reports one usage observation per provider request; the sink folds each
     // into durable run accounting.
     let usage_sink = Arc::new(usage::StoreUsageSink::new(store.clone()));
-    let models = phoenix_models::build_router(&config, Some(usage_sink), None)?;
+    // The provider capture is opt-in and always redacted.
+    let capture = phoenix_models::build_capture(&config);
+    let models = match capture.as_ref() {
+        Some((sink, redactor)) => phoenix_models::ModelRouter::build_with_capture(
+            &config,
+            Some(usage_sink),
+            None,
+            Some((sink.clone(), redactor.clone())),
+        )?,
+        None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
+    };
+    let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
     let (tools, mut plugin_host, plugin_statuses) =
         setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
             .await
@@ -134,13 +145,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let server = axum::serve(
         listener,
-        phoenix_api::router_with_automations(
+        phoenix_api::router_with_extras(
             store,
             config,
             models,
             tools,
             plugin_statuses,
-            automations,
+            phoenix_api::Extras {
+                automations: Some(automations),
+                capture: capture_sink,
+            },
         ),
     )
     .with_graceful_shutdown(cancellation.clone().cancelled_owned())
@@ -196,7 +210,16 @@ pub fn build_automation_service(
         tools,
         workspace,
     ));
-    phoenix_automations::AutomationService::new(std::sync::Arc::new(store)).with_executor(executor)
+    let endpoints = phoenix_automations::local_endpoints(config);
+    if !endpoints.is_empty() {
+        tracing::info!(
+            count = endpoints.len(),
+            "the scheduler checks the local provider endpoints before a run"
+        );
+    }
+    phoenix_automations::AutomationService::new(std::sync::Arc::new(store))
+        .with_executor(executor)
+        .with_preflight(endpoints)
 }
 
 /// Spawn the automation scheduler.

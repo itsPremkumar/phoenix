@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod automations;
 pub mod capability_mesh;
+pub mod captures;
 pub mod checkpoints;
 pub mod evolution;
 pub mod groups;
