@@ -251,6 +251,7 @@ pub fn router_with_plugin_status(
         .merge(routes::auth::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
+    .merge(routes::checkpoints::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
@@ -1972,7 +1973,7 @@ fn phoenix_error(error: PhoenixError) -> Response {
     };
     api_error(status, error.public_message())
 }
-fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
+pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Response {
     (status, Json(json!({"detail":detail.into()}))).into_response()
 }
 

@@ -102,6 +102,10 @@ pub struct ToolPolicyConfig {
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
     /// The store that records the artifact lineage of every write.
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// Whether the `checkpoint` tool is advertised.
+    pub checkpoints_enabled: bool,
+    /// The repository the checkpoints belong to. Defaults to the first workspace root.
+    pub checkpoint_root: Option<PathBuf>,
     /// Whether the `web_search` tool is advertised.
     pub web_search_enabled: bool,
     /// The web search backend.
@@ -313,6 +317,8 @@ pub struct ToolRegistry {
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
     /// The store that records the artifact lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// The repository the checkpoints belong to.
+    checkpoint_root: Option<PathBuf>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
     /// The model router, used by the `image_generate` tool.
@@ -362,6 +368,7 @@ impl ToolRegistry {
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             store: config.store.clone(),
+            checkpoint_root: config.checkpoint_root.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -492,6 +499,10 @@ impl ToolRegistry {
         if config.deep_research_enabled {
             specs.push(crate::deep_research::deep_research_spec());
         }
+        // The checkpoint tool writes to the repository's refs, so it is opt-in too.
+        if config.checkpoints_enabled {
+            specs.push(checkpoint_spec());
+        }
         if jail.is_some() && !config.read_only {
             specs.push(
                 ToolSpec::new(
@@ -579,6 +590,7 @@ impl ToolRegistry {
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             store: config.store.clone(),
+            checkpoint_root: config.checkpoint_root.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -799,6 +811,16 @@ impl ToolRegistry {
             && !matches!(base, ToolDecision::Deny { .. })
         {
             return ToolDecision::Ask { reason: "skill writes require explicit approval because they affect future agent behavior".into() };
+        }
+        if spec.name == "checkpoint"
+            && arguments.get("action").and_then(Value::as_str) == Some("restore")
+            && !matches!(base, ToolDecision::Deny { .. })
+        {
+            // Restoring overwrites the working tree, so it is held for an explicit decision
+            // even though taking a checkpoint is not.
+            return ToolDecision::Ask {
+                reason: "restoring a checkpoint overwrites the working tree and needs an explicit approval".into(),
+            };
         }
         if !matches!(spec.name.as_str(), "shell_exec" | "exec_command") || self.rules.is_empty() {
             return base;
@@ -1067,6 +1089,7 @@ impl ToolRegistry {
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
             "deep_research" => self.execute_deep_research(arguments).await,
+            "checkpoint" => self.execute_checkpoint(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1414,6 +1437,95 @@ impl ToolRegistry {
                 ToolOutput::ok(rendered.join("\n")).with_structured(structured)
             }
             Err(error) => ToolOutput::error(format!("image generation failed: {error}")),
+        }
+    }
+
+    /// Take, inspect or restore a git shadow checkpoint.
+    async fn execute_checkpoint(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(root) = self.checkpoint_root.clone() else {
+            return ToolOutput::error("no repository is configured for checkpoints");
+        };
+        let store = match phoenix_checkpoint::CheckpointStore::open(root) {
+            Ok(store) => store,
+            Err(error) => return ToolOutput::error(error.to_string()),
+        };
+        let action = object
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let id = object.get("id").and_then(Value::as_str).unwrap_or("");
+        match action.as_str() {
+            "create" => {
+                if id.trim().is_empty() {
+                    return ToolOutput::error("`id` is required to create a checkpoint");
+                }
+                let message = object
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("phoenix checkpoint");
+                match store.create(id, message) {
+                    Ok(checkpoint) => {
+                        let structured = json!({
+                            "id": checkpoint.id,
+                            "commit": checkpoint.commit,
+                            "changed_files": checkpoint.changed_files,
+                        });
+                        ToolOutput::ok(format!(
+                            "checkpoint {} recorded {} file(s) at {}",
+                            checkpoint.id,
+                            checkpoint.changed_files.len(),
+                            checkpoint.commit
+                        ))
+                        .with_structured(structured)
+                    }
+                    Err(error) => ToolOutput::error(error.to_string()),
+                }
+            }
+            "list" => match store.list() {
+                Ok(checkpoints) => {
+                    let structured = json!({
+                        "checkpoints": checkpoints
+                            .iter()
+                            .map(|checkpoint| json!({
+                                "id": checkpoint.id,
+                                "commit": checkpoint.commit,
+                                "message": checkpoint.message,
+                                "changed_files": checkpoint.changed_files,
+                            }))
+                            .collect::<Vec<_>>(),
+                    });
+                    ToolOutput::ok(format!("{} checkpoint(s)", checkpoints.len()))
+                        .with_structured(structured)
+                }
+                Err(error) => ToolOutput::error(error.to_string()),
+            },
+            "diff" => {
+                if id.trim().is_empty() {
+                    return ToolOutput::error("`id` is required to diff a checkpoint");
+                }
+                match store.diff(id) {
+                    Ok(diff) => ToolOutput::ok(diff),
+                    Err(error) => ToolOutput::error(error.to_string()),
+                }
+            }
+            "restore" => {
+                if id.trim().is_empty() {
+                    return ToolOutput::error("`id` is required to restore a checkpoint");
+                }
+                match store.restore(id) {
+                    Ok(changed) => {
+                        let structured = json!({"restored": changed});
+                        ToolOutput::ok(format!("restored checkpoint {id}"))
+                            .with_structured(structured)
+                    }
+                    Err(error) => ToolOutput::error(error.to_string()),
+                }
+            }
+            _ => ToolOutput::error("action must be create, list, diff, or restore"),
         }
     }
 
@@ -2620,6 +2732,19 @@ impl PhoenixTool for DelegatedFilesystemTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         self.registry.execute(&self.spec.name, arguments).await
     }
+}
+
+/// The catalog entry for the checkpoint tool.
+fn checkpoint_spec() -> ToolSpec {
+    ToolSpec::new(
+        "checkpoint",
+        "Take a git shadow checkpoint of the working tree, list the checkpoints, show the difference against one, or restore the tracked files to one. A checkpoint is a commit on a dedicated ref: it does not move the branch, stage anything, or change the working tree. Restoring is destructive and needs approval.",
+        json!({"type":"object","properties":{"action":{"type":"string","enum":["create","list","diff","restore"]},"id":{"type":"string","description":"The checkpoint identifier; letters, digits, `-` and `_` only"},"message":{"type":"string","description":"The message a new checkpoint carries"}},"required":["action"],"additionalProperties":false}),
+        RiskLevel::Mutating,
+    )
+    .with_timeout_ms(30_000)
+    .with_max_output_bytes(64 * 1024)
+    .with_categories(&["git", "checkpoint"])
 }
 
 fn message_agent_spec() -> ToolSpec {
@@ -4973,5 +5098,27 @@ mod tests {
         let chain = store.list_artifact_lineage("note.txt", 10).await.unwrap();
         assert_eq!(chain.len(), 2);
         assert_eq!(chain[1].previous_digest, Some(chain[0].digest.clone()));
+    }
+
+    #[tokio::test]
+    async fn the_checkpoint_tool_is_only_advertised_when_it_is_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .all(|spec| spec.name != "checkpoint"));
+
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            checkpoints_enabled: true,
+            checkpoint_root: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "checkpoint"));
     }
 }

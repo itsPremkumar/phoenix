@@ -180,6 +180,11 @@ shell_allowlist = []
 # deep_research = true
 # research_model = "gpt-4o-mini"
 
+# Git shadow checkpoints. Off by default: the tool writes refs into the workspace's
+# repository. A checkpoint is a commit on `refs/phoenix-checkpoints/<id>`: it never moves
+# a branch, never stages anything, and never changes the working tree.
+# checkpoints = true
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the

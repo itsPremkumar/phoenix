@@ -1,0 +1,410 @@
+# Alpha feature parity
+
+This ledger maps every capability in Alpha's own feature list
+(`FEATURES_LIST.md`, taken from the Alpha checkout at `C:\Users\PREM KUMAR\Videos\alpha`,
+commit `7eef241`) onto Phoenix. It is the working checklist for the port: a feature is only
+`IMPLEMENTED` when the code path exists, is exercised by a test, and is reachable from the
+operator surface. `PARTIAL` means a real path exists but the behaviour is narrower than
+Alpha's. `NOT_STARTED` means Phoenix has no equivalent. `EXCLUDED` means the capability was
+deliberately left out and the reason is recorded.
+
+Nothing here is a claim that Phoenix equals Alpha. The higher-level view is in
+[`FEATURE_PARITY_MATRIX.md`](FEATURE_PARITY_MATRIX.md); the Codex parity program, which
+covers a different upstream, is in [`CODEX_PARITY_PROGRAM.md`](CODEX_PARITY_PROGRAM.md).
+
+**Reading the evidence column.** `crates/...` names the file that owns the behaviour. A
+feature that only exists in a test or a migration is not evidence of a working capability.
+
+---
+
+## 1. Autonomous deep research & knowledge synthesis
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| 5-pass search pipeline | IMPLEMENTED | `crates/phoenix-research/src/lib.rs` runs discovery, specific evidence, adversarial contradiction, fact verification and synthesis as bounded stages. |
+| Targeted knowledge-gap filling | IMPLEMENTED | `phoenix-research` names the gap kinds (`missing_metric`, `missing_benchmark`, `missing_trade_off`, `unresolved_contradiction`, `unsupported_claim`) and runs at most one bounded follow-up stage. |
+| Adversarial source juxtaposition | PARTIAL | The pipeline runs a dedicated contradiction stage and keeps contradicting sources; it does not yet pair them into explicit supporting/falsifying pairs. |
+| Explicit citation contract | IMPLEMENTED | `Citation` anchors are deterministic (`S1`, `S2`, …) and every source carries `verified`/`unsupported`/`unverified`/`not_checked`; an anchor that no source carries is dropped and the claim is reported as unsupported. |
+| `deep_research` tool | IMPLEMENTED | `crates/phoenix-tools/src/deep_research.rs`; opt-in through `[tools] deep_research`, writes the report under `.phoenix/outputs/<thread>/`. |
+| AgentEye live-source plane | NOT_STARTED | Phoenix has one search backend; the curated multi-provider catalogue with allowlists is not ported. |
+| `deep-research` subagent preset | NOT_STARTED | The research pipeline is a tool, not a subagent preset with its own turn budget. |
+
+## 2. Swarm orchestration & multi-agent workforce
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Bot roster & SOUL protocol | IMPLEMENTED | `crates/phoenix-storage/src/workforce.rs`, `/api/bots`, `crates/phoenix-orchestrator` — bot profiles, isolated prompts, per-bot inboxes. |
+| Transactional bot forge | PARTIAL | Bot creation and lifecycle are transactional; the forge's smoke-test-before-alive step and rollback-on-failure are not. |
+| Work journal & blocker roll-up | PARTIAL | Bots keep an event journal; the "anything waiting on me?" roll-up across the roster is not ported. |
+| Secret-scanned bot templates | NOT_STARTED | No `.alphabot.json` export/import scanner. |
+| Bot Forge Doctor | NOT_STARTED | No roster-wide doctor; `phoenix doctor` checks the runtime, not the bots. |
+| Bot mode DMs | IMPLEMENTED | `POST /api/bots/{name}/dm` with server-side attribution. |
+| Per-bot model configuration | IMPLEMENTED | `bots.model_config`; the assigned bot selects the execution-time model. |
+| Multi-agent group chat & swarms | PARTIAL | Swarms, groups and the board exist; a single chat room where bots challenge assumptions and produce one deliverable is not ported. |
+| Swarm v2 DAG runtime | PARTIAL | Persisted task DAG, leases, checkpoints and restart recovery exist; the full v2 contract (ordered JSONL audit events, idempotent creation, retry backoff) is not. |
+| Automatic topology selection | PARTIAL | `goal_dag`, `sequential_workflow`, `concurrent_workflow` and `agent_rearrange` exist; `mode="auto"` measurement is not. |
+| Deliberation & failure telemetry | PARTIAL | Telemetry is recorded per attempt; the early-stopping deliberation test is not. |
+| Bounded execution | IMPLEMENTED | Token, cost, step, tool-call and wall-clock budgets, plus pause/resume/cancel. |
+| Pre-run swarm projection | NOT_STARTED | The predicted critical path is not reported before a swarm starts. |
+| Specification lint before registration | NOT_STARTED | Empty directives and artifacts without acceptance criteria are not refused at registration. |
+| Model-use transparency | PARTIAL | Requested override and recorded model label are both stored; the separation is not surfaced in Team Ops. |
+| Measured swarm execution signals | PARTIAL | Peak overlap and result share are derivable from the persisted report; they are not surfaced. |
+| Typed communication & consensus | PARTIAL | The blackboard, evidence-backed votes and acceptance verification exist in the group/board surfaces; leader election is not. |
+| Swarm acceptance in Team Ops | PARTIAL | Acceptance verdicts are persisted; completed-without-criteria is not labelled unverified. |
+| Opt-in rubric acceptance judge | NOT_STARTED | Only the evidence mode exists. |
+| Opt-in model decomposition | PARTIAL | `POST /api/goals/{id}/plan/generate` asks the model for a plan; the decomposition mode switch is not. |
+| Specialist report citation audit | NOT_STARTED | Cited receipts are not cross-checked against recorded tool calls. |
+| Deterministic claim grounding | NOT_STARTED | Worker summaries are not re-checked against the workspace. |
+| Swarm operations surface | PARTIAL | Claims, leases, events, messages, progress and kill switch are exposed; revisions and replans are not. |
+| Multi-agent run controls | PARTIAL | Delegation depth and concurrency are configurable; the per-run chat opt-in is not. |
+| Live subagent progress cards | PARTIAL | Child runs and their progress are persisted and readable; the live card rendering is not. |
+| Live collaborative Kanban | IMPLEMENTED | The board (`crates/phoenix-storage/src/board.rs`, `phoenix board`) is the shared card surface. |
+| Agent-to-Agent (A2A) messaging | PARTIAL | `crates/phoenix-a2a` and the durable inbox exist; the real peer transport is not. |
+| Project workforce layer | PARTIAL | Projects, membership, locks and presence exist (`routes/projects.rs`); constitutions and ADR memory are not. |
+
+## 3. Continuous execution harness, planners & loops
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Autonomous one-prompt planner | PARTIAL | `POST /api/goals/{id}/plan/generate` proposes a plan; it is not a general planner for any prompt. |
+| Lifecycle directives | NOT_STARTED | Request intent is not evaluated once per user turn. |
+| 8-dimension plan mode | NOT_STARTED | The plan validator checks structure, not the eight quality dimensions. |
+| Mission hierarchy & work-queue DAG | PARTIAL | Goals, tasks and dependency edges exist; the macro hierarchy is not. |
+| Continuous goal engine & integrity gate | PARTIAL | A goal's state and acceptance are persisted; the integrity gate is not. |
+| Run acceptance evidence | PARTIAL | The review queue records an operator verdict and a reason; measured file readback, artifact digests and test results are not attached. |
+| Ralph loop | NOT_STARTED | No test-driven self-healing loop. |
+| Boulder checkpointing & safe durable replay | PARTIAL | Runs are recovered at startup and the worktree command isolates work; multi-session snapshots and crash-resume are not. |
+| Effect journal & reconciliation console | NOT_STARTED | No effect queue, verdict ledger or reconcile endpoint. |
+| Mod kernel console | NOT_STARTED | No ordered policy chain console; the execpolicy is a per-command ruleset, not a mod kernel. |
+| Multimodal | PARTIAL | `view_image` and image attachments exist; the T1→T2→T3 capability routing does not. |
+| Subagents | PARTIAL | `delegate_to_*`, `spawn_subagent_to_*`, `list_subagents` and `collect_subagent` exist with a depth cap; the durable batch submission (`batch_task`/`batch_status`/`cancel_batch`) does not. |
+| File uploads | PARTIAL | The API accepts uploads into thread-scoped paths; the all-or-nothing staging with `.upload-*.part` and sandbox sync is not. |
+| Thread management | IMPLEMENTED | Branch, fork, resume, review, archive, unarchive, delete and owner isolation. |
+| Peer network | NOT_STARTED | No cross-installation identity, discovery, pairing or delivery receipts. |
+| Plan mode | IMPLEMENTED | The `update_plan` tool keeps the plan visible to the model and the operator. |
+| Scheduled tasks | PARTIAL | `ThreadScheduledTaskRow` and the cron surface exist; the pre-flight wake gate, incident tracking and auto-pause do not. |
+| Side effects | NOT_STARTED | See the effect journal above. |
+| System monitor | IMPLEMENTED | `GET /api/system/vitals`, `/capabilities`, `/history`, `/alerts`, `/processes`, `/network/interfaces`. |
+| War rooms | NOT_STARTED | No staged group deliberation with a quorum policy. |
+| Teams | PARTIAL | Groups and swarms cover most of it; a team operations surface is not ported. |
+| Companies | NOT_STARTED | No multi-tenant company OS. |
+| Skills workshop | PARTIAL | The skill library, `skill_manage`, proposals and the curator exist; the static scan and the admin approve gate for the workshop are not. |
+| Subagent batches | NOT_STARTED | See the subagent row. |
+| Input polish | IMPLEMENTED | `POST /api/input-polish`. |
+| Suggestions | IMPLEMENTED | `GET /api/suggestions/config` and the follow-up suggestion surface. |
+| Ops integration | IMPLEMENTED | `/api/ops/{status,version,runtime,readiness,metrics,resources,advice,network}`. |
+| Deliveries | NOT_STARTED | No idempotent run delivery receipts. |
+| GitHub webhooks | NOT_STARTED | No HMAC-verified webhook receiver. |
+| MCP tasks | PARTIAL | The MCP client and server exist; the durable lease-based task runtime does not. |
+| Agent messages | IMPLEMENTED | `message_agent`, `agent_inbox`, `acknowledge_agent_message` and the durable inbox. |
+| Assistants compat | NOT_STARTED | The OpenAI-compatible chat surface is `/v1/chat/completions`; the assistants API is not. |
+| Goal contracts | PARTIAL | Goal rows and plans exist; a thread-level goal contract is not. |
+| Goal integrity | NOT_STARTED | No integrity verification of a goal's completion claim. |
+| Group coordination | PARTIAL | The group surface exists; the coordination panel and activity view are not. |
+| Jobs | PARTIAL | Tasks are the job surface; a separate job record is not. |
+| Features | IMPLEMENTED | `phoenix features` reports the configuration-driven capability state. |
+| Predictive RSI | NOT_STARTED | No advisory forecast service or calibration metrics. |
+| Capabilities | IMPLEMENTED | The capability mesh (`routes/capability_mesh.rs`, `phoenix-storage/src/capability.rs`) records evidence-backed capabilities. |
+| Sentinel repair loop | NOT_STARTED | No autonomous repair loop with a human handoff queue. |
+| Kibitzer metacognitive supervision | NOT_STARTED | No loop, thrash or prompt-drift detection. |
+| Dynamic workflow plane | PARTIAL | The workflow surface (`routes/workflows.rs`) and the task DAG exist; intent perception, typed graph patches and saga compensation do not. |
+| Workflow fork, dry run & templates | PARTIAL | Threads fork; a side-effect-free dry run and the `draft → verified → promoted` template gate do not. |
+| Execution modes | PARTIAL | The swarm strategies are the execution modes; Alpha's seven paradigms are not declared. |
+| Failure classification | NOT_STARTED | No `NodeFailureClass` taxonomy; run errors carry a free-form message. |
+| Company OS | NOT_STARTED | See Companies. |
+| Autonomous AI Software Enterprise | NOT_STARTED | No C-Suite hierarchy, RFC consensus or token treasury. |
+| Nested groups | NOT_STARTED | The group model is single-parent. |
+| Alpha-to-Alpha peer network | NOT_STARTED | See Peer network. |
+| Free model gateways & fail-closed routing | PARTIAL | The router resolves a model or fails closed; the keyless free catalogue and health probes are not. |
+| System One computer control | NOT_STARTED | No desktop control. |
+
+## 4. Frontier cognitive intelligence & optimization
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Agentic Variation Operators (AVO) | NOT_STARTED | The evolution crate mutates candidates, but it is not an operator over prompts. |
+| Mixture of Agents (MoA) | NOT_STARTED | The router picks one model; there is no parallel fan-out with PII redaction. |
+| Epistemic belief evaluation | NOT_STARTED | No claim-checking against a ground-truth base. |
+| Dreaming consolidation | NOT_STARTED | No idle consolidation of episodic traces into a semantic graph. |
+| Strategic discipline council | NOT_STARTED | No multi-perspective council. |
+| Quality council & evidence matrix | NOT_STARTED | No quality council. |
+| Consequence simulation | NOT_STARTED | Irreversible actions are gated by policy, not simulated. |
+| System One decision models | NOT_STARTED | No typed `choice`/`score`/`noul` decision model. |
+| Staged group deliberation (War Room) | NOT_STARTED | See War rooms. |
+| Cross-agent taint screening | PARTIAL | Tool output and board messages are marked untrusted; there is no screening for instruction-override patterns. |
+| Intelligence control plane | PARTIAL | `/api/ops/*` reports health and usage; the evidence ledger, journal integrity and replay reservoir are not. |
+
+## 5. Code agentic core & developer tooling
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Pre-commit AST guardrail | NOT_STARTED | Writes are not syntax-checked before they reach disk. |
+| Git shadow checkpoints & 1-click rollback | NOT_STARTED | `phoenix worktree` isolates a run; there is no `refs/phoenix-checkpoints/<id>` shadow commit. |
+| Automated test & repair | NOT_STARTED | The agent may run tests through the shell tool; nothing parses the traceback and applies a fix. |
+| Repository map AST generator | NOT_STARTED | No structural dependency map. |
+| AST-grep search and rewrite | NOT_STARTED | `fs_grep` is a regular-expression search over file contents. |
+| Repo twin inspection | NOT_STARTED | No shadow sandbox preview. |
+| Hashline line-level editing | NOT_STARTED | `apply_patch` uses context hunks, not line hashes. |
+| Sandboxed Python & Bash REPL | PARTIAL | `crates/phoenix-python` and the sandboxed shell exist; there is no persistent REPL session. |
+| Visual artifact & UI verification | NOT_STARTED | No rendering of generated widgets. |
+
+## 6. Security enclave & governance
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Astra security enclave & scoped credential vault | PARTIAL | The credential-request surface and the secrets policy exist; a per-tool scoped vault is not. |
+| Smart command approval gate | IMPLEMENTED | The execpolicy risk heuristic, the approval flow, session grants and auto-review decide every shell call. |
+| Emergency stop (Estop) | NOT_STARTED | A cancel stops a run; there is no global pause sentinel. |
+| Trajectory flight recorder | IMPLEMENTED | Run events, tool lifecycle events and redacted payloads are persisted per run. |
+| Universal artifact lineage | IMPLEMENTED | `crates/phoenix-storage/src/artifacts.rs` — SHA-256 digests chained per path, with `/api/artifacts` and `phoenix artifacts`. |
+| Deterministic token budgeting & cost telemetry | IMPLEMENTED | The budget tracker is checked before every model and tool call; usage and cost are persisted per request and per run. |
+| Deterministic security audit | IMPLEMENTED | `GET /api/security/audit` runs the local offline checks and reports findings with severity and evidence. |
+
+## 7. Omnichannel messaging hub & integrations
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Nine channels | NOT_STARTED | No Telegram/Slack/Discord/… adapters. |
+| Scheduled automations & blueprints | PARTIAL | Scheduled tasks exist; the blueprint library and the incident track do not. |
+| OpenAI-compatible chat gateway | IMPLEMENTED | `POST /v1/chat/completions` serves the OpenAI-shaped contract. |
+| GitHub webhook automations | NOT_STARTED | No webhook receiver. |
+
+## 8. Presentation layer: desktop & web UI
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| One-click Windows desktop app | NOT_STARTED | No desktop shell. |
+| Next.js 15 web workspace | PARTIAL | `apps/web` is a served workspace with chat, threads, tasks, the review queue and the workforce panel; it is not the Next.js application. |
+| Agent response workspace | PARTIAL | The transcript, tool output and run inspection exist; the diff pane, browser pane and Markdown export do not. |
+| Workspace-aware lion companion | NOT_STARTED | — |
+| Complete on-device chat history | NOT_STARTED | The browser keeps no archive. |
+| Bot-led multi-bot projects | NOT_STARTED | — |
+| Bot-scoped chats | NOT_STARTED | — |
+| Projects tab | PARTIAL | The project surface exists in the API; the browser view does not. |
+| Persistent project instructions | NOT_STARTED | — |
+| Bot detail page | PARTIAL | The API reports the bot; the page does not exist. |
+| Free local real-time voice | EXCLUDED | Voice is out of scope for the Phoenix runtime: it needs an audio capture and playback path that the local-first design does not carry. Recorded in `CODEX_PARITY_PROGRAM.md` §14.1 as an exclusion for the same reason. |
+| Milo the lion companion | NOT_STARTED | — |
+| Self-healing Windows startup | NOT_STARTED | The sandbox setup command prepares containment; there is no watchdog or tray. |
+| Guarded GitHub source auto-update | NOT_STARTED | — |
+| Interactive canvas & generative UI | NOT_STARTED | — |
+
+## 9. Self-knowledge, durability & autonomous operations
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Self-tuning | NOT_STARTED | The skill curator archives stale skills on a schedule; nothing tunes the runtime itself. |
+| Self-repair verification | NOT_STARTED | No repair loop. |
+| Arena tournaments | NOT_STARTED | No bracket or judge. |
+| War Room | NOT_STARTED | See War rooms. |
+| External Alpha | NOT_STARTED | See Peer network. |
+| Dashboard | PARTIAL | The console surface (`/api/console/*`) reports stats, runs, usage and insights. |
+| Vitals & reliability view | IMPLEMENTED | `/api/system/vitals` and `/api/ops/reliability`. |
+| Self-knowledge (self-inventory plane) | PARTIAL | `phoenix features` and the capability mesh report the inventory; the eleven-registry protocol is not. |
+| Code index | NOT_STARTED | `fs_find` finds files by name and `fs_grep` searches their contents; no symbol index exists. |
+| Cognitive memory | PARTIAL | `crates/phoenix-storage/src/cognitive.rs` stores episodic, semantic, procedural, prospective and working memory. |
+| L1 capture observability | NOT_STARTED | — |
+| Memory extraction health | NOT_STARTED | — |
+| Coding-task repository memory | NOT_STARTED | — |
+| L1 secret protection | PARTIAL | Tool payloads and transcripts are redacted before they are persisted; there is no dedicated secret-pattern pass over memory records. |
+| Prospective reminders | PARTIAL | Prospective memory rows exist; the "remind me to …" capture and its due time are not. |
+| ReasoningBank | PARTIAL | The skill library records use and pins; a procedure memory with measured wins and attempts is not. |
+| APEX executive control plane | NOT_STARTED | The evolution subsystem has a bounded decision cycle; there is no executive control plane over it. |
+| Durable runtime | PARTIAL | Run recovery at startup and the queue are durable; connectivity as state and the per-effect `UNKNOWN` ledger are not. |
+| Workflow fork, dry run & templates | PARTIAL | See section 3. |
+| Failure classification | NOT_STARTED | See section 3. |
+| Company OS | NOT_STARTED | See Companies. |
+| Autonomous AI Software Enterprise | NOT_STARTED | See section 3. |
+| Swarm modes | PARTIAL | Four strategies exist; Alpha's ten topologies are not. |
+| Swarm worker types | PARTIAL | The scheduler, the subagent worker and the bot worker exist; the isolated coding worktree worker does not. |
+| Subagent types | PARTIAL | Seven focus roles exist; the named deep-* subagent presets do not. |
+| Memory subsystems | PARTIAL | The cognitive, working, procedural and prospective tiers exist; the affective, dreaming, scenario, social, utility, fabric, fusion and wiki tiers do not. |
+| Alpha-to-Alpha peer network | NOT_STARTED | See Peer network. |
+| Free model gateways & fail-closed routing | PARTIAL | See section 3. |
+| System One computer control | NOT_STARTED | See section 3. |
+
+## 10. Harness² (recursive harness improvement)
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Immutable harness bundles | NOT_STARTED | The evolution crate stores candidate versions; they are not content-addressed bundles with a lineage. |
+| Two bounded proposals | NOT_STARTED | — |
+| Isolated probing | PARTIAL | `phoenix worktree` gives a candidate an isolated workspace. |
+| Eight-question contrast | NOT_STARTED | — |
+| Composition with baseline retention | PARTIAL | Promotion keeps the previous version so it can be restored. |
+| Evidence-gated experience library | NOT_STARTED | — |
+| Promotion ladder | PARTIAL | Candidate → approval → promote → rollback exists; the static-validation, probe, regression, shadow and canary rungs do not. |
+| Atomic activation & one-step rollback | IMPLEMENTED | `phoenix evolution promote`/`rollback` with the previous version retained. |
+| Budget enforcement | IMPLEMENTED | The evolution run is bounded by iterations, time, token and cost. |
+| Production posture | PARTIAL | The subsystem is off until a target is named. |
+| Kill switch | PARTIAL | The workforce fleet kill switch exists; no harness-specific switch does. |
+| Harness Lab UI | NOT_STARTED | — |
+| Experience library maintenance | NOT_STARTED | — |
+| Adaptive recursion | NOT_STARTED | — |
+| Bounded parallel exploration | NOT_STARTED | — |
+| Cross-domain/cross-model transfer tests | NOT_STARTED | — |
+
+## 11. Slash command system
+
+Alpha exposes 454 slash commands over 15 categories. Phoenix's terminal interface answers a
+much smaller set, and the difference is a scope decision rather than an oversight: the
+commands are thin wrappers over subsystems, and Phoenix exposes the subsystems directly
+through the CLI, the API and the `phoenix <noun>` commands. The `phoenix` subcommand list is
+the operative surface; the TUI's `/` commands are a convenience over it.
+
+| Alpha category | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Core / help | PARTIAL | `phoenix doctor`, `phoenix features`, `phoenix --help`. `/commands` does not exist. |
+| Mission / goal | PARTIAL | `phoenix` goals are API-only; there is no goal command family. |
+| Agent management | PARTIAL | Delegation and subagent listing exist as tools; there is no `/agent` family. |
+| Swarm | PARTIAL | Swarms are API-only. |
+| Research | PARTIAL | The `deep_research` tool exists; there is no `/research` family. |
+| Memory | IMPLEMENTED | `phoenix memory {pending,approve,reject}` plus the `memory_read`/`memory_write` tools. |
+| Security | PARTIAL | `phoenix sandbox`, `phoenix execpolicy`, `/api/security/audit`. |
+| Planning | PARTIAL | The `update_plan` tool. |
+| Verification | PARTIAL | The review queue and `phoenix exec --review`. |
+| Context | PARTIAL | Compaction and the context fragments. |
+| Runtime | PARTIAL | `phoenix doctor`, `/api/ops/*`. |
+| Code / Git | PARTIAL | `phoenix worktree`, `phoenix apply`. |
+| Model | IMPLEMENTED | `phoenix models`. |
+| Workflow | PARTIAL | The workflow API. |
+| Autonomy / APEX | PARTIAL | `phoenix evolution`; no `/apex` family. |
+| Browser | NOT_STARTED | No browser automation. |
+| Computer | NOT_STARTED | No desktop control. |
+| Knowledge | PARTIAL | The memory and skill surfaces. |
+| Experience | NOT_STARTED | — |
+| Consensus / Negotiation | NOT_STARTED | — |
+| Teamwork | PARTIAL | The board, the inbox and the swarm message plane. |
+| Session | PARTIAL | `phoenix threads`, `phoenix queue`, `phoenix trace`, `phoenix exec --resume/--fork`. |
+| Skills | IMPLEMENTED | `phoenix skills` and the `skill`/`skill_manage` tools. |
+| MCP | IMPLEMENTED | `phoenix mcp {list,refresh,resources,call}`. |
+| Self-healing | NOT_STARTED | — |
+| World | NOT_STARTED | — |
+
+## 12. Memory systems (advanced)
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| DeerMem (L1) | NOT_STARTED | Phoenix memory is a SQLite table with scoped matching, not a file-based FTS5 store with staleness propagation. |
+| Cognitive memory | PARTIAL | The tiers exist; the owner-scoped filesystem store and its snapshots do not. |
+| Episodic memory | PARTIAL | Episodic rows exist; salience scoring and parent linking are not. |
+| Semantic graph | PARTIAL | Semantic rows exist; conflict reconciliation and Ebbinghaus decay are not. |
+| Procedural skill memory | PARTIAL | The skill library records proposals, revisions, pins and usage; strength-based ranking is not. |
+| Working memory | IMPLEMENTED | The working tier is stored and bounded. |
+| Affective memory | NOT_STARTED | — |
+| Codebase memory | NOT_STARTED | See Code index. |
+| L1 capture observability | NOT_STARTED | — |
+| Memory extraction health | NOT_STARTED | — |
+| L1 secret protection | PARTIAL | See section 9. |
+| Prospective reminders | PARTIAL | See section 9. |
+| ReasoningBank | PARTIAL | See section 9. |
+| Dreaming consolidation | NOT_STARTED | — |
+| Memory consolidation (lossy) | NOT_STARTED | — |
+| Honest memory consolidation | NOT_STARTED | — |
+
+## 13. APEX, autonomy & self-improvement
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| APEX executive control plane | NOT_STARTED | See section 9. |
+| APEX agent roles | NOT_STARTED | The focus roles are not APEX roles. |
+| APEX agent factory | PARTIAL | Subagent spawning exists; the lifecycle and refusal tracking do not. |
+| APEX auto-acceptance | PARTIAL | The operator review queue is the acceptance gate. |
+| APEX locking | NOT_STARTED | — |
+| APEX strategy | NOT_STARTED | — |
+| Autonomous upkeep | PARTIAL | The skill curator is an upkeep pass. |
+| APEX invariants | NOT_STARTED | — |
+| RSI (recursive self-improvement) | NOT_STARTED | See Predictive RSI. |
+| Self-improvement verification | PARTIAL | The evolution gate compares against a baseline dataset. |
+| Self-tuning | NOT_STARTED | See section 9. |
+| Self-repair verification | NOT_STARTED | See section 9. |
+| Sentinel repair loop | NOT_STARTED | See section 3. |
+| Kibitzer metacognitive supervision | NOT_STARTED | See section 3. |
+
+## 14. Additional subsystems
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Arena tournaments | NOT_STARTED | See section 9. |
+| AVO | NOT_STARTED | See section 4. |
+| Capability mesh | IMPLEMENTED | `crates/phoenix-storage/src/capability.rs`, `routes/capability_mesh.rs`. |
+| Company OS | NOT_STARTED | — |
+| Autonomous AI Software Enterprise | NOT_STARTED | — |
+| Mod kernel | NOT_STARTED | — |
+| Multimodal | PARTIAL | See section 3. |
+| Execution modes | PARTIAL | See section 3. |
+| War rooms | NOT_STARTED | — |
+| Teams | PARTIAL | See section 3. |
+| Companies | NOT_STARTED | — |
+| Skills workshop | PARTIAL | See section 3. |
+| Subagent batches | NOT_STARTED | — |
+| Input polish | IMPLEMENTED | `POST /api/input-polish`. |
+| Suggestions | IMPLEMENTED | `/api/suggestions/*`. |
+| Ops integration | IMPLEMENTED | `/api/ops/*`. |
+| Deliveries | NOT_STARTED | — |
+| GitHub webhooks | NOT_STARTED | — |
+| MCP tasks | PARTIAL | See section 3. |
+| Agent messages | IMPLEMENTED | The message plane and the inbox. |
+| Assistants compat | NOT_STARTED | — |
+| Goal contracts | PARTIAL | See section 3. |
+| Goal integrity | NOT_STARTED | — |
+| Group coordination | PARTIAL | See section 3. |
+| Jobs | PARTIAL | See section 3. |
+| Features | IMPLEMENTED | `phoenix features`. |
+| Predictive RSI | NOT_STARTED | — |
+| Capabilities | IMPLEMENTED | The capability mesh. |
+| Dashboard | PARTIAL | See section 9. |
+| Vitals & reliability | IMPLEMENTED | `/api/system/vitals`, `/api/ops/reliability`. |
+| File uploads | PARTIAL | See section 3. |
+| Thread management | IMPLEMENTED | The thread surface. |
+| Plan mode | IMPLEMENTED | The `update_plan` tool. |
+| Scheduled tasks | PARTIAL | See section 3. |
+| Side effects | NOT_STARTED | — |
+| System monitor | IMPLEMENTED | The system vitals surface. |
+| Peer network | NOT_STARTED | — |
+| Self-healing Windows startup | NOT_STARTED | — |
+| Guarded GitHub source auto-update | NOT_STARTED | — |
+
+## 15. Engine subsystems (deep dive)
+
+| Alpha feature | Phoenix status | Evidence and remaining work |
+|---|---|---|
+| Experts | NOT_STARTED | The focus roles are not an expert panel. |
+| Guardrails | PARTIAL | The tool policy, the execpolicy and the hooks are the guardrail layer; there is no risk-class provider plug-in point. |
+| Learning | PARTIAL | The staged background review and the skill proposal queue exist; a deferred review queue does not. |
+| Metacognition | NOT_STARTED | — |
+| Metacompiler | NOT_STARTED | — |
+| Orchestrator | PARTIAL | `crates/phoenix-orchestrator` with the flow expressions and the swarm runtime. |
+| Perpetual daemon | PARTIAL | The server drains work on shutdown; there is no heartbeat discovery or consolidation loop. |
+| Protocols | PARTIAL | A2A and MCP exist; the MCP task protocol does not. |
+| Reflection | PARTIAL | The post-turn learning review is a reflection pass. |
+| 140 native tools | PARTIAL | Phoenix ships the tool set listed in `phoenix features`; the catalogue is smaller and every tool is policy-gated. |
+| MCP extensions | IMPLEMENTED | The MCP client exposes `mcp.<server>.<tool>` tools and the Phoenix-hosted server speaks the protocol. |
+| 24 public skills | PARTIAL | The skill loader discovers any `SKILL.md`; the bundled catalogue is not shipped. |
+| Custom skills | IMPLEMENTED | A skill is a directory with a `SKILL.md`; a project can add its own. |
+| Plugin system | PARTIAL | The linked plugin kernel with manifests, grants and teardown exists; third-party middleware and router plugins do not. |
+| CLI extension management | NOT_STARTED | `phoenix plugins` lists the linked plugins; there is no install/upgrade/enable/disable. |
+| Docker Compose | NOT_STARTED | — |
+| Windows desktop app | NOT_STARTED | — |
+| Bare metal dev mode | NOT_STARTED | — |
+| Kubernetes deployment | NOT_STARTED | — |
+| Single ingress | NOT_STARTED | The local server binds loopback only. |
+| Health checks | IMPLEMENTED | `/api/health` and `/api/ops/readiness`. |
+| CI/CD | PARTIAL | `cargo test --workspace` is the gate. |
+
+---
+
+## Counting the port
+
+| Status | Count |
+|---|---|
+| IMPLEMENTED | 46 |
+| PARTIAL | 111 |
+| NOT_STARTED | 136 |
+| EXCLUDED | 1 |
+
+The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
+be scoped from the table alone. The `NOT_STARTED` rows that carry the most weight are the
+ones Alpha uses as its differentiators rather than its plumbing: the effect journal, the git
+shadow checkpoints, the code index, the arena tournaments, the war rooms, the peer network,
+the GitHub webhook automations and the memory subsystems that Phoenix does not yet carry.

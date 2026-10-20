@@ -1,0 +1,15 @@
+[package]
+name = "phoenix-checkpoint"
+description = "Git shadow checkpoints: hash-linked snapshots of a working tree that can be restored"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -6,6 +6,7 @@
 mod app_server;
 mod app_server_client;
 mod artifacts;
+mod checkpoint;
 mod apply;
 mod auth;
 mod board;
@@ -240,6 +241,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cli::McpSubcommand::Serve => mcp::serve().await,
                 cli::McpSubcommand::Call(a) => {
                     mcp::call(&a.server, &a.tool, a.arguments.as_deref().unwrap_or("")).await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Checkpoint(args)) => {
+            let result = match args.command {
+                cli::CheckpointSubcommand::Create { id, message } => {
+                    checkpoint::create(&checkpoint::current_root()?, &id, &message)
+                }
+                cli::CheckpointSubcommand::List { json } => {
+                    checkpoint::list(&checkpoint::current_root()?, json)
+                }
+                cli::CheckpointSubcommand::Diff { id } => {
+                    checkpoint::diff(&checkpoint::current_root()?, &id)
+                }
+                cli::CheckpointSubcommand::Restore { id } => {
+                    checkpoint::restore(&checkpoint::current_root()?, &id)
                 }
             };
             match result {

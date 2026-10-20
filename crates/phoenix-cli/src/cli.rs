@@ -67,6 +67,8 @@ pub enum Command {
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
+    /// Take, inspect and restore git shadow checkpoints.
+    Checkpoint(CheckpointArgs),
     /// Manage Phoenix accounts, sessions and personal access tokens.
     Auth(AuthArgs),
     /// Run and inspect self-evolution jobs.
@@ -378,6 +380,42 @@ pub struct ArtifactsArgs {
     /// Emit the records as JSONL.
     #[arg(long)]
     pub json: bool,
+}
+
+/// The arguments for `phoenix checkpoint`.
+#[derive(Debug, Args)]
+pub struct CheckpointArgs {
+    #[command(subcommand)]
+    pub command: CheckpointSubcommand,
+}
+
+/// The subcommands of `phoenix checkpoint`.
+#[derive(Debug, Subcommand)]
+pub enum CheckpointSubcommand {
+    /// Take a checkpoint of the working tree.
+    Create {
+        /// The checkpoint's identifier.
+        id: String,
+        /// The message the checkpoint carries.
+        #[arg(long, default_value = "phoenix checkpoint")]
+        message: String,
+    },
+    /// List the checkpoints.
+    List {
+        /// Emit the records as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the difference between a checkpoint and the working tree.
+    Diff {
+        /// The checkpoint's identifier.
+        id: String,
+    },
+    /// Restore the tracked files to a checkpoint.
+    Restore {
+        /// The checkpoint's identifier.
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]

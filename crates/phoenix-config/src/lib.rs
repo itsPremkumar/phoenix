@@ -1311,6 +1311,10 @@ pub struct ToolsConfig {
     /// to the configured default model.
     #[serde(default)]
     pub research_model: Option<String>,
+    /// Whether the `checkpoint` tool is available. Off by default: it writes refs into the
+    /// workspace's repository.
+    #[serde(default)]
+    pub checkpoints: bool,
 }
 
 impl Default for ToolsConfig {
@@ -1330,6 +1334,7 @@ impl Default for ToolsConfig {
             image_model: None,
             deep_research: false,
             research_model: None,
+            checkpoints: false,
         }
     }
 }

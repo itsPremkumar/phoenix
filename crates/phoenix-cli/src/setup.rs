@@ -73,6 +73,13 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .workspace_roots
             .first()
             .map(|root| root.join(".phoenix").join("outputs")),
+        checkpoints_enabled: config.tools.checkpoints,
+        checkpoint_root: config
+            .security
+            .workspace_roots
+            .first()
+            .filter(|root| root.join(".git").exists())
+            .cloned(),
         store: None,
         memory: None,
     })
