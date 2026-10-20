@@ -1,4 +1,4 @@
-//! `phoenix tui` â€” the terminal interface over the Phoenix agent runtime.
+//! `phoenix tui` — the terminal interface over the Phoenix agent runtime.
 //!
 //! A ratatui front-end with a scrollable transcript, a streaming assistant pane, a
 //! composer, slash commands, an approval prompt and a status bar. A turn runs
@@ -385,7 +385,7 @@ async fn event_loop(
                         (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
                             if let Some(token) = &cancel {
                                 token.cancel();
-                                app.status = "interruptingâ€¦".into();
+                                app.status = "interrupting…".into();
                             } else {
                                 app.should_quit = true;
                             }
@@ -420,7 +420,7 @@ async fn event_loop(
                                 let token = tokio_util::sync::CancellationToken::new();
                                 cancel = Some(token.clone());
                                 running = true;
-                                app.status = "runningâ€¦".into();
+                                app.status = "running…".into();
                                 tokio::spawn(async move {
                                     let mut stream = agent
                                         .execute_turn_stream_cancellable(thread_id, prompt, token);
@@ -455,7 +455,7 @@ async fn event_loop(
                     }
                     app.rows.push(Row::Tool {
                         name: tool,
-                        detail: "runningâ€¦".into(),
+                        detail: "running…".into(),
                     });
                 }
                 phoenix_agent::AgentStreamEvent::ToolCallCompleted { tool, output, .. } => {
