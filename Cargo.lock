@@ -1522,6 +1522,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-evolution",
  "phoenix-identity",
  "phoenix-memory",
  "phoenix-models",
@@ -1567,6 +1568,7 @@ dependencies = [
  "phoenix-apply-patch",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-evolution",
  "phoenix-execpolicy",
  "phoenix-hooks",
  "phoenix-identity",
@@ -1579,6 +1581,7 @@ dependencies = [
  "phoenix-runtime",
  "phoenix-sandbox",
  "phoenix-security",
+ "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
  "ratatui",
@@ -1618,6 +1621,24 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-evolution"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-models",
+ "phoenix-skills",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

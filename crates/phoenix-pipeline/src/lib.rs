@@ -26,7 +26,7 @@ mod tests {
     use super::*;
     use crate::context::TURN_ABORTED_MARKER;
     use async_trait::async_trait;
-    use phoenix_core::{Message, Role, ToolCall, ToolSpec};
+    use phoenix_core::{Message, Role, ToolSpec};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 

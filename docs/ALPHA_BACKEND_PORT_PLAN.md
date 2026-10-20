@@ -580,6 +580,28 @@ matters for a project this size.
 promptbreeder, protected paths, shadow mode, cooldown/budget, dynamic tool synthesis. Phoenix
 already has a *versioned bot-soul proposal* slice — extend it to a general promotion pipeline.
 
+**Self-evolution — IMPLEMENTED (native Rust subsystem).** `crates/phoenix-evolution/`
+delivers the candidate generation → benchmark → gate → promote/rollback pipeline natively,
+ported from the Hermes Agent Self-Evolution reference (MIT, © 2026 Nous Research) and
+adapted to Phoenix's provider, storage and configuration layers. It covers skill files,
+tool descriptions and prompt sections; it generates candidates through a reflection over
+the execution traces, measures every candidate against the same holdout split as the
+baseline, rejects regressions and constraint violations, requires an explicit approval by
+default, and keeps an append-only version history so a promotion is reversible. Generated
+text is never executed, private session history is refused without an explicit
+authorization, and the previous version is always kept. The full analysis, the
+architecture, the migration record, the benchmark procedure, the security and rollback
+notes, the feature-parity matrix and ADR-010 live in
+`docs/research/hermes-self-evolution-analysis.md`,
+`docs/architecture/self-evolution.md`,
+`docs/implementation/self-evolution-migration.md`,
+`docs/testing/self-evolution-benchmarks.md`,
+`docs/security/self-evolution-security-and-rollback.md`,
+`docs/self-evolution-feature-parity.md` and `docs/adr/ADR-010-native-self-evolution-subsystem.md`.
+
+Still open in this area: the session-history dataset miner, multi-objective selection in
+the loop itself, per-parameter tool descriptions, and a capability-honesty audit.
+
 **Autonomy** (`app/gateway/autonomy/` 85 KB): loops + supervisor, sentinel (13 files), plan mode,
 moderation, war rooms, supervision/watchdog/recovery, benchmarks, scorecard, grounding, research,
 gro, commands (slash-command catalog + autonomous engine).

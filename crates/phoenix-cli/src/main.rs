@@ -10,6 +10,7 @@ mod auth;
 mod board;
 mod cli;
 mod doctor;
+mod evolution;
 mod exec;
 mod execpolicy;
 mod features;
@@ -283,6 +284,70 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cli::WorktreeSubcommand::Create(a) => worktree::create(&a.name, a.path),
                 cli::WorktreeSubcommand::List => worktree::list(),
                 cli::WorktreeSubcommand::Remove(a) => worktree::remove(&a.name, a.force),
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Evolution(args)) => {
+            let result = match args.command {
+                cli::EvolutionSubcommand::List { json } => evolution::list(json).await,
+                cli::EvolutionSubcommand::Show { experiment_id } => {
+                    evolution::show(&experiment_id).await
+                }
+                cli::EvolutionSubcommand::Candidates { experiment_id } => {
+                    evolution::candidates(&experiment_id).await
+                }
+                cli::EvolutionSubcommand::Start {
+                    kind,
+                    name,
+                    dataset_source,
+                    dataset,
+                    iterations,
+                    population_size,
+                    baseline,
+                } => {
+                    evolution::start(
+                        &kind,
+                        &name,
+                        dataset_source.as_deref(),
+                        dataset.as_deref(),
+                        iterations,
+                        population_size,
+                        baseline.as_deref(),
+                    )
+                    .await
+                }
+                cli::EvolutionSubcommand::Approve {
+                    experiment_id,
+                    candidate_id,
+                    reason,
+                } => {
+                    evolution::approve(&experiment_id, candidate_id.as_deref(), reason.as_deref())
+                        .await
+                }
+                cli::EvolutionSubcommand::Promote {
+                    experiment_id,
+                    candidate_id,
+                    reason,
+                } => {
+                    evolution::promote(&experiment_id, candidate_id.as_deref(), reason.as_deref())
+                        .await
+                }
+                cli::EvolutionSubcommand::Rollback {
+                    experiment_id,
+                    version,
+                    reason,
+                } => evolution::rollback(&experiment_id, version, reason.as_deref()).await,
+                cli::EvolutionSubcommand::Report { experiment_id } => {
+                    evolution::report(&experiment_id).await
+                }
+                cli::EvolutionSubcommand::Config => evolution::config().await,
+                cli::EvolutionSubcommand::Targets => evolution::targets().await,
             };
             match result {
                 Ok(()) => Ok(()),

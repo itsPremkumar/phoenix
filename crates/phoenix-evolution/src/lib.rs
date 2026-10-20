@@ -1,0 +1,71 @@
+//! Self-evolution for Phoenix.
+//!
+//! This crate re-implements the approach of the Hermes Agent Self-Evolution project (MIT
+//! licensed, © 2026 Nous Research) in Rust, adapted to Phoenix's architecture. The reference
+//! drives DSPy and GEPA; Phoenix has its own agent runtime, provider layer and storage, so the
+//! *algorithm* is ported and the *plumbing* is Phoenix's.
+//!
+//! The pipeline is:
+//!
+//! ```text
+//! select target ──► load current version ──► build evaluation dataset
+//!                                                     │
+//!                                                     ▼
+//!                                            baseline evaluation
+//!                                                     │
+//!                        execution traces ◄──────────┤
+//!                                │                    │
+//!                                ▼                    │
+//!                     reflection ──► candidates ──────┘
+//!                                          │
+//!                                          ▼
+//!                              candidate evaluation
+//!                                          │
+//!                                          ▼
+//!                              promotion gate ──► approval ──► promote
+//!                                          │
+//!                                          └──► reject / rollback
+//! ```
+//!
+//! Two rules hold throughout:
+//!
+//! 1. **A candidate is not an improvement because a model said so.** Every candidate is scored
+//!    against the same dataset as the baseline, and a candidate that does not beat the baseline
+//!    is rejected.
+//! 2. **Nothing is promoted without approval, by default.** The active implementation is
+//!    replaced only after an explicit decision, and the previous version is always kept so it
+//!    can be restored.
+
+pub mod candidate;
+pub mod config;
+pub mod constraints;
+pub mod dataset;
+pub mod engine;
+pub mod error;
+pub mod evaluator;
+pub mod fitness;
+pub mod generator;
+pub mod promotion;
+pub mod reflection;
+pub mod registry;
+pub mod scheduler;
+pub mod service;
+pub mod skill;
+pub mod trace;
+
+pub use candidate::{select_best, Candidate, CandidateState};
+pub use config::{EvolutionConfig, EvolutionTarget, TargetKind};
+pub use constraints::{ConstraintResult, ConstraintValidator};
+pub use dataset::{DatasetSource, EvalDataset, EvalExample};
+pub use engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionStage};
+pub use error::{EvolutionError, Result};
+pub use evaluator::{EvaluationEngine, EvaluationReport, Metrics};
+pub use fitness::{FitnessScore, HeuristicJudge, Judge, LlmJudge};
+pub use generator::{CandidateGenerator, CandidateSource, Proposal};
+pub use promotion::{PromotionDecision, PromotionGate, RollbackManager};
+pub use reflection::{Reflection, ReflectionEngine};
+pub use registry::{CandidateRegistry, DecisionRecord, ExperimentRecord, StoredVersion};
+pub use scheduler::EvolutionScheduler;
+pub use service::{ApprovalResult, EvolutionService, PromotionResult, RollbackResult};
+pub use skill::{SkillDocument, SkillParseError};
+pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};

@@ -16,6 +16,8 @@ The HTTP API can be protected with `[server] api_token = "env:PHOENIX_API_TOKEN"
 
 Local workspace memory is available at `GET/POST /api/memory` and `DELETE /api/memory/{id}`; the browser can create, search and remove memories. Agent turns retrieve a small, scoped SQLite result set as bounded untrusted context. Expiry follows `[memory].retention_days` and expired rows are pruned at startup. User/project isolation, semantic embedding configuration, Alpha's richer memory tiers, and retrieval quality benchmarks are still incomplete.
 
+**Self-evolution** lives in [`crates/phoenix-evolution/`](crates/phoenix-evolution/). It measures one of Phoenix's own artifacts — a `SKILL.md`, a prompt section or a tool description — against a fixed evaluation dataset, proposes rewrites in light of the failures it observed, and keeps a rewrite only when it measurably beats the current version. A candidate is never trusted because a model said it was better: it must score above the baseline on the same holdout split, pass every constraint, and be approved before it can go live. The previous version is always kept, so a promotion can be undone. Generated text is never executed, the history is immutable and restart-survivable, and private session transcripts are refused unless `allow_session_history` is explicitly enabled. Configure it under `[evolution]` in `phoenix.toml`; launch it with `phoenix evolution start --kind skill --name <skill> --dataset-source golden --dataset <file.json>`, and monitor it with `phoenix evolution list|show|candidates|report`. The same operations are available over HTTP at `/api/evolution`. See [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md), [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) and [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md).
+
 See [`docs/FEATURE_PARITY_MATRIX.md`](docs/FEATURE_PARITY_MATRIX.md), [`docs/ROOT_PROMPT_ACCEPTANCE.md`](docs/ROOT_PROMPT_ACCEPTANCE.md), [`docs/ALPHA_BACKEND_ANALYSIS.md`](docs/ALPHA_BACKEND_ANALYSIS.md), and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for current status and backend priorities.
 
 ## Run locally on Windows
@@ -75,6 +77,12 @@ These commands do not establish Alpha parity. Optional services and incomplete f
 - [`docs/PLUGIN_SYSTEM_RESEARCH.md`](docs/PLUGIN_SYSTEM_RESEARCH.md) — Alpha/DeepSeek Harness research, plugin security boundaries, current kernel and follow-on phases.
 - [`docs/CODEX_RUST_RESEARCH.md`](docs/CODEX_RUST_RESEARCH.md) — official Codex Rust workspace and Apache-2.0 license research, plus the bounded-output pattern adapted for Phoenix.
 - [`docs/CODEX_PARITY_PROGRAM.md`](docs/CODEX_PARITY_PROGRAM.md) — locked Codex-parity program: pinned reference, phase map, Phase 1 headless-CLI inventory, and provenance rules.
+- [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) — the Hermes Agent Self-Evolution reference: what it implements, what it only plans, and the licensing review.
+- [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md) — how Phoenix's self-evolution subsystem works.
+- [`docs/implementation/self-evolution-migration.md`](docs/implementation/self-evolution-migration.md) — the implementation and migration record, with every deviation from the reference.
+- [`docs/testing/self-evolution-benchmarks.md`](docs/testing/self-evolution-benchmarks.md) — the test inventory and the benchmark procedure.
+- [`docs/security/self-evolution-security-and-rollback.md`](docs/security/self-evolution-security-and-rollback.md) — the safety invariants and the rollback path.
+- [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md) — the feature-parity matrix against the reference.
 
 Python remains optional and is not required by the current runtime. Phoenix will reuse and adapt Alpha's Next.js/React/TypeScript frontend while Rust owns backend and agent behavior. PowerShell may support Windows installation and operations.
 
