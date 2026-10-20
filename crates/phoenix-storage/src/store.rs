@@ -109,8 +109,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0022_board_messages.sql"),
     ),
     (
-        "0023_queued_messages",
-        include_str!("../../../migrations/0023_queued_messages.sql"),
+        "0024_queued_messages",
+        include_str!("../../../migrations/0024_queued_messages.sql"),
     ),
 ];
 
