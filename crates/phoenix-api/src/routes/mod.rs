@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod capability_mesh;
 pub mod checkpoints;
+pub mod effects;
 pub mod evolution;
 pub mod groups;
 pub mod inventory;
@@ -14,5 +15,6 @@ pub mod operations;
 pub mod projects;
 pub mod skills;
 pub mod threads;
+pub mod webhooks;
 pub mod workflows;
 pub mod workforce;

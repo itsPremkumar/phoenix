@@ -74,6 +74,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .first()
             .map(|root| root.join(".phoenix").join("outputs")),
         checkpoints_enabled: config.tools.checkpoints,
+        mixture_models: config.tools.mixture_models.clone(),
         checkpoint_root: config
             .security
             .workspace_roots

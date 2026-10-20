@@ -63,6 +63,8 @@ pub enum Command {
     Trace(TraceArgs),
     /// Read the lineage of a file an agent produced.
     Artifacts(ArtifactsArgs),
+    /// Read the side-effect journal and reconcile what it cannot explain.
+    Effects(EffectsArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
@@ -380,6 +382,34 @@ pub struct ArtifactsArgs {
     /// Emit the records as JSONL.
     #[arg(long)]
     pub json: bool,
+}
+
+/// The arguments for `phoenix effects`.
+#[derive(Debug, Args)]
+pub struct EffectsArgs {
+    #[command(subcommand)]
+    pub command: EffectsSubcommand,
+}
+
+/// The subcommands of `phoenix effects`.
+#[derive(Debug, Subcommand)]
+pub enum EffectsSubcommand {
+    /// List the effects that are not accounted for.
+    List {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a verdict for an effect.
+    Reconcile {
+        /// The effect's identifier.
+        id: String,
+        /// The verdict: ok, failed or unknown.
+        verdict: String,
+        /// The note that explains the verdict.
+        #[arg(long)]
+        note: Option<String>,
+    },
 }
 
 /// The arguments for `phoenix checkpoint`.

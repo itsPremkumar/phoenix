@@ -106,6 +106,8 @@ pub struct ToolPolicyConfig {
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// Whether the `checkpoint` tool is advertised.
     pub checkpoints_enabled: bool,
+    /// The models the `mixture` tool asks.
+    pub mixture_models: Vec<String>,
     /// The repository the checkpoints belong to. Defaults to the first workspace root.
     pub checkpoint_root: Option<PathBuf>,
     /// Whether the `web_search` tool is advertised.
@@ -207,6 +209,11 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             config.deep_research_enabled,
             "deep_research",
             "deep research was explicitly enabled in [tools] deep_research",
+        ),
+        (
+            config.mixture_models.len() >= 2,
+            "mixture",
+            "the mixture of agents was configured with at least two models",
         ),
     ] {
         if !enabled {
@@ -323,8 +330,10 @@ pub struct ToolRegistry {
     checkpoint_root: Option<PathBuf>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
-    /// The model router, used by the `image_generate` tool.
+    /// The model router, used by the `image_generate` and `mixture` tools.
     models: Option<std::sync::Arc<phoenix_models::ModelRouter>>,
+    /// The models the `mixture` tool asks.
+    mixture_models: Vec<String>,
     /// The model used for image generation.
     image_model: Option<String>,
     /// The configured model id used for image generation.
@@ -371,6 +380,7 @@ impl ToolRegistry {
             memory: config.memory.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
+            mixture_models: config.mixture_models.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -511,6 +521,10 @@ impl ToolRegistry {
             // The capability tool reports what this workspace's runtime holds.
             specs.push(crate::capability::capability_spec());
         }
+        // The mixture asks several models, so it needs at least two of them.
+        if config.mixture_models.len() >= 2 {
+            specs.push(mixture_spec());
+        }
         if jail.is_some() && !config.read_only {
             specs.push(
                 ToolSpec::new(
@@ -599,6 +613,7 @@ impl ToolRegistry {
             memory: config.memory.clone(),
             store: config.store.clone(),
             checkpoint_root: config.checkpoint_root.clone(),
+            mixture_models: config.mixture_models.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -1100,6 +1115,7 @@ impl ToolRegistry {
             "checkpoint" => self.execute_checkpoint(arguments).await,
             "code_index" => self.execute_code_index(arguments).await,
             "capability" => self.execute_capability(arguments).await,
+            "mixture" => self.execute_mixture(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1448,6 +1464,33 @@ impl ToolRegistry {
             }
             Err(error) => ToolOutput::error(format!("image generation failed: {error}")),
         }
+    }
+
+    /// Ask several models the same question and report what each of them said.
+    async fn execute_mixture(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(question) = object.get("question").and_then(Value::as_str) else {
+            return ToolOutput::error("`question` must be a string");
+        };
+        let question = question.trim();
+        if question.is_empty() {
+            return ToolOutput::error("`question` must not be empty");
+        }
+        if question.len() > 4_000 {
+            return ToolOutput::error("`question` must be at most 4000 bytes");
+        }
+        if self.mixture_models.len() < 2 {
+            return ToolOutput::error("the mixture needs at least two configured models");
+        }
+        let Some(models) = &self.models else {
+            return ToolOutput::error("no model router is configured for this run");
+        };
+        let engine = phoenix_models::MixtureEngine::new(self.mixture_models.clone(), models.clone());
+        let mixture = engine.run(question).await;
+        let structured = mixture.to_json();
+        ToolOutput::ok(mixture.to_text()).with_structured(structured)
     }
 
     /// Report what this runtime contains.
@@ -2856,6 +2899,19 @@ impl PhoenixTool for DelegatedFilesystemTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         self.registry.execute(&self.spec.name, arguments).await
     }
+}
+
+/// The catalog entry for the mixture tool.
+fn mixture_spec() -> ToolSpec {
+    ToolSpec::new(
+        "mixture",
+        "Ask the same question of several models and report what each of them said. The answers are independent, so agreement between them is evidence and disagreement is a signal. A model that could not answer is reported as a failed perspective with its reason, never dropped. Secrets and private data are redacted from the answers before they are reported.",
+        json!({"type":"object","properties":{"question":{"type":"string","description":"The question to ask every model; at most 4000 bytes"}},"required":["question"],"additionalProperties":false}),
+        RiskLevel::External,
+    )
+    .with_timeout_ms(180_000)
+    .with_max_output_bytes(64 * 1024)
+    .with_categories(&["research", "models"])
 }
 
 /// The catalog entry for the code index tool.
@@ -5324,5 +5380,31 @@ mod tests {
 
         let output = registry.execute("capability", &json!({"action": "health"})).await;
         assert!(!output.is_error, "{}", output.content);
+    }
+
+    #[tokio::test]
+    async fn the_mixture_tool_needs_at_least_two_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            mixture_models: vec!["one".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .all(|spec| spec.name != "mixture"));
+
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            mixture_models: vec!["one".into(), "two".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "mixture"));
     }
 }

@@ -128,6 +128,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0026_artifact_lineage",
         include_str!("../../../migrations/0026_artifact_lineage.sql"),
     ),
+    (
+        "0027_side_effects",
+        include_str!("../../../migrations/0027_side_effects.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -1110,6 +1114,14 @@ impl Store {
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     tx.execute("UPDATE approvals SET state = 'expired', args_json = NULL WHERE run_id = ?1 AND state IN ('pending','approved')", params![run_id]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    // A tool call that was in flight when the process stopped may already
+                    // have taken effect. Its side effect is marked unknown so a human
+                    // reconciles it instead of the runtime retrying it blindly.
+                    tx.execute(
+                        "UPDATE side_effects SET status = 'unknown' WHERE run_id = ?1 AND status = 'pending'",
+                        params![run_id],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     append_event_in_conn(
                         &tx,
                         &EventRow {

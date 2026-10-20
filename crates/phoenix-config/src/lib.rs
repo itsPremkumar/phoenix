@@ -99,6 +99,9 @@ pub struct Config {
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+    /// The webhook automations: the events that start a turn without an operator present.
+    #[serde(default)]
+    pub webhooks: WebhooksConfig,
 }
 
 /// Skill curation and runtime mutation settings.
@@ -1315,6 +1318,35 @@ pub struct ToolsConfig {
     /// workspace's repository.
     #[serde(default)]
     pub checkpoints: bool,
+    /// The models the `mixture` tool asks. The tool is only offered when this list holds at
+    /// least two models: a mixture of one is just a call.
+    #[serde(default)]
+    pub mixture_models: Vec<String>,
+}
+
+/// The webhook automations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhooksConfig {
+    /// The shared secret the GitHub webhook verifies its payload with. The reference is
+    /// resolved like every other secret: `env:NAME`, `file:/path` or a literal.
+    #[serde(default)]
+    pub github_secret: Option<phoenix_security::Secret>,
+    /// The GitHub events that start a turn. An empty list accepts every event.
+    #[serde(default)]
+    pub github_events: Vec<String>,
+    /// The workspace the webhook turn runs in. Defaults to the first workspace root.
+    #[serde(default)]
+    pub github_workspace: Option<PathBuf>,
+}
+
+impl Default for WebhooksConfig {
+    fn default() -> Self {
+        Self {
+            github_secret: None,
+            github_events: Vec::new(),
+            github_workspace: None,
+        }
+    }
 }
 
 impl Default for ToolsConfig {
@@ -1335,6 +1367,7 @@ impl Default for ToolsConfig {
             deep_research: false,
             research_model: None,
             checkpoints: false,
+            mixture_models: Vec::new(),
         }
     }
 }

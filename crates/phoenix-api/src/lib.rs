@@ -253,6 +253,8 @@ pub fn router_with_plugin_status(
         .merge(routes::capability_mesh::router())
     .merge(routes::checkpoints::router())
     .merge(routes::inventory::router())
+    .merge(routes::effects::router())
+    .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
@@ -4130,5 +4132,83 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn the_github_webhook_verifies_its_signature_and_narrows_its_events() {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha256;
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let mut config = Config::default();
+        config.webhooks.github_secret = Some(phoenix_security::Secret::new("shared-secret"));
+        config.webhooks.github_events = vec!["pull_request".to_string()];
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let payload = serde_json::json!({
+            "action": "opened",
+            "repository": {"full_name": "acme/widgets"},
+            "pull_request": {"number": 7, "title": "Fix the parser", "body": "It broke."},
+        })
+        .to_string();
+        let sign = |body: &str| {
+            let mut mac = Hmac::<Sha256>::new_from_slice(b"shared-secret").unwrap();
+            mac.update(body.as_bytes());
+            format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+        };
+
+        // A wrong signature is refused before the body is read.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "pull_request")
+                    .header("x-hub-signature-256", "sha256=00")
+                    .body(Body::from(payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // An event the operator did not enable is acknowledged and ignored.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "issue")
+                    .header("x-hub-signature-256", sign(&payload))
+                    .body(Body::from(payload.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 16 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["started"], false);
+
+        // A verified, enabled event starts a thread.
+        let response = app
+            .oneshot(
+                Request::post("/api/webhooks/github")
+                    .header("x-github-event", "pull_request")
+                    .header("x-hub-signature-256", sign(&payload))
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 16 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["started"], true);
+        assert!(body["thread_id"].as_str().is_some());
     }
 }

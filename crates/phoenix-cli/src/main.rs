@@ -7,6 +7,7 @@ mod app_server;
 mod app_server_client;
 mod artifacts;
 mod checkpoint;
+mod effects;
 mod apply;
 mod auth;
 mod board;
@@ -264,6 +265,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 cli::CheckpointSubcommand::Restore { id } => {
                     checkpoint::restore(&checkpoint::current_root()?, &id)
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Effects(args)) => {
+            let result = match args.command {
+                cli::EffectsSubcommand::List { json } => effects::list(json).await,
+                cli::EffectsSubcommand::Reconcile { id, verdict, note } => {
+                    effects::reconcile(&id, &verdict, note.as_deref()).await
                 }
             };
             match result {

@@ -74,7 +74,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Run acceptance evidence | PARTIAL | The review queue records an operator verdict and a reason; measured file readback, artifact digests and test results are not attached. |
 | Ralph loop | NOT_STARTED | No test-driven self-healing loop. |
 | Boulder checkpointing & safe durable replay | PARTIAL | Runs are recovered at startup and the worktree command isolates work; multi-session snapshots and crash-resume are not. |
-| Effect journal & reconciliation console | NOT_STARTED | No effect queue, verdict ledger or reconcile endpoint. |
+| Effect journal & reconciliation console | IMPLEMENTED | crates/phoenix-storage/src/effects.rs records every call that can change something outside the process before it runs, accounts for it when it returns, and marks it unknown when the process died in between. GET /api/side-effects, GET /api/side-effects/summary and POST /api/side-effects/{id}/reconcile expose the journal, and phoenix effects {list,reconcile} drives it. Only a digest of the arguments is stored. |
 | Mod kernel console | NOT_STARTED | No ordered policy chain console; the execpolicy is a per-command ruleset, not a mod kernel. |
 | Multimodal | PARTIAL | `view_image` and image attachments exist; the T1→T2→T3 capability routing does not. |
 | Subagents | PARTIAL | `delegate_to_*`, `spawn_subagent_to_*`, `list_subagents` and `collect_subagent` exist with a depth cap; the durable batch submission (`batch_task`/`batch_status`/`cancel_batch`) does not. |
@@ -83,7 +83,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Peer network | NOT_STARTED | No cross-installation identity, discovery, pairing or delivery receipts. |
 | Plan mode | IMPLEMENTED | The `update_plan` tool keeps the plan visible to the model and the operator. |
 | Scheduled tasks | PARTIAL | `ThreadScheduledTaskRow` and the cron surface exist; the pre-flight wake gate, incident tracking and auto-pause do not. |
-| Side effects | NOT_STARTED | See the effect journal above. |
+| Side effects | IMPLEMENTED | See the effect journal above: the pending effects of a recovered run are marked unknown and wait for a human verdict. |
 | System monitor | IMPLEMENTED | `GET /api/system/vitals`, `/capabilities`, `/history`, `/alerts`, `/processes`, `/network/interfaces`. |
 | War rooms | NOT_STARTED | No staged group deliberation with a quorum policy. |
 | Teams | PARTIAL | Groups and swarms cover most of it; a team operations surface is not ported. |
@@ -94,7 +94,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Suggestions | IMPLEMENTED | `GET /api/suggestions/config` and the follow-up suggestion surface. |
 | Ops integration | IMPLEMENTED | `/api/ops/{status,version,runtime,readiness,metrics,resources,advice,network}`. |
 | Deliveries | NOT_STARTED | No idempotent run delivery receipts. |
-| GitHub webhooks | NOT_STARTED | No HMAC-verified webhook receiver. |
+| GitHub webhooks | IMPLEMENTED | POST /api/webhooks/github verifies the payload with the configured shared secret (HMAC-SHA256, constant-time comparison) before reading it, narrows the event to the configured list, and starts a turn in a new thread. The endpoint is closed while no secret is configured. |
 | MCP tasks | PARTIAL | The MCP client and server exist; the durable lease-based task runtime does not. |
 | Agent messages | IMPLEMENTED | `message_agent`, `agent_inbox`, `acknowledge_agent_message` and the durable inbox. |
 | Assistants compat | NOT_STARTED | The OpenAI-compatible chat surface is `/v1/chat/completions`; the assistants API is not. |
@@ -123,7 +123,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
 | Agentic Variation Operators (AVO) | NOT_STARTED | The evolution crate mutates candidates, but it is not an operator over prompts. |
-| Mixture of Agents (MoA) | NOT_STARTED | The router picks one model; there is no parallel fan-out with PII redaction. |
+| Mixture of Agents (MoA) | IMPLEMENTED | crates/phoenix-models/src/mixture.rs and the opt-in mixture tool ask the same question of every configured model and report each answer as a perspective. A model that could not answer is reported as a failed perspective with its reason, and secrets and private data are redacted before the answers are reported. |
 | Epistemic belief evaluation | NOT_STARTED | No claim-checking against a ground-truth base. |
 | Dreaming consolidation | NOT_STARTED | No idle consolidation of episodic traces into a semantic graph. |
 | Strategic discipline council | NOT_STARTED | No multi-perspective council. |
@@ -167,7 +167,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Nine channels | NOT_STARTED | No Telegram/Slack/Discord/… adapters. |
 | Scheduled automations & blueprints | PARTIAL | Scheduled tasks exist; the blueprint library and the incident track do not. |
 | OpenAI-compatible chat gateway | IMPLEMENTED | `POST /v1/chat/completions` serves the OpenAI-shaped contract. |
-| GitHub webhook automations | NOT_STARTED | No webhook receiver. |
+| GitHub webhook automations | IMPLEMENTED | POST /api/webhooks/github verifies the payload with the shared secret, narrows the event to the operator's list and starts a turn. |
 
 ## 8. Presentation layer: desktop & web UI
 
@@ -342,7 +342,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Suggestions | IMPLEMENTED | `/api/suggestions/*`. |
 | Ops integration | IMPLEMENTED | `/api/ops/*`. |
 | Deliveries | NOT_STARTED | — |
-| GitHub webhooks | NOT_STARTED | — |
+| GitHub webhooks | IMPLEMENTED | The payload is verified with the configured shared secret before it is read, the event is narrowed to the operator's list, and the turn runs in the configured workspace. |
 | MCP tasks | PARTIAL | See section 3. |
 | Agent messages | IMPLEMENTED | The message plane and the inbox. |
 | Assistants compat | NOT_STARTED | — |
@@ -359,7 +359,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Thread management | IMPLEMENTED | The thread surface. |
 | Plan mode | IMPLEMENTED | The `update_plan` tool. |
 | Scheduled tasks | PARTIAL | See section 3. |
-| Side effects | NOT_STARTED | — |
+| Side effects | IMPLEMENTED | The journal records a call before it runs, accounts for it when it returns, and marks it unknown when the process died in between. phoenix effects {list,reconcile} and /api/side-effects record and read the verdicts. |
 | System monitor | IMPLEMENTED | The system vitals surface. |
 | Peer network | NOT_STARTED | — |
 | Self-healing Windows startup | NOT_STARTED | — |
@@ -398,9 +398,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 48 |
+| IMPLEMENTED | 55 |
 | PARTIAL | 111 |
-| NOT_STARTED | 134 |
+| NOT_STARTED | 127 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
