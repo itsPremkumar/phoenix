@@ -74,7 +74,60 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .first()
             .map(|root| root.join(".phoenix").join("outputs")),
         memory: None,
+        enabled_toolsets: config.tools.enabled_toolsets.clone(),
+        disabled_toolsets: config.tools.disabled_toolsets.clone(),
+        tool_search: tool_search_config(config)?,
+        custom_toolsets: custom_toolsets(config),
     })
+}
+
+/// Build the tool search configuration from `[tools]`.
+///
+/// An unrecognised mode is a configuration error rather than a silent fallback: an operator
+/// who asked for the bridge and did not get it would have no way to tell.
+pub fn tool_search_config(
+    config: &Config,
+) -> Result<phoenix_tools::ToolSearchConfig, String> {
+    let mode = phoenix_tools::ToolSearchMode::parse(config.tools.tool_search.trim()).ok_or_else(
+        || {
+            format!(
+                "tools.tool_search `{}` is not one of off, on or auto",
+                config.tools.tool_search
+            )
+        },
+    )?;
+    Ok(phoenix_tools::ToolSearchConfig {
+        mode,
+        threshold: config.tools.tool_search_threshold,
+        search_default_limit: 8,
+        max_search_limit: 50,
+        defer: config.tools.tool_search_defer.iter().cloned().collect(),
+    })
+}
+
+/// The operator-defined toolsets, in configuration order.
+pub fn custom_toolsets(config: &Config) -> Vec<phoenix_tools::Toolset> {
+    config
+        .toolsets
+        .iter()
+        .filter(|(_, toolset)| toolset.enabled)
+        .map(|(name, toolset)| {
+            phoenix_tools::Toolset::new(
+                name.clone(),
+                toolset.description.clone(),
+                &toolset
+                    .tools
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                &toolset
+                    .includes
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
 }
 
 /// Build the containment policy from `[security]` configuration.

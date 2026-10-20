@@ -99,6 +99,28 @@ pub struct Config {
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+    /// Operator-defined toolsets. A toolset names a group of tools so the model can be given
+    /// a narrow view of the catalogue.
+    #[serde(default)]
+    pub toolsets: BTreeMap<String, ToolsetConfig>,
+}
+
+/// An operator-defined toolset.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsetConfig {
+    /// A one-line description of what the toolset is for.
+    #[serde(default)]
+    pub description: String,
+    /// The tool names the toolset contributes.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// Other toolsets this one includes. Their tools are added to this one.
+    #[serde(default)]
+    pub includes: Vec<String>,
+    /// Whether the toolset is active.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 /// Skill curation and runtime mutation settings.
@@ -140,6 +162,27 @@ pub struct LearningConfig {
     /// After how many days an unpinned skill counts as stale.
     #[serde(default = "default_curator_stale_days")]
     pub curator_stale_after_days: u64,
+    /// After how many days an unpinned skill is archived. The curator never deletes.
+    #[serde(default = "default_curator_archive_days")]
+    pub curator_archive_after_days: u64,
+    /// How many curator backups to keep.
+    #[serde(default = "default_curator_backup_keep")]
+    pub curator_backup_keep: usize,
+    /// How many turns pass between memory nudges. `0` disables the nudge.
+    #[serde(default = "default_nudge_interval")]
+    pub memory_nudge_interval: u64,
+    /// How many turns pass between skill nudges. `0` disables the nudge.
+    #[serde(default = "default_nudge_interval")]
+    pub skill_nudge_interval: u64,
+    /// The model the background review uses. Unset means the default model.
+    #[serde(default)]
+    pub review_model: Option<String>,
+    /// How many steps a background review may take.
+    #[serde(default = "default_review_max_turns")]
+    pub review_max_turns: u64,
+    /// Whether the curated `MEMORY.md` / `USER.md` files are injected into the prompt.
+    #[serde(default = "default_true")]
+    pub curated_memory_enabled: bool,
 }
 
 impl Default for LearningConfig {
@@ -150,6 +193,13 @@ impl Default for LearningConfig {
             curator_enabled: false,
             curator_interval_hours: default_curator_interval_hours(),
             curator_stale_after_days: default_curator_stale_days(),
+            curator_archive_after_days: default_curator_archive_days(),
+            curator_backup_keep: default_curator_backup_keep(),
+            memory_nudge_interval: default_nudge_interval(),
+            skill_nudge_interval: default_nudge_interval(),
+            review_model: None,
+            review_max_turns: default_review_max_turns(),
+            curated_memory_enabled: true,
         }
     }
 }
@@ -376,6 +426,22 @@ fn default_curator_interval_hours() -> u64 {
 
 fn default_curator_stale_days() -> u64 {
     90
+}
+
+fn default_curator_archive_days() -> u64 {
+    180
+}
+
+fn default_curator_backup_keep() -> usize {
+    2
+}
+
+fn default_nudge_interval() -> u64 {
+    10
+}
+
+fn default_review_max_turns() -> u64 {
+    8
 }
 
 fn default_session_ttl_hours() -> i64 {
@@ -668,6 +734,77 @@ impl Config {
         }
         let mut model_ids = std::collections::HashSet::new();
         let mut model_aliases = std::collections::HashSet::new();
+        // Tool catalogue settings. An unrecognised tool search mode is refused rather than
+        // silently falling back: an operator who asked for the bridge and did not get it
+        // would have no way to tell.
+        if !matches!(
+            self.tools.tool_search.trim(),
+            "off" | "on" | "auto" | "false" | "true" | "always" | "disabled"
+        ) {
+            errs.push(ValidationError {
+                path: "tools.tool_search".into(),
+                message: "must be one of off, on or auto".into(),
+            });
+        }
+        if self.tools.tool_search_threshold == 0 {
+            errs.push(ValidationError {
+                path: "tools.tool_search_threshold".into(),
+                message: "must be at least one tool".into(),
+            });
+        }
+        // A toolset selection that names a toolset nobody defines would silently produce an
+        // empty catalogue, so it is a configuration error.
+        let mut known_toolsets: std::collections::BTreeSet<&str> = [
+            "core",
+            "filesystem",
+            "read",
+            "write",
+            "shell",
+            "memory",
+            "skills",
+            "web",
+            "research",
+            "planning",
+            "orchestration",
+        ]
+        .into_iter()
+        .collect();
+        for name in self.toolsets.keys() {
+            known_toolsets.insert(name.as_str());
+        }
+        for name in self.tools.enabled_toolsets.iter().flatten() {
+            if !known_toolsets.contains(name.as_str()) {
+                errs.push(ValidationError {
+                    path: "tools.enabled_toolsets".into(),
+                    message: format!("`{name}` is not a known toolset"),
+                });
+            }
+        }
+        for name in &self.tools.disabled_toolsets {
+            if !known_toolsets.contains(name.as_str()) {
+                errs.push(ValidationError {
+                    path: "tools.disabled_toolsets".into(),
+                    message: format!("`{name}` is not a known toolset"),
+                });
+            }
+        }
+        for (name, toolset) in &self.toolsets {
+            if toolset.tools.is_empty() && toolset.includes.is_empty() {
+                errs.push(ValidationError {
+                    path: format!("toolsets.{name}"),
+                    message: "a toolset must name at least one tool or include another toolset"
+                        .into(),
+                });
+            }
+            for included in &toolset.includes {
+                if !known_toolsets.contains(included.as_str()) {
+                    errs.push(ValidationError {
+                        path: format!("toolsets.{name}.includes"),
+                        message: format!("`{included}` is not a known toolset"),
+                    });
+                }
+            }
+        }
         // Self-evolution settings. A run that cannot be bounded is refused at load time.
         if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
             errs.push(ValidationError {
@@ -1311,6 +1448,26 @@ pub struct ToolsConfig {
     /// to the configured default model.
     #[serde(default)]
     pub research_model: Option<String>,
+    /// The toolsets the model may see. `None` means every toolset is active; a list narrows
+    /// the catalogue to the union of the named toolsets.
+    #[serde(default)]
+    pub enabled_toolsets: Option<Vec<String>>,
+    /// Toolsets that are inactive even when `enabled_toolsets` is unset.
+    #[serde(default)]
+    pub disabled_toolsets: Vec<String>,
+    /// How the tool search bridge is applied: `off`, `on` or `auto`.
+    ///
+    /// `auto` hides the deferrable tools behind the bridge once the catalogue is larger than
+    /// `tool_search_threshold`.
+    #[serde(default = "default_tool_search_mode")]
+    pub tool_search: String,
+    /// In `auto` mode, the catalogue size at which the bridge takes over.
+    #[serde(default = "default_tool_search_threshold")]
+    pub tool_search_threshold: usize,
+    /// The tools that may be hidden behind the bridge. An empty list means "every tool that is
+    /// not core".
+    #[serde(default)]
+    pub tool_search_defer: Vec<String>,
 }
 
 impl Default for ToolsConfig {
@@ -1330,6 +1487,11 @@ impl Default for ToolsConfig {
             image_model: None,
             deep_research: false,
             research_model: None,
+            enabled_toolsets: None,
+            disabled_toolsets: Vec::new(),
+            tool_search: default_tool_search_mode(),
+            tool_search_threshold: default_tool_search_threshold(),
+            tool_search_defer: Vec::new(),
         }
     }
 }
@@ -1363,6 +1525,48 @@ pub struct AgentConfig {
     /// How many of the most recent messages survive compaction untouched.
     #[serde(default = "default_compaction_keep_recent")]
     pub compaction_keep_recent: usize,
+    /// The personality to apply: a named overlay on the system prompt.
+    ///
+    /// `none` (or an empty value) means no overlay. An unknown name is a configuration
+    /// error, not a silent fallback.
+    #[serde(default)]
+    pub personality: Option<String>,
+    /// Operator-defined personalities, by name. A name that matches a built-in replaces it.
+    #[serde(default)]
+    pub personalities: BTreeMap<String, String>,
+    /// The project context file settings.
+    #[serde(default)]
+    pub context_files: ContextFilesConfig,
+}
+
+/// The project context file settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextFilesConfig {
+    /// Whether context files (`AGENTS.md`, `SOUL.md`, …) are loaded from the working
+    /// directory.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The cap on the characters taken from one file.
+    #[serde(default = "default_context_file_max_chars")]
+    pub max_chars: usize,
+    /// The cap on the characters taken from all context files together.
+    #[serde(default = "default_context_files_total_max_chars")]
+    pub total_max_chars: usize,
+    /// How long a single read may take before the file is skipped.
+    #[serde(default = "default_context_file_read_timeout_ms")]
+    pub read_timeout_ms: u64,
+}
+
+impl Default for ContextFilesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_chars: default_context_file_max_chars(),
+            total_max_chars: default_context_files_total_max_chars(),
+            read_timeout_ms: default_context_file_read_timeout_ms(),
+        }
+    }
 }
 
 impl Default for AgentConfig {
@@ -1377,6 +1581,9 @@ impl Default for AgentConfig {
             budget: Budget::default(),
             compaction_threshold: default_compaction_threshold(),
             compaction_keep_recent: default_compaction_keep_recent(),
+            personality: None,
+            personalities: BTreeMap::new(),
+            context_files: ContextFilesConfig::default(),
         }
     }
 }
@@ -1610,6 +1817,21 @@ fn default_tool_timeout_ms() -> u64 {
 }
 fn default_max_output_bytes() -> usize {
     256 * 1024
+}
+fn default_tool_search_mode() -> String {
+    "off".to_string()
+}
+fn default_tool_search_threshold() -> usize {
+    24
+}
+fn default_context_file_max_chars() -> usize {
+    16 * 1024
+}
+fn default_context_files_total_max_chars() -> usize {
+    48 * 1024
+}
+fn default_context_file_read_timeout_ms() -> u64 {
+    5_000
 }
 fn default_max_steps() -> u64 {
     60
@@ -2180,6 +2402,88 @@ read_only = true
             .validate()
             .iter()
             .any(|error| error.path == "security.max_auto_risk"));
+    }
+
+    #[test]
+    fn an_unrecognised_tool_search_mode_is_refused() {
+        let mut config = Config::default();
+        config.tools.tool_search = "sometimes".into();
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "tools.tool_search"));
+    }
+
+    #[test]
+    fn a_known_tool_search_mode_is_accepted() {
+        let mut config = Config::default();
+        for mode in ["off", "on", "auto"] {
+            config.tools.tool_search = mode.into();
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "tools.tool_search"));
+        }
+    }
+
+    #[test]
+    fn an_unknown_toolset_in_the_selection_is_refused() {
+        let mut config = Config::default();
+        config.tools.enabled_toolsets = Some(vec!["core".into(), "nope".into()]);
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "tools.enabled_toolsets"
+                && error.message.contains("nope")));
+    }
+
+    #[test]
+    fn a_known_toolset_in_the_selection_is_accepted() {
+        let mut config = Config::default();
+        config.tools.enabled_toolsets = Some(vec!["core".into(), "web".into()]);
+        config.tools.disabled_toolsets = vec!["web".into()];
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("tools.enabled_toolsets")
+                || error.path.starts_with("tools.disabled_toolsets")));
+    }
+
+    #[test]
+    fn an_operator_defined_toolset_may_include_a_builtin_one() {
+        let mut config = Config::default();
+        config.toolsets.insert(
+            "mine".to_string(),
+            ToolsetConfig {
+                description: "a custom group".into(),
+                tools: vec!["todo_list".into()],
+                includes: vec!["read".into()],
+                enabled: true,
+            },
+        );
+        config.tools.enabled_toolsets = Some(vec!["mine".into()]);
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("toolsets.")));
+    }
+
+    #[test]
+    fn an_empty_operator_defined_toolset_is_refused() {
+        let mut config = Config::default();
+        config.toolsets.insert(
+            "mine".to_string(),
+            ToolsetConfig {
+                description: String::new(),
+                tools: Vec::new(),
+                includes: Vec::new(),
+                enabled: true,
+            },
+        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "toolsets.mine"));
     }
 
     #[test]

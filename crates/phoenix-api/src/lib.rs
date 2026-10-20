@@ -173,6 +173,9 @@ pub fn router_with_plugin_status(
         .route("/api/health", get(health))
         .route("/api/models", get(models))
         .route("/api/tools", get(list_tools))
+        .route("/api/tools/visible", get(list_visible_tools))
+        .route("/api/toolsets", get(list_toolsets))
+        .route("/api/learning/graph", get(list_learning_graph))
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
         .route("/api/memory", get(search_memory).post(create_memory))
@@ -420,6 +423,94 @@ async fn models(State(state): State<AppState>) -> Json<Value> {
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"data":state.tools.specs()}))
+}
+
+/// The catalogue as the model sees it: the operator's toolset selection applied, and the tool
+/// search bridge applied on top.
+///
+/// The registry's own list and the model's list differ when a toolset narrows the catalogue
+/// or when the bridge hides the deferrable tools, so both are reported together.
+async fn list_visible_tools(State(state): State<AppState>) -> Json<Value> {
+    let plan = state.tools.tool_search_plan();
+    let visible_specs = state.tools.visible_specs();
+    let visible: Vec<&str> = visible_specs
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect();
+    let deferred: Vec<&str> = plan.deferred.iter().map(|spec| spec.name.as_str()).collect();
+    Json(json!({
+        "data": visible_specs,
+        "visible": visible,
+        "deferred": deferred,
+        "tool_search": state.tools.tool_search_config().mode.as_str(),
+    }))
+}
+
+/// The toolset groups and which tools each one contributes.
+async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
+    let registry = state.tools.toolsets();
+    let active = registry
+        .active_summary()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, tools)| json!({"name": name, "tools": tools}))
+        .collect::<Vec<_>>();
+    let known = registry
+        .names()
+        .into_iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "description": registry.description(&name).unwrap_or_default(),
+                "enabled": registry.is_enabled(&name),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": known, "active": active}))
+}
+
+/// The learning graph: the skills and memories the agent has accumulated, and how they
+/// relate.
+async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
+    let Some(root) = state
+        .config
+        .security
+        .workspace_roots
+        .first()
+        .map(|path| path.as_path())
+    else {
+        return Json(json!({"data": {"nodes": [], "edges": [], "stats": {}}}));
+    };
+    let library = phoenix_skills::SkillLibrary::new(root.join(".phoenix").join("skills"), None);
+    let skills: Vec<phoenix_learning::SkillCard> = library
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|skill| phoenix_learning::SkillCard {
+            name: skill.name,
+            category: "skills".to_string(),
+            agent_created: skill.agent_created,
+            use_count: skill.use_count,
+            related: Vec::new(),
+            body: std::fs::read_to_string(skill.path).unwrap_or_default(),
+        })
+        .collect();
+    let store = phoenix_learning::MemoryStore::new(root.join(".phoenix").join("memories"));
+    let mut memories: Vec<phoenix_learning::MemoryCard> = Vec::new();
+    for target in [
+        phoenix_learning::StoreTarget::Memory,
+        phoenix_learning::StoreTarget::User,
+    ] {
+        for entry in store.read(target).unwrap_or_default() {
+            memories.push(phoenix_learning::MemoryCard {
+                source: target.file_name().to_string(),
+                content: entry.content,
+                kind: entry.kind,
+            });
+        }
+    }
+    let graph = phoenix_learning::build_learning_graph(&skills, &memories);
+    Json(json!({"data": graph}))
 }
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {

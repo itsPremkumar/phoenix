@@ -57,10 +57,28 @@ background_review_enabled = false
 # only when background-learned memories may be written directly. Review staged proposals
 # with `phoenix memory pending`, `phoenix memory approve <id>` and `phoenix memory reject <id>`.
 memory_write_approval = true
-# Periodically archive stale, unpinned, agent-managed skills.
+# Periodically archive stale, unpinned, agent-managed skills. The curator never deletes:
+# archiving is the most it does, and every run takes a recoverable backup first. Inspect it
+# with `phoenix learn curator-status`, `phoenix learn curator-run` and `phoenix learn backups`.
 curator_enabled = false
 curator_interval_hours = 24
 curator_stale_after_days = 180
+# After how many days of inactivity a skill is archived rather than merely marked stale.
+curator_archive_after_days = 180
+# How many curator backups to keep.
+curator_backup_keep = 2
+# How many turns pass between the reminders that make the agent consider persisting a
+# memory or saving a skill. Zero disables the reminder. The reminder rides the user
+# message, not the system prompt, so the prompt cache stays valid.
+memory_nudge_interval = 10
+skill_nudge_interval = 10
+# The model the background review uses. Unset means the configured default model.
+# review_model = "default-chat"
+# How many steps a background review may take.
+review_max_turns = 8
+# Whether the curated `MEMORY.md` / `USER.md` files under `.phoenix/memories` are injected
+# into the prompt as a frozen snapshot.
+curated_memory_enabled = true
 
 [orchestrator]
 enable_subagents = false
@@ -148,6 +166,31 @@ default_max_output_bytes = 262144
 # Paths, whitespace and duplicate entries are rejected at startup.
 shell_allowlist = []
 
+# The toolsets the model may see. Leave this unset to show every tool. A list narrows the
+# catalogue to the union of the named toolsets. The built-in groups are `core`, `filesystem`,
+# `read`, `write`, `shell`, `memory`, `skills`, `web`, `research`, `planning` and
+# `orchestration`.
+# enabled_toolsets = ["core", "read", "shell"]
+# Toolsets that stay inactive even when `enabled_toolsets` is unset.
+# disabled_toolsets = ["web"]
+
+# Progressive tool disclosure. With `auto`, the deferrable tools are replaced by three
+# discovery tools (`tool_search`, `tool_describe`, `tool_call`) once the catalogue is larger
+# than the threshold. `off` keeps every tool directly visible.
+# tool_search = "auto"
+# tool_search_threshold = 24
+# The tools that may be hidden. An empty list means "every tool that is not core".
+# tool_search_defer = ["web_search", "image_generate"]
+
+# An operator-defined toolset. A toolset names a group of tools so the catalogue can be
+# narrowed to a task's needs. A tool may live in several toolsets and is visible when any
+# active toolset provides it.
+# [toolsets.code_review]
+# description = "Read and search the workspace, but change nothing."
+# tools = ["fs_find", "fs_grep"]
+# includes = ["read"]
+# enabled = true
+
 # Model Context Protocol servers. Each enabled server's tools are exposed as
 # `mcp.<server>.<tool>` and run through the normal policy, approval and timeout pipeline.
 # [[tools.mcp_servers]]
@@ -185,6 +228,25 @@ max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
 # provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
 # reasoning_effort = "medium"
+
+# A personality is a named overlay on the system prompt — a change of tone, not of capability.
+# The built-in names are: helpful, concise, technical, creative, teacher, kawaii, catgirl,
+# pirate, shakespeare, surfer, noir, uwu, philosopher, hype. `none` applies no overlay. An
+# unknown name is a configuration error, not a silent fallback.
+# personality = "concise"
+# Operator-defined personalities. A name that matches a built-in replaces it.
+# [agent.personalities]
+# terse = "Answer in one line."
+
+# Project context files. `AGENTS.md`, `SOUL.md`, `.cursorrules`, `CLAUDE.md` and
+# `.windsurfrules` are read from the working directory only and quoted into the prompt as
+# reference data. A file that tries to install a backdoor, a persistence hook or an
+# exfiltration path is refused rather than loaded.
+# [agent.context_files]
+# enabled = true
+# max_chars = 16384
+# total_max_chars = 49152
+# read_timeout_ms = 5000
 # Resource budget checked before every model and tool call. Unset limits are unlimited.
 # [agent.budget]
 # max_total_tokens = 400000

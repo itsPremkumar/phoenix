@@ -15,6 +15,7 @@ mod exec;
 mod execpolicy;
 mod features;
 mod ide_context;
+mod learn;
 mod login;
 mod mcp;
 mod memory;
@@ -367,6 +368,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Learn(args)) => match learn::run(args) {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

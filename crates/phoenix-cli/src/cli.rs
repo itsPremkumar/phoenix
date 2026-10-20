@@ -73,6 +73,8 @@ pub enum Command {
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Inspect the learning loop: the curator, the skill ledger and the learning graph.
+    Learn(LearnArgs),
     /// Run the lightweight terminal interface.
     Tui,
 }
@@ -280,6 +282,48 @@ pub enum SkillsSubcommand {
     Curate {
         #[arg(long, default_value_t = 180)]
         stale_days: i64,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct LearnArgs {
+    #[command(subcommand)]
+    pub command: LearnSubcommand,
+    /// Include this workspace's .phoenix/skills directory alongside user skills.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LearnSubcommand {
+    /// Report whether a curator pass is due, and when it last ran.
+    CuratorStatus,
+    /// Run a curator pass now: back up the library, then archive what has gone stale.
+    CuratorRun {
+        /// Archive a skill after this many days without use. Zero archives everything that
+        /// is agent-managed and unpinned.
+        #[arg(long)]
+        stale_days: Option<i64>,
+    },
+    /// List the curator's backups, newest first.
+    Backups,
+    /// Restore a skill from a curator backup.
+    Restore {
+        /// The backup directory name, as listed by `phoenix learn backups`.
+        #[arg(long)]
+        backup: String,
+        /// The skill to restore.
+        #[arg(long)]
+        skill: String,
+    },
+    /// List the skill ledger: every recorded mutation with its before and after hashes.
+    Ledger,
+    /// Print the learning graph: the skills and memories the agent has accumulated.
+    Graph,
+    /// Print the `/learn` prompt for a request, so it can be inspected or reused.
+    Prompt {
+        /// What to learn from: a directory, a document, or a description of the work.
+        request: String,
     },
 }
 

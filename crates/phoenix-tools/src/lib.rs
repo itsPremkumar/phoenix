@@ -4,9 +4,13 @@ pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
+pub mod tool_search;
+pub mod toolsets;
 pub mod web_search;
 pub use lifecycle::{ApprovalState, ToolCallResult, ToolInvocation, ToolOutcome};
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
+pub use tool_search::{ToolSearchConfig, ToolSearchMode, ToolSearchPlan};
+pub use toolsets::{Toolset, ToolsetError, ToolsetRegistry};
 
 use std::{
     path::{Path, PathBuf},
@@ -115,6 +119,14 @@ pub struct ToolPolicyConfig {
     /// The directory research reports are written under. Defaults to the first workspace root's
     /// `.phoenix/outputs` directory.
     pub research_output_root: Option<PathBuf>,
+    /// The toolsets the model may see. `None` means every toolset is active.
+    pub enabled_toolsets: Option<Vec<String>>,
+    /// Toolsets that are inactive even when `enabled_toolsets` is unset.
+    pub disabled_toolsets: Vec<String>,
+    /// The tool search bridge configuration.
+    pub tool_search: ToolSearchConfig,
+    /// Operator-defined toolsets, registered alongside the built-in catalogue.
+    pub custom_toolsets: Vec<Toolset>,
 }
 
 impl ToolPolicyConfig {
@@ -165,6 +177,52 @@ impl SandboxRuntime {
             wrapped.env,
         ))
     }
+}
+
+/// Whether a tool name is one of the three tool-search bridge tools.
+pub fn is_bridge_tool(name: &str) -> bool {
+    matches!(
+        name,
+        tool_search::TOOL_SEARCH_NAME | tool_search::TOOL_DESCRIBE_NAME | tool_search::TOOL_CALL_NAME
+    )
+}
+
+/// Build the toolset registry from operator configuration.
+///
+/// The built-in catalogue is always present; an operator-defined toolset is registered on top
+/// of it, so a custom group may include a built-in one.
+fn build_toolsets(config: &ToolPolicyConfig) -> ToolsetRegistry {
+    let mut registry = ToolsetRegistry::new();
+    for toolset in &config.custom_toolsets {
+        registry.register(toolset.clone());
+    }
+    registry.set_enabled(config.enabled_toolsets.clone());
+    for name in &config.disabled_toolsets {
+        registry.disable(name.clone());
+    }
+    registry
+}
+
+/// Resolve the operator's toolset selection into the set of tool names it allows.
+///
+/// `None` means the catalogue is not narrowed, which is the default. A selection that names
+/// an unknown toolset is a configuration error and is reported at build time rather than
+/// silently producing an empty catalogue.
+fn allowed_tools(
+    config: &ToolPolicyConfig,
+) -> Result<Option<std::collections::BTreeSet<String>>, String> {
+    let Some(selection) = config.enabled_toolsets.as_ref() else {
+        return Ok(None);
+    };
+    let registry = build_toolsets(config);
+    let mut allowed = std::collections::BTreeSet::new();
+    for name in selection {
+        let tools = registry
+            .resolve(name)
+            .map_err(|error| format!("toolset selection is invalid: {error}"))?;
+        allowed.extend(tools);
+    }
+    Ok(Some(allowed))
 }
 
 /// Translate operator configuration into an execution policy. Shell execution requires explicit
@@ -321,6 +379,13 @@ pub struct ToolRegistry {
     skill_write_approval: bool,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
+    /// The toolsets that narrow what the model may see.
+    toolsets: ToolsetRegistry,
+    /// The tool search bridge configuration.
+    tool_search: ToolSearchConfig,
+    /// The tool names the operator's toolset selection allows. `None` means the catalogue is
+    /// not narrowed.
+    allowed_tools: Option<std::collections::BTreeSet<String>>,
 }
 
 impl ToolRegistry {
@@ -364,6 +429,9 @@ impl ToolRegistry {
             skill_write_approval: config.skill_write_approval,
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
+            toolsets: build_toolsets(config),
+            tool_search: config.tool_search.clone(),
+            allowed_tools: None,
         })
     }
 
@@ -549,9 +617,22 @@ impl ToolRegistry {
                 .with_categories(&["shell", "process"]),
             );
         }
+        // The tool search bridge is registered like any other tool, so it inherits the same
+        // policy, timeout, output bounds and audit trail. It is only *visible* to the model
+        // when the bridge is actually in effect.
+        if config.tool_search.mode != ToolSearchMode::Off {
+            specs.extend(tool_search::bridge_specs());
+        }
         // `[tools] default_timeout_ms` and `default_max_output_bytes` are hard upper bounds on
         // every built-in, so operators can tighten budgets without editing tool code.
+        //
+        // The bridge tools are exempt: `tool_call` is only a pass-through, and the real bound
+        // is the timeout of the tool it dispatches. Clamping the wrapper to the default would
+        // silently shorten a long-running inner tool.
         for spec in &mut specs {
+            if is_bridge_tool(&spec.name) {
+                continue;
+            }
             if config.default_timeout_ms > 0 {
                 spec.timeout_ms = spec.timeout_ms.min(config.default_timeout_ms);
             }
@@ -580,6 +661,9 @@ impl ToolRegistry {
             skill_write_approval: config.skill_write_approval,
             specs,
             plugins: std::collections::HashMap::new(),
+            toolsets: build_toolsets(config),
+            tool_search: config.tool_search.clone(),
+            allowed_tools: allowed_tools(config)?,
         })
     }
 
@@ -776,6 +860,56 @@ impl ToolRegistry {
             .collect()
     }
 
+    /// The tools the model may call, after the toolset selection and the tool search bridge.
+    ///
+    /// This is the list the agent loop sends to the provider. It is narrower than
+    /// [`Self::specs`] in two ways: the operator's toolset selection may hide tools the
+    /// policy allows, and the tool search bridge may replace the deferrable tools with three
+    /// discovery tools.
+    pub fn visible_specs(&self) -> Vec<ToolSpec> {
+        let narrowed = self.narrowed_specs();
+        let plan = tool_search::plan(&narrowed, &self.tool_search);
+        let active = plan.is_active();
+        let mut visible = plan.visible;
+        if active {
+            // The bridge specs are already registered, so they are not added twice.
+            for spec in tool_search::bridge_specs() {
+                if !visible.iter().any(|current| current.name == spec.name) {
+                    visible.push(spec);
+                }
+            }
+        }
+        visible
+    }
+
+    /// The plan that produced [`Self::visible_specs`], for the API and the CLI to explain
+    /// which tools are hidden behind the bridge.
+    pub fn tool_search_plan(&self) -> ToolSearchPlan {
+        tool_search::plan(&self.narrowed_specs(), &self.tool_search)
+    }
+
+    /// The policy-approved tools, narrowed by the operator's toolset selection.
+    fn narrowed_specs(&self) -> Vec<ToolSpec> {
+        let policy_visible = self.specs();
+        match &self.allowed_tools {
+            Some(allowed_names) => policy_visible
+                .into_iter()
+                .filter(|spec| allowed_names.contains(&spec.name))
+                .collect(),
+            None => policy_visible,
+        }
+    }
+
+    /// The toolset registry, for the API and the CLI to report the active groups.
+    pub fn toolsets(&self) -> &ToolsetRegistry {
+        &self.toolsets
+    }
+
+    /// The tool search configuration in effect.
+    pub fn tool_search_config(&self) -> &ToolSearchConfig {
+        &self.tool_search
+    }
+
     /// Effective authorization for one invocation: the operator policy, focused or tightened by
     /// matching execpolicy `.rules` when the call is a shell command.
     ///
@@ -784,6 +918,29 @@ impl ToolRegistry {
     /// command the strictest matching decision replaces the risk heuristic; with no match the
     /// heuristic decision stands.
     fn decision_for(&self, spec: &ToolSpec, arguments: &Value) -> ToolDecision {
+        // The `tool_call` bridge is a pass-through, so it is decided by the tool it
+        // dispatches to. Otherwise a destructive tool would look read-only to the policy
+        // just because the model reached it through the discovery bridge.
+        if spec.name == tool_search::TOOL_CALL_NAME {
+            if let Some(inner) = arguments.get("name").and_then(Value::as_str) {
+                if let Some(inner_spec) = self.specs.iter().find(|inner_spec| inner_spec.name == inner)
+                {
+                    let inner_decision = self.policy.evaluate(inner_spec);
+                    if matches!(inner_decision, ToolDecision::Deny { .. }) {
+                        return inner_decision;
+                    }
+                    if inner_spec.risk.requires_approval_by_default() {
+                        return ToolDecision::Ask {
+                            reason: format!(
+                                "`{inner}` is a {} tool and requires approval before it runs",
+                                inner_spec.risk.as_str()
+                            ),
+                        };
+                    }
+                    return inner_decision;
+                }
+            }
+        }
         let base = self.policy.evaluate(spec);
         if spec.name == "skill_manage"
             && self.skill_write_approval
@@ -984,7 +1141,7 @@ impl ToolRegistry {
                 if let Some(plugin) = plugin {
                     plugin.execute(&arguments).await
                 } else {
-                    self.execute_inner(&tool, &arguments, &mut patch_delta)
+                    self.execute_inner(&tool, &arguments, &mut patch_delta, approval)
                         .await
                 }
             };
@@ -1037,6 +1194,7 @@ impl ToolRegistry {
         name: &str,
         arguments: &Value,
         patch_delta: &mut Option<AppliedPatch>,
+        approval: ApprovalState,
     ) -> ToolOutput {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
@@ -1059,6 +1217,9 @@ impl ToolRegistry {
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
+            tool_search::TOOL_SEARCH_NAME => self.execute_tool_search(arguments),
+            tool_search::TOOL_DESCRIBE_NAME => self.execute_tool_describe(arguments),
+            tool_search::TOOL_CALL_NAME => self.execute_tool_call(arguments, approval).await,
             other if other.starts_with("mcp.") => {
                 match self.call_mcp_tool(other, arguments).await {
                     Ok(text) => ToolOutput::ok(text),
@@ -1067,6 +1228,113 @@ impl ToolRegistry {
             }
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
+    }
+
+    /// `tool_search` — find the tools that can do what the model needs.
+    ///
+    /// The catalogue is the live policy-approved list, so a search never reveals a tool the
+    /// operator has not enabled.
+    fn execute_tool_search(&self, arguments: &Value) -> ToolOutput {
+        let Some(query) = arguments.get("query").and_then(Value::as_str) else {
+            return ToolOutput::error("`query` is required");
+        };
+        let limit = arguments
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .unwrap_or(self.tool_search.search_default_limit)
+            .min(self.tool_search.max_search_limit)
+            .max(1);
+        let catalogue: Vec<ToolSpec> = self
+            .specs()
+            .into_iter()
+            .filter(|spec| !is_bridge_tool(&spec.name))
+            .collect();
+        let matches = tool_search::search(&catalogue, query, limit);
+        if matches.is_empty() {
+            return ToolOutput::ok(
+                "No tool matches that description. Try a broader wording, or use a tool that is already visible.",
+            );
+        }
+        let listing: Vec<Value> = matches
+            .iter()
+            .map(|spec| json!({"name": spec.name, "description": spec.description}))
+            .collect();
+        let structured = json!({"matches": listing, "query": query});
+        ToolOutput::ok(
+            listing
+                .iter()
+                .map(|entry| format!("- {}: {}", entry["name"], entry["description"]))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .with_structured(structured)
+    }
+
+    /// `tool_describe` — return one tool's full description and argument schema.
+    fn execute_tool_describe(&self, arguments: &Value) -> ToolOutput {
+        let Some(name) = arguments.get("name").and_then(Value::as_str) else {
+            return ToolOutput::error("`name` is required");
+        };
+        let Some(spec) = self
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == name && !is_bridge_tool(&spec.name))
+        else {
+            return ToolOutput::error(format!("no tool named `{name}` is available"));
+        };
+        let described = tool_search::describe(&spec);
+        ToolOutput::ok(
+            format!(
+                "{}\n\nArguments:\n{}",
+                spec.description,
+                serde_json::to_string_pretty(&spec.input_schema).unwrap_or_else(|_| "{}".into())
+            ),
+        )
+        .with_structured(described)
+    }
+
+    /// `tool_call` — run a tool the model discovered.
+    ///
+    /// The inner call goes through the full invocation path, so the discovered tool's own
+    /// risk, policy, approval state, timeout and output bounds all apply. The bridge does not
+    /// grant the inner tool any capability the model did not already have.
+    ///
+    /// The approval state is carried through: the outer call was decided using the *inner*
+    /// tool's risk, so an approval the operator granted for that inner call is what the
+    /// inner call needs.
+    async fn execute_tool_call(
+        &self,
+        arguments: &Value,
+        approval: ApprovalState,
+    ) -> ToolOutput {
+        let Some(name) = arguments.get("name").and_then(Value::as_str) else {
+            return ToolOutput::error("`name` is required");
+        };
+        if is_bridge_tool(name) {
+            return ToolOutput::error("a bridge tool cannot call another bridge tool");
+        }
+        let inner_arguments = match arguments.get("arguments") {
+            Some(Value::Object(map)) => Value::Object(map.clone()),
+            Some(Value::Null) | None => Value::Object(serde_json::Map::new()),
+            Some(_) => return ToolOutput::error("`arguments` must be a JSON object"),
+        };
+        if !self
+            .specs()
+            .iter()
+            .any(|spec| spec.name == name && !is_bridge_tool(&spec.name))
+        {
+            return ToolOutput::error(format!("no tool named `{name}` is available"));
+        }
+        // The inner call is boxed: the dispatch path reaches this handler, which dispatches
+        // again. The recursion terminates at run time because a bridge tool may never call
+        // another bridge tool, but the type of the future must be finite.
+        let outcome = Box::pin(self.invoke(
+            ToolInvocation::new("tool_call", name.to_string(), inner_arguments)
+                .with_approval(approval),
+        ))
+        .await;
+        outcome.into_parts().0
     }
 
     async fn execute_fs_read(&self, name: &str, arguments: &Value) -> ToolOutput {
@@ -4871,5 +5139,267 @@ mod tests {
             .await;
         assert!(output.is_error);
         assert!(output.content.contains("not configured"));
+    }
+
+    // --- Toolset selection ---
+
+    fn registry_with_toolsets(
+        dir: &Path,
+        enabled: Option<Vec<String>>,
+        disabled: Vec<String>,
+    ) -> ToolRegistry {
+        ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.to_path_buf()],
+            enabled_toolsets: enabled,
+            disabled_toolsets: disabled,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_toolset_selection_narrows_the_model_visible_catalogue() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_toolsets(dir.path(), Some(vec!["read".into()]), Vec::new());
+        let visible: Vec<String> = registry
+            .visible_specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        assert!(visible.iter().any(|name| name == "fs_read"));
+        assert!(!visible.iter().any(|name| name == "fs_write"));
+        // The registry still holds the tool; only the model's view is narrowed.
+        assert!(registry.specs().iter().any(|spec| spec.name == "fs_write"));
+    }
+
+    #[test]
+    fn an_unknown_toolset_in_the_selection_is_refused_at_build_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = match ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            enabled_toolsets: Some(vec!["nope".into()]),
+            ..Default::default()
+        }) {
+            Ok(_) => panic!("an unknown toolset must not build a registry"),
+            Err(error) => error,
+        };
+        assert!(error.contains("nope"));
+    }
+
+    #[test]
+    fn no_selection_leaves_the_catalogue_un_narrowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_toolsets(dir.path(), None, Vec::new());
+        let visible: Vec<String> = registry
+            .visible_specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        assert!(visible.iter().any(|name| name == "fs_read"));
+        assert!(visible.iter().any(|name| name == "fs_write"));
+    }
+
+    #[test]
+    fn a_disabled_toolset_hides_its_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        // A tool may live in several toolsets, and a tool is visible when *any* active
+        // toolset provides it. `memory_read` lives only in `memory`, so disabling that group
+        // is what actually removes it.
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            disabled_toolsets: vec!["memory".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        // `memory_read` is only advertised when a memory service is configured, so the
+        // assertion is about the toolset resolution rather than the catalogue.
+        let resolved = registry.toolsets().resolve_active().unwrap();
+        assert!(!resolved.contains("memory_read"));
+        assert!(resolved.contains("fs_read"));
+    }
+
+    #[test]
+    fn a_tool_in_two_toolsets_survives_disabling_one_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_toolsets(dir.path(), None, vec!["write".into()]);
+        let visible: Vec<String> = registry
+            .visible_specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        // `fs_write` is in both `write` and `core`; disabling `write` alone does not remove it.
+        assert!(visible.iter().any(|name| name == "fs_write"));
+    }
+
+    #[test]
+    fn an_operator_defined_toolset_narrows_the_catalogue() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            enabled_toolsets: Some(vec!["mine".into()]),
+            custom_toolsets: vec![Toolset::new("mine", "a custom group", &["fs_find"], &[])],
+            ..Default::default()
+        })
+        .unwrap();
+        let visible: Vec<String> = registry
+            .visible_specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        assert!(visible.iter().any(|name| name == "fs_find"));
+        assert!(!visible.iter().any(|name| name == "fs_read"));
+    }
+
+    // --- Tool search bridge ---
+
+    fn registry_with_bridge(dir: &Path) -> ToolRegistry {
+        ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.to_path_buf()],
+            web_search_enabled: true,
+            tool_search: ToolSearchConfig {
+                mode: ToolSearchMode::On,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn the_bridge_replaces_the_deferrable_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let visible: Vec<String> = registry
+            .visible_specs()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect();
+        assert!(visible.iter().any(|name| name == "tool_search"));
+        assert!(visible.iter().any(|name| name == "tool_describe"));
+        assert!(visible.iter().any(|name| name == "tool_call"));
+        // A deferrable tool is no longer directly callable.
+        assert!(!visible.iter().any(|name| name == "web_search"));
+        // The core tools stay.
+        assert!(visible.iter().any(|name| name == "fs_read"));
+    }
+
+    #[test]
+    fn the_bridge_keeps_the_deferred_tool_in_the_registry() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        assert!(registry.specs().iter().any(|spec| spec.name == "web_search"));
+        let plan = registry.tool_search_plan();
+        assert!(plan.deferred.iter().any(|spec| spec.name == "web_search"));
+    }
+
+    #[tokio::test]
+    async fn tool_search_finds_a_deferred_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let output = registry
+            .execute("tool_search", &json!({"query": "web"}))
+            .await;
+        assert!(!output.is_error);
+        assert!(output.content.contains("web_search"));
+    }
+
+    #[tokio::test]
+    async fn tool_describe_returns_the_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let output = registry
+            .execute("tool_describe", &json!({"name": "web_search"}))
+            .await;
+        assert!(!output.is_error);
+        let described = structured(&output);
+        assert_eq!(described["name"], "web_search");
+        assert!(described["parameters"].is_object());
+    }
+
+    #[tokio::test]
+    async fn tool_describe_refuses_an_unknown_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let output = registry
+            .execute("tool_describe", &json!({"name": "nope"}))
+            .await;
+        assert!(output.is_error);
+    }
+
+    #[tokio::test]
+    async fn tool_call_runs_a_deferred_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let output = registry
+            .execute(
+                "tool_call",
+                &json!({"name": "fs_read", "arguments": {"path": "nope.txt"}}),
+            )
+            .await;
+        // The inner tool ran and reported its own failure; the bridge did not swallow it.
+        assert!(output.is_error);
+    }
+
+    #[tokio::test]
+    async fn tool_call_refuses_a_bridge_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let output = registry
+            .execute("tool_call", &json!({"name": "tool_call", "arguments": {}}))
+            .await;
+        assert!(output.is_error);
+        assert!(output.content.contains("bridge"));
+    }
+
+    #[tokio::test]
+    async fn tool_call_refuses_an_unknown_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let output = registry
+            .execute("tool_call", &json!({"name": "nope", "arguments": {}}))
+            .await;
+        assert!(output.is_error);
+    }
+
+    #[test]
+    fn the_bridge_inherits_the_inner_tools_risk() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            shell_allowlist: vec!["echo".into()],
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            tool_search: ToolSearchConfig {
+                mode: ToolSearchMode::On,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        // A destructive tool reached through the bridge still needs an approval.
+        let decision = registry.decision_for(
+            registry
+                .specs()
+                .iter()
+                .find(|spec| spec.name == "tool_call")
+                .unwrap(),
+            &json!({"name": "shell_exec", "arguments": {"program": "echo"}}),
+        );
+        assert!(matches!(decision, ToolDecision::Ask { .. }));
+    }
+
+    #[test]
+    fn the_bridge_does_not_change_a_read_only_inner_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_with_bridge(dir.path());
+        let decision = registry.decision_for(
+            registry
+                .specs()
+                .iter()
+                .find(|spec| spec.name == "tool_call")
+                .unwrap(),
+            &json!({"name": "fs_read", "arguments": {"path": "a.txt"}}),
+        );
+        assert!(matches!(decision, ToolDecision::Allow));
     }
 }

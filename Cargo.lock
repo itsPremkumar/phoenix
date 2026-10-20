@@ -1489,6 +1489,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-execpolicy",
  "phoenix-hooks",
+ "phoenix-learning",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-pipeline",
@@ -1498,6 +1499,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
@@ -1524,6 +1526,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-evolution",
  "phoenix-identity",
+ "phoenix-learning",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-orchestrator",
@@ -1572,6 +1575,7 @@ dependencies = [
  "phoenix-execpolicy",
  "phoenix-hooks",
  "phoenix-identity",
+ "phoenix-learning",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
@@ -1677,6 +1681,23 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-learning"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-skills",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

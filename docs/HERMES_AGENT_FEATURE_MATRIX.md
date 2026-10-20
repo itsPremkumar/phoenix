@@ -22,25 +22,25 @@ name, a file path, or a recorded run. No exceptions.
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 1.1 | Background review fork | `agent/background_review.py` | `crates/phoenix-learning/src/review.rs` | NOT_STARTED | — |
-| 1.2 | `/learn` skill authoring | `agent/learn_prompt.py` | `crates/phoenix-learning/src/learn.rs` | NOT_STARTED | — |
-| 1.3 | Curator lifecycle (stale→archive) | `agent/curator.py` | `crates/phoenix-learning/src/curator.rs` | PARTIAL | `crates/phoenix-skills` `curate()`; no backup/ledger |
-| 1.4 | Curator backups + rollback | `agent/curator_backup.py` | `crates/phoenix-learning/src/backup.rs` | NOT_STARTED | — |
-| 1.5 | Skill ledger (before/after hash) | `tools/skill_ledger.py` | `crates/phoenix-learning/src/ledger.rs` | NOT_STARTED | — |
-| 1.6 | Memory nudge (every N turns) | `agent/turn_context.py:758` | `crates/phoenix-learning/src/nudge.rs` | NOT_STARTED | — |
-| 1.7 | Skill nudge (every N turns) | `agent/agent_init.py:1388` | `crates/phoenix-learning/src/nudge.rs` | NOT_STARTED | — |
-| 1.8 | `MEMORY.md` / `USER.md` dual store | `tools/memory_tool_store.py` | `crates/phoenix-memory/src/store.rs` | NOT_STARTED | — |
+| 1.1 | Background review fork | `agent/background_review.py` | `crates/phoenix-agent/src/lib.rs` `run_review_fork` | IMPLEMENTED | fork may use read-only tools; `crates/phoenix-agent` tests |
+| 1.2 | `/learn` skill authoring | `agent/learn_prompt.py` | `crates/phoenix-learning/src/learn.rs` | IMPLEMENTED | 6 tests in `phoenix_learning::learn` |
+| 1.3 | Curator lifecycle (stale→archive) | `agent/curator.py` | `crates/phoenix-learning/src/curator.rs` | IMPLEMENTED | 7 tests; never deletes; pinned exempt |
+| 1.4 | Curator backups + rollback | `agent/curator_backup.py` | `crates/phoenix-learning/src/curator.rs` | IMPLEMENTED | `backup`, `restore_from_backup`, `backups` |
+| 1.5 | Skill ledger (before/after hash) | `tools/skill_ledger.py` | `crates/phoenix-learning/src/ledger.rs` | IMPLEMENTED | 7 tests; append-only JSONL |
+| 1.6 | Memory nudge (every N turns) | `agent/turn_context.py:758` | `crates/phoenix-learning/src/nudge.rs` | IMPLEMENTED | rides the user message, never the system prompt |
+| 1.7 | Skill nudge (every N turns) | `agent/agent_init.py:1388` | `crates/phoenix-learning/src/nudge.rs` | IMPLEMENTED | 7 tests in `phoenix_learning::nudge` |
+| 1.8 | `MEMORY.md` / `USER.md` dual store | `tools/memory_tool_store.py` | `crates/phoenix-learning/src/store.rs` | IMPLEMENTED | 11 tests; capped on write; frozen snapshot |
 | 1.9 | FTS5 session index | `hermes_state_fts.py` | `crates/phoenix-search/` | NOT_STARTED | — |
 | 1.10 | `session_search` tool | `tools/session_search_tool.py` | `crates/phoenix-search/src/tool.rs` | NOT_STARTED | — |
-| 1.11 | Learning graph / journey | `agent/learning_graph.py` | `crates/phoenix-learning/src/graph.rs` | NOT_STARTED | — |
+| 1.11 | Learning graph / journey | `agent/learning_graph.py` | `crates/phoenix-learning/src/graph.rs` | IMPLEMENTED | 9 tests; `/api/learning/graph`; `phoenix learn graph` |
 | 1.12 | Skill usage telemetry | `tools/skill_usage.py` | `crates/phoenix-learning/src/usage.rs` | PARTIAL | `.phoenix-skill-library.json` counters |
 
 ## 2. Tools and toolsets
 
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
-| 2.1 | Toolset system | `toolsets.py` | `crates/phoenix-tools/src/toolsets.rs` | NOT_STARTED | — |
-| 2.2 | Progressive tool disclosure | `tools/tool_search.py` | `crates/phoenix-tools/src/tool_search.rs` | NOT_STARTED | — |
+| 2.1 | Toolset system | `toolsets.py` | `crates/phoenix-tools/src/toolsets.rs` | IMPLEMENTED | 8 tests; `/api/toolsets`; `[tools] enabled_toolsets` |
+| 2.2 | Progressive tool disclosure | `tools/tool_search.py` | `crates/phoenix-tools/src/tool_search.rs` | IMPLEMENTED | 9 tests; `tool_search`/`tool_describe`/`tool_call` |
 | 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | PARTIAL | inline `match` at `crates/phoenix-tools/src/lib.rs:1045` |
 | 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | NOT_STARTED | — |
 | 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/todo.rs` | NOT_STARTED | — |
@@ -66,9 +66,9 @@ name, a file path, or a recorded run. No exceptions.
 | 3.5 | Model metadata / context window | `agent/model_metadata.py` | `crates/phoenix-models/src/metadata.rs` | PARTIAL | config-declared `context_window` only |
 | 3.6 | Usage + cost estimation | `agent/usage_pricing.py` | `crates/phoenix-models/src/pricing.rs` | PARTIAL | `usage_records` rows; no cost model |
 | 3.7 | `/insights` | `agent/insights.py` | `crates/phoenix-cli/src/insights.rs` | NOT_STARTED | — |
-| 3.8 | Context files + injection scan | `agent/prompt_builder.py` | `crates/phoenix-agent/src/context_files.rs` | NOT_STARTED | — |
-| 3.9 | Personalities | `hermes_cli/personality.py` | `crates/phoenix-agent/src/personality.rs` | NOT_STARTED | — |
-| 3.10 | Prompt-cache byte-stability | `agent/AGENTS.md` invariant | `crates/phoenix-agent/src/prompt.rs` | NOT_STARTED | no explicit invariant today |
+| 3.8 | Context files + injection scan | `agent/prompt_builder.py` | `crates/phoenix-agent/src/context_files.rs` | IMPLEMENTED | 11 tests; CWD only; hostile files refused |
+| 3.9 | Personalities | `hermes_cli/personality.py` | `crates/phoenix-agent/src/personality.rs` | IMPLEMENTED | 7 tests; 14 built-ins; unknown name reported |
+| 3.10 | Prompt-cache byte-stability | `agent/AGENTS.md` invariant | `crates/phoenix-agent/src/lib.rs` `stable_system_prompt` | IMPLEMENTED | the stable prefix is built once per turn; a test asserts it does not change between steps |
 
 ## 4. Providers
 
@@ -166,14 +166,14 @@ name, a file path, or a recorded run. No exceptions.
 
 | Section | Rows | IMPLEMENTED | PARTIAL | NOT_STARTED | EXCLUDED |
 |---|---|---|---|---|---|
-| 1. Learning loop | 12 | 0 | 2 | 10 | 0 |
-| 2. Tools and toolsets | 15 | 0 | 4 | 11 | 0 |
-| 3. Context, compaction, tokens | 10 | 0 | 4 | 6 | 0 |
+| 1. Learning loop | 12 | 10 | 1 | 1 | 0 |
+| 2. Tools and toolsets | 15 | 2 | 4 | 9 | 0 |
+| 3. Context, compaction, tokens | 10 | 3 | 4 | 3 | 0 |
 | 4. Providers | 9 | 0 | 2 | 5 | 2 |
 | 5. Delegation, scheduling, execution | 17 | 0 | 4 | 13 | 0 |
 | 6. Ecosystem and surfaces | 18 | 0 | 3 | 12 | 3 |
 | 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **89** | **0** | **19** | **65** | **5** |
+| **Total** | **89** | **15** | **18** | **51** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.
