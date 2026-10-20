@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+mod interim;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -2316,6 +2317,8 @@ impl AgentRunner {
             );
         }
         let step_limit = self.config.agent.max_steps.clamp(1, 8) as usize;
+        // Whether the model has already been asked again for a real result.
+        let mut interim_retried = false;
         // Budgets are checked *before* each model and tool call; accounting is updated as soon
         // as a provider reports usage.
         let budget = Arc::new(initial_budget.map_or_else(
@@ -2328,8 +2331,7 @@ impl AgentRunner {
         for step in 0..=step_limit {
             if cancellation.is_cancelled() {
                 return Err(PhoenixError::Cancelled);
-            }
-            self.check_budget_hierarchy(&budget)?;
+            }            self.check_budget_hierarchy(&budget)?;
             let mut request_messages = Vec::with_capacity(history.len() + 1);
             let mut system_text = self.config.agent.system_prompt.clone().unwrap_or_default();
             if !system_text.is_empty() {
@@ -2492,6 +2494,28 @@ impl AgentRunner {
                 tracing::info!(%note, "model response hook");
             }
             if response.tool_calls.is_empty() {
+                // A reply that is only an acknowledgement is not a result. The model is asked
+                // once more for the actual answer, and the acknowledgement is not persisted
+                // as the turn's answer.
+                if !interim_retried
+                    && interim::is_interim_acknowledgement(&response.content)
+                    && step < step_limit
+                {
+                    interim_retried = true;
+                    let acknowledgement = Message::assistant(response.content.clone());
+                    history.push(acknowledgement);
+                    let follow_up = Message::user(
+                        "Your previous reply was only an acknowledgement. Give the actual \
+                         result of the task now: what was found, what was changed and what is \
+                         still outstanding. Do not acknowledge again; report the result.",
+                    );
+                    history.push(follow_up.clone());
+                    self.store
+                        .insert_message(&message_row(thread_id, Some(run_id), &follow_up)?)
+                        .await?;
+                    tracing::info!("the model acknowledged without a result; asking again");
+                    continue;
+                }
                 let assistant = Message::assistant(response.content);
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;

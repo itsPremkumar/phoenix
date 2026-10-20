@@ -184,22 +184,46 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         );
     }
 
+    // The wizard asks one question at a time. Without a terminal it falls back to the
+    // non-interactive flow, so the command still works in a script.
+    let interactive = args.wizard && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let mut chosen: Option<Candidate> = None;
-    for candidate in &candidates {
-        println!("\nTrying {} ({} model)...", candidate.provider_id, candidate.model);
-        if args.no_verify {
-            println!("  verification skipped (--no-verify)");
-            chosen = Some(candidate.clone());
-            break;
-        }
-        match verify(candidate).await {
-            Ok(()) => {
-                println!("  verified");
+    if interactive {
+        println!();
+        let choice = ask_choice(
+            "Which provider should Phoenix use?",
+            &candidates
+                .iter()
+                .map(|candidate| {
+                    format!(
+                        "{} — {} (model {})",
+                        candidate.provider_id, candidate.source, candidate.model
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        let candidate = candidates[choice].clone();
+        println!("  Chosen: {}", candidate.provider_id);
+        chosen = Some(candidate);
+    }
+
+    while chosen.is_none() {
+        for candidate in &candidates {
+            println!("\nTrying {} ({} model)...", candidate.provider_id, candidate.model);
+            if args.no_verify {
+                println!("  verification skipped (--no-verify)");
                 chosen = Some(candidate.clone());
                 break;
             }
-            Err(error) => {
-                println!("  failed: {error}");
+            match verify(candidate).await {
+                Ok(()) => {
+                    println!("  verified");
+                    chosen = Some(candidate.clone());
+                    break;
+                }
+                Err(error) => {
+                    println!("  failed: {error}");
+                }
             }
         }
     }
@@ -208,7 +232,36 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         bail!("none of the detected options answered a live completion; nothing was written");
     };
 
-    let document = render_toml(&chosen);
+    // The wizard asks for the workspace root and for the plugin capability consent.
+    let mut workspace = ".".to_string();
+    let mut consent: Vec<String> = Vec::new();
+    if interactive {
+        if let Some(answer) = ask_line("Which directory should Phoenix work in? [.]:")? {
+            let answer = answer.trim();
+            if !answer.is_empty() {
+                workspace = answer.to_string();
+            }
+        }
+        let packages = detect_plugin_packages();
+        if !packages.is_empty() {
+            println!("\nInstalled plugin packages:");
+            for package in &packages {
+                println!("  {} — {}", package.id, package.description);
+            }
+            for package in &packages {
+                let question = format!("Enable the plugin package {}? [y/N]", package.id);
+                if let Some(answer) = ask_line(&question)? {
+                    if answer.trim().eq_ignore_ascii_case("y")
+                        || answer.trim().eq_ignore_ascii_case("yes")
+                    {
+                        consent.push(package.id.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let document = render_toml_with(&chosen, &workspace);
     if args.dry_run {
         println!("\n--dry-run: nothing was written. The configuration would be:\n");
         println!("{document}");
@@ -223,8 +276,84 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
         chosen.provider_id,
         chosen.model
     );
+    if !consent.is_empty() {
+        // The consent is honoured by enabling the packages in the registry.
+        for id in &consent {
+            let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+            match registry.set_enabled(id, true) {
+                Ok(package) => println!(
+                    "  enabled the plugin package {} (granted: {})",
+                    id,
+                    if package.granted_permissions.is_empty() {
+                        "none".to_string()
+                    } else {
+                        package.granted_permissions.join(", ")
+                    }
+                ),
+                Err(error) => println!("  could not enable the plugin package {id}: {error}"),
+            }
+        }
+    }
     println!("Next: `phoenix doctor` to check the installation, then `phoenix` to start it.");
     Ok(())
+}
+
+/// A plugin package the operator has installed.
+struct DetectedPackage {
+    id: String,
+    description: String,
+}
+
+/// The plugin packages the operator has installed.
+fn detect_plugin_packages() -> Vec<DetectedPackage> {
+    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+    let Ok(packages) = registry.packages() else {
+        return Vec::new();
+    };
+    packages
+        .into_iter()
+        .map(|package| DetectedPackage {
+            id: package.manifest.id,
+            description: package.manifest.description,
+        })
+        .collect()
+}
+
+/// Ask the operator to pick one of the options.
+fn ask_choice(question: &str, options: &[String]) -> Result<usize> {
+    loop {
+        for (index, option) in options.iter().enumerate() {
+            println!("  {}. {option}", index + 1);
+        }
+        let Some(answer) = ask_line(&format!("{question} [1-{}]:", options.len()))? else {
+            bail!("the wizard needs an answer");
+        };
+        let answer = answer.trim();
+        if let Ok(index) = answer.parse::<usize>() {
+            if index >= 1 && index <= options.len() {
+                return Ok(index - 1);
+            }
+        }
+        println!("  pick a number between 1 and {}", options.len());
+    }
+}
+
+/// Ask the operator a question and read the answer.
+fn ask_line(question: &str) -> Result<Option<String>> {
+    use std::io::Write;
+    print!("{question} ");
+    std::io::stdout()
+        .flush()
+        .context("cannot write to the terminal")?;
+    let mut buffer = String::new();
+    let read = std::io::stdin()
+        .read_line(&mut buffer)
+        .context("cannot read from the terminal")?;
+    if read == 0 {
+        // The operator closed the input.
+        return Ok(None);
+    }
+    Ok(Some(buffer))
 }
 
 /// Find the credentials the environment already carries.
@@ -382,6 +511,11 @@ fn build_config(candidate: &Candidate) -> Result<Config> {
 /// and a read-only workspace. Everything else stays at the default, and the operator can widen
 /// it after reading the file.
 fn render_toml(candidate: &Candidate) -> String {
+    render_toml_with(candidate, ".")
+}
+
+/// Render the configuration file for a candidate, with a chosen workspace root.
+fn render_toml_with(candidate: &Candidate, workspace: &str) -> String {
     let kind = match candidate.kind {
         ProviderKind::OpenAiCompatible => "open_ai_compatible",
         ProviderKind::Anthropic => "anthropic",
@@ -409,7 +543,7 @@ fn render_toml(candidate: &Candidate) -> String {
          url = \"phoenix.db\"\n\
          \n\
          [security]\n\
-         workspace_roots = [\".\"]\n\
+         workspace_roots = [\"{workspace}\"]\n\
          read_only = true\n\
          allow_shell = false\n\
          process_sandbox = \"disabled\"\n\
@@ -434,6 +568,7 @@ fn render_toml(candidate: &Candidate) -> String {
         base_url = candidate.base_url,
         api_key = api_key,
         model = candidate.model,
+        workspace = workspace,
     )
 }
 

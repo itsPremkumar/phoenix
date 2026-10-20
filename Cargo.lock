@@ -1613,6 +1613,7 @@ dependencies = [
  "phoenix-plugins",
  "phoenix-runtime",
  "phoenix-sandbox",
+ "phoenix-secrets",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
@@ -1915,6 +1916,20 @@ dependencies = [
  "tokio",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "phoenix-secrets"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

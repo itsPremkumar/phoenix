@@ -84,10 +84,51 @@ pub enum Command {
     Captures(CapturesArgs),
     /// Read the durable audit stream.
     Audit(AuditArgs),
+    /// Manage credential plans.
+    Secrets(SecretsArgs),
     /// Detect the AI access this machine already has and write a working configuration.
     Onboard(OnboardArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix secrets`.
+#[derive(Debug, Args)]
+pub struct SecretsArgs {
+    #[command(subcommand)]
+    pub command: SecretsSubcommand,
+}
+
+/// The `phoenix secrets` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum SecretsSubcommand {
+    /// Check a plan and report what it would change.
+    Validate {
+        /// The plan file.
+        path: PathBuf,
+    },
+    /// Apply a plan.
+    Apply {
+        /// The plan file.
+        path: PathBuf,
+        /// Remove the plaintext from the file the credential came from.
+        #[arg(long)]
+        scrub: bool,
+        /// Check the plan and report what it would change, without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Write a plan that stores one provider key in the local credential store.
+    Plan {
+        /// The provider id.
+        provider: String,
+        /// The environment variable the key comes from.
+        #[arg(long)]
+        from_env: String,
+        /// The plan file to write.
+        #[arg(long, default_value = "phoenix-secrets.plan.json")]
+        output: PathBuf,
+    },
 }
 
 /// Arguments for `phoenix audit`.
@@ -263,6 +304,9 @@ pub struct OnboardArgs {
     /// Skip the live verification of the chosen model.
     #[arg(long)]
     pub no_verify: bool,
+    /// Walk through the setup one question at a time.
+    #[arg(long)]
+    pub wizard: bool,
 }
 
 /// Arguments for `phoenix evolution`.

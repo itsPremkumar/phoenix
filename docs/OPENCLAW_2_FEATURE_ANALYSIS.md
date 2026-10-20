@@ -252,10 +252,35 @@ ok    models.credentials   1 provider credential(s) available
       - openrouter: OPENROUTER_API_KEY is set
 ```
 
-## 6. A note on the provider base URL
+## 6. The second batch: the remaining recommendations
 
-The onboarding writes the *root* of a provider's API (`https://api.openai.com`), because
-Phoenix's adapter appends the versioned path itself (`/v1/chat/completions`,
-`/v1/messages`, `/api/chat`). A base URL that already ends in `/v1` would produce
-`/v1/v1/chat/completions`. This was found by the live verification, which is exactly the
-reason the reference insists on testing a candidate before it is saved.
+The gap list above named more than the automations subsystem. The rest of the
+recommendations are implemented in this branch as well, in the same order of
+value:
+
+| Recommendation | Where | What it is |
+|---|---|---|
+| **Provider capture** | `crates/phoenix-models/src/capture.rs`, `crates/phoenix-security/src/capture.rs` | A redacted record of the exact provider exchange, plus a coverage report naming the seams that are *not* recorded. Opt-in. |
+| **Audit stream** | `crates/phoenix-core/src/audit.rs`, `crates/phoenix-storage/src/audit.rs` | A metadata-only, cursor-addressable, append-only record of what Phoenix did, with a stable outcome vocabulary. |
+| **Secrets plan** | `crates/phoenix-secrets/` | A declarative credential plan: validate everything first, dry run, snapshot, apply, roll back, scrub the plaintext. |
+| **Stagger** | `crates/phoenix-automations/src/cron.rs` | A recurring top-of-hour cron is staggered by up to five minutes, with the offset derived from the job's identity. |
+| **Pacing** | `crates/phoenix-automations/src/job.rs`, `service.rs` | A job with pacing bounds may propose its own next check; the proposal is clamped and honoured only after a successful run. |
+| **Run receipts** | `migrations/0028_automation_receipts.sql` | A consumed occurrence is never replayed, so a crash cannot run a one-shot twice. |
+| **Local endpoint preflight** | `crates/phoenix-automations/src/service.rs` | A run that needs a model is skipped, with a reason, when the local provider is not answering. |
+| **The silent token** | `crates/phoenix-cli/src/automation_runtime.rs` | A command that prints only `NO_REPLY` produces a result nobody should see. |
+| **Interim acknowledgement** | `crates/phoenix-agent/src/interim.rs` | A reply that is only "on it" is not a result; the model is asked once more for the actual answer. |
+| **Onboarding wizard** | `crates/phoenix-cli/src/onboard.rs` | `phoenix onboard --wizard` walks the setup one question at a time, with the plugin capability consent. |
+
+The ones that remain open are the ones that need a surface Phoenix does not
+have: the channel gateway, the native apps, the canvas, the voice stack, the
+computer-use runtime, the cloud multiplayer sessions and the installation
+updater.
+
+### 6.1 A note on the provider base URL
+
+The onboarding writes the *root* of a provider's API (`https://api.openai.com`),
+because Phoenix's adapter appends the versioned path itself
+(`/v1/chat/completions`, `/v1/messages`, `/api/chat`). A base URL that already
+ends in `/v1` would produce `/v1/v1/chat/completions`. This was found by the live
+verification, which is exactly the reason the reference insists on testing a
+candidate before it is saved.

@@ -30,6 +30,7 @@ mod plugins;
 mod queue;
 mod sandbox;
 mod serve;
+mod secrets;
 mod setup;
 mod skills;
 mod threads;
@@ -403,6 +404,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Secrets(args)) => match secrets::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

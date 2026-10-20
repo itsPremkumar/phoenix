@@ -149,10 +149,10 @@ async fn a_capture_is_never_missing_a_credential() {
     provider.api_key = phoenix_security::Secret::new("sk-super-secret-value");
     config.providers = vec![provider];
     config.observability.capture_provider_traffic = true;
-    config.observability.capture_dir = std::env::temp_dir()
-        .join("phoenix-capture-test")
-        .display()
-        .to_string();
+    // The capture directory is unique per run: the file sink keeps what is already on disk,
+    // and a shared directory would carry an earlier run's captures into this one.
+    let directory = tempfile::tempdir().unwrap();
+    config.observability.capture_dir = directory.path().display().to_string();
 
     let (sink, redactor) = phoenix_models::build_capture(&config).expect("the capture is on");
     let event = phoenix_models::build_event(
