@@ -120,6 +120,45 @@ pub struct ToolsListResult {
     pub tools: Vec<McpTool>,
 }
 
+/// A resource a server exposes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResource {
+    pub uri: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+}
+
+/// The resources a server lists.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourcesListResult {
+    #[serde(default)]
+    pub resources: Vec<McpResource>,
+}
+
+/// The contents of one resource.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResourceContents {
+    #[serde(default)]
+    pub contents: Vec<McpResourceContent>,
+}
+
+/// One piece of a resource.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResourceContent {
+    #[serde(default)]
+    pub uri: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub blob: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpTool {
     pub name: String,
@@ -353,6 +392,37 @@ impl McpClient {
         Ok(list.tools)
     }
 
+    /// The resources a server exposes.
+    ///
+    /// A server may offer resources (files, templates, prompts) next to its tools; reading
+    /// them is part of the same protocol.
+    pub async fn list_resources(&self) -> Result<Vec<McpResource>, McpError> {
+        let id = self.next_id().await;
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id,
+            method: "resources/list".into(),
+            params: None,
+        };
+        let result = self.send(request).await?;
+        let list: ResourcesListResult = serde_json::from_value(result)?;
+        Ok(list.resources)
+    }
+
+    /// Read one resource by its URI.
+    pub async fn read_resource(&self, uri: &str) -> Result<McpResourceContents, McpError> {
+        let id = self.next_id().await;
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id,
+            method: "resources/read".into(),
+            params: Some(serde_json::json!({ "uri": uri })),
+        };
+        let result = self.send(request).await?;
+        let contents: McpResourceContents = serde_json::from_value(result)?;
+        Ok(contents)
+    }
+
     pub async fn call_tool(
         &self,
         name: &str,
@@ -499,6 +569,22 @@ impl McpRegistry {
     /// The cached catalog without contacting any server.
     pub async fn cached_tools(&self) -> HashMap<String, Vec<McpTool>> {
         self.catalog.lock().await.clone()
+    }
+
+    /// The resources a server exposes.
+    pub async fn resources(&self, id: &str) -> Result<Vec<McpResource>, McpError> {
+        let client = self.start(id).await?;
+        client.list_resources().await
+    }
+
+    /// Read one resource of a server.
+    pub async fn read_resource(
+        &self,
+        id: &str,
+        uri: &str,
+    ) -> Result<McpResourceContents, McpError> {
+        let client = self.start(id).await?;
+        client.read_resource(uri).await
     }
 
     pub async fn call(

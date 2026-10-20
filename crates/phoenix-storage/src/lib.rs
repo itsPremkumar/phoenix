@@ -6,6 +6,7 @@ pub mod identity;
 pub mod operations;
 pub mod ownership;
 pub mod projects;
+pub mod queue;
 pub mod skills;
 pub mod store;
 pub mod threads;
@@ -30,6 +31,7 @@ pub use projects::{
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
+pub use queue::QueuedMessage;
 pub use skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
     SkillTierRow, SkillUsageRow,

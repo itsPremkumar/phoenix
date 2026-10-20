@@ -18,6 +18,7 @@ mod login;
 mod mcp;
 mod models;
 mod plugins;
+mod queue;
 mod sandbox;
 mod serve;
 mod setup;
@@ -164,6 +165,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Queue(args)) => {
+            match queue::run(&args.thread_id, args.message, args.list).await {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(cli::Command::Watch(args)) => {
             let paths = if args.paths.is_empty() {
                 vec![std::path::PathBuf::from(".")]
@@ -222,6 +232,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
                 cli::McpSubcommand::Refresh(a) => mcp::refresh(a.json).await,
+                cli::McpSubcommand::Resources(a) => mcp::resources(&a.server, a.json).await,
                 cli::McpSubcommand::Serve => mcp::serve().await,
                 cli::McpSubcommand::Call(a) => {
                     mcp::call(&a.server, &a.tool, a.arguments.as_deref().unwrap_or("")).await

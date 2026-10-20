@@ -72,6 +72,53 @@ pub async fn serve() -> Result<()> {
     phoenix_mcp::server::serve_stdio(server).await
 }
 
+/// Run `phoenix mcp resources SERVER`.
+///
+/// A server may expose resources next to its tools; this lists them.
+pub async fn resources(server_id: &str, json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let registry = McpRegistry::new();
+    for server in config.tools.mcp_servers {
+        registry.register_config(server).await;
+    }
+    let resources = match registry.resources(server_id).await {
+        Ok(resources) => resources,
+        Err(error) => bail!("cannot list the resources of `{server_id}`: {error}"),
+    };
+    if json {
+        let payload: Vec<_> = resources
+            .iter()
+            .map(|resource| {
+                serde_json::json!({
+                    "uri": resource.uri,
+                    "name": resource.name,
+                    "description": resource.description,
+                    "mimeType": resource.mime_type,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    if resources.is_empty() {
+        println!("(the server exposes no resources)");
+        return Ok(());
+    }
+    for resource in resources {
+        println!(
+            "{}  {}{}",
+            resource.uri,
+            resource.name,
+            resource
+                .mime_type
+                .as_deref()
+                .map(|kind| format!("  ({kind})"))
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
 /// Run `phoenix mcp refresh`.
 ///
 /// The refresh re-lists every server's tools and reports what changed, so an operator can

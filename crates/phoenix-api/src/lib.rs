@@ -1878,7 +1878,20 @@ async fn add_message(
             "content must be non-empty and at most 64 KiB",
         );
     }
-    match state.agent.execute_turn(id, &input.content).await {
+    // The messages that were queued for this thread are delivered with this turn.
+    let content = match state.store.take_queued_messages(id).await {
+        Ok(queued) if !queued.is_empty() => {
+            let mut content = input.content.clone();
+            for entry in queued {
+                content.push_str("\n\n");
+                content.push_str(&entry.content);
+            }
+            content
+        }
+        Ok(_) => input.content.clone(),
+        Err(error) => return phoenix_error(error),
+    };
+    match state.agent.execute_turn(id, &content).await {
         Ok(row) => (StatusCode::CREATED, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
     }

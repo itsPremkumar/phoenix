@@ -55,6 +55,8 @@ pub enum Command {
     Board(BoardArgs),
     /// Report workspace changes as they happen.
     Watch(WatchArgs),
+    /// Line up the next instruction for a thread.
+    Queue(QueueArgs),
     /// Run the JSON-RPC app server over stdio.
     AppServer(AppServerArgs),
     /// Replay persisted rollout events for a thread.
@@ -203,6 +205,17 @@ pub struct TraceArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct QueueArgs {
+    /// The thread the message belongs to.
+    pub thread_id: String,
+    /// The message to queue.
+    pub message: Option<String>,
+    /// Only list the queued messages.
+    #[arg(long)]
+    pub list: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct FeaturesArgs {
     /// Emit the report as JSON.
     #[arg(long)]
@@ -293,10 +306,20 @@ pub enum McpSubcommand {
     List(McpListArgs),
     /// Re-list every server's tools and report the catalog.
     Refresh(McpRefreshArgs),
+    /// List the resources a server exposes.
+    Resources(McpResourcesArgs),
     /// Serve Phoenix's own tools as an MCP server over stdio.
     Serve,
     /// Call a tool on a configured MCP server.
     Call(McpCallArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct McpResourcesArgs {
+    /// The server to ask.
+    pub server: String,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
