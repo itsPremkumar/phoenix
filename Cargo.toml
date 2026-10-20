@@ -25,6 +25,7 @@ members = [
     "crates/phoenix-a2a",
     "crates/phoenix-runtime",
     "crates/phoenix-scheduler",
+    "crates/phoenix-environments",
     "crates/phoenix-agent",
     "crates/phoenix-orchestrator",
     "crates/phoenix-research",
@@ -59,6 +60,7 @@ phoenix-tools = { path = "crates/phoenix-tools" }
 phoenix-skills = { path = "crates/phoenix-skills" }
 phoenix-learning = { path = "crates/phoenix-learning" }
 phoenix-scheduler = { path = "crates/phoenix-scheduler" }
+phoenix-environments = { path = "crates/phoenix-environments" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }
 phoenix-mcp = { path = "crates/phoenix-mcp" }
 phoenix-hooks = { path = "crates/phoenix-hooks" }

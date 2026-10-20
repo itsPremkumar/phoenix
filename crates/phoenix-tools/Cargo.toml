@@ -25,6 +25,7 @@ async-trait.workspace = true
 phoenix-skills.workspace = true
 phoenix-storage.workspace = true
 phoenix-scheduler.workspace = true
+phoenix-environments.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 regex.workspace = true

@@ -116,6 +116,9 @@ pub struct Config {
     /// The scheduler settings.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+    /// The execution environments. The shell tools run in the default one.
+    #[serde(default)]
+    pub environments: phoenix_environments::EnvironmentRegistry,
 }
 
 /// An operator-defined toolset.

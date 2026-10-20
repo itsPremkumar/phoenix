@@ -107,6 +107,8 @@ pub struct ToolPolicyConfig {
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// The scheduler used by the `cronjob_manage` tool.
     pub scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
+    /// The environment the shell tools run in. `None` means the local machine.
+    pub environment: Option<std::sync::Arc<dyn phoenix_environments::Environment>>,
     /// Whether the `web_search` tool is advertised.
     pub web_search_enabled: bool,
     /// The web search backend.
@@ -374,6 +376,8 @@ pub struct ToolRegistry {
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// The scheduler used by the `cronjob_manage` tool.
     scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
+    /// The environment the shell tools run in. `None` means the local machine.
+    environment: Option<std::sync::Arc<dyn phoenix_environments::Environment>>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
     /// The model router, used by the `image_generate` tool.
@@ -431,6 +435,7 @@ impl ToolRegistry {
             memory: config.memory.clone(),
             store: config.store.clone(),
             scheduler: config.scheduler.clone(),
+            environment: config.environment.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -689,6 +694,7 @@ impl ToolRegistry {
             memory: config.memory.clone(),
             store: config.store.clone(),
             scheduler: config.scheduler.clone(),
+            environment: config.environment.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -2278,6 +2284,32 @@ impl ToolRegistry {
             Ok(cwd) => cwd,
             Err(error) => return ToolOutput::error(error),
         };
+        // A remote environment runs the command elsewhere, so the local containment does
+        // not apply to it. The program allowlist and the execpolicy rules have already been
+        // checked above, so the command is still the one the operator authorised — but it
+        // is not the one the local sandbox would have contained.
+        if let Some(environment) = &self.environment {
+            let request = phoenix_environments::ExecRequest {
+                program: program.to_string(),
+                args: args.clone(),
+                cwd: Some(cwd.to_string_lossy().to_string()),
+                tty: false,
+                yield_time_ms: SHELL_TIMEOUT_MS,
+                max_output_bytes: SHELL_OUTPUT_BYTES,
+                env: Vec::new(),
+            };
+            return match environment.run(&request) {
+                Ok(outcome) => {
+                    let mut output = ToolOutput::ok(outcome.output);
+                    output.truncated = outcome.truncated;
+                    output
+                }
+                Err(error) => ToolOutput::error(format!(
+                    "the `{}` environment could not run the command: {error}",
+                    environment.id()
+                )),
+            };
+        }
         run_allowlisted_command(
             program,
             &args,

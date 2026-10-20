@@ -170,10 +170,10 @@ name, a file path, or a recorded run. No exceptions.
 | 2. Tools and toolsets | 15 | 4 | 4 | 7 | 0 |
 | 3. Context, compaction, tokens | 10 | 3 | 4 | 3 | 0 |
 | 4. Providers | 9 | 1 | 2 | 4 | 2 |
-| 5. Delegation, scheduling, execution | 17 | 3 | 4 | 10 | 0 |
+| 5. Delegation, scheduling, execution | 20 | 5 | 4 | 8 | 0 |
 | 6. Ecosystem and surfaces | 18 | 4 | 3 | 8 | 3 |
 | 7. Research and evaluation | 8 | 0 | 0 | 8 | 0 |
-| **Total** | **89** | **25** | **18** | **41** | **5** |
+| **Total** | **92** | **27** | **18** | **42** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

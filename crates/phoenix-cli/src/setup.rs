@@ -76,6 +76,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         memory: None,
         store: None,
         scheduler: None,
+        environment: None,
         enabled_toolsets: config.tools.enabled_toolsets.clone(),
         disabled_toolsets: config.tools.disabled_toolsets.clone(),
         tool_search: tool_search_config(config)?,
@@ -322,6 +323,18 @@ pub async fn build_tooling(
         store.clone(),
         scheduler_config(config),
     )));
+    // The shell tools run in the configured environment. With nothing configured, the
+    // environment is the local machine and the local containment still applies.
+    if !config.environments.environments.is_empty() {
+        match config.environments.default_environment() {
+            Ok(environment) => {
+                tool_policy.environment = Some(std::sync::Arc::from(environment));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the default execution environment is unavailable; the shell tools stay local");
+            }
+        }
+    }
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

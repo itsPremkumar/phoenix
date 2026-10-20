@@ -80,6 +80,33 @@ review_max_turns = 8
 # into the prompt as a frozen snapshot.
 curated_memory_enabled = true
 
+# The execution environments. The shell tools run in the default one; with nothing
+# configured they run on the local machine, where the process sandbox applies.
+#
+# A container environment is created on the first command and reused afterwards, so a
+# sequence of commands sees the same filesystem. The network is off unless the operator
+# turns it on: a container that can reach the network is a container that can exfiltrate.
+# [environments]
+# default_environment = "build"
+#
+# [[environments.environments]]
+# name = "build"
+# kind = "docker"
+# image = "alpine:3.20"
+# container = "phoenix-build"
+# working_dir = "/workspace"
+# network = false
+# volumes = ["C:/work:/workspace"]
+# env = { RUST_LOG = "info" }
+#
+# [[environments.environments]]
+# name = "remote"
+# kind = "ssh"
+# working_dir = "/srv/work"
+# ssh_host = "build.example.com"
+# ssh_user = "agent"
+# ssh_port = 22
+
 [scheduler]
 # How many scheduled jobs may run at the same time.
 max_parallel_jobs = 2
