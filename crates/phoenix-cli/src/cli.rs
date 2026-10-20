@@ -69,6 +69,10 @@ pub enum Command {
     Auth(AuthArgs),
     /// Run and inspect self-evolution jobs.
     Evolution(EvolutionArgs),
+    /// Inspect and maintain the self-improving skill library.
+    Skills(SkillsArgs),
+    /// Review background-learned memory proposals.
+    Memory(MemoryArgs),
     /// Run the lightweight terminal interface.
     Tui,
 }
@@ -224,6 +228,70 @@ pub struct AuthRevokeArgs {
     /// The token identifier to revoke.
     #[arg(value_name = "TOKEN_ID")]
     pub token_id: String,
+}
+
+
+#[derive(Debug, Args)]
+pub struct SkillsArgs {
+    #[command(subcommand)]
+    pub command: SkillsSubcommand,
+    /// Include this workspace's .phoenix/skills directory alongside user skills.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct MemoryArgs {
+    #[command(subcommand)]
+    pub command: MemorySubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MemorySubcommand {
+    /// List memory proposals waiting for approval.
+    Pending,
+    /// Approve a proposal and make it available to memory retrieval.
+    Approve(MemoryProposalArgs),
+    /// Reject a pending proposal.
+    Reject(MemoryProposalArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsSubcommand {
+    /// List managed skills, their usage, pin state and current content hash.
+    List,
+    /// List background learning proposals waiting for review.
+    Pending,
+    /// Apply one reviewed learning proposal.
+    Approve(SkillNameArgs),
+    /// Discard one learning proposal.
+    Reject(SkillNameArgs),
+    /// Pin a skill so curator passes cannot archive it.
+    Pin(SkillNameArgs),
+    /// Remove the pin from an agent-managed skill.
+    Unpin(SkillNameArgs),
+    /// Mark a locally owned skill as eligible for curator maintenance.
+    Adopt(SkillNameArgs),
+    /// Move a skill into the recoverable archive.
+    Archive(SkillNameArgs),
+    /// Restore an archived skill by archive ID.
+    Restore(SkillNameArgs),
+    /// Archive unpinned skills unused or unchanged for the specified number of days.
+    Curate {
+        #[arg(long, default_value_t = 180)]
+        stale_days: i64,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct SkillNameArgs {
+    pub name: String,
+}
+
+/// Identifies one staged memory proposal by its proposal id.
+#[derive(Debug, Args)]
+pub struct MemoryProposalArgs {
+    pub id: String,
 }
 
 #[derive(Debug, Args)]

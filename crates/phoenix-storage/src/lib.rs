@@ -38,10 +38,10 @@ pub use skills::{
     SkillTierRow, SkillUsageRow,
 };
 pub use store::{
-    ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow, Pool,
-    RunRecoverySummary, RunRow, Store, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
-    TaskEventRow, TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRow, ThreadRow,
-    UsageRecord, UsageTotals,
+    ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow,
+    PendingMemoryProposalRow, Pool, RunRecoverySummary, RunRow, Store, TaskCancellationStatus,
+    TaskClaim, TaskDependencyResult, TaskEventRow, TaskReviewDecision, TaskRoute,
+    TaskRouteCondition, TaskRow, ThreadRow, UsageRecord, UsageTotals,
 };
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,

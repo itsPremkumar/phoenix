@@ -74,6 +74,7 @@ const SHELL_ENV_ALLOWLIST: &[&str] = &[
 pub struct ToolPolicyConfig {
     pub roots: Vec<PathBuf>,
     pub read_only: bool,
+    pub skill_write_approval: bool,
     pub denied_tools: Vec<String>,
     pub allow_shell: bool,
     /// Process isolation choice. `os_enforced` requires a detected platform backend.
@@ -274,6 +275,7 @@ pub struct ToolRegistry {
     image_model: Option<String>,
     /// The configured model id used for image generation.
     image_model_id: Option<String>,
+    skill_write_approval: bool,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
 }
@@ -314,6 +316,7 @@ impl ToolRegistry {
             models: None,
             image_model: config.image_model.clone(),
             image_model_id: config.image_model.clone(),
+            skill_write_approval: config.skill_write_approval,
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
         })
@@ -523,6 +526,7 @@ impl ToolRegistry {
             models: None,
             image_model: config.image_model.clone(),
             image_model_id: config.image_model.clone(),
+            skill_write_approval: config.skill_write_approval,
             specs,
             plugins: std::collections::HashMap::new(),
         })
@@ -725,6 +729,13 @@ impl ToolRegistry {
     /// heuristic decision stands.
     fn decision_for(&self, spec: &ToolSpec, arguments: &Value) -> ToolDecision {
         let base = self.policy.evaluate(spec);
+        if spec.name == "skill_manage"
+            && self.skill_write_approval
+            && arguments.get("action").and_then(Value::as_str) != Some("list")
+            && !matches!(base, ToolDecision::Deny { .. })
+        {
+            return ToolDecision::Ask { reason: "skill writes require explicit approval because they affect future agent behavior".into() };
+        }
         if !matches!(spec.name.as_str(), "shell_exec" | "exec_command") || self.rules.is_empty() {
             return base;
         }
@@ -1240,18 +1251,38 @@ impl ToolRegistry {
         }
         let skills = phoenix_skills::discover_skills(&skill_dirs);
         match phoenix_skills::load_skill(&skills, name) {
-            Ok(skill) => ToolOutput::ok(format!(
-                "Skill: {}\nSource: {}\nPath: {}\n\n{}",
-                skill.name,
-                match skill.source {
-                    phoenix_skills::SkillSource::User => "user",
-                    phoenix_skills::SkillSource::Project => "project",
-                },
-                skill.path.display(),
-                skill.body
-            )),
+            Ok(skill) => {
+                if !self.policy.read_only_mode {
+                    if let Some(library) = self.skill_library() {
+                        let _ = library.record_use(name);
+                    }
+                }
+                ToolOutput::ok(format!(
+                    "Skill: {}\nSource: {}\nPath: {}\n\n{}",
+                    skill.name,
+                    match skill.source {
+                        phoenix_skills::SkillSource::User => "user",
+                        phoenix_skills::SkillSource::Project => "project",
+                    },
+                    skill.path.display(),
+                    skill.body
+                ))
+            }
             Err(error) => ToolOutput::error(error.to_string()),
         }
+    }
+
+    fn skill_library(&self) -> Option<phoenix_skills::SkillLibrary> {
+        let user_root = phoenix_skills::default_skill_dirs(None)
+            .into_iter()
+            .next()?;
+        let project_root = self
+            .jail
+            .as_ref()?
+            .roots()
+            .first()
+            .map(|root| root.join(".phoenix").join("skills"));
+        Some(phoenix_skills::SkillLibrary::new(user_root, project_root))
     }
 
     async fn execute_image_generate(&self, arguments: &Value) -> ToolOutput {
@@ -2476,6 +2507,148 @@ fn acknowledge_agent_message_spec() -> ToolSpec {
     .with_categories(&["workforce", "messaging"])
 }
 
+/// The catalog entry for the agent-managed skill library.
+fn skill_manage_spec() -> ToolSpec {
+    ToolSpec::new(
+        "skill_manage",
+        "Create or improve agent-owned Phoenix skills, record pins, and archive skills for later restoration. Skills are limited to the Phoenix user library or this workspace's .phoenix/skills directory; archive is recoverable. Updates require the SHA-256 from the current skill listing.",
+        json!({"type":"object","properties":{"action":{"type":"string","enum":["list","create","update","adopt","pin","unpin","archive","restore","curate"]},"name":{"type":"string"},"content":{"type":"string"},"expected_sha256":{"type":"string"},"project":{"type":"boolean"},"archive_id":{"type":"string"},"stale_days":{"type":"integer","minimum":1,"maximum":3650}},"required":["action"],"additionalProperties":false}),
+        RiskLevel::Mutating,
+    )
+    .with_timeout_ms(15_000)
+    .with_max_output_bytes(16 * 1024)
+    .with_categories(&["skills", "self_improvement"])
+}
+
+/// Linked extension: the agent-owned skill library.
+///
+/// The library lives outside the workspace jail on purpose: a skill is a reusable procedure
+/// that the agent keeps for itself, not a file the operator's project owns. Only the Phoenix
+/// user library and the workspace's `.phoenix/skills` directory are managed, and every
+/// destructive action is recoverable.
+pub struct SkillManageTool {
+    user_root: Option<PathBuf>,
+    project_root: Option<PathBuf>,
+}
+
+impl SkillManageTool {
+    pub const ID: &'static str = "phoenix.tools.skills";
+
+    /// Build the tool for the configured workspace roots.
+    pub fn new(roots: &[PathBuf]) -> Self {
+        let user_root = phoenix_skills::default_skill_dirs(None).into_iter().next();
+        let project_root = roots
+            .first()
+            .map(|root| root.join(".phoenix").join("skills"));
+        Self {
+            user_root,
+            project_root,
+        }
+    }
+
+    /// The library this tool manages, if a user skill home could be resolved.
+    fn library(&self) -> Option<phoenix_skills::SkillLibrary> {
+        let user_root = self.user_root.clone()?;
+        Some(phoenix_skills::SkillLibrary::new(
+            user_root,
+            self.project_root.clone(),
+        ))
+    }
+}
+
+#[async_trait::async_trait]
+impl PhoenixTool for SkillManageTool {
+    fn plugin_id(&self) -> &str {
+        Self::ID
+    }
+
+    fn spec(&self) -> ToolSpec {
+        skill_manage_spec()
+    }
+
+    async fn execute(&self, arguments: &Value) -> ToolOutput {
+        let Some(library) = self.library() else {
+            return ToolOutput::error("skill library is unavailable");
+        };
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let result: Result<Value, phoenix_skills::LibraryError> = match action {
+            "list" => library
+                .list()
+                .map(|skills| serde_json::to_value(skills).unwrap_or(Value::Null)),
+            "create" => {
+                let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
+                let content = arguments.get("content").and_then(Value::as_str).unwrap_or("");
+                let project = arguments
+                    .get("project")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                library
+                    .create(name, content, project)
+                    .map(|skill| serde_json::to_value(skill).unwrap_or(Value::Null))
+            }
+            "update" => {
+                let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
+                let content = arguments.get("content").and_then(Value::as_str).unwrap_or("");
+                let hash = arguments
+                    .get("expected_sha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                library
+                    .update(name, content, hash)
+                    .map(|skill| serde_json::to_value(skill).unwrap_or(Value::Null))
+            }
+            "pin" | "unpin" => {
+                let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
+                library
+                    .set_pinned(name, action == "pin")
+                    .map(|_| json!({"name":name,"pinned":action=="pin"}))
+            }
+            "adopt" => {
+                let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
+                library
+                    .adopt(name)
+                    .map(|_| json!({"name":name,"agent_created":true}))
+            }
+            "archive" => {
+                let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
+                library
+                    .archive(name)
+                    .map(|id| json!({"name":name,"archive_id":id,"recoverable":true}))
+            }
+            "restore" => {
+                let id = arguments.get("archive_id").and_then(Value::as_str).unwrap_or("");
+                library
+                    .restore(id)
+                    .map(|name| json!({"name":name,"restored":true}))
+            }
+            "curate" => {
+                let days = arguments
+                    .get("stale_days")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(180)
+                    .clamp(1, 3650);
+                library
+                    .archive_stale(chrono::Duration::days(days), chrono::Utc::now())
+                    .map(|items| {
+                        json!({"archived":items.iter().map(|(name,id)|json!({"name":name,"archive_id":id})).collect::<Vec<_>>() })
+                    })
+            }
+            _ => {
+                return ToolOutput::error(
+                    "action must be list, create, update, adopt, pin, unpin, archive, restore, or curate",
+                )
+            }
+        };
+        match result {
+            Ok(value) => ToolOutput::ok(value.to_string()).with_structured(value),
+            Err(error) => ToolOutput::error(error.to_string()),
+        }
+    }
+}
+
 /// Linked workforce extension: durable agent-to-agent messaging.
 pub struct WorkforceMessagingTool {
     store: phoenix_storage::Store,
@@ -2903,6 +3076,45 @@ mod tests {
             "tool call was denied by the operator"
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn skill_writes_are_held_for_approval_while_listing_is_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            skill_write_approval: true,
+            ..Default::default()
+        })
+        .unwrap();
+        registry
+            .register_plugin_tool(Arc::new(SkillManageTool::new(&[
+                dir.path().to_path_buf()
+            ])))
+            .unwrap();
+        let skill_text = "---\nname: proposed\ndescription: proposal\n---\n\nDo the task safely.\n";
+
+        let listed = registry
+            .invoke(ToolInvocation::new(
+                "skill-list",
+                "skill_manage",
+                json!({"action":"list"}),
+            ))
+            .await;
+        assert!(matches!(listed.result, ToolCallResult::Output { .. }));
+
+        let proposed = registry
+            .invoke(ToolInvocation::new(
+                "skill-create",
+                "skill_manage",
+                json!({"action":"create","name":"proposed","content":skill_text}),
+            ))
+            .await;
+        assert!(matches!(
+            proposed.result,
+            ToolCallResult::ApprovalRequired { .. }
+        ));
+        assert!(!dir.path().join("proposed/SKILL.md").exists());
     }
 
     #[tokio::test]

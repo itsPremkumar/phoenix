@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod service;
-pub use service::{Embedder, MemoryContext, MemoryItem, MemoryKind, MemoryService, SearchHit};
+pub use service::{
+    Embedder, MemoryContext, MemoryItem, MemoryKind, MemoryService, PendingMemoryProposal,
+    SearchHit,
+};
 
 /// Errors raised by the memory subsystem.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +80,57 @@ mod tests {
         let hits = s.search("ownership", None, 10).await.unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].item.content.contains("ownership"));
+    }
+
+    #[tokio::test]
+    async fn staged_memory_is_invisible_until_approved_and_rejection_discards_it() {
+        let dir = tempdir().unwrap();
+        let store = Arc::new(Store::new(&dir.path().join("review.db")).unwrap());
+        let service = MemoryService::new(store.clone());
+        let staged = service
+            .stage_proposal(
+                "semantic".into(),
+                "workspace".into(),
+                "The user prefers concise status updates".into(),
+                Some("Prefers concise status updates".into()),
+                vec!["preference".into()],
+                0.9,
+                0.7,
+                "Explicitly stated durable preference".into(),
+            )
+            .await
+            .unwrap();
+        assert!(service
+            .search("concise status", None, 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(service.pending_proposals().await.unwrap().len(), 1);
+        let saved_id = service.approve_proposal(&staged.id).await.unwrap().unwrap();
+        assert!(service.get(&saved_id).await.unwrap().is_some());
+        assert!(service.pending_proposals().await.unwrap().is_empty());
+        assert!(service
+            .approve_proposal(&staged.id)
+            .await
+            .unwrap()
+            .is_none());
+
+        let rejected = service
+            .stage_proposal(
+                "semantic".into(),
+                "workspace".into(),
+                "Temporary note".into(),
+                None,
+                vec![],
+                0.7,
+                0.4,
+                "Potentially useful".into(),
+            )
+            .await
+            .unwrap();
+        assert!(service.reject_proposal(&rejected.id).await.unwrap());
+        assert!(!service.reject_proposal(&rejected.id).await.unwrap());
+        assert_eq!(service.pending_proposals().await.unwrap().len(), 0);
     }
 
     #[tokio::test]

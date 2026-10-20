@@ -8,6 +8,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod library;
+pub use library::{LibraryError, ManagedSkill, PendingSkillChange, SkillLibrary};
+
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,8 +79,24 @@ fn walk_dir(dir: &Path, source: SkillSource, out: &mut Vec<Skill>) {
         Err(_) => return,
     };
     for entry in entries.flatten() {
+        if entry
+            .file_type()
+            .map(|kind| kind.is_symlink())
+            .unwrap_or(true)
+        {
+            continue;
+        }
         let path = entry.path();
         if path.is_dir() {
+            // Archive/state directories are metadata, not active skill directories. Hidden
+            // subtrees are not traversed so recoverable archives can live beside skills safely.
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with('.'))
+            {
+                continue;
+            }
             let candidate = path.join("SKILL.md");
             if candidate.is_file() {
                 if let Ok(skill) = parse_skill(&candidate, source) {

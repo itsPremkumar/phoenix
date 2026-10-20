@@ -41,6 +41,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
     Ok(phoenix_tools::ToolPolicyConfig {
         roots: config.security.workspace_roots.clone(),
         read_only: config.security.read_only,
+        skill_write_approval: config.skills.write_approval,
         denied_tools: config.security.denied_tools.clone(),
         allow_shell: config.security.allow_shell,
         process_sandbox: config.security.process_sandbox,
@@ -271,6 +272,11 @@ pub async fn build_tooling(
     // every other tool and hidden when mutated by the deny list.
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceMessagingTool::new(
         store.clone(),
+    )))?;
+    // The agent-owned skill library is a linked extension: it owns its own directories and is
+    // therefore not delegated through the filesystem plugin.
+    tools.register_plugin_tool(Arc::new(phoenix_tools::SkillManageTool::new(
+        &config.security.workspace_roots,
     )))?;
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::reader(
         store.clone(),

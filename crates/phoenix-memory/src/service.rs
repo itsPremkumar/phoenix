@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
-use phoenix_storage::{MemoryRow, Store};
+use phoenix_storage::{MemoryRow, PendingMemoryProposalRow, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
@@ -65,6 +65,20 @@ pub struct SearchHit {
     pub item: MemoryItem,
     /// Score in [0,1] combining keyword presence and salience; higher is better.
     pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingMemoryProposal {
+    pub id: String,
+    pub kind: String,
+    pub scope: String,
+    pub content: String,
+    pub summary: Option<String>,
+    pub tags: Vec<String>,
+    pub confidence: f64,
+    pub salience: f64,
+    pub reason: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -172,10 +186,32 @@ impl MemoryService {
         salience: f64,
         source_kind: &str,
     ) -> Result<String> {
-        let id = MemoryId::new().to_string();
-        let content = content.into();
-        let kind = kind.into();
-        let scope = scope.into();
+        let row = self.build_row(
+            kind.into(),
+            scope.into(),
+            content.into(),
+            summary.map(Into::into),
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            confidence,
+            salience,
+            source_kind,
+        )?;
+        let id = row.id.clone();
+        self.store.insert_memory(&row).await?;
+        Ok(id)
+    }
+
+    fn build_row(
+        &self,
+        kind: String,
+        scope: String,
+        content: String,
+        summary: Option<String>,
+        tags: Vec<String>,
+        confidence: f64,
+        salience: f64,
+        source_kind: &str,
+    ) -> Result<MemoryRow> {
         if content.trim().is_empty() || content.len() > 32 * 1024 {
             return Err(PhoenixError::Invalid(
                 "memory content must be non-empty and at most 32 KiB".into(),
@@ -195,7 +231,6 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
-        let summary = summary.map(|value| value.into());
         if summary.as_ref().is_some_and(|value| value.len() > 4096) {
             return Err(PhoenixError::Invalid(
                 "memory summary must be at most 4096 bytes".into(),
@@ -219,8 +254,8 @@ impl MemoryService {
             .retention_days
             .filter(|days| *days > 0)
             .map(|days| (now + chrono::Duration::days(days as i64)).to_rfc3339());
-        let row = MemoryRow {
-            id: id.clone(),
+        Ok(MemoryRow {
+            id: MemoryId::new().to_string(),
             kind,
             scope,
             workspace: Some("main".into()),
@@ -238,9 +273,108 @@ impl MemoryService {
             content_hash: Some(content_hash(&content)),
             superseded_by: None,
             metadata: None,
+        })
+    }
+
+    pub async fn stage_proposal(
+        &self,
+        kind: String,
+        scope: String,
+        content: String,
+        summary: Option<String>,
+        tags: Vec<String>,
+        confidence: f64,
+        salience: f64,
+        reason: String,
+    ) -> Result<PendingMemoryProposal> {
+        // Validate with the same bounds and schema used when an approved memory is written.
+        self.build_row(
+            kind.clone(),
+            scope.clone(),
+            content.clone(),
+            summary.clone(),
+            tags.clone(),
+            confidence,
+            salience,
+            "background_review",
+        )?;
+        if reason.trim().is_empty() || reason.len() > 1000 {
+            return Err(PhoenixError::Invalid(
+                "memory proposal reason must be 1..1000 bytes".into(),
+            ));
+        }
+        let proposal = PendingMemoryProposal {
+            id: MemoryId::new().to_string(),
+            kind,
+            scope,
+            content,
+            summary,
+            tags,
+            confidence,
+            salience,
+            reason,
+            created_at: chrono::Utc::now().to_rfc3339(),
         };
-        self.store.insert_memory(&row).await?;
-        Ok(id)
+        let payload = serde_json::to_string(&proposal)
+            .map_err(|error| PhoenixError::Internal(error.to_string()))?;
+        self.store
+            .insert_pending_memory_proposal(&PendingMemoryProposalRow {
+                id: proposal.id.clone(),
+                proposal_json: payload,
+                reason: proposal.reason.clone(),
+                created_at: proposal.created_at.clone(),
+            })
+            .await?;
+        Ok(proposal)
+    }
+
+    pub async fn pending_proposals(&self) -> Result<Vec<PendingMemoryProposal>> {
+        self.store
+            .list_pending_memory_proposals()
+            .await?
+            .into_iter()
+            .map(|row| {
+                serde_json::from_str(&row.proposal_json)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .collect()
+    }
+
+    pub async fn approve_proposal(&self, id: &str) -> Result<Option<String>> {
+        let Some(row) = self.store.get_pending_memory_proposal(id).await? else {
+            return Ok(None);
+        };
+        let proposal: PendingMemoryProposal = serde_json::from_str(&row.proposal_json)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        if proposal.id != id {
+            return Err(PhoenixError::Storage(
+                "memory proposal ID does not match its record".into(),
+            ));
+        }
+        let item = self.build_row(
+            proposal.kind,
+            proposal.scope,
+            proposal.content,
+            proposal.summary,
+            proposal.tags,
+            proposal.confidence,
+            proposal.salience,
+            "background_review",
+        )?;
+        let item_id = item.id.clone();
+        if self
+            .store
+            .approve_pending_memory_proposal(id, &item)
+            .await?
+        {
+            Ok(Some(item_id))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub async fn reject_proposal(&self, id: &str) -> Result<bool> {
+        self.store.reject_pending_memory_proposal(id).await
     }
 
     /// Fetch a memory by id.

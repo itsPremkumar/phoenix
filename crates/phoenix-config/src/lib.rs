@@ -82,6 +82,12 @@ pub struct Config {
     pub orchestrator: OrchestratorConfig,
     #[serde(default)]
     pub auth: AuthConfig,
+    /// Skill curation and runtime mutation settings.
+    #[serde(default)]
+    pub skills: SkillsConfig,
+    /// Background learning settings (memory review and skill curation).
+    #[serde(default)]
+    pub learning: LearningConfig,
     /// Settings for the self-evolution subsystem.
     ///
     /// The subsystem is off until a target is named explicitly, but its bounds are always
@@ -93,6 +99,59 @@ pub struct Config {
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+}
+
+/// Skill curation and runtime mutation settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillsConfig {
+    /// Require an explicit operator approval before a runtime skill mutation is applied.
+    #[serde(default = "default_true")]
+    pub write_approval: bool,
+}
+
+impl Default for SkillsConfig {
+    fn default() -> Self {
+        Self {
+            write_approval: true,
+        }
+    }
+}
+
+/// Background learning settings.
+///
+/// The learning loop reviews completed turns for durable memories and reusable procedures.
+/// It is off by default and every write it proposes needs an approval.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LearningConfig {
+    /// Review completed user turns for durable memories and reusable procedures.
+    #[serde(default)]
+    pub background_review_enabled: bool,
+    /// Require approval before background review memories affect future retrieval.
+    #[serde(default = "default_true")]
+    pub memory_write_approval: bool,
+    /// Periodically archive stale, unpinned, agent-managed skills.
+    #[serde(default)]
+    pub curator_enabled: bool,
+    /// How often the curator runs.
+    #[serde(default = "default_curator_interval_hours")]
+    pub curator_interval_hours: u64,
+    /// After how many days an unpinned skill counts as stale.
+    #[serde(default = "default_curator_stale_days")]
+    pub curator_stale_after_days: u64,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        Self {
+            background_review_enabled: false,
+            memory_write_approval: true,
+            curator_enabled: false,
+            curator_interval_hours: default_curator_interval_hours(),
+            curator_stale_after_days: default_curator_stale_days(),
+        }
+    }
 }
 
 /// Settings for the self-evolution subsystem.
@@ -309,6 +368,14 @@ impl Default for AuthConfig {
             roles: BTreeMap::new(),
         }
     }
+}
+
+fn default_curator_interval_hours() -> u64 {
+    24
+}
+
+fn default_curator_stale_days() -> u64 {
+    90
 }
 
 fn default_session_ttl_hours() -> i64 {

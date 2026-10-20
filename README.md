@@ -14,7 +14,7 @@ The HTTP API can be protected with `[server] api_token = "env:PHOENIX_API_TOKEN"
 
 **Identity and ownership** live in [`crates/phoenix-identity/`](crates/phoenix-identity/). With `[auth] enabled = true` every `/api/*` route requires an authenticated principal, resolved from a personal access token, a browser session cookie, or the static service token. Passwords are hashed with Argon2id; session and personal access tokens are stored only as keyed hashes, and the session signing key is generated on first use and persisted in the database. The role policy is compiled from configuration and fails closed: an unknown role, resource, or action is a configuration error rather than a silent allow, and a scoped token may only narrow its owner's permissions. `phoenix auth init` creates the first owner account and claims any resources that predate identity, so an existing installation is never orphaned; `phoenix auth {status,login,token,tokens,revoke,whoami}` manages accounts and tokens from the terminal, and `GET/POST /api/v1/auth/*` plus `GET/PUT /api/user-profile` expose the same surface over HTTP. Owned resources (threads, goals, tasks, bots, swarms, memories) carry an `owner_id`; a resource belonging to another account answers `403`, and a missing one answers `404`. The CLI still refuses non-loopback binds: network exposure needs a threat-reviewed deployment profile on top of the ownership checks.
 
-Local workspace memory is available at `GET/POST /api/memory` and `DELETE /api/memory/{id}`; the browser can create, search and remove memories. Agent turns retrieve a small, scoped SQLite result set as bounded untrusted context. Expiry follows `[memory].retention_days` and expired rows are pruned at startup. User/project isolation, semantic embedding configuration, Alpha's richer memory tiers, and retrieval quality benchmarks are still incomplete.
+Local workspace memory is available at `GET/POST /api/memory` and `DELETE /api/memory/{id}`; the browser can create, search and remove memories. Agent turns retrieve a small, scoped SQLite result set as bounded untrusted context. Expiry follows `[memory].retention_days` and expired rows are pruned at startup. Optional background review can propose durable memories; proposals are stored in SQLite and require approval by default. Review them with `phoenix memory pending`, `phoenix memory approve <proposal-id>`, or `phoenix memory reject <proposal-id>`. Set `[learning] memory_write_approval = false` only if background-learned memories should be written without review. User/project isolation, semantic embedding configuration, Alpha's richer memory tiers, and retrieval quality benchmarks are still incomplete.
 
 **Self-evolution** lives in [`crates/phoenix-evolution/`](crates/phoenix-evolution/). It measures one of Phoenix's own artifacts — a `SKILL.md`, a prompt section or a tool description — against a fixed evaluation dataset, proposes rewrites in light of the failures it observed, and keeps a rewrite only when it measurably beats the current version. A candidate is never trusted because a model said it was better: it must score above the baseline on the same holdout split, pass every constraint, and be approved before it can go live. The previous version is always kept, so a promotion can be undone. Generated text is never executed, the history is immutable and restart-survivable, and private session transcripts are refused unless `allow_session_history` is explicitly enabled. Configure it under `[evolution]` in `phoenix.toml`; launch it with `phoenix evolution start --kind skill --name <skill> --dataset-source golden --dataset <file.json>`, and monitor it with `phoenix evolution list|show|candidates|report`. The same operations are available over HTTP at `/api/evolution`. See [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md), [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) and [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md).
 
@@ -63,6 +63,30 @@ The listener defaults to loopback. Do not expose Phoenix to an untrusted network
 - Focused agent/tool/storage tests: `cargo test -p phoenix-agent -p phoenix-tools -p phoenix-storage`
 
 These commands do not establish Alpha parity. Optional services and incomplete features are listed in the parity and acceptance documents.
+
+## Skill library and background learning
+
+Phoenix keeps an agent-managed skill library inspired by the Hermes learning loop. The agent can save a reusable workflow with `skill_manage`, revise a skill only when the content hash it read is still current, and track skill use. Skills can be pinned, archived, restored, and curated when stale. Archives are recoverable; curator passes are explicit, only Phoenix-owned user/workspace skill directories are managed, and hand-written skills must be explicitly adopted before curation.
+
+Runtime mutations require operator approval by default. Configure `[skills] write_approval = false` to allow foreground `skill_manage` writes immediately. Optional `[learning] background_review_enabled = true` reviews completed turns and stages new-skill and memory proposals for manual review; `[learning] curator_enabled = true` schedules archival of stale, unpinned, agent-managed skills. Background review and curation are disabled by default. Memory writes remain approval-gated by default even when background review is enabled.
+
+```powershell
+phoenix skills list --workspace .
+phoenix skills pending --workspace .
+phoenix skills approve <proposal-id> --workspace .
+phoenix skills reject <proposal-id> --workspace .
+phoenix skills adopt my-skill --workspace .
+phoenix skills pin my-skill --workspace .
+phoenix skills curate --stale-days 180 --workspace .
+phoenix skills restore <archive-id> --workspace .
+phoenix memory pending
+phoenix memory approve <proposal-id>
+phoenix memory reject <proposal-id>
+```
+
+The runtime tool supports `list`, `create`, `update`, `adopt`, `pin`, `unpin`, `archive`, `restore`, and `curate`. `update` requires `expected_sha256` from the current listing. The library uses `.phoenix-skill-library.json` in each owned skill root for usage and pin state and `.archive/` for recoverable archived skills. The optional post-turn reviewer stages new skill proposals in `.pending/`, and the optional curator archives stale unpinned Phoenix-managed skills on a schedule.
+
+The bounded, approval-gated skill optimizer is `phoenix evolution` (see [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md)): it runs a fixed JSONL dataset through the configured model, scores outputs with a rubric judge, generates bounded candidates, and stores the experiment in Phoenix's configured SQLite database. Promotion and rollback are explicit commands. Evaluation data must be user-curated JSONL with `task_input`, `expected_behavior`, and `split` (`train`, `validation`, or `holdout`). Candidates must preserve the skill's name and description, satisfy size/path checks, and show a holdout confidence improvement before approval.
 
 ## Architecture and research
 

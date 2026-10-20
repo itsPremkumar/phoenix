@@ -56,6 +56,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|error| error.to_string())?;
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
+    spawn_skill_curator(&config, cancellation.clone());
     let subagent_worker = if config.orchestrator.enable_subagents {
         let mut scheduler = phoenix_orchestrator::TaskScheduler::new(
             store.clone(),
@@ -150,4 +151,38 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     server_result??;
     plugin_shutdown?;
     Ok(())
+}
+
+fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {
+    if !config.learning.curator_enabled {
+        return;
+    }
+    let interval = Duration::from_secs(config.learning.curator_interval_hours.clamp(1, 720) * 3600);
+    let stale_days = config.learning.curator_stale_after_days.clamp(1, 3650);
+    let mut roots = phoenix_skills::default_skill_dirs(None)
+        .into_iter()
+        .take(1)
+        .collect::<Vec<_>>();
+    roots.extend(
+        config
+            .security
+            .workspace_roots
+            .iter()
+            .map(|root| root.join(".phoenix").join("skills")),
+    );
+    roots.sort();
+    roots.dedup();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await;
+        loop {
+            tokio::select! {_ = shutdown.cancelled()=>break,_=ticker.tick()=>{
+                for root in &roots {
+                    let library=phoenix_skills::SkillLibrary::new(root.clone(),None);
+                    let result=tokio::task::spawn_blocking(move||library.archive_stale(chrono::Duration::days(stale_days as i64),chrono::Utc::now())).await;
+                    match result {Ok(Ok(items)) if !items.is_empty()=>tracing::info!(root=%root.display(),count=items.len(),"curated stale agent-managed skills"),Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(%error,root=%root.display(),"skill curator pass failed"),Err(error)=>tracing::warn!(%error,"skill curator worker failed")}
+                }
+            }}
+        }
+    });
 }
