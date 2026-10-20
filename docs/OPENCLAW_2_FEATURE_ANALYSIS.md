@@ -260,8 +260,7 @@ value:
 
 | Recommendation | Where | What it is |
 |---|---|---|
-| **Provider capture** | `crates/phoenix-models/src/capture.rs`, `crates/phoenix-security/src/capture.rs` | A redacted record of the exact provider exchange, plus a coverage report naming the seams that are *not* recorded. Opt-in. |
-| **Audit stream** | `crates/phoenix-core/src/audit.rs`, `crates/phoenix-storage/src/audit.rs` | A metadata-only, cursor-addressable, append-only record of what Phoenix did, with a stable outcome vocabulary. |
+| **Provider capture** | `crates/phoenix-models/src/capture.rs`, `crates/phoenix-security/src/capture.rs` | A redacted record of the exact provider exchange, plus a coverage report naming the seams that are *not* recorded. Opt-in. || **Audit stream** | `crates/phoenix-core/src/audit.rs`, `crates/phoenix-storage/src/audit.rs` | A metadata-only, cursor-addressable, append-only record of what Phoenix did, with a stable outcome vocabulary. |
 | **Secrets plan** | `crates/phoenix-secrets/` | A declarative credential plan: validate everything first, dry run, snapshot, apply, roll back, scrub the plaintext. |
 | **Stagger** | `crates/phoenix-automations/src/cron.rs` | A recurring top-of-hour cron is staggered by up to five minutes, with the offset derived from the job's identity. |
 | **Pacing** | `crates/phoenix-automations/src/job.rs`, `service.rs` | A job with pacing bounds may propose its own next check; the proposal is clamped and honoured only after a successful run. |
