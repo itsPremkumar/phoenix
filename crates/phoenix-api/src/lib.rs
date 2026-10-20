@@ -251,6 +251,7 @@ pub fn router_with_plugin_status(
         .merge(routes::skills::router())
         .merge(routes::threads::router())
         .merge(routes::operations::router())
+        .merge(routes::workforce::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {

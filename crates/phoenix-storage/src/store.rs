@@ -100,6 +100,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0020_operations",
         include_str!("../../../migrations/0020_operations.sql"),
     ),
+    (
+        "0021_workforce_surface",
+        include_str!("../../../migrations/0021_workforce_surface.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -1155,7 +1159,8 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
-    pub async fn list_active_runs(&self) -> Result<Vec<RunRow>> {        let pool = self.pool.clone();
+    pub async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
+        let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
                 let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC").map_err(|e| PhoenixError::Storage(e.to_string()))?;

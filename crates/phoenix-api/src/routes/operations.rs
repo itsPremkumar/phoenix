@@ -162,10 +162,7 @@ async fn ops_version(State(_state): State<AppState>) -> Response {
 
 async fn ops_runtime(State(state): State<AppState>) -> Response {
     let runs = state.store.list_runs(1000).await.unwrap_or_default();
-    let running = runs
-        .iter()
-        .filter(|run| run.state == "running")
-        .count();
+    let running = runs.iter().filter(|run| run.state == "running").count();
     Json(json!({
         "active_runs": runs.len(),
         "running": running,
@@ -216,7 +213,11 @@ async fn ops_metrics(State(state): State<AppState>) -> Response {
 }
 
 async fn ops_resources(State(state): State<AppState>) -> Response {
-    let memories = state.memory.list("workspace", 1000).await.unwrap_or_default();
+    let memories = state
+        .memory
+        .list("workspace", 1000)
+        .await
+        .unwrap_or_default();
     let threads = state.store.list_threads(1000).await.unwrap_or_default();
     let notifications = state.store.count_unread_notifications().await.unwrap_or(0);
     Json(json!({
@@ -231,10 +232,11 @@ async fn ops_resources(State(state): State<AppState>) -> Response {
 async fn ops_event_loop(State(state): State<AppState>) -> Response {
     let runs = state.store.list_runs(1000).await.unwrap_or_default();
     let by_state: std::collections::BTreeMap<&str, usize> =
-        runs.iter().fold(std::collections::BTreeMap::new(), |mut acc, run| {
-            *acc.entry(run.state.as_str()).or_insert(0) += 1;
-            acc
-        });
+        runs.iter()
+            .fold(std::collections::BTreeMap::new(), |mut acc, run| {
+                *acc.entry(run.state.as_str()).or_insert(0) += 1;
+                acc
+            });
     Json(json!({
         "states": by_state,
         "total": runs.len(),
@@ -275,7 +277,9 @@ async fn ops_reliability(State(state): State<AppState>) -> Response {
 async fn ops_advice(State(state): State<AppState>) -> Response {
     let mut advice = Vec::new();
     if state.config.models.is_empty() {
-        advice.push(json!({"severity": "warning", "advice": "no model is configured; runs will fail"}));
+        advice.push(
+            json!({"severity": "warning", "advice": "no model is configured; runs will fail"}),
+        );
     }
     if state.config.auth.enabled && state.config.auth.allow_registration {
         advice.push(json!({
@@ -354,9 +358,9 @@ async fn security_audit(State(state): State<AppState>) -> Response {
     let mut by_kind: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for run in &runs {
         let events = match RunId::from_str(&run.id) {
-                Ok(id) => state.store.list_events(id, 200).await.unwrap_or_default(),
-                Err(_) => Vec::new(),
-            };
+            Ok(id) => state.store.list_events(id, 200).await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
         for event in events {
             *by_kind.entry(event.kind.clone()).or_insert(0) += 1;
         }
@@ -372,7 +376,11 @@ async fn security_audit(State(state): State<AppState>) -> Response {
 async fn system_vitals(State(state): State<AppState>) -> Response {
     let runs = state.store.list_runs(1000).await.unwrap_or_default();
     let threads = state.store.list_threads(1000).await.unwrap_or_default();
-    let memories = state.memory.list("workspace", 1000).await.unwrap_or_default();
+    let memories = state
+        .memory
+        .list("workspace", 1000)
+        .await
+        .unwrap_or_default();
     Json(json!({
         "threads": threads.len(),
         "runs": runs.len(),
@@ -471,7 +479,11 @@ async fn system_interfaces(State(state): State<AppState>) -> Response {
 async fn console_stats(State(state): State<AppState>) -> Response {
     let runs = state.store.list_runs(1000).await.unwrap_or_default();
     let threads = state.store.list_threads(1000).await.unwrap_or_default();
-    let memories = state.memory.list("workspace", 1000).await.unwrap_or_default();
+    let memories = state
+        .memory
+        .list("workspace", 1000)
+        .await
+        .unwrap_or_default();
     Json(json!({
         "threads": threads.len(),
         "runs": runs.len(),
@@ -515,11 +527,12 @@ async fn console_usage(State(state): State<AppState>) -> Response {
 async fn console_insights(State(state): State<AppState>) -> Response {
     let runs = state.store.list_runs(1000).await.unwrap_or_default();
     let by_model: std::collections::BTreeMap<String, usize> =
-        runs.iter().fold(std::collections::BTreeMap::new(), |mut acc, run| {
-            let model = run.model.clone().unwrap_or_else(|| "unknown".into());
-            *acc.entry(model).or_insert(0) += 1;
-            acc
-        });
+        runs.iter()
+            .fold(std::collections::BTreeMap::new(), |mut acc, run| {
+                let model = run.model.clone().unwrap_or_else(|| "unknown".into());
+                *acc.entry(model).or_insert(0) += 1;
+                acc
+            });
     let busiest = by_model.iter().max_by_key(|(_, count)| **count);
     Json(json!({
         "by_model": by_model,
@@ -573,7 +586,11 @@ async fn create_notification(
 }
 
 async fn list_preferences(State(state): State<AppState>) -> Response {
-    let preferences = state.store.list_notification_preferences().await.unwrap_or_default();
+    let preferences = state
+        .store
+        .list_notification_preferences()
+        .await
+        .unwrap_or_default();
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
     }))
@@ -601,7 +618,11 @@ async fn set_preferences(
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     }
-    let preferences = state.store.list_notification_preferences().await.unwrap_or_default();
+    let preferences = state
+        .store
+        .list_notification_preferences()
+        .await
+        .unwrap_or_default();
     Json(json!({
         "data": preferences.iter().map(preference_json).collect::<Vec<_>>()
     }))
@@ -618,10 +639,7 @@ async fn read_all(State(state): State<AppState>) -> Response {
     Json(json!({"read": read})).into_response()
 }
 
-async fn read_one(
-    State(state): State<AppState>,
-    Path(notification_id): Path<String>,
-) -> Response {
+async fn read_one(State(state): State<AppState>, Path(notification_id): Path<String>) -> Response {
     match state.store.read_notification(&notification_id).await {
         Ok(true) => Json(json!({"id": notification_id, "read": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
@@ -647,7 +665,11 @@ async fn test_notification(State(state): State<AppState>) -> Response {
 }
 
 async fn benchmark_suites(State(state): State<AppState>) -> Response {
-    let results = state.store.list_benchmark_results(None, 500).await.unwrap_or_default();
+    let results = state
+        .store
+        .list_benchmark_results(None, 500)
+        .await
+        .unwrap_or_default();
     let mut suites: std::collections::BTreeMap<String, (usize, f64)> =
         std::collections::BTreeMap::new();
     for result in &results {
@@ -690,7 +712,11 @@ async fn run_benchmark(
         .filter(|case| case.get("passed").and_then(Value::as_bool).unwrap_or(false))
         .count();
     let failed = cases.saturating_sub(passed);
-    let score = if cases > 0 { passed as f64 / cases as f64 } else { 0.0 };
+    let score = if cases > 0 {
+        passed as f64 / cases as f64
+    } else {
+        0.0
+    };
     let result = BenchmarkResultRow {
         id: format!("bres_{}", phoenix_core::MemoryId::new().simple()),
         suite: name.clone(),
@@ -707,7 +733,11 @@ async fn run_benchmark(
 }
 
 async fn pending_credentials(State(state): State<AppState>) -> Response {
-    let requests = state.store.list_credential_requests().await.unwrap_or_default();
+    let requests = state
+        .store
+        .list_credential_requests()
+        .await
+        .unwrap_or_default();
     Json(json!({
         "data": requests.iter().map(credential_json).collect::<Vec<_>>()
     }))
@@ -751,7 +781,11 @@ async fn submit_credential(
     let stored = phoenix_security::Secret::resolve(&body.secret)
         .map(|secret| secret.expose().to_string())
         .is_ok();
-    let requests = state.store.list_credential_requests().await.unwrap_or_default();
+    let requests = state
+        .store
+        .list_credential_requests()
+        .await
+        .unwrap_or_default();
     if let Some(pending) = requests
         .into_iter()
         .find(|request| request.provider == body.provider && request.state == "pending")
@@ -770,7 +804,11 @@ async fn submit_credential(
 }
 
 async fn clear_credentials(State(state): State<AppState>) -> Response {
-    let requests = state.store.list_credential_requests().await.unwrap_or_default();
+    let requests = state
+        .store
+        .list_credential_requests()
+        .await
+        .unwrap_or_default();
     let mut cleared = 0usize;
     for request in requests {
         if request.state == "pending"

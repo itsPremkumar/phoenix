@@ -11,15 +11,15 @@ which stays the phase/acceptance ledger; this file is the *backend-surface* plan
 | 0 — Contracts, tiering, refactor prep | **mostly done** — nine ADRs, the 962-route ledger, the parity script; the `phoenix-api` handler split is still open |
 | 1 — Identity, tenancy, config, migrations | **core slice done** — `phoenix-identity`, the identity and ownership stores, the auth routes, the ownership guard, the CLI, the `[auth]` config section |
 | 2 — Agent runtime parity (hooks, tools, providers, context) | **hook contract done** — `phoenix-pipeline` with model/tool/lifecycle hooks and ten built-in behaviours, wired into the agent loop; the tool catalogue, provider fallback and context engine are still open |
-| 3 — Workforce (bots, swarms, subagents, groups) | **groups and capability mesh done** — 45 group routes and 12 capability-mesh routes, with the storage, the tree cycle check and the tests; the swarm/bot gaps and the subagent control plane are still open |
+| 3 — Workforce (bots, swarms, subagents, groups) | **done** — 45 group routes, 12 capability-mesh routes and 57 bot/swarms/subagent routes (capabilities, model configuration, routines, the organisation chart, swarm execution and incidents, and the subagent control plane) |
 | 4 — Workflow, project, completion engines | **workflows and projects done** — 50 workflow routes (plans, versions, diffs, runs, the run state machine, triggers, quarantine, worktrees) and 57 project routes (constitution, decisions, locks, lock requests, handoffs, conflicts, checkpoints, epistemics, approvals, crew, presence, journal, goals, trajectories); the completion-scope engine is still open |
 | 5 — Memory and knowledge | **cognitive tiers done** — episodic, semantic, procedural, working and prospective tiers with consolidation, recall, reconcile, import/export and the fact lifecycle; the knowledge lake and the code index are still open |
 | 6 — Protocols, skills, extensions, peer network (channels excluded by request) | **skills done** — the catalogue, installation, custom skills with revision history and rollback, tiers, proposals, the curator, the workshop evolution loop and the graph; the MCP gateway, A2A, the extensions and the peer network are still open |
-| 7 — Governance, safety, evals, self-improvement | not started |
+| 7 — Governance, safety, evals, self-improvement | **operations surface done** — readiness, metrics, resources, the event loop, integration health, reliability, advice, context windows, the network view, the security audit, the system monitor, the console, notifications, benchmarks, credentials and the feature listing; the policy engine, the deliberation stack and the RSI surfaces are still open |
 | 8 — Production operations and the real frontend | not started |
 | 9 — Hardening, conformance, release | not started |
 
-**Measured coverage:** 962 Alpha routes · 382 Phoenix routes · 314 covered (32.6%).
+**Measured coverage:** 962 Alpha routes · 488 Phoenix routes · 412 covered (42.8%).
 
 ---
 
@@ -33,9 +33,9 @@ joins it against Phoenix's registrations:
 | Metric | Value |
 |---|---:|
 | Alpha routes (method + path pairs, including 3 WebSocket routes) | **962** |
-| Phoenix routes | **382** |
-| Covered by an equivalent Phoenix route | **314 (32.6%)** |
-| Missing | 648 (of which 31 are retired on purpose) |
+| Phoenix routes | **488** |
+| Covered by an equivalent Phoenix route | **412 (42.8%)** |
+| Missing | 550 (of which 31 are retired on purpose) |
 
 The ledger in `contracts/alpha-parity.md` accounts for all 962 Alpha routes: 550 in the parity
 core (Tier A, 204 covered), 381 extended (Tier B, 10 covered), and 31 retired with a recorded

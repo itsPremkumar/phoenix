@@ -183,9 +183,7 @@ impl Store {
     }
 
     /// Read the notification preferences.
-    pub async fn list_notification_preferences(
-        &self,
-    ) -> Result<Vec<NotificationPreferenceRow>> {
+    pub async fn list_notification_preferences(&self) -> Result<Vec<NotificationPreferenceRow>> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {

@@ -12,3 +12,4 @@ pub mod projects;
 pub mod skills;
 pub mod threads;
 pub mod workflows;
+pub mod workforce;

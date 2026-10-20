@@ -67,18 +67,15 @@ impl Client {
             .next()
             .unwrap()
             .to_string();
-        (
-            Self { app, cookie },
-            store,
-            directory,
-        )
+        (Self { app, cookie }, store, directory)
     }
 
     async fn send(&self, request: Request<Body>) -> axum::response::Response {
         let (mut parts, body) = request.into_parts();
-        parts
-            .headers
-            .insert(header::COOKIE, header::HeaderValue::from_str(&self.cookie).unwrap());
+        parts.headers.insert(
+            header::COOKIE,
+            header::HeaderValue::from_str(&self.cookie).unwrap(),
+        );
         self.app
             .clone()
             .oneshot(Request::from_parts(parts, body))
@@ -183,7 +180,9 @@ async fn a_notification_is_created_read_and_cleared() {
     let body = body_json(unread).await;
     assert_eq!(body["unread"], json!(1));
 
-    let read = client.post(&format!("/api/notifications/{id}/read"), json!({})).await;
+    let read = client
+        .post(&format!("/api/notifications/{id}/read"), json!({}))
+        .await;
     assert_eq!(read.status(), StatusCode::OK);
 
     let unread = client.get("/api/notifications/unread-count").await;
@@ -191,7 +190,9 @@ async fn a_notification_is_created_read_and_cleared() {
     assert_eq!(body["unread"], json!(0));
 
     // A second read of the same notification is a not-found.
-    let again = client.post(&format!("/api/notifications/{id}/read"), json!({})).await;
+    let again = client
+        .post(&format!("/api/notifications/{id}/read"), json!({}))
+        .await;
     assert_eq!(again.status(), StatusCode::NOT_FOUND);
 }
 
@@ -262,7 +263,10 @@ async fn a_credential_request_is_recorded_and_supplied() {
 async fn input_polish_normalises_without_inventing() {
     let (client, _store, _dir) = Client::new().await;
     let polished = client
-        .post("/api/input-polish", json!({"text": "  hello   \n\nworld  "}))
+        .post(
+            "/api/input-polish",
+            json!({"text": "  hello   \n\nworld  "}),
+        )
         .await;
     assert_eq!(polished.status(), StatusCode::OK);
     let body = body_json(polished).await;

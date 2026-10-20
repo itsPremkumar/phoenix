@@ -10,6 +10,7 @@ pub mod store;
 pub mod threads;
 pub mod workflow;
 pub mod workforce;
+pub mod workforce_surface;
 
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
@@ -50,4 +51,7 @@ pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, SwarmRow,
     SwarmStrategy, WorkforceEventRow,
+};
+pub use workforce_surface::{
+    BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,
 };

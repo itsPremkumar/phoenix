@@ -85,55 +85,55 @@
 - POST | /api/benchmarks/suites/{name}/run | B | covered | 
 - GET | /api/bots | A | covered | 
 - POST | /api/bots | A | covered | 
-- GET | /api/bots/departments | A | pending | 1
-- GET | /api/bots/events | A | pending | 1
-- POST | /api/bots/generate-org | A | pending | 1
+- GET | /api/bots/departments | A | covered | 
+- GET | /api/bots/events | A | covered | 
+- POST | /api/bots/generate-org | A | covered | 
 - POST | /api/bots/handoff | A | pending | 1
-- GET | /api/bots/health/overview | A | pending | 1
+- GET | /api/bots/health/overview | A | covered | 
 - GET | /api/bots/kill-switch | A | covered | 
 - POST | /api/bots/kill-switch | A | covered | 
-- GET | /api/bots/organization-chart | A | pending | 1
-- POST | /api/bots/quality-gate/verify | A | pending | 1
+- GET | /api/bots/organization-chart | A | covered | 
+- POST | /api/bots/quality-gate/verify | A | covered | 
 - POST | /api/bots/route-task | A | pending | 1
-- POST | /api/bots/select | A | pending | 1
-- GET | /api/bots/templates | A | pending | 1
-- POST | /api/bots/work-discovery/match | A | pending | 1
+- POST | /api/bots/select | A | covered | 
+- GET | /api/bots/templates | A | covered | 
+- POST | /api/bots/work-discovery/match | A | covered | 
 - GET | /api/bots/working | A | pending | 1
 - GET | /api/bots/{name} | A | covered | 
 - PATCH | /api/bots/{name} | A | covered | 
-- GET | /api/bots/{name}/capabilities | A | pending | 1
-- PUT | /api/bots/{name}/capabilities | A | pending | 1
-- GET | /api/bots/{name}/chat | A | pending | 1
+- GET | /api/bots/{name}/capabilities | A | covered | 
+- PUT | /api/bots/{name}/capabilities | A | covered | 
+- GET | /api/bots/{name}/chat | A | covered | 
 - POST | /api/bots/{name}/claim | A | pending | 1
-- POST | /api/bots/{name}/clone | A | pending | 1
-- POST | /api/bots/{name}/clone-engine | A | pending | 1
+- POST | /api/bots/{name}/clone | A | covered | 
+- POST | /api/bots/{name}/clone-engine | A | covered | 
 - GET | /api/bots/{name}/companies | A | pending | 1
 - POST | /api/bots/{name}/dm | A | covered | 
-- GET | /api/bots/{name}/dm-schema | A | pending | 1
-- POST | /api/bots/{name}/ensure | A | pending | 1
-- POST | /api/bots/{name}/escalate | A | pending | 1
-- POST | /api/bots/{name}/evolve | A | pending | 1
-- GET | /api/bots/{name}/groups | A | pending | 1
+- GET | /api/bots/{name}/dm-schema | A | covered | 
+- POST | /api/bots/{name}/ensure | A | covered | 
+- POST | /api/bots/{name}/escalate | A | covered | 
+- POST | /api/bots/{name}/evolve | A | covered | 
+- GET | /api/bots/{name}/groups | A | covered | 
 - POST | /api/bots/{name}/heartbeat | A | covered | 
 - GET | /api/bots/{name}/inbox | A | covered | 
 - POST | /api/bots/{name}/inbox/{delivery_id}/ack | A | covered | 
-- POST | /api/bots/{name}/match | A | pending | 1
-- GET | /api/bots/{name}/mode | A | pending | 1
-- DELETE | /api/bots/{name}/model-config | A | pending | 1
-- GET | /api/bots/{name}/model-config | A | pending | 1
-- PUT | /api/bots/{name}/model-config | A | pending | 1
-- POST | /api/bots/{name}/model-config/preview | A | pending | 1
+- POST | /api/bots/{name}/match | A | covered | 
+- GET | /api/bots/{name}/mode | A | covered | 
+- DELETE | /api/bots/{name}/model-config | A | covered | 
+- GET | /api/bots/{name}/model-config | A | covered | 
+- PUT | /api/bots/{name}/model-config | A | covered | 
+- POST | /api/bots/{name}/model-config/preview | A | covered | 
 - POST | /api/bots/{name}/pause | A | covered | 
-- GET | /api/bots/{name}/performance | A | pending | 1
+- GET | /api/bots/{name}/performance | A | covered | 
 - GET | /api/bots/{name}/projects | A | pending | 1
-- POST | /api/bots/{name}/record-task | A | pending | 1
+- POST | /api/bots/{name}/record-task | A | covered | 
 - POST | /api/bots/{name}/resume | A | covered | 
-- GET | /api/bots/{name}/routines | A | pending | 1
-- POST | /api/bots/{name}/routines | A | pending | 1
-- DELETE | /api/bots/{name}/routines/{routine_name} | A | pending | 1
-- POST | /api/bots/{name}/smoke | A | pending | 1
-- POST | /api/bots/{name}/soul/backfill | A | pending | 1
-- POST | /api/bots/{name}/workflow | A | pending | 1
+- GET | /api/bots/{name}/routines | A | covered | 
+- POST | /api/bots/{name}/routines | A | covered | 
+- DELETE | /api/bots/{name}/routines/{routine_name} | A | covered | 
+- POST | /api/bots/{name}/smoke | A | covered | 
+- POST | /api/bots/{name}/soul/backfill | A | covered | 
+- POST | /api/bots/{name}/workflow | A | covered | 
 - GET | /api/capability-mesh/calibration | B | covered | 
 - GET | /api/capability-mesh/capability | B | covered | 
 - POST | /api/capability-mesh/compose | B | pending | 
@@ -765,22 +765,22 @@
 - PUT | /api/skills/{skill_name} | A | covered | 
 - POST | /api/skills/{skill_name}/pin | A | covered | 
 - POST | /api/skills/{skill_name}/restore | A | covered | 
-- GET | /api/subagents | B | pending | 
-- POST | /api/subagents | B | pending | 
-- GET | /api/subagents/control | B | pending | 
-- POST | /api/subagents/control/adopt | B | pending | 
-- POST | /api/subagents/control/promote | B | pending | 
-- POST | /api/subagents/control/spawn | B | pending | 
-- GET | /api/subagents/control/{subagent_id} | B | pending | 
-- POST | /api/subagents/control/{subagent_id}/cancel | B | pending | 
-- POST | /api/subagents/control/{subagent_id}/checkpoint | B | pending | 
-- POST | /api/subagents/control/{subagent_id}/heartbeat | B | pending | 
-- POST | /api/subagents/control/{subagent_id}/replace | B | pending | 
-- GET | /api/subagents/control/{subagent_id}/result | B | pending | 
-- POST | /api/subagents/plan | B | pending | 
+- GET | /api/subagents | B | covered | 
+- POST | /api/subagents | B | covered | 
+- GET | /api/subagents/control | B | covered | 
+- POST | /api/subagents/control/adopt | B | covered | 
+- POST | /api/subagents/control/promote | B | covered | 
+- POST | /api/subagents/control/spawn | B | covered | 
+- GET | /api/subagents/control/{subagent_id} | B | covered | 
+- POST | /api/subagents/control/{subagent_id}/cancel | B | covered | 
+- POST | /api/subagents/control/{subagent_id}/checkpoint | B | covered | 
+- POST | /api/subagents/control/{subagent_id}/heartbeat | B | covered | 
+- POST | /api/subagents/control/{subagent_id}/replace | B | covered | 
+- GET | /api/subagents/control/{subagent_id}/result | B | covered | 
+- POST | /api/subagents/plan | B | covered | 
 - GET | /api/subagents/scenarios | B | pending | 
-- DELETE | /api/subagents/{name} | B | pending | 
-- PUT | /api/subagents/{name} | B | pending | 
+- DELETE | /api/subagents/{name} | B | covered | 
+- PUT | /api/subagents/{name} | B | covered | 
 - GET | /api/suggestions/config | A | covered | 
 - POST | /api/supervision/adopt | B | pending | 
 - GET | /api/supervision/anomalies | B | pending | 
@@ -790,27 +790,27 @@
 - POST | /api/supervision/recover | B | pending | 
 - GET | /api/swarms | A | covered | 
 - POST | /api/swarms | A | covered | 
-- POST | /api/swarms/evaluate | A | pending | 1
-- GET | /api/swarms/governor/status | A | pending | 1
+- POST | /api/swarms/evaluate | A | covered | 
+- GET | /api/swarms/governor/status | A | covered | 
 - GET | /api/swarms/{swarm_id} | A | covered | 
 - POST | /api/swarms/{swarm_id}/cancel | A | covered | 
 - GET | /api/swarms/{swarm_id}/events | A | covered | 
-- GET | /api/swarms/{swarm_id}/events/stream | A | pending | 1
-- POST | /api/swarms/{swarm_id}/expand | A | pending | 1
-- GET | /api/swarms/{swarm_id}/incidents | A | pending | 1
-- GET | /api/swarms/{swarm_id}/leader | A | pending | 1
-- GET | /api/swarms/{swarm_id}/memory | A | pending | 1
+- GET | /api/swarms/{swarm_id}/events/stream | A | covered | 
+- POST | /api/swarms/{swarm_id}/expand | A | covered | 
+- GET | /api/swarms/{swarm_id}/incidents | A | covered | 
+- GET | /api/swarms/{swarm_id}/leader | A | covered | 
+- GET | /api/swarms/{swarm_id}/memory | A | covered | 
 - GET | /api/swarms/{swarm_id}/messages | A | covered | 
 - POST | /api/swarms/{swarm_id}/messages | A | covered | 
-- GET | /api/swarms/{swarm_id}/metrics | A | pending | 1
+- GET | /api/swarms/{swarm_id}/metrics | A | covered | 
 - POST | /api/swarms/{swarm_id}/pause | A | covered | 
-- POST | /api/swarms/{swarm_id}/replan | A | pending | 1
+- POST | /api/swarms/{swarm_id}/replan | A | covered | 
 - POST | /api/swarms/{swarm_id}/resume | A | covered | 
 - POST | /api/swarms/{swarm_id}/run-async | A | pending | 1
-- POST | /api/swarms/{swarm_id}/step | A | pending | 1
+- POST | /api/swarms/{swarm_id}/step | A | covered | 
 - GET | /api/swarms/{swarm_id}/tasks/{task_id} | A | pending | 1
-- POST | /api/swarms/{swarm_id}/tasks/{task_id}/claim | A | pending | 1
-- POST | /api/swarms/{swarm_id}/tasks/{task_id}/complete | A | pending | 1
+- POST | /api/swarms/{swarm_id}/tasks/{task_id}/claim | A | covered | 
+- POST | /api/swarms/{swarm_id}/tasks/{task_id}/complete | A | covered | 
 - GET | /api/system/alerts | B | covered | 
 - GET | /api/system/capabilities | B | covered | 
 - GET | /api/system/history | B | covered | 
@@ -971,6 +971,6 @@
 - GET | /health/ready | B | pending | 
 
 # Totals
-# tier A: 550 routes, 329 covered
-# tier B: 381 routes, 23 covered
+# tier A: 550 routes, 374 covered
+# tier B: 381 routes, 38 covered
 # tier retired: 31 routes, 0 covered
