@@ -79,8 +79,168 @@ pub enum Command {
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Manage the scheduled jobs.
+    Cron(CronArgs),
+    /// Inspect and edit the workspace directive files.
+    Brain(BrainArgs),
+    /// Inspect the slash-command catalog.
+    Commands(CommandsArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix cron`.
+#[derive(Debug, Args)]
+pub struct CronArgs {
+    #[command(subcommand)]
+    pub command: CronSubcommand,
+}
+
+/// The `phoenix cron` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum CronSubcommand {
+    /// List the scheduled jobs.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one job and its recent runs.
+    Show {
+        /// The job id.
+        id: String,
+    },
+    /// Create a scheduled job.
+    Create {
+        /// A short name for the job.
+        #[arg(long)]
+        name: String,
+        /// The five-field cron expression: `minute hour day-of-month month day-of-week`.
+        #[arg(long)]
+        expression: String,
+        /// The IANA timezone the expression is evaluated in.
+        #[arg(long, default_value = "UTC")]
+        timezone: String,
+        /// The instruction the scheduled run sends to the agent.
+        #[arg(long)]
+        prompt: String,
+        /// Where to deliver the result, as `channel:target`.
+        #[arg(long)]
+        deliver_to: Option<String>,
+        /// The model the run should use.
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Change a scheduled job.
+    Update {
+        /// The job id.
+        id: String,
+        /// A new five-field cron expression.
+        #[arg(long)]
+        expression: Option<String>,
+        /// A new IANA timezone.
+        #[arg(long)]
+        timezone: Option<String>,
+        /// A new prompt.
+        #[arg(long)]
+        prompt: Option<String>,
+        /// A new name.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Delete a scheduled job.
+    Delete {
+        /// The job id.
+        id: String,
+    },
+    /// Enable a scheduled job.
+    Enable {
+        /// The job id.
+        id: String,
+    },
+    /// Disable a scheduled job.
+    Disable {
+        /// The job id.
+        id: String,
+    },
+    /// Report what the scheduler is doing.
+    Status,
+    /// Show when a schedule fires, without creating a job.
+    Preview {
+        /// The five-field cron expression.
+        expression: String,
+        /// The IANA timezone the expression is evaluated in.
+        #[arg(long, default_value = "UTC")]
+        timezone: String,
+        /// How many fire times to show.
+        #[arg(long, default_value_t = 3)]
+        count: usize,
+    },
+}
+
+/// Arguments for `phoenix brain`.
+#[derive(Debug, Args)]
+pub struct BrainArgs {
+    #[command(subcommand)]
+    pub command: BrainSubcommand,
+}
+
+/// The `phoenix brain` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum BrainSubcommand {
+    /// List the workspace directive files.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print one directive file.
+    Show {
+        /// The file name, for example `AGENTS.md`.
+        name: String,
+    },
+    /// Write the brain templates into the directory, without overwriting anything.
+    Seed,
+    /// List the backups of a directive file.
+    Backups {
+        /// The file name.
+        name: String,
+    },
+    /// List the proposals waiting for review.
+    Proposals,
+    /// Approve a proposal.
+    Approve {
+        /// The proposal id.
+        id: String,
+    },
+    /// Reject a proposal.
+    Reject {
+        /// The proposal id.
+        id: String,
+    },
+}
+
+/// Arguments for `phoenix commands`.
+#[derive(Debug, Args)]
+pub struct CommandsArgs {
+    #[command(subcommand)]
+    pub command: CommandsSubcommand,
+}
+
+/// The `phoenix commands` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum CommandsSubcommand {
+    /// List the slash commands.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one command.
+    Show {
+        /// The command name, without the leading slash.
+        name: String,
+    },
 }
 
 /// Arguments for `phoenix evolution`.

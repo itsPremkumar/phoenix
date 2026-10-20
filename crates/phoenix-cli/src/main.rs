@@ -7,10 +7,13 @@ mod app_server;
 mod app_server_client;
 mod artifacts;
 mod checkpoint;
+mod commands;
+mod cron;
 mod effects;
 mod apply;
 mod auth;
 mod board;
+mod brain;
 mod cli;
 mod doctor;
 mod evolution;
@@ -415,6 +418,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Cron(args)) => match cron::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Brain(args)) => match brain::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Commands(args)) => match commands::run(args) {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

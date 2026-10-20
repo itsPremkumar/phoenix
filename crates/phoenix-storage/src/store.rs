@@ -132,6 +132,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0027_side_effects",
         include_str!("../../../migrations/0027_side_effects.sql"),
     ),
+    (
+        "0028_cron_jobs",
+        include_str!("../../../migrations/0028_cron_jobs.sql"),
+    ),
+    (
+        "0029_brain",
+        include_str!("../../../migrations/0029_brain.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

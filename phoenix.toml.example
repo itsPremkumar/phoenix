@@ -295,3 +295,50 @@ require_approval = true
 # private conversation history must not be used for optimization without an explicit
 # authorization.
 allow_session_history = false
+# -- The wall-clock scheduler ----------------------------------------
+# Phoenix stored cron-shaped rows for a long time but nothing ever evaluated them, so a
+# "scheduled" job was an inert row. The scheduler makes those rows real: it evaluates the
+# expression, creates a thread, and runs the prompt through the same agent loop an
+# operator would drive. A scheduled job has no privileged path.
+[scheduler]
+# Run the scheduler loop. Off by default: a scheduled job runs unattended.
+enabled = false
+# How often the scheduler looks for a job that is due.
+tick_seconds = 30
+# The timezone a job uses when it does not name one.
+timezone = "UTC"
+# How many jobs may run at the same time.
+max_concurrent_jobs = 4
+# The wall-clock budget for one scheduled run, in seconds.
+run_timeout_secs = 3600
+# Fire the runs that were missed while Phoenix was stopped. Off by default: a workspace
+# that was closed for a week should not wake up and run a week of backlog.
+catch_up = false
+
+# -- The workspace directive files ----------------------------------
+# The brain files shape how the agent behaves. Three are injected in full on every turn
+# (SOUL.md, USER.md, AGENTS.md); the rest appear in the prompt only as an index and are
+# loaded on demand through the `load_brain_file` tool. Every file declares what it owns
+# in a `> **Owns:**` header.
+[brain]
+# Load the brain files into the system prompt.
+enabled = false
+# The brain directory, relative to the Phoenix state directory.
+root = "brain"
+core_files = ["SOUL.md", "USER.md", "AGENTS.md"]
+contextual_files = ["CODE.md", "TOOLS.md", "SECURITY.md", "MEMORY.md", "BOOT.md", "HEARTBEAT.md"]
+# The compiled preamble: the tool protocol and the response rules.
+preamble = "default"
+# The largest a brain file may be, in bytes.
+max_bytes_per_file = 262144
+# Write the brain templates into the directory when it is empty. Never overwrites a file
+# that already exists.
+seed_templates = true
+
+# -- The slash-command catalog --------------------------------------
+# A command is a named prompt the operator can invoke. The built-in commands are always
+# available; a user command with the same name replaces the built-in one.
+[commands]
+enabled = true
+# The command file, relative to the Phoenix state directory.
+path = "commands.toml"

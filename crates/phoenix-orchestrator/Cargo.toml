@@ -10,6 +10,7 @@ license.workspace = true
 async-trait.workspace = true
 phoenix-agent.workspace = true
 phoenix-core.workspace = true
+phoenix-cron.workspace = true
 phoenix-models.workspace = true
 phoenix-runtime.workspace = true
 phoenix-storage.workspace = true

@@ -87,6 +87,17 @@ pub enum EventKind {
     McpToolDiscovered,
     BudgetWarning,
     Cancelled,
+    /// A self-heal action was taken: a phantom tool call was corrected, a repetition was
+    /// broken, a provider rotation was continued.
+    SelfHeal,
+    /// A scheduled job fired.
+    CronFired,
+    /// A message arrived on or was delivered to a messaging channel.
+    ChannelMessage,
+    /// A decision was served from the decision cache.
+    DecisionCached,
+    /// A change to a workspace directive file was proposed.
+    BrainProposal,
     Error,
     Log,
 }
@@ -135,6 +146,11 @@ impl EventKind {
             EventKind::McpToolDiscovered => "mcp.tool_discovered",
             EventKind::BudgetWarning => "budget.warning",
             EventKind::Cancelled => "run.cancelled",
+            EventKind::SelfHeal => "self_heal",
+            EventKind::CronFired => "cron.fired",
+            EventKind::ChannelMessage => "channel.message",
+            EventKind::DecisionCached => "decision.cached",
+            EventKind::BrainProposal => "brain.proposal",
             EventKind::Error => "error",
             EventKind::Log => "log",
         }
@@ -183,6 +199,11 @@ impl EventKind {
             "mcp.tool_discovered" => EventKind::McpToolDiscovered,
             "budget.warning" => EventKind::BudgetWarning,
             "run.cancelled" => EventKind::Cancelled,
+            "self_heal" => EventKind::SelfHeal,
+            "cron.fired" => EventKind::CronFired,
+            "channel.message" => EventKind::ChannelMessage,
+            "decision.cached" => EventKind::DecisionCached,
+            "brain.proposal" => EventKind::BrainProposal,
             "error" => EventKind::Error,
             "log" => EventKind::Log,
             _ => return None,

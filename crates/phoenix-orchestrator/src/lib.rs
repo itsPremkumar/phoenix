@@ -2,6 +2,16 @@
 //!
 //! The scheduler arbitrates task claims and leases. Task execution remains owned by
 //! the agent runtime; a claim alone never marks a task complete.
+//!
+//! Two schedulers live here, and they are not the same thing:
+//!
+//! * [`task`] scheduling is **work-driven**: a worker claims the next ready task from
+//!   the goal graph and executes it.
+//! * [`scheduler`] scheduling is **time-driven**: a job fires when its cron expression
+//!   says so, and the job's prompt starts a turn.
+//!
+//! Both are durable, both are bounded, and neither grants a scheduled run a privileged
+//! path: a timed run goes through the same agent runtime as an interactive turn.
 
 use std::time::Duration;
 
@@ -16,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 pub mod acceptance;
 pub mod collaboration;
 pub mod flow;
+pub mod scheduler;
 pub mod guardian;
 
 pub use collaboration::{CollaborationError, CollaborationMode};

@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/phoenix-core",
     "crates/phoenix-config",
+    "crates/phoenix-cron",
+    "crates/phoenix-brain",
     "crates/phoenix-evolution",
     "crates/phoenix-identity",
     "crates/phoenix-security",
@@ -42,6 +44,8 @@ authors = ["Phoenix Contributors"]
 [workspace.dependencies]
 phoenix-core = { path = "crates/phoenix-core" }
 phoenix-config = { path = "crates/phoenix-config" }
+phoenix-cron = { path = "crates/phoenix-cron" }
+phoenix-brain = { path = "crates/phoenix-brain" }
 phoenix-evolution = { path = "crates/phoenix-evolution" }
 phoenix-identity = { path = "crates/phoenix-identity" }
 phoenix-security = { path = "crates/phoenix-security" }

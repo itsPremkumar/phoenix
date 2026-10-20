@@ -8,8 +8,10 @@ license.workspace = true
 
 [dependencies]
 phoenix-apply-patch.workspace = true
+phoenix-brain.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
+phoenix-cron.workspace = true
 phoenix-execpolicy.workspace = true
 phoenix-unified-exec.workspace = true
 phoenix-mcp.workspace = true

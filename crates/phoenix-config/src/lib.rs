@@ -102,6 +102,125 @@ pub struct Config {
     /// The webhook automations: the events that start a turn without an operator present.
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+    /// The wall-clock scheduler.
+    ///
+    /// Phoenix stored cron-shaped rows for a long time but never evaluated them, so a
+    /// scheduled job was inert. The scheduler makes those rows real: it evaluates the
+    /// expression, creates a thread, and runs the prompt through the same agent loop an
+    /// operator would drive.
+    #[serde(default)]
+    pub scheduler: SchedulerConfig,
+    /// The workspace directive files (the brain files).
+    #[serde(default)]
+    pub brain: BrainConfig,
+    /// The slash-command catalog.
+    #[serde(default)]
+    pub commands: CommandsConfig,
+}
+
+/// The wall-clock scheduler settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulerConfig {
+    /// Run the scheduler loop. Off by default: a scheduled job runs unattended.
+    #[serde(default)]
+    pub enabled: bool,
+    /// How often the scheduler looks for a job that is due.
+    #[serde(default = "default_scheduler_tick_seconds")]
+    pub tick_seconds: u64,
+    /// The timezone a job uses when it does not name one.
+    #[serde(default = "default_scheduler_timezone")]
+    pub timezone: String,
+    /// How many jobs may run at the same time.
+    #[serde(default = "default_scheduler_max_concurrency")]
+    pub max_concurrent_jobs: usize,
+    /// The wall-clock budget for one scheduled run, in seconds.
+    #[serde(default = "default_scheduler_run_timeout")]
+    pub run_timeout_secs: u64,
+    /// Fire the runs that were missed while Phoenix was stopped.
+    ///
+    /// Off by default: a workspace that was closed for a week should not wake up and run
+    /// a week of backlog.
+    #[serde(default)]
+    pub catch_up: bool,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tick_seconds: default_scheduler_tick_seconds(),
+            timezone: default_scheduler_timezone(),
+            max_concurrent_jobs: default_scheduler_max_concurrency(),
+            run_timeout_secs: default_scheduler_run_timeout(),
+            catch_up: false,
+        }
+    }
+}
+
+/// The workspace directive settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrainConfig {
+    /// Load the brain files into the system prompt. Off by default: an existing
+    /// installation that never opted in keeps its current prompt.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The brain directory, relative to the Phoenix state directory. Absolute paths are
+    /// accepted.
+    #[serde(default = "default_brain_root")]
+    pub root: PathBuf,
+    /// The files injected in full on every turn.
+    #[serde(default = "default_brain_core_files")]
+    pub core_files: Vec<String>,
+    /// The files offered to the agent as an index and loaded on demand.
+    #[serde(default = "default_brain_contextual_files")]
+    pub contextual_files: Vec<String>,
+    /// The compiled preamble: the tool protocol and the response rules.
+    #[serde(default = "default_brain_preamble")]
+    pub preamble: String,
+    /// The largest a brain file may be, in bytes.
+    #[serde(default = "default_brain_max_bytes")]
+    pub max_bytes_per_file: usize,
+    /// Write the brain templates into the brain directory when it is empty. Never
+    /// overwrites a file that already exists.
+    #[serde(default = "default_true")]
+    pub seed_templates: bool,
+}
+
+impl Default for BrainConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            root: default_brain_root(),
+            core_files: default_brain_core_files(),
+            contextual_files: default_brain_contextual_files(),
+            preamble: default_brain_preamble(),
+            max_bytes_per_file: default_brain_max_bytes(),
+            seed_templates: true,
+        }
+    }
+}
+
+/// The slash-command catalog settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandsConfig {
+    /// Offer the slash-command catalog.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The command file, relative to the Phoenix state directory.
+    #[serde(default = "default_commands_path")]
+    pub path: PathBuf,
+}
+
+impl Default for CommandsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: default_commands_path(),
+        }
+    }
 }
 
 /// Skill curation and runtime mutation settings.
@@ -652,6 +771,69 @@ impl Config {
     /// Validate cross-section references and security-critical settings.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
+        // The scheduler's own bounds.
+        if self.scheduler.enabled {
+            if self.scheduler.tick_seconds < 1 {
+                errs.push(ValidationError {
+                    path: "scheduler.tick_seconds".into(),
+                    message: "the scheduler tick must be at least one second".into(),
+                });
+            }
+            if self.scheduler.max_concurrent_jobs < 1 {
+                errs.push(ValidationError {
+                    path: "scheduler.max_concurrent_jobs".into(),
+                    message: "at least one scheduled job must be allowed to run".into(),
+                });
+            }
+            if self.scheduler.run_timeout_secs < 1 {
+                errs.push(ValidationError {
+                    path: "scheduler.run_timeout_secs".into(),
+                    message: "a scheduled run needs a time budget".into(),
+                });
+            }
+        }
+        // The brain files' roles must not overlap: a file that is both always-loaded and
+        // on-demand would be sent twice, or not at all, depending on which list won.
+        for name in &self.brain.core_files {
+            if self
+                .brain
+                .contextual_files
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(name))
+            {
+                errs.push(ValidationError {
+                    path: "brain.core_files".into(),
+                    message: format!(
+                        "{name:?} is listed as both a core and a contextual brain file; a file \
+                         has exactly one role"
+                    ),
+                });
+            }
+        }
+        if self.brain.enabled && self.brain.core_files.is_empty() {
+            errs.push(ValidationError {
+                path: "brain.core_files".into(),
+                message: "at least one brain file must be loaded on every turn".into(),
+            });
+        }
+        // The approval policy is a closed set: an unknown spelling must not silently
+        // behave like `ask` after the operator asked for something else.
+        match self.agent.approval_policy.as_str() {
+            "ask" | "auto_session" | "auto_always" => {}
+            other => errs.push(ValidationError {
+                path: "agent.approval_policy".into(),
+                message: format!(
+                    "{other:?} is not an approval policy; use `ask`, `auto_session` or \
+                     `auto_always`"
+                ),
+            }),
+        }
+        if self.tools.tool_search_max_results < 1 {
+            errs.push(ValidationError {
+                path: "tools.tool_search_max_results".into(),
+                message: "the tool search must return at least one result".into(),
+            });
+        }
         // Identity settings.
         if self.auth.enabled {
             if self.auth.session_cookie.trim().is_empty() {
@@ -1326,6 +1508,20 @@ pub struct ToolsConfig {
     /// least two models: a mixture of one is just a call.
     #[serde(default)]
     pub mixture_models: Vec<String>,
+    /// Send only the core tool schemas with each request.
+    ///
+    /// Every tool schema costs tokens on every request, whether or not the model uses the
+    /// tool. With this on, a small core set is always sent and the rest is discovered on
+    /// demand through the `tool_search` tool. Off by default: it changes what the model
+    /// can see, and that change should be deliberate.
+    #[serde(default)]
+    pub lazy_tools: bool,
+    /// The tools that are always sent. Empty means the built-in core set.
+    #[serde(default)]
+    pub core_tools: Vec<String>,
+    /// How many tools `tool_search` returns at once.
+    #[serde(default = "default_tool_search_max_results")]
+    pub tool_search_max_results: usize,
 }
 
 /// The webhook automations.
@@ -1372,6 +1568,9 @@ impl Default for ToolsConfig {
             research_model: None,
             checkpoints: false,
             mixture_models: Vec::new(),
+            lazy_tools: false,
+            core_tools: Vec::new(),
+            tool_search_max_results: default_tool_search_max_results(),
         }
     }
 }
@@ -1405,6 +1604,15 @@ pub struct AgentConfig {
     /// How many of the most recent messages survive compaction untouched.
     #[serde(default = "default_compaction_keep_recent")]
     pub compaction_keep_recent: usize,
+    /// How an approval-required tool call is decided: `ask` parks the call for the
+    /// operator, `auto_session` approves it once per session for that command shape, and
+    /// `auto_always` approves it outright within the policy's limits.
+    ///
+    /// A `forbidden` execpolicy rule and a denied tool still win in every mode: this
+    /// setting decides who answers the question "may this run?", never "may this run at
+    /// all?".
+    #[serde(default = "default_approval_policy")]
+    pub approval_policy: String,
 }
 
 impl Default for AgentConfig {
@@ -1419,6 +1627,7 @@ impl Default for AgentConfig {
             budget: Budget::default(),
             compaction_threshold: default_compaction_threshold(),
             compaction_keep_recent: default_compaction_keep_recent(),
+            approval_policy: default_approval_policy(),
         }
     }
 }
@@ -1724,6 +1933,67 @@ fn default_web_search_backend() -> String {
 
 fn default_tui_theme() -> String {
     "default".into()
+}
+
+fn default_scheduler_tick_seconds() -> u64 {
+    30
+}
+
+fn default_scheduler_timezone() -> String {
+    "UTC".into()
+}
+
+fn default_scheduler_max_concurrency() -> usize {
+    4
+}
+
+fn default_scheduler_run_timeout() -> u64 {
+    3600
+}
+
+fn default_brain_root() -> PathBuf {
+    PathBuf::from("brain")
+}
+
+fn default_brain_core_files() -> Vec<String> {
+    ["SOUL.md", "USER.md", "AGENTS.md"]
+        .iter()
+        .map(|name| name.to_string())
+        .collect()
+}
+
+fn default_brain_contextual_files() -> Vec<String> {
+    [
+        "CODE.md",
+        "TOOLS.md",
+        "SECURITY.md",
+        "MEMORY.md",
+        "BOOT.md",
+        "HEARTBEAT.md",
+    ]
+    .iter()
+    .map(|name| name.to_string())
+    .collect()
+}
+
+fn default_brain_preamble() -> String {
+    "default".into()
+}
+
+fn default_brain_max_bytes() -> usize {
+    256 * 1024
+}
+
+fn default_commands_path() -> PathBuf {
+    PathBuf::from("commands.toml")
+}
+
+fn default_tool_search_max_results() -> usize {
+    5
+}
+
+fn default_approval_policy() -> String {
+    "ask".into()
 }
 
 /// Errors raised during configuration loading.

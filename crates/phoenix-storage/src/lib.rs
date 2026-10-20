@@ -1,7 +1,9 @@
 pub mod artifacts;
 pub mod board;
+pub mod brain;
 pub mod capability;
 pub mod cognitive;
+pub mod cron;
 pub mod effects;
 pub mod evolution;
 pub mod groups;
@@ -18,8 +20,10 @@ pub mod workforce;
 pub mod workforce_surface;
 
 pub use board::BoardMessage;
+pub use brain::{BrainFileRow, BrainProposalRow, NewBrainProposal};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,

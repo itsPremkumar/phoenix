@@ -201,6 +201,88 @@ pub fn report(config: &Config) -> Vec<Feature> {
         },
     });
 
+    // The wall-clock scheduler.
+    features.push(Feature {
+        name: "scheduler",
+        state: if config.scheduler.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "scheduler.enabled",
+        note: format!(
+            "the scheduler ticks every {}s in {} and runs at most {} job(s) at a time",
+            config.scheduler.tick_seconds,
+            config.scheduler.timezone,
+            config.scheduler.max_concurrent_jobs
+        ),
+    });
+
+    // The workspace directive files.
+    let brain_root = phoenix_brain::resolve_root(&config.brain.root);
+    let brain_files = if brain_root.is_dir() {
+        std::fs::read_dir(&brain_root)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry
+                            .file_name()
+                            .to_str()
+                            .is_some_and(|name| name.ends_with(".md"))
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    features.push(Feature {
+        name: "brain",
+        state: if !config.brain.enabled {
+            FeatureState::Available
+        } else if brain_files == 0 {
+            FeatureState::Unavailable
+        } else {
+            FeatureState::Enabled
+        },
+        control: "brain.enabled",
+        note: format!(
+            "{} directive file(s) in {}",
+            brain_files,
+            brain_root.display()
+        ),
+    });
+
+    // The slash-command catalog.
+    let command_path = phoenix_brain::resolve_root(&config.commands.path);
+    features.push(Feature {
+        name: "commands",
+        state: if !config.commands.enabled {
+            FeatureState::Available
+        } else {
+            FeatureState::Enabled
+        },
+        control: "commands.enabled",
+        note: format!("the catalog is read from {}", command_path.display()),
+    });
+
+    // The tool tiering.
+    features.push(Feature {
+        name: "tool_tiering",
+        state: if config.tools.lazy_tools {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "tools.lazy_tools",
+        note: if config.tools.lazy_tools {
+            "only the core tool schemas are sent; the rest are found with `tool_search`".into()
+        } else {
+            "every tool schema is sent with every request".into()
+        },
+    });
+
     // The OTLP export.
     features.push(Feature {
         name: "otel",

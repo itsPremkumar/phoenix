@@ -1,12 +1,16 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod brain_tools;
 pub mod capability;
+pub mod catalog;
 pub mod code_index;
+pub mod cron_tool;
 pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
 pub mod syntax_guard;
+pub mod tool_search;
 pub mod web_search;
 pub use lifecycle::{
     ApprovalState, InvocationContext, ToolCallResult, ToolInvocation, ToolOutcome,
@@ -131,6 +135,29 @@ pub struct ToolPolicyConfig {
     /// The directory research reports are written under. Defaults to the first workspace root's
     /// `.phoenix/outputs` directory.
     pub research_output_root: Option<PathBuf>,
+    /// The directory holding the workspace directive files. The `load_brain_file` tool is
+    /// advertised only when there is one.
+        pub brain_root: Option<PathBuf>,
+    /// Whether the scheduler's `cron_manage` tool is advertised.
+        pub scheduler_enabled: bool,
+    /// The timezone a scheduled job uses when it does not name one.
+    pub scheduler_timezone: String,
+    /// Send only the core tool schemas with each request.
+        pub lazy_tools: bool,
+    /// The tools that are always sent. Empty means the built-in core set.
+        pub core_tools: Vec<String>,
+    /// How many tools `tool_search` returns at once.
+    pub tool_search_max_results: usize,
+}
+
+/// The default timezone a scheduled job uses.
+fn default_scheduler_timezone() -> String {
+    "UTC".into()
+}
+
+/// The default number of tools `tool_search` returns at once.
+fn default_tool_search_max_results() -> usize {
+    5
 }
 
 impl ToolPolicyConfig {
@@ -348,6 +375,23 @@ pub struct ToolRegistry {
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
+    /// The directory holding the workspace directive files.
+    brain_root: Option<PathBuf>,
+    /// The tools the model has discovered through `tool_search` in this session.
+    ///
+    /// Shared by every clone of the registry, so a tool found in one turn stays callable
+    /// for the rest of the session.
+    active_extended: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Whether the scheduler's `cron_manage` tool is available.
+    scheduler_enabled: bool,
+    /// The timezone a scheduled job uses when it does not name one.
+    scheduler_timezone: String,
+    /// Send only the core tool schemas with each request.
+    lazy_tools: bool,
+    /// The tools that are always sent. Empty means the built-in core set.
+    core_tools: Vec<String>,
+    /// How many tools `tool_search` returns at once.
+    tool_search_max_results: usize,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
 }
@@ -395,6 +439,15 @@ impl ToolRegistry {
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
+            brain_root: config.brain_root.clone(),
+            active_extended: Arc::new(std::sync::Mutex::new(
+                std::collections::HashSet::new(),
+            )),
+            scheduler_enabled: config.scheduler_enabled,
+            scheduler_timezone: config.scheduler_timezone.clone(),
+            lazy_tools: config.lazy_tools,
+            core_tools: config.core_tools.clone(),
+            tool_search_max_results: config.tool_search_max_results,
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
         })
@@ -596,6 +649,20 @@ impl ToolRegistry {
                 .with_categories(&["shell", "process"]),
             );
         }
+        // The directive files. The loader is advertised only when there is a brain
+        // directory: advertising a tool that cannot work is worse than not advertising it.
+        if config.brain_root.is_some() {
+            specs.push(crate::brain_tools::brain_file_spec());
+        }
+        // The scheduler. It mutates the job store, so it is opt-in and it needs a store.
+        if config.scheduler_enabled && config.store.is_some() {
+            specs.push(crate::cron_tool::cron_manage_spec());
+        }
+        // The discovery tool is always available when tiering is on: without it the model
+        // cannot reach a tool whose schema was withheld.
+        if config.lazy_tools {
+            specs.push(crate::tool_search::tool_search_spec());
+        }
         // `[tools] default_timeout_ms` and `default_max_output_bytes` are hard upper bounds on
         // every built-in, so operators can tighten budgets without editing tool code.
         for spec in &mut specs {
@@ -629,6 +696,15 @@ impl ToolRegistry {
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
+            brain_root: config.brain_root.clone(),
+            active_extended: Arc::new(std::sync::Mutex::new(
+                std::collections::HashSet::new(),
+            )),
+            scheduler_enabled: config.scheduler_enabled,
+            scheduler_timezone: config.scheduler_timezone.clone(),
+            lazy_tools: config.lazy_tools,
+            core_tools: config.core_tools.clone(),
+            tool_search_max_results: config.tool_search_max_results,
             specs,
             plugins: std::collections::HashMap::new(),
         })
@@ -825,6 +901,34 @@ impl ToolRegistry {
             })
             .cloned()
             .collect()
+    }
+
+    /// The tools a single request should carry.
+    ///
+    /// With tiering off this is every advertised tool. With tiering on it is the core set
+    /// plus whatever the model has already discovered through `tool_search`.
+    pub fn specs_for_request(&self) -> Vec<ToolSpec> {
+        let active = self
+            .active_extended
+            .lock()
+            .map(|set| set.clone())
+            .unwrap_or_default();
+        crate::catalog::select_specs(
+            &self.specs(),
+            &active,
+            self.lazy_tools,
+            &self.core_tools,
+        )
+    }
+
+    /// The system-prompt section that explains the tiering and lists the extended tools.
+    ///
+    /// It is empty when tiering is off, so a workspace that did not opt in pays nothing.
+    pub fn tool_access_prompt(&self, headless: bool) -> String {
+        if !self.lazy_tools {
+            return String::new();
+        }
+        crate::catalog::tool_access_prompt(headless)
     }
 
     /// Effective authorization for one invocation: the operator policy, focused or tightened by
@@ -1128,6 +1232,47 @@ impl ToolRegistry {
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
+            "tool_search" => {
+                let query = arguments
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let limit = arguments
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(self.tool_search_max_results);
+                crate::tool_search::execute_tool_search(
+                    &self.specs,
+                    query,
+                    limit,
+                    &self.active_extended,
+                )
+            }
+            "load_brain_file" => {
+                let Some(root) = self.brain_root.as_ref() else {
+                    return ToolOutput::error("no directive directory is configured");
+                };
+                let Some(name) = arguments.get("name").and_then(Value::as_str) else {
+                    return ToolOutput::error("required string argument `name` is missing");
+                };
+                crate::brain_tools::execute_load_brain_file(root, name)
+            }
+            "cron_manage" => {
+                let Some(store) = self.store.as_ref() else {
+                    return ToolOutput::error("no job store is configured");
+                };
+                let parsed = match crate::cron_tool::CronArguments::parse(arguments) {
+                    Ok(parsed) => parsed,
+                    Err(error) => return ToolOutput::error(error),
+                };
+                crate::cron_tool::execute_cron_manage(
+                    store,
+                    &parsed,
+                    &self.scheduler_timezone,
+                )
+                .await
+            }
             other if other.starts_with("mcp.") => {
                 match self.call_mcp_tool(other, arguments).await {
                     Ok(text) => ToolOutput::ok(text),

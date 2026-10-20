@@ -124,6 +124,36 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    // The wall-clock scheduler. A scheduled job runs through the same agent runtime as an
+    // interactive turn, so it has the same tools, the same budget and the same approval
+    // rules. It is off unless the operator turned it on.
+    let cron_worker = if config.scheduler.enabled {
+        let agent = phoenix_agent::AgentRunner::new(
+            store.clone(),
+            config.clone(),
+            models.clone(),
+            tools.clone(),
+        );
+        let settings = phoenix_orchestrator::scheduler::SchedulerSettings {
+            tick: Duration::from_secs(config.scheduler.tick_seconds.clamp(1, 3600)),
+            max_concurrency: config.scheduler.max_concurrent_jobs.clamp(1, 32),
+            run_timeout: Duration::from_secs(config.scheduler.run_timeout_secs.clamp(1, 86_400)),
+            catch_up: config.scheduler.catch_up,
+            max_catch_up_age: Duration::from_secs(3600),
+        };
+        let scheduler = phoenix_orchestrator::scheduler::CronScheduler::new(
+            store.clone(),
+            Arc::new(agent),
+            settings,
+        );
+        tracing::info!("the wall-clock scheduler is running");
+        let scheduler_shutdown = cancellation.clone();
+        Some(tokio::spawn(async move {
+            scheduler.run(scheduler_shutdown).await;
+        }))
+    } else {
+        None
+    };
     let server = axum::serve(
         listener,
         phoenix_api::router_with_plugin_status(store, config, models, tools, plugin_statuses),
@@ -138,6 +168,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await;
     cancellation.cancel();
+    if let Some(worker) = cron_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "the scheduler task panicked");
+        }
+    }
     if let Some(worker) = subagent_worker {
         match worker.await {
             Ok(Ok((summary, concurrency))) => {

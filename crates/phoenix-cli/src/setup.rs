@@ -82,6 +82,14 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .first()
             .filter(|root| root.join(".git").exists())
             .cloned(),
+        brain_root: config.brain.enabled.then(|| {
+            phoenix_brain::resolve_root(&config.brain.root)
+        }),
+        scheduler_enabled: config.scheduler.enabled,
+        scheduler_timezone: config.scheduler.timezone.clone(),
+        lazy_tools: config.tools.lazy_tools,
+        core_tools: config.tools.core_tools.clone(),
+        tool_search_max_results: config.tools.tool_search_max_results,
         store: None,
         memory: None,
     })
