@@ -8,6 +8,7 @@ pub mod capability_mesh;
 pub mod checkpoints;
 pub mod evolution;
 pub mod groups;
+pub mod inventory;
 pub mod memory;
 pub mod operations;
 pub mod projects;

@@ -1,5 +1,6 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod capability;
 pub mod code_index;
 pub mod deep_research;
 pub mod lifecycle;
@@ -507,6 +508,8 @@ impl ToolRegistry {
         // The code index reads the workspace's sources, so it needs a workspace.
         if jail.is_some() {
             specs.push(code_index_spec());
+            // The capability tool reports what this workspace's runtime holds.
+            specs.push(crate::capability::capability_spec());
         }
         if jail.is_some() && !config.read_only {
             specs.push(
@@ -1096,6 +1099,7 @@ impl ToolRegistry {
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
             "code_index" => self.execute_code_index(arguments).await,
+            "capability" => self.execute_capability(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
@@ -1443,6 +1447,66 @@ impl ToolRegistry {
                 ToolOutput::ok(rendered.join("\n")).with_structured(structured)
             }
             Err(error) => ToolOutput::error(format!("image generation failed: {error}")),
+        }
+    }
+
+    /// Report what this runtime contains.
+    async fn execute_capability(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let action = object
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        let registries = self.capability_registries().await;
+        match action {
+            "list" => {
+                let structured = json!({
+                    "registries": registries.iter().map(|registry| registry.to_json()).collect::<Vec<_>>(),
+                });
+                let rendered = registries
+                    .iter()
+                    .map(|registry| {
+                        let count = match registry.count {
+                            Some(count) => count.to_string(),
+                            None => "unreadable".to_string(),
+                        };
+                        format!("{:<14} {:<12} {count}", registry.name, registry.health.as_str())
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ToolOutput::ok(rendered).with_structured(structured)
+            }
+            "describe" => {
+                let name = object.get("registry").and_then(Value::as_str).unwrap_or("").trim();
+                if name.is_empty() {
+                    return ToolOutput::error("`registry` is required to describe a registry");
+                }
+                match registries.iter().find(|registry| registry.name == name) {
+                    Some(registry) => {
+                        let structured = registry.to_json();
+                        ToolOutput::ok(registry.detail.clone()).with_structured(structured)
+                    }
+                    None => ToolOutput::error(format!("no registry named `{name}`")),
+                }
+            }
+            "health" => {
+                let degraded = registries
+                    .iter()
+                    .filter(|registry| registry.health != crate::capability::Health::Ok)
+                    .count();
+                let structured = json!({
+                    "registries": registries.iter().map(|registry| registry.to_json()).collect::<Vec<_>>(),
+                    "degraded": degraded,
+                });
+                ToolOutput::ok(format!(
+                    "{} registry/registries, {degraded} not healthy",
+                    registries.len()
+                ))
+                .with_structured(structured)
+            }
+            _ => ToolOutput::error("action must be list, describe, or health"),
         }
     }
 
@@ -3728,6 +3792,7 @@ mod tests {
                 "view_image",
                 "update_plan",
                 "code_index",
+                "capability",
                 "fs_write",
                 "apply_patch"
             ]
@@ -3809,7 +3874,8 @@ mod tests {
                 "fs_find",
                 "fs_grep",
                 "view_image",
-                "code_index"
+                "code_index",
+                "capability"
             ]
         );
         assert!(
@@ -5225,5 +5291,38 @@ mod tests {
         assert_eq!(symbols[0]["kind"], "function");
         assert_eq!(symbols[0]["doc"], "The answer.");
         assert!(symbols[0]["location"].as_str().unwrap().ends_with(":2"));
+    }
+
+    #[tokio::test]
+    async fn the_capability_tool_reports_what_the_runtime_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let output = registry.execute("capability", &json!({"action": "list"})).await;
+        assert!(!output.is_error, "{}", output.content);
+        let structured = output
+            .structured
+            .as_ref()
+            .expect("the inventory returns structured registries");
+        let registries = structured["registries"]
+            .as_array()
+            .expect("the registries are listed");
+        assert!(!registries.is_empty());
+        // A registry that could not be read reports a null count, never a zero.
+        let bots = registries
+            .iter()
+            .find(|registry| registry["registry"] == "bots")
+            .expect("the bot registry is reported");
+        assert!(bots["count"].is_null());
+        assert_eq!(bots["health"], "unavailable");
+
+        let output = registry
+            .execute("capability", &json!({"action": "describe", "registry": "tools"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("tool"));
+
+        let output = registry.execute("capability", &json!({"action": "health"})).await;
+        assert!(!output.is_error, "{}", output.content);
     }
 }

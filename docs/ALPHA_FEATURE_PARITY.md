@@ -200,7 +200,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | External Alpha | NOT_STARTED | See Peer network. |
 | Dashboard | PARTIAL | The console surface (`/api/console/*`) reports stats, runs, usage and insights. |
 | Vitals & reliability view | IMPLEMENTED | `/api/system/vitals` and `/api/ops/reliability`. |
-| Self-knowledge (self-inventory plane) | PARTIAL | `phoenix features` and the capability mesh report the inventory; the eleven-registry protocol is not. |
+| Self-knowledge (self-inventory plane) | PARTIAL | `GET /api/intelligence/inventory` and the `capability` tool report the tools, the skills, the MCP servers, the models, the bots, the capabilities, the mounted plugins, the memory and the goals. A registry that could not be read reports `count: null`, never `0`. The eleven-registry protocol and the `list`/`describe`/`health` split for every registry are not complete. |
 | Code index | IMPLEMENTED | The `code_index` tool answers a bounded symbol lookup: name, kind, signature, `path:line` and the one-line documentation above it. A function body is never returned. Rust, TypeScript, JavaScript, Python and Go are covered. |
 | Cognitive memory | PARTIAL | `crates/phoenix-storage/src/cognitive.rs` stores episodic, semantic, procedural, prospective and working memory. |
 | L1 capture observability | NOT_STARTED | — |
