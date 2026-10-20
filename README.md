@@ -79,10 +79,17 @@ What has landed so far:
 - **The persistent goal loop.** A goal outlives a turn: an auxiliary-model judge decides whether it is satisfied, and if it is not the agent takes another turn. The judge is fail-open, so a broken judge cannot end a goal that is not finished.
 - **Batch delegation.** A delegation may carry a batch of tasks. The tasks that share a group are reported together, and a failed child is reported rather than dropped.
 - **Execution environments.** The shell tools run in the local machine or in a container, behind one trait. A container is created once and reused, and its network is off unless the operator turns it on.
+- **External plugins.** A plugin that runs as its own process, not as a library in the server's address space. A `dylib` cannot be revoked once it is loaded; a process can be killed, and the tools it exposes go through the same policy as Phoenix's own. The catalog pins each entry by the SHA-256 of its source tree.
+- **The evaluation harnesses.** Not unit tests: experiments that measure properties nobody can see from the outside. The compaction recall harness takes a real transcript, generates questions about the region compaction is about to summarise away, compacts, and asks a fresh model the questions with only the post-compaction context. They run against the live system at `/api/diagnostics/evals`.
+- **A clarification tool.** The agent can ask the user a question and wait for the answer. The run parks the way an approval parks, and the operator's note on the decision *is* the answer.
+- **A web extractor.** A search that cannot be followed is a list of titles. The page is fetched, its HTML is reduced to readable text, and a URL that points at a private address is refused.
+- **A credential pool and an auxiliary routing chain.** A provider with one key has one point of failure, so the pool steps over the failing ones. Compaction, the approval reviewer and the goal judge are side tasks, not the conversation: they get their own route, and a failure in one cannot fail the turn.
 - **A React browser application.** Seven pages, a chat that streams over SSE instead of polling, and a login surface. It is built with `npm run build` in `apps/web` and served from disk, so a frontend rebuild does not need a server rebuild.
 - **The Agent Client Protocol.** `phoenix acp` speaks ACP over stdio, for editor integrations.
 
-The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models providers`, and the HTTP routes `/api/toolsets`, `/api/tools/visible`, `/api/sessions/search`, `/api/learning/graph`, `/api/jobs` and `/api/threads/{id}/goals`.
+The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models providers`, and the HTTP routes `/api/toolsets`, `/api/tools/visible`, `/api/sessions/search`, `/api/learning/graph`, `/api/jobs`, `/api/threads/{id}/goals` and `/api/diagnostics/evals`.
+
+The external plugins live in the plugin directory (`$PHOENIX_PLUGIN_DIR`, or `phoenix/plugins` under the Phoenix home). Each is a directory with a `plugin.toml` and a command that speaks the host protocol over stdio.
 
 ## Skill library and background learning
 
