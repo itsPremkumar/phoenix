@@ -193,6 +193,7 @@ pub fn router_with_plugin_status(
         .route("/api/learning/graph", get(list_learning_graph))
         .route("/api/sessions/search", get(search_sessions))
         .route("/api/jobs", get(list_jobs).post(create_job))
+        .route("/api/threads/{id}/goals", get(list_goal_loops).post(create_goal_loop))
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
         .route("/api/memory", get(search_memory).post(create_memory))
@@ -596,6 +597,65 @@ async fn create_job(State(state): State<AppState>, body: axum::Json<Value>) -> J
     };
     match state.scheduler().create_job(&request, None).await {
         Ok(job) => Json(json!({"data": job})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// The goal loops of a thread.
+async fn list_goal_loops(State(state): State<AppState>, Path(raw_id): Path<String>) -> Json<Value> {
+    let Ok(id) = ThreadId::from_str(&raw_id) else {
+        return Json(json!({"error": "invalid thread id"}));
+    };
+    match state.store.list_goal_loops(&id.to_string()).await {
+        Ok(goals) => Json(json!({"data": goals})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// Start a goal loop on a thread.
+async fn create_goal_loop(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    body: axum::Json<Value>,
+) -> Json<Value> {
+    let Ok(id) = ThreadId::from_str(&raw_id) else {
+        return Json(json!({"error": "invalid thread id"}));
+    };
+    let objective = body
+        .get("objective")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if objective.is_empty() {
+        return Json(json!({"error": "a goal requires an objective"}));
+    }
+    let acceptance: Vec<String> = body
+        .get("acceptance")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let max_turns = body
+        .get("max_turns")
+        .and_then(Value::as_u64)
+        .unwrap_or(8)
+        .clamp(1, 100) as u32;
+    match state
+        .store
+        .create_goal_loop(&id.to_string(), &objective, &acceptance, max_turns, None)
+        .await
+    {
+        Ok(goal_id) => match state.store.get_goal_loop(&goal_id).await {
+            Ok(Some(goal)) => Json(json!({"data": goal})),
+            _ => Json(json!({"data": {"id": goal_id}})),
+        },
         Err(error) => Json(json!({"error": error.public_message()})),
     }
 }

@@ -3,6 +3,7 @@ pub mod capability;
 pub mod cognitive;
 pub mod evolution;
 pub mod groups;
+pub mod goals;
 pub mod identity;
 pub mod operations;
 pub mod ownership;
@@ -24,6 +25,7 @@ pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
+pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,

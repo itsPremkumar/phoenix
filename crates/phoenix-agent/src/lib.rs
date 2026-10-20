@@ -87,6 +87,11 @@ const MAX_DELEGATION_INPUT_BYTES: usize = 8 * 1024;
 const MAX_OUTPUT_SCHEMA_BYTES: usize = 16 * 1024;
 /// The largest number of tasks one delegation batch may carry.
 const MAX_DELEGATION_BATCH: usize = 16;
+/// The hard cap on the turns one goal loop may take in a single call.
+///
+/// The goal's own budget is the real bound; this is the backstop that stops a goal which
+/// is never satisfied from spinning forever.
+const MAX_GOAL_LOOP_TURNS: usize = 32;
 const MAX_DELEGATION_OUTPUT_BYTES: usize = 16 * 1024;
 
 #[derive(Clone)]
@@ -1151,16 +1156,107 @@ impl AgentRunner {
     }
 
     /// Execute one user turn with a bounded, persisted model/tool loop.
+    ///
+    /// When the thread carries an active goal, the turn is repeated: an auxiliary-model
+    /// judge decides whether the goal is satisfied, and if it is not the loop continues with
+    /// a continuation prompt. The continuation is a normal user message, so the system
+    /// prompt stays byte-stable and the provider's prompt cache survives the loop.
     pub async fn execute_turn(&self, thread_id: ThreadId, content: &str) -> Result<MessageRow> {
-        let answer = self
-            .execute_turn_with_task_link(thread_id, content, None, CancellationToken::new())
-            .await?;
-        self.maybe_review_completed_turn(
-            thread_id,
-            content.to_string(),
-            extract_message_text(&answer.parts),
+        let mut content = content.to_string();
+        let mut last: Option<MessageRow> = None;
+        // The loop is bounded twice: by the goal's own turn budget and by this hard cap, so
+        // a goal that is never satisfied cannot spin forever.
+        for _ in 0..MAX_GOAL_LOOP_TURNS {
+            let answer = self
+                .execute_turn_with_task_link(thread_id, &content, None, CancellationToken::new())
+                .await?;
+            let text = extract_message_text(&answer.parts).unwrap_or_default();
+            self.maybe_review_completed_turn(thread_id, content.clone(), Some(text.clone()));
+            last = Some(answer);
+            let Some(goal) = self
+                .store
+                .active_goal_loop(&thread_id.to_string())
+                .await?
+            else {
+                break;
+            };
+            let judgement = self.judge_goal(&goal, &text).await;
+            // The deterministic acceptance check runs first: a criterion that names a command
+            // must pass before the judge may declare the goal done.
+            let (acceptance_met, _unmet) =
+                phoenix_storage::goals::check_acceptance(&goal.acceptance, &[]);
+            let state = self
+                .store
+                .record_goal_turn(
+                    &goal.id,
+                    goal.turns_used.saturating_add(1),
+                    None,
+                    &judgement,
+                    acceptance_met,
+                )
+                .await?;
+            if !state.is_active() {
+                break;
+            }
+            content = phoenix_storage::goals::build_continuation_prompt(
+                &goal.objective,
+                &goal.acceptance,
+                &text,
+            );
+        }
+        Ok(last.ok_or_else(|| {
+            PhoenixError::Internal("the turn produced no answer".to_string())
+        })?)
+    }
+
+    /// Ask the judge whether a goal is satisfied.
+    ///
+    /// A judge that cannot be reached continues the loop. A goal that ends because its
+    /// judge broke would look exactly like a goal that was satisfied, and the difference
+    /// matters.
+    async fn judge_goal(
+        &self,
+        goal: &phoenix_storage::GoalLoop,
+        answer: &str,
+    ) -> phoenix_storage::Judgement {
+        let model = match self.config.default_model.as_deref() {
+            Some(value) => self
+                .config
+                .resolve_model_id(value)
+                .unwrap_or_else(|| value.to_owned()),
+            None => {
+                return phoenix_storage::goals::parse_judgement("");
+            }
+        };
+        let prompt = phoenix_storage::goals::build_judge_prompt(
+            &goal.objective,
+            &goal.acceptance,
+            answer,
         );
-        Ok(answer)
+        let request = phoenix_models::ChatRequest::new(
+            model,
+            vec![
+                phoenix_core::Message::system(phoenix_storage::goals::JUDGE_SYSTEM_PROMPT),
+                phoenix_core::Message::user(prompt),
+            ],
+        )
+        .with_max_tokens(1024);
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            self.models.complete(&request),
+        )
+        .await
+        {
+            Ok(Ok(response)) => phoenix_storage::goals::parse_judgement(&response.content),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the goal judge failed; the loop continues");
+                phoenix_storage::goals::parse_judgement("")
+            }
+            Err(_) => {
+                tracing::warn!("the goal judge timed out; the loop continues");
+                phoenix_storage::goals::parse_judgement("")
+            }
+        }
     }
 
     /// The nudge counters for the learning loop.
