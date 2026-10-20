@@ -382,3 +382,25 @@ secret = "env:PHOENIX_WEBHOOK_SECRET"
 callback_url = ""
 allowed_users = []
 respond_to = "auto"
+# -- Provider settings ---------------------------------------------
+# A long context is mostly a stable prefix — the system prompt, the brain files, the
+# earlier turns. A provider that caches that prefix charges for it once and a fraction
+# on every reuse, which is what makes a large context window affordable.
+#
+# The cache TTL is deliberately conservative: a longer TTL keeps the cache alive on the
+# provider's servers during idle time, which is where cache billing runs away.
+#
+# `context_window` overrides the model's window and is what the compaction thresholds
+# are measured against. `vision_model` and `generation_model` run on the same provider
+# endpoint, so no second API key is needed.
+#
+# [[providers]]
+# id = "anthropic"
+# kind = "anthropic"
+# base_url = "https://api.anthropic.com"
+# api_key = "env:ANTHROPIC_API_KEY"
+# cache_enabled = true
+# cache_ttl_secs = 300
+# context_window = 200000
+# vision_model = "claude-sonnet-4-5"
+# generation_model = ""

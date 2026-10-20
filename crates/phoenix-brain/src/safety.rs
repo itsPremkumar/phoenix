@@ -278,12 +278,24 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn temp_root() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "phoenix-brain-safety-{}-{}",
+    /// A unique suffix for a temporary directory.
+    ///
+    /// The clock alone is not enough: Windows' system clock has a coarse resolution, so
+    /// two tests that start in the same tick would pick the same directory.
+    fn unique_suffix() -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        format!(
+            "{}-{}-{}",
             std::process::id(),
-            Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        ));
+            Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+            sequence
+        )
+    }
+
+    fn temp_root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("phoenix-brain-safety-{}", unique_suffix()));
         fs::create_dir_all(&dir).expect("temp dir");
         dir
     }

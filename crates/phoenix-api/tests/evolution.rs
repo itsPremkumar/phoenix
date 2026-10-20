@@ -139,6 +139,7 @@ impl Client {
             timeout_ms: 1_000,
             max_retries: 0,
             headers: Default::default(),
+            ..Default::default()
         });
         config.models.push(phoenix_config::ModelConfig {
             id: "mock-model".into(),

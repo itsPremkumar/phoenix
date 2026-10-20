@@ -40,6 +40,24 @@ pub struct AdapterConfig {
     pub timeout_ms: u64,
     pub max_retries: u32,
     pub headers: HashMap<String, String>,
+    /// Whether the provider's prompt cache is used.
+    ///
+    /// A long context is mostly a *stable prefix* — the system prompt, the brain files,
+    /// the earlier turns. A provider that caches that prefix charges for it once and a
+    /// fraction on every reuse, so a larger context window stays affordable.
+    pub cache_enabled: bool,
+    /// The provider's cache time-to-live, in seconds.
+    ///
+    /// This is the OpenRouter-style header TTL. It is deliberately conservative: a
+    /// longer TTL keeps the cache alive on the provider's servers during idle time,
+    /// which is where cache billing runs away.
+    pub cache_ttl_secs: u32,
+    /// The provider's context window, in tokens.
+    pub context_window: Option<u32>,
+    /// The model used for image analysis on this provider.
+    pub vision_model: Option<String>,
+    /// The model used for image generation on this provider.
+    pub generation_model: Option<String>,
 }
 
 impl AdapterConfig {
@@ -63,6 +81,11 @@ impl AdapterConfig {
             timeout_ms,
             max_retries,
             headers,
+            cache_enabled: true,
+            cache_ttl_secs: 300,
+            context_window: None,
+            vision_model: None,
+            generation_model: None,
         }
     }
 }
@@ -75,6 +98,16 @@ struct AdapterInner {
     api_key: SecretType,
     client: reqwest::Client,
     headers: HashMap<String, String>,
+    /// Whether the provider's prompt cache is used.
+    cache_enabled: bool,
+    /// The provider's cache time-to-live, in seconds.
+    cache_ttl_secs: u32,
+    /// The provider's context window, in tokens.
+    context_window: Option<u32>,
+    /// The model used for image analysis on this provider.
+    vision_model: Option<String>,
+    /// The model used for image generation on this provider.
+    generation_model: Option<String>,
 }
 
 /// A concrete provider adapter implementing [`ChatProvider`].
@@ -98,6 +131,11 @@ impl ProviderAdapter {
                 api_key: cfg.api_key,
                 client,
                 headers: cfg.headers,
+                cache_enabled: cfg.cache_enabled,
+                cache_ttl_secs: cfg.cache_ttl_secs,
+                context_window: cfg.context_window,
+                vision_model: cfg.vision_model,
+                generation_model: cfg.generation_model,
             }),
         })
     }
@@ -128,12 +166,25 @@ impl ProviderAdapter {
                     .header("x-api-key", self.inner.api_key.expose())
                     .header("anthropic-version", "2023-06-01")
                     .header("anthropic-dangerous-direct-browser-access", "true");
+                if self.inner.cache_enabled {
+                    // Anthropic's prompt caching is a beta feature and the header is what
+                    // turns it on.
+                    rb = rb.header("anthropic-beta", "prompt-caching-2024-07-31");
+                }
             }
             ProviderKind::OpenAiCompatible | ProviderKind::Ollama => {
                 if !self.inner.api_key.is_empty() {
                     rb = rb.header(
                         "Authorization",
                         format!("Bearer {}", self.inner.api_key.expose()),
+                    );
+                }
+                if self.inner.cache_enabled && self.inner.cache_ttl_secs > 0 {
+                    // OpenRouter exposes the cache TTL as a header. OpenAI itself caches
+                    // server-side and ignores the header, so sending it is harmless.
+                    rb = rb.header(
+                        "X-OpenRouter-Cache-TTL",
+                        self.inner.cache_ttl_secs.to_string(),
                     );
                 }
             }
@@ -275,10 +326,7 @@ impl ChatProvider for ProviderAdapter {
             ProviderKind::OpenAiCompatible => self.stream_openai(req).await,
             ProviderKind::Anthropic => self.stream_anthropic(req).await,
             ProviderKind::Ollama => self.stream_ollama(req).await,
-            ProviderKind::Gemini => Err(phoenix_core::PhoenixError::provider(
-                self.inner.id.clone(),
-                "gemini streaming is not implemented; use complete()",
-            )),
+            ProviderKind::Gemini => self.stream_gemini(req).await,
         }
     }
 
@@ -658,7 +706,17 @@ impl ProviderAdapter {
     ) -> PResult<Value> {
         let mut body = json!({ "model": req.model, "messages": messages });
         if let Some(sys) = system {
-            body["system"] = json!(sys);
+            if self.inner.cache_enabled {
+                // Anthropic's native prompt caching: the marker goes on the *last* block
+                // of the stable prefix, and the prefix is the system prompt plus the
+                // earlier turns. The marker is placed on the system block here; the
+                // caller has already put the stable prefix first.
+                body["system"] = json!([
+                    { "type": "text", "text": sys, "cache_control": { "type": "ephemeral" } }
+                ]);
+            } else {
+                body["system"] = json!(sys);
+            }
         }
         if !req.tools.is_empty() {
             body["tools"] = json!(req.tools.iter().map(anthropic_tool).collect::<Vec<Value>>());
@@ -1060,6 +1118,74 @@ impl ProviderAdapter {
 // ---------------------------------------------------------------------------
 
 impl ProviderAdapter {
+    /// Stream a Gemini response.
+    ///
+    /// Gemini's streaming endpoint is `streamGenerateContent?alt=sse`, so the frames are
+    /// server-sent events in the same shape as the OpenAI ones. The key travels in the
+    /// URL, so the endpoint helper adds it.
+    async fn stream_gemini(&self, req: ChatRequest) -> PResult<ChatStream> {
+        let body = self.to_gemini_request(&req)?;
+        let path = format!("/v1/models/{}:streamGenerateContent", req.model);
+        let url = self.endpoint(&path);
+        let mut rb = self
+            .inner
+            .client
+            .request(reqwest::Method::POST, format!("{url}&alt=sse"));
+        for (k, v) in &self.inner.headers {
+            rb = rb.header(k, v);
+        }
+        let resp = rb.json(&body).send().await.map_err(|e| {
+            phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
+        })?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(map_http_error(&self.inner.id, resp).await);
+        }
+        let provider = self.inner.id.clone();
+        let s = sse_data_lines(resp, &provider);
+        let st = stream! {
+            let mut buf = Box::pin(s);
+            while let Some(item) = buf.next().await {
+                let data = match item {
+                    Ok(d) => d,
+                    Err(e) => { yield Err(e); return; }
+                };
+                let v: Value = match serde_json::from_str(&data) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                let Some(candidate) = v["candidates"].as_array().and_then(|c| c.first()) else {
+                    continue;
+                };
+                let mut chunk = ChatChunk::default();
+                if let Some(parts) = candidate["content"]["parts"].as_array() {
+                    for part in parts {
+                        if let Some(text) = part["text"].as_str() {
+                            chunk.delta_text.push_str(text);
+                        }
+                    }
+                }
+                if let Some(fr) = candidate["finishReason"].as_str() {
+                    let m = map_finish_reason(Some(fr));
+                    chunk.finish_reason = Some(m.0);
+                    chunk.raw_finish = m.1;
+                }
+                if let Some(usage) = v["usageMetadata"].as_object() {
+                    let u = parse_gemini_usage(&Value::Object(usage.clone()));
+                    if u.input_tokens > 0 || u.output_tokens > 0 {
+                        let mut usage_chunk = ChatChunk::default();
+                        usage_chunk.usage = Some(u);
+                        yield Ok(usage_chunk);
+                    }
+                }
+                if !chunk.delta_text.is_empty() || chunk.finish_reason.is_some() {
+                    yield Ok(chunk);
+                }
+            }
+        };
+        Ok(Box::pin(st))
+    }
+
     async fn stream_openai(&self, req: ChatRequest) -> PResult<ChatStream> {
         let body = self.to_openai_request(&req, true)?;
         let resp = self
@@ -1323,8 +1449,7 @@ fn parse_openai_usage(v: &Value) -> Usage {
     }
 }
 
-fn parse_anthropic_usage(v: &Value) -> Usage {
-    Usage {
+fn parse_anthropic_usage(v: &Value) -> Usage {    Usage {
         input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
         output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
         ..Default::default()

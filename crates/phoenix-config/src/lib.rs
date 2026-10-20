@@ -1521,6 +1521,34 @@ pub struct ProviderConfig {
     pub max_retries: u32,
     #[serde(default)]
     pub headers: HashMap<String, String>,
+    /// Use the provider's prompt cache.
+    ///
+    /// A long context is mostly a stable prefix. A provider that caches it charges for
+    /// it once and a fraction on every reuse, which is what makes a large context window
+    /// affordable.
+    #[serde(default = "default_true")]
+    pub cache_enabled: bool,
+    /// The provider's cache time-to-live, in seconds.
+    ///
+    /// This is the OpenRouter-style header TTL, and it is deliberately conservative: a
+    /// longer TTL keeps the cache alive on the provider's servers during idle time,
+    /// which is where cache billing runs away.
+    #[serde(default = "default_cache_ttl_secs")]
+    pub cache_ttl_secs: u32,
+    /// The provider's context window, in tokens.
+    ///
+    /// This overrides the model's window and is what the compaction thresholds are
+    /// measured against.
+    #[serde(default)]
+    pub context_window: Option<u32>,
+    /// The model used for image analysis on this provider.
+    ///
+    /// The analysis runs on the same provider endpoint, so no second API key is needed.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    /// The model used for image generation on this provider.
+    #[serde(default)]
+    pub generation_model: Option<String>,
 }
 
 impl Default for ProviderConfig {
@@ -1535,6 +1563,11 @@ impl Default for ProviderConfig {
             timeout_ms: default_timeout_ms(),
             max_retries: default_max_retries(),
             headers: HashMap::new(),
+            cache_enabled: true,
+            cache_ttl_secs: default_cache_ttl_secs(),
+            context_window: None,
+            vision_model: None,
+            generation_model: None,
         }
     }
 }
@@ -2103,6 +2136,10 @@ fn default_tool_search_max_results() -> usize {
 
 fn default_approval_policy() -> String {
     "ask".into()
+}
+
+fn default_cache_ttl_secs() -> u32 {
+    300
 }
 
 fn default_decision_mode() -> String {

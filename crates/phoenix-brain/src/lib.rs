@@ -761,12 +761,26 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn temp_root() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "phoenix-brain-test-{}-{}",
+    /// A unique suffix for a temporary directory.
+    ///
+    /// The clock alone is not enough: Windows' system clock has a coarse resolution, so
+    /// two tests that start in the same tick would pick the same directory and one of
+    /// them would see the other's file. The counter makes the name unique within the
+    /// process.
+    fn unique_suffix() -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        format!(
+            "{}-{}-{}",
             std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        ));
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+            sequence
+        )
+    }
+
+    fn temp_root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("phoenix-brain-test-{}", unique_suffix()));
         fs::create_dir_all(&dir).expect("temp dir");
         dir
     }

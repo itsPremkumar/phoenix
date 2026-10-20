@@ -129,8 +129,9 @@ mod tests {
     #[test]
     fn a_file_has_a_fingerprint_that_changes_with_its_size() {
         let dir = std::env::temp_dir().join(format!(
-            "phoenix-decision-fingerprint-{}",
-            std::process::id()
+            "phoenix-decision-fingerprint-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.txt");
