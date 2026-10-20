@@ -4,6 +4,7 @@
 //! route needs, and [`crate::Principal`] is the resolved identity of the caller.
 
 pub mod auth;
+pub mod automations;
 pub mod capability_mesh;
 pub mod checkpoints;
 pub mod evolution;

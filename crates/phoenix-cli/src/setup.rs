@@ -192,8 +192,51 @@ pub async fn sandbox_policy_with_proxy(
     Ok((policy, Vec::new()))
 }
 
-/// Build the guardian's approval reviewer when the operator enabled it.
+/// Load the enabled declarative packages from the plugin registry.
 ///
+/// A package that the operator enabled is returned with the activation it was given: the
+/// grants recorded when it was enabled, and nothing more.
+fn load_registry_packages() -> Vec<(
+    String,
+    phoenix_plugins::PackageManifest,
+    phoenix_plugins::PluginActivation,
+)> {
+    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+    let Ok(packages) = registry.packages() else {
+        return Vec::new();
+    };
+    let mut loaded = Vec::new();
+    for package in packages {
+        if !package.enabled {
+            continue;
+        }
+        // A package whose permissions are not all granted is refused rather than mounted.
+        // Mounting it would fail the whole host, and one broken package must not keep Phoenix
+        // from starting.
+        let granted: std::collections::BTreeSet<&String> =
+            package.granted_permissions.iter().collect();
+        let missing: Vec<&String> = package
+            .manifest
+            .requested_permissions
+            .iter()
+            .filter(|permission| !granted.contains(permission))
+            .collect();
+        if !missing.is_empty() {
+            tracing::warn!(
+                plugin = %package.manifest.id,
+                "the plugin package is missing a grant and was not mounted"
+            );
+            continue;
+        }
+        let mut activation = phoenix_plugins::PluginActivation::default();
+        activation.enabled = true;
+        activation.grants = package.granted_permissions.iter().cloned().collect();
+        loaded.push((package.manifest.id.clone(), package.manifest, activation));
+    }
+    loaded
+}
+
+/// Build the guardian's approval reviewer when the operator enabled it.///
 /// The reviewer decides approval requests before they reach an operator, exactly like the
 /// upstream guardian: an approved call runs, a rejected call is denied, and a reviewer that
 /// cannot answer denies. The decision is fail-closed.
@@ -277,6 +320,22 @@ pub async fn build_tooling(
             });
     }
     let mut plugin_host = phoenix_plugins::PluginHost::new();
+    // Declarative packages from the registry mount next to the linked plugins. A package that
+    // is disabled, or whose permissions were not granted, is never mounted.
+    for (id, manifest, activation) in load_registry_packages() {
+        if linked_plugins
+            .iter()
+            .any(|plugin| plugin.manifest().id == id)
+        {
+            // A linked plugin and a registry package may not claim the same id.
+            tracing::warn!(plugin = %id, "a linked plugin shadows the registry package");
+            continue;
+        }
+        plugin_config.insert(id.clone(), activation);
+        linked_plugins.push(std::sync::Arc::new(
+            phoenix_plugins::DeclarativePlugin::new(manifest),
+        ));
+    }
     plugin_host.mount(linked_plugins, &plugin_config).await?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
     // The image generation and deep research tools need the model router to reach a provider.
@@ -303,7 +362,11 @@ pub async fn build_tooling(
         store.clone(),
     )))?;
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
-        store,
+        store.clone(),
+    )))?;
+    // The agent's own view of the scheduler: it may manage automations, never anything wider.
+    tools.register_plugin_tool(Arc::new(phoenix_tools::automations::AutomationManageTool::new(
+        store.clone(),
     )))?;
     // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;

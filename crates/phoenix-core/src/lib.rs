@@ -21,8 +21,8 @@ pub use budget::{Budget, BudgetSnapshot, BudgetTracker};
 pub use error::{ErrorClass, PhoenixError, Result};
 pub use event::{EventKind, PhoenixEvent, Severity};
 pub use ids::{
-    AgentId, AgentMessageId, ApprovalId, ArtifactId, EventId, GoalId, MemoryId, MessageId, RunId,
-    SwarmId, TaskId, ThreadId,
+    AgentId, AgentMessageId, ApprovalId, ArtifactId, AutomationId, EventId, GoalId, MemoryId,
+    MessageId, RunId, SwarmId, TaskId, ThreadId,
 };
 pub use message::{ContentPart, Message, Role, ToolCall};
 pub use model::{

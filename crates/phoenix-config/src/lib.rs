@@ -95,6 +95,9 @@ pub struct Config {
     /// at run time.
     #[serde(default)]
     pub evolution: EvolutionSettings,
+    /// Settings for the automation scheduler.
+    #[serde(default)]
+    pub automations: AutomationsSettings,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
@@ -150,6 +153,35 @@ impl Default for LearningConfig {
             curator_enabled: false,
             curator_interval_hours: default_curator_interval_hours(),
             curator_stale_after_days: default_curator_stale_days(),
+        }
+    }
+}
+
+/// Settings for the automation scheduler.
+///
+/// The scheduler runs inside the Phoenix process. It is on by default because a schedule that
+/// silently does not fire is worse than one that does, but an operator who never wants
+/// scheduled work can turn it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationsSettings {
+    /// Whether the scheduler may run automations.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How often the scheduler looks for due automations, in seconds.
+    #[serde(default = "default_automations_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+fn default_automations_tick_seconds() -> u64 {
+    5
+}
+
+impl Default for AutomationsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: default_automations_tick_seconds(),
         }
     }
 }

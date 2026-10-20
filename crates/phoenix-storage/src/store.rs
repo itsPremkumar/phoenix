@@ -128,6 +128,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0026_artifact_lineage",
         include_str!("../../../migrations/0026_artifact_lineage.sql"),
     ),
+    (
+        "0027_automations",
+        include_str!("../../../migrations/0027_automations.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

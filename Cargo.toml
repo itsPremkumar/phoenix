@@ -27,6 +27,7 @@ members = [
     "crates/phoenix-checkpoint",
     "crates/phoenix-orchestrator",
     "crates/phoenix-research",
+    "crates/phoenix-automations",
     "crates/phoenix-api",
     "crates/phoenix-cli",
 ]
@@ -66,6 +67,7 @@ phoenix-agent = { path = "crates/phoenix-agent" }
 phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
 phoenix-research = { path = "crates/phoenix-research" }
 phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
+phoenix-automations = { path = "crates/phoenix-automations" }
 phoenix-api = { path = "crates/phoenix-api" }
 
 anyhow = "1"
