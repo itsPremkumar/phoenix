@@ -82,10 +82,41 @@ pub enum Command {
     Automations(AutomationsArgs),
     /// Inspect the recorded provider traffic.
     Captures(CapturesArgs),
+    /// Read the durable audit stream.
+    Audit(AuditArgs),
     /// Detect the AI access this machine already has and write a working configuration.
     Onboard(OnboardArgs),
     /// Run the lightweight terminal interface.
     Tui,
+}
+
+/// Arguments for `phoenix audit`.
+#[derive(Debug, Args)]
+pub struct AuditArgs {
+    #[command(subcommand)]
+    pub command: AuditSubcommand,
+}
+
+/// The `phoenix audit` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AuditSubcommand {
+    /// List the recorded events, newest first.
+    List {
+        /// The largest number of events to show.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Only the events of this kind: agent_run, tool_action or message.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recorded event.
+    Show {
+        /// The event id.
+        id: String,
+    },
 }
 
 /// Arguments for `phoenix captures`.

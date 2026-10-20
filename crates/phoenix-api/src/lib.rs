@@ -313,6 +313,7 @@ pub fn router_with_extras(
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
+        .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::captures::router())
         .merge(routes::skills::router())

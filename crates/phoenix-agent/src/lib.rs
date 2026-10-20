@@ -102,6 +102,8 @@ pub struct AgentRunner {
     delegated_child: bool,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
+    /// The durable audit stream.
+    audit: phoenix_storage::AuditRecorder,
 }
 
 impl AgentRunner {
@@ -109,6 +111,7 @@ impl AgentRunner {
         let memory = MemoryService::new(Arc::new(store.clone()))
             .with_retention_days(config.memory.retention_days);
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
+        let audit = phoenix_storage::AuditRecorder::new(store.clone());
         Self {
             store,
             config,
@@ -125,6 +128,7 @@ impl AgentRunner {
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
             budget_observers: Vec::new(),
+            audit,
         }
     }
 
@@ -1932,6 +1936,12 @@ impl AgentRunner {
             run_id.to_string(),
             cancellation.clone(),
         );
+        self.audit
+            .run_started(
+                &run_id.to_string(),
+                self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+            )
+            .await;
         if self
             .store
             .get_run(run_id)
@@ -2042,6 +2052,18 @@ impl AgentRunner {
                 let _ = self
                     .store
                     .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
+                    .await;
+                self.audit
+                    .run_finished(
+                        &run_id.to_string(),
+                        if terminal == RunState::Cancelled {
+                            phoenix_core::AuditOutcome::Cancelled
+                        } else {
+                            phoenix_core::AuditOutcome::Failed
+                        },
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        "the run did not finish",
+                    )
                     .await;
                 Err(error)
             }
@@ -2528,6 +2550,14 @@ impl AgentRunner {
                     None,
                 )
                 .await?;
+                self.audit
+                    .tool_started(
+                        &run_id.to_string(),
+                        &call.name,
+                        &call.id,
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                    )
+                    .await;
                 if let Some(events) = events.as_ref() {
                     if events
                         .send(AgentStreamEvent::ToolCallStarted {
@@ -2622,6 +2652,15 @@ impl AgentRunner {
                 };
                 record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
                     .await?;
+                self.audit
+                    .tool_finished(
+                        &run_id.to_string(),
+                        &call.name,
+                        &call.id,
+                        audit_outcome_for(&kind),
+                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                    )
+                    .await;
                 if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
                         append_turn_diff_event(&self.store, run_id, &unified).await?;
@@ -3126,6 +3165,17 @@ fn stored_message(row: MessageRow) -> Option<Message> {
             .map(|value| value.with_timezone(&chrono::Utc))
             .unwrap_or_else(|_| chrono::Utc::now()),
     })
+}
+
+/// Map a tool event kind onto the audit outcome vocabulary.
+fn audit_outcome_for(kind: &EventKind) -> phoenix_core::AuditOutcome {
+    use phoenix_core::AuditOutcome;
+    match kind {
+        EventKind::ToolCallCompleted => AuditOutcome::Succeeded,
+        EventKind::ToolCallDenied => AuditOutcome::Blocked,
+        EventKind::ToolCallFailed => AuditOutcome::Failed,
+        _ => AuditOutcome::Unknown,
+    }
 }
 
 async fn record_tool_event(
