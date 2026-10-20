@@ -249,6 +249,7 @@ impl AgentRunner {
         call: &ToolCall,
         approval: ApprovalState,
         cancellation: &CancellationToken,
+        context: phoenix_tools::InvocationContext,
     ) -> ToolOutcome {
         let mut arguments = call.arguments.clone();
         if matches!(
@@ -276,6 +277,8 @@ impl AgentRunner {
                 arguments,
                 approval,
                 cancellation: cancellation.child_token(),
+                thread_id: context.thread_id,
+                run_id: context.run_id,
             })
             .await
     }
@@ -898,7 +901,13 @@ impl AgentRunner {
                 },
             }));
         }
-        let outcome = self.dispatch_tool_with(call, approval, cancellation).await;
+        let context = phoenix_tools::InvocationContext {
+            thread_id: Some(thread_id),
+            run_id: Some(run_id),
+        };
+        let outcome = self
+            .dispatch_tool_with(call, approval, cancellation, context)
+            .await;
         if let ToolCallResult::ApprovalRequired { reason } = &outcome.result {
             return self
                 .resolve_approval_needed(
@@ -947,6 +956,10 @@ impl AgentRunner {
             }));
         }
         if self.auto_review {
+            let context = phoenix_tools::InvocationContext {
+                thread_id: Some(thread_id),
+                run_id: Some(run_id),
+            };
             let answer = self
                 .review_call(call, &reason, model_id, run_id, budget, cancellation)
                 .await?;
@@ -969,7 +982,7 @@ impl AgentRunner {
                         self.approvals.record_session_grant(scope, keys);
                     }
                     let outcome = self
-                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation)
+                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation, context)
                         .await;
                     CallResolution::Outcome(outcome)
                 }
@@ -977,6 +990,10 @@ impl AgentRunner {
         }
         // A guardian reviewer decides the call before an operator sees it.
         if let Some(reviewer) = &self.approval_reviewer {
+            let context = phoenix_tools::InvocationContext {
+                thread_id: Some(thread_id),
+                run_id: Some(run_id),
+            };
             let decision = reviewer.review(call, &reason).await;
             match decision {
                 ReviewDecision::Denied => {
@@ -992,7 +1009,7 @@ impl AgentRunner {
                 }
                 ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
                     let outcome = self
-                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation)
+                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation, context)
                         .await;
                     return Ok(CallResolution::Outcome(outcome));
                 }
@@ -1502,6 +1519,8 @@ impl AgentRunner {
                 arguments: consumed_args,
                 approval,
                 cancellation: cancellation.clone(),
+                thread_id: Some(thread_id),
+                run_id: Some(run_id),
             })
             .await;
         let (output, patch_delta) = outcome.into_parts();
@@ -3354,6 +3373,7 @@ mod tests {
                 ),
                 ApprovalState::NotRequired,
                 &CancellationToken::new(),
+                phoenix_tools::InvocationContext::default(),
             )
             .await;
         let sent_output = sent.output();
@@ -3373,6 +3393,7 @@ mod tests {
                 ),
                 ApprovalState::NotRequired,
                 &CancellationToken::new(),
+                phoenix_tools::InvocationContext::default(),
             )
             .await;
         assert!(!read.output().is_error, "{}", read.output().content);

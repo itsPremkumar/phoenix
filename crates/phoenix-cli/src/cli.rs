@@ -61,6 +61,8 @@ pub enum Command {
     AppServer(AppServerArgs),
     /// Replay persisted rollout events for a thread.
     Trace(TraceArgs),
+    /// Read the lineage of a file an agent produced.
+    Artifacts(ArtifactsArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
@@ -364,6 +366,16 @@ pub struct TraceArgs {
     /// Thread id to replay.
     pub thread_id: String,
     /// Emit events as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The arguments for `phoenix artifacts`.
+#[derive(Debug, Args)]
+pub struct ArtifactsArgs {
+    /// The workspace-relative path whose lineage is read.
+    pub path: String,
+    /// Emit the records as JSONL.
     #[arg(long)]
     pub json: bool,
 }

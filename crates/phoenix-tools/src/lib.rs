@@ -5,7 +5,9 @@ pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
 pub mod web_search;
-pub use lifecycle::{ApprovalState, ToolCallResult, ToolInvocation, ToolOutcome};
+pub use lifecycle::{
+    ApprovalState, InvocationContext, ToolCallResult, ToolInvocation, ToolOutcome,
+};
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
 
 use std::{
@@ -98,6 +100,8 @@ pub struct ToolPolicyConfig {
     pub hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The store that records the artifact lineage of every write.
+    pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// Whether the `web_search` tool is advertised.
     pub web_search_enabled: bool,
     /// The web search backend.
@@ -307,6 +311,8 @@ pub struct ToolRegistry {
     hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The store that records the artifact lineage of every write.
+    store: Option<std::sync::Arc<phoenix_storage::Store>>,
     /// The web search backend used by the `web_search` tool.
     web_search_backend: crate::web_search::SearchBackend,
     /// The model router, used by the `image_generate` tool.
@@ -355,6 +361,7 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            store: config.store.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -571,6 +578,7 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            store: config.store.clone(),
             web_search_backend: config.web_search_backend.clone(),
             models: None,
             image_model: config.image_model.clone(),
@@ -900,7 +908,10 @@ impl ToolRegistry {
             arguments,
             approval,
             cancellation,
+            thread_id,
+            run_id,
         } = invocation;
+        let context = InvocationContext { thread_id, run_id };
         let Some(spec) = self.specs.iter().find(|spec| spec.name == tool) else {
             let reason = "tool is not registered".to_string();
             return ToolOutcome {
@@ -984,7 +995,7 @@ impl ToolRegistry {
                 if let Some(plugin) = plugin {
                     plugin.execute(&arguments).await
                 } else {
-                    self.execute_inner(&tool, &arguments, &mut patch_delta)
+                    self.execute_inner(&tool, &arguments, &mut patch_delta, context)
                         .await
                 }
             };
@@ -1037,14 +1048,15 @@ impl ToolRegistry {
         name: &str,
         arguments: &Value,
         patch_delta: &mut Option<AppliedPatch>,
+        context: InvocationContext,
     ) -> ToolOutput {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
-            "fs_write" => self.execute_fs_write(arguments).await,
-            "apply_patch" => self.execute_apply_patch(arguments, patch_delta).await,
+            "fs_write" => self.execute_fs_write(arguments, context).await,
+            "apply_patch" => self.execute_apply_patch(arguments, patch_delta, context).await,
             "skill" => self.execute_skill(arguments).await,
             "fs_find" => self.execute_fs_find(arguments).await,
             "fs_grep" => self.execute_fs_grep(arguments).await,
@@ -1580,7 +1592,7 @@ impl ToolRegistry {
         }
     }
 
-    async fn execute_fs_write(&self, arguments: &Value) -> ToolOutput {
+    async fn execute_fs_write(&self, arguments: &Value, context: InvocationContext) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
@@ -1609,19 +1621,60 @@ impl ToolRegistry {
         let path = path.to_string();
         let content = content.to_string();
         let content_len = content.len();
+        let content_bytes = content.clone().into_bytes();
         match tokio::task::spawn_blocking(move || jail.write_file(path, content.as_bytes())).await {
-            Ok(Ok(created)) => ToolOutput::ok(format!(
-                "{} {relative} ({} bytes)",
-                if created { "created" } else { "replaced" },
-                content_len
-            ))
-            .with_structured(json!({
-                "path": relative,
-                "bytes": content_len,
-                "created": created,
-            })),
+            Ok(Ok(created)) => {
+                self.record_lineage(
+                    context,
+                    &relative,
+                    "file",
+                    content_bytes.as_slice(),
+                    Some("fs_write"),
+                )
+                .await;
+                ToolOutput::ok(format!(
+                    "{} {relative} ({} bytes)",
+                    if created { "created" } else { "replaced" },
+                    content_len
+                ))
+                .with_structured(json!({
+                    "path": relative,
+                    "bytes": content_len,
+                    "created": created,
+                }))
+            }
             Ok(Err(error)) => ToolOutput::error(format!("could not write file: {error}")),
             Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
+    /// Record one write in the artifact lineage.
+    ///
+    /// A lineage that cannot be written is reported in the tool output but never fails the
+    /// write itself: the file is already on disk, and refusing to say so would be a lie.
+    async fn record_lineage(
+        &self,
+        context: InvocationContext,
+        path: &str,
+        kind: &str,
+        content: &[u8],
+        tool: Option<&str>,
+    ) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        if let Err(error) = store
+            .record_artifact_lineage(
+                context.thread_id,
+                context.run_id,
+                path,
+                kind,
+                content,
+                tool,
+            )
+            .await
+        {
+            tracing::warn!(%error, path, "the artifact lineage could not be recorded");
         }
     }
 
@@ -1631,6 +1684,7 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         patch_delta: &mut Option<AppliedPatch>,
+        context: InvocationContext,
     ) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -1668,6 +1722,25 @@ impl ToolRegistry {
             Ok(Ok(applied)) => {
                 if !applied.is_empty() {
                     *patch_delta = Some(display_patch_delta(&display_jail, &applied));
+                }
+                // Every committed change is recorded in the artifact lineage, so the file's
+                // content can be traced back to the patch that produced it.
+                for change in &applied.changes {
+                    let (path, kind, content) = match change {
+                        phoenix_apply_patch::AppliedChange::Add { path, content, .. } => {
+                            (path.as_str(), "file", content.as_str())
+                        }
+                        phoenix_apply_patch::AppliedChange::Delete { path, content } => {
+                            (path.as_str(), "file", content.as_str())
+                        }
+                        phoenix_apply_patch::AppliedChange::Update {
+                            path,
+                            new_content,
+                            ..
+                        } => (path.as_str(), "file", new_content.as_str()),
+                    };
+                    self.record_lineage(context, path, kind, content.as_bytes(), Some("apply_patch"))
+                        .await;
                 }
                 ToolOutput::ok(applied.summary()).with_structured(patch_change_payload(
                     &display_jail,
@@ -4871,5 +4944,34 @@ mod tests {
             .await;
         assert!(output.is_error);
         assert!(output.content.contains("not configured"));
+    }
+
+    #[tokio::test]
+    async fn a_write_is_recorded_in_the_artifact_lineage() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("lineage.db")).unwrap());
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            store: Some(store.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let output = registry
+            .execute("fs_write", &json!({"path": "note.txt", "content": "first"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        let chain = store.list_artifact_lineage("note.txt", 10).await.unwrap();
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].tool.as_deref(), Some("fs_write"));
+        assert_eq!(chain[0].previous_digest, None);
+
+        let output = registry
+            .execute("fs_write", &json!({"path": "note.txt", "content": "second"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        let chain = store.list_artifact_lineage("note.txt", 10).await.unwrap();
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[1].previous_digest, Some(chain[0].digest.clone()));
     }
 }

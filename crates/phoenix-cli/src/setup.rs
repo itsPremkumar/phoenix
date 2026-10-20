@@ -73,6 +73,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .workspace_roots
             .first()
             .map(|root| root.join(".phoenix").join("outputs")),
+        store: None,
         memory: None,
     })
 }
@@ -247,6 +248,8 @@ pub async fn build_tooling(
     tool_policy.memory = Some(std::sync::Arc::new(phoenix_memory::MemoryService::new(
         std::sync::Arc::new(store.clone()),
     )));
+    // The store records the artifact lineage of every write a tool makes.
+    tool_policy.store = Some(std::sync::Arc::new(store.clone()));
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

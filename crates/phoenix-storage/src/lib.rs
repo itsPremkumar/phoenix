@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod board;
 pub mod capability;
 pub mod cognitive;

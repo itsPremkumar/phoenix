@@ -39,6 +39,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/ops/network", get(ops_network))
         .route("/api/ops/network/recheck", post(ops_network_recheck))
         .route("/api/security/audit", get(security_audit))
+        // Artifact lineage.
+        .route("/api/artifacts", get(artifact_lineage))
+        .route("/api/runs/{run_id}/artifacts", get(run_artifacts))
         // System monitor.
         .route("/api/system/vitals", get(system_vitals))
         .route("/api/system/capabilities", get(system_capabilities))
@@ -540,6 +543,81 @@ async fn console_insights(State(state): State<AppState>) -> Response {
         "insights": runs.len(),
     }))
     .into_response()
+}
+
+/// The query for the artifact lineage.
+#[derive(Debug, Deserialize)]
+struct ArtifactQuery {
+    /// The workspace-relative path whose lineage is read.
+    path: String,
+    /// The maximum number of writes to return.
+    limit: Option<usize>,
+}
+
+/// The lineage of one path: every write, oldest first.
+///
+/// The chain is what makes an artifact auditable: each record names the digest of the
+/// content that was written and the digest of the content that was there before.
+async fn artifact_lineage(
+    State(state): State<AppState>,
+    Query(query): Query<ArtifactQuery>,
+) -> Response {
+    let path = query.path.trim();
+    if path.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the path must not be empty");
+    }
+    match state
+        .store
+        .list_artifact_lineage(path, query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(artifacts) => Json(json!({
+            "path": path,
+            "data": artifacts.iter().map(artifact_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The artifacts one run produced.
+async fn run_artifacts(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<ArtifactQuery>,
+) -> Response {
+    let run_id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    match state
+        .store
+        .list_run_artifacts(run_id, query.limit.unwrap_or(100))
+        .await
+    {
+        Ok(artifacts) => Json(json!({
+            "run_id": run_id.to_string(),
+            "data": artifacts.iter().map(artifact_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The JSON shape of one lineage record.
+fn artifact_json(artifact: &phoenix_storage::artifacts::ArtifactLineage) -> Value {
+    json!({
+        "id": artifact.id,
+        "thread_id": artifact.thread_id,
+        "run_id": artifact.run_id,
+        "path": artifact.path,
+        "kind": artifact.kind,
+        "digest": artifact.digest,
+        "previous_digest": artifact.previous_digest,
+        "tool": artifact.tool,
+        "bytes": artifact.bytes,
+        "created_at": artifact.created_at,
+    })
 }
 
 async fn list_notifications(

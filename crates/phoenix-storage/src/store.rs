@@ -124,6 +124,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0025_pending_memory_proposals",
         include_str!("../../../migrations/0025_pending_memory_proposals.sql"),
     ),
+    (
+        "0026_artifact_lineage",
+        include_str!("../../../migrations/0026_artifact_lineage.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -4811,6 +4815,19 @@ mod tests {
             .await
             .unwrap();
         assert!(store.append_agent_progress(run, "working").await.unwrap());
+        // The rate limit is a one-second window. The stored timestamp is moved into the
+        // future so the assertion does not depend on how fast the machine runs the test.
+        store.pool.with_conn(|connection| {
+            connection.execute(
+                "UPDATE run_events SET created_at = ?1 WHERE run_id = ?2 AND kind = 'agent.progress'",
+                params![
+                    (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339(),
+                    run.to_string()
+                ],
+            )
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            Ok(())
+        }).unwrap();
         assert!(!store.append_agent_progress(run, "too soon").await.unwrap());
         assert!(store.append_agent_progress(run, "").await.is_err());
         assert!(store

@@ -5,6 +5,7 @@
 
 mod app_server;
 mod app_server_client;
+mod artifacts;
 mod apply;
 mod auth;
 mod board;
@@ -249,6 +250,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Artifacts(args)) => match artifacts::run(&args.path, args.json).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Trace(args)) => match trace::run(&args.thread_id, args.json).await {
             Ok(()) => Ok(()),
             Err(error) => {
