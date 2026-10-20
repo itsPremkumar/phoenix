@@ -163,6 +163,15 @@ pub fn router_with_plugin_status(
     };
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
         .with_retention_days(config.memory.retention_days);
+    // The local embedder makes the semantic half of hybrid retrieval work with no API
+    // key and no network round trip.
+    let memory = if config.memory.local_embedder && config.memory.embedding_provider.is_none() {
+        memory.with_embedder(std::sync::Arc::new(
+            phoenix_memory::HashingEmbedder::default(),
+        ))
+    } else {
+        memory
+    };
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = AuthService::new(store.clone(), &config)
@@ -255,6 +264,7 @@ pub fn router_with_plugin_status(
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
+        .merge(routes::agent_memory::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
         .merge(routes::operations::router())

@@ -3,6 +3,7 @@
 //! Each module owns one domain. The shared [`crate::AppState`] carries the services every
 //! route needs, and [`crate::Principal`] is the resolved identity of the caller.
 
+pub mod agent_memory;
 pub mod auth;
 pub mod capability_mesh;
 pub mod checkpoints;

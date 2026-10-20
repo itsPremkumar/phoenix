@@ -44,6 +44,27 @@ retrieval_enabled = true
 retrieval_limit = 4
 context_budget_bytes = 4096
 retention_days = 90
+# Retrieval consults the keyword index and the vector index and fuses the two rankings.
+# Set to false for keyword-only retrieval.
+hybrid_search = true
+# Use the built-in local embedder when no embedding provider is configured. It needs no
+# API key and no network, so hybrid retrieval works out of the box.
+local_embedder = true
+# The byte budget of the standing profile that is always in context.
+parametric_budget_bytes = 1024
+# The byte budget of the stated-preferences block. Set to 0 to keep preferences out of
+# the prompt entirely.
+preference_budget_bytes = 512
+# Detect contradictions between records about the same subject.
+conflict_detection = true
+# Record a completed turn as an episodic memory.
+record_episodes = true
+# The consolidation pipeline may promote episodes into facts, merge duplicates and
+# expire old records. It is off by default; run it with `phoenix memory consolidate`.
+consolidation_enabled = false
+consolidation_interval_hours = 24
+# The maximum number of live records of one type in one scope. Zero is unbounded.
+max_items_per_type = 0
 
 [skills]
 # Require an explicit operator approval before a runtime skill mutation is applied.

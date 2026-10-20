@@ -5,6 +5,7 @@ pub mod cognitive;
 pub mod evolution;
 pub mod groups;
 pub mod identity;
+pub mod memory_records;
 pub mod operations;
 pub mod ownership;
 pub mod projects;
@@ -24,6 +25,10 @@ pub use groups::{
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use memory_records::{
+    LexicalHit, MemoryConflictRow, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
+    MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, VectorCandidate,
+};
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };

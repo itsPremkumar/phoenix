@@ -258,6 +258,128 @@ pub enum MemorySubcommand {
     Approve(MemoryProposalArgs),
     /// Reject a pending proposal.
     Reject(MemoryProposalArgs),
+    /// List the live memory records of a scope.
+    List(MemoryListArgs),
+    /// Search the memories with hybrid retrieval.
+    Recall(MemoryRecallArgs),
+    /// Print the memory taxonomy: every type Phoenix supports and its policy.
+    Types,
+    /// Print the live record count of every memory type in a scope.
+    Overview(MemoryScopeArgs),
+    /// Record or read user preferences.
+    #[command(subcommand)]
+    Preferences(MemoryPreferenceSubcommand),
+    /// Print the knowledge-graph edges of a record.
+    Graph(MemoryIdArgs),
+    /// Print the detected contradictions in a scope.
+    Conflicts(MemoryScopeArgs),
+    /// Resolve a contradiction by keeping one record and refuting the other.
+    ResolveConflict(MemoryResolveArgs),
+    /// Run one consolidation pass over a scope.
+    Consolidate(MemoryScopeArgs),
+    /// Export the memory of a scope as JSON, for backup or migration.
+    Export(MemoryScopeArgs),
+    /// Import memory records from a JSON export.
+    Import(MemoryImportArgs),
+}
+
+/// The scope and type a listing covers.
+#[derive(Debug, Args)]
+pub struct MemoryListArgs {
+    /// The scope to list. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// Restrict the listing to one memory type.
+    #[arg(long)]
+    pub memory_type: Option<String>,
+    /// The maximum number of records to print.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+}
+
+/// The scope a command acts on.
+#[derive(Debug, Args)]
+pub struct MemoryScopeArgs {
+    /// The scope to act on. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of a hybrid recall.
+#[derive(Debug, Args)]
+pub struct MemoryRecallArgs {
+    /// The text to search for.
+    pub query: String,
+    /// The scope to search. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// Restrict the recall to one memory type.
+    #[arg(long)]
+    pub memory_type: Option<String>,
+    /// The maximum number of hits to print.
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+}
+
+/// Identifies one memory record by id.
+#[derive(Debug, Args)]
+pub struct MemoryIdArgs {
+    pub id: String,
+}
+
+/// The arguments of a conflict resolution.
+#[derive(Debug, Args)]
+pub struct MemoryResolveArgs {
+    /// The conflict id.
+    pub id: String,
+    /// The record that survives.
+    #[arg(long)]
+    pub keep: String,
+    /// The record that is refuted.
+    #[arg(long)]
+    pub refute: String,
+    /// Why the conflict was resolved.
+    #[arg(long)]
+    pub resolution: Option<String>,
+}
+
+/// The arguments of a memory import.
+#[derive(Debug, Args)]
+pub struct MemoryImportArgs {
+    /// The JSON file to import. Use `-` for standard input.
+    pub path: String,
+    /// The scope the imported records belong to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The preference commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryPreferenceSubcommand {
+    /// List the preferences of a scope.
+    List(MemoryScopeArgs),
+    /// Record a preference.
+    Set(MemoryPreferenceSetArgs),
+    /// Withdraw a preference.
+    Remove(MemoryIdArgs),
+}
+
+/// The arguments of a preference write.
+#[derive(Debug, Args)]
+pub struct MemoryPreferenceSetArgs {
+    /// The preference key, e.g. `response_style`.
+    pub key: String,
+    /// The preference value.
+    pub value: String,
+    /// Who the preference is about. Defaults to `user`.
+    #[arg(long, default_value = "user")]
+    pub subject: String,
+    /// The scope the preference belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// How sensitive the preference is: public, normal, private or secret.
+    #[arg(long, default_value = "normal")]
+    pub sensitivity: String,
 }
 
 #[derive(Debug, Subcommand)]
