@@ -2,6 +2,7 @@
 
 pub mod lifecycle;
 pub mod sandbox;
+pub mod search;
 pub mod web_search;
 pub use lifecycle::{ApprovalState, ToolCallResult, ToolInvocation, ToolOutcome};
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
@@ -19,6 +20,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 const MAX_READ_BYTES: usize = 256 * 1024;
+/// The largest image the `view_image` tool will load.
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_WRITE_BYTES: usize = 256 * 1024;
 const MAX_PATCH_BYTES: usize = 256 * 1024;
 const MAX_PATCH_FILE_BYTES: usize = 256 * 1024;
@@ -350,6 +353,38 @@ impl ToolRegistry {
                     json!({"type":"object","properties":{"name":{"type":"string","description":"Skill name from the index"}},"required":["name"],"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(5_000).with_max_output_bytes(64 * 1024).with_categories(&["skills"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "fs_find",
+                    "Find files under the workspace roots by name. The query matches fuzzily, so `mainrs` finds `src/main.rs`. Skips build and version-control directories.",
+                    json!({"type":"object","properties":{"query":{"type":"string","description":"File name or path fragment to look for"},"limit":{"type":"integer","description":"Maximum matches; defaults to 20"}},"required":["query"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(15_000).with_max_output_bytes(16 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "fs_grep",
+                    "Search the contents of the files under the workspace roots with a regular expression and report the matching lines.",
+                    json!({"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression to search for"},"limit":{"type":"integer","description":"Maximum matches; defaults to 50"}},"required":["pattern"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(20_000).with_max_output_bytes(16 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "view_image",
+                    "View a local image file so it can be inspected visually. Use it for images already on disk (a screenshot, a generated image, a diagram).",
+                    json!({"type":"object","properties":{"path":{"type":"string","description":"Path of the image inside the workspace"}},"required":["path"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(15_000).with_max_output_bytes(16 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "update_plan",
+                    "Update the task plan. Provide the full list of steps with their status (pending, in_progress or completed) and an optional explanation of what changed.",
+                    json!({"type":"object","properties":{"explanation":{"type":"string","description":"Why the plan changed"},"plan":{"type":"array","description":"The plan steps","items":{"type":"object","properties":{"step":{"type":"string","description":"What the step does"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"The step's status"}},"required":["step","status"],"additionalProperties":false}}},"required":["plan"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(5_000).with_max_output_bytes(8 * 1024).with_categories(&["planning"]),
             );
         }
         // The memory tools are advertised only when a memory service is configured. Advertising
@@ -944,6 +979,10 @@ impl ToolRegistry {
             "fs_write" => self.execute_fs_write(arguments).await,
             "apply_patch" => self.execute_apply_patch(arguments, patch_delta).await,
             "skill" => self.execute_skill(arguments).await,
+            "fs_find" => self.execute_fs_find(arguments).await,
+            "fs_grep" => self.execute_fs_grep(arguments).await,
+            "view_image" => self.execute_view_image(arguments).await,
+            "update_plan" => self.execute_update_plan(arguments).await,
             "memory_read" => self.execute_memory_read(arguments).await,
             "memory_write" => self.execute_memory_write(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
@@ -1019,6 +1058,162 @@ impl ToolRegistry {
             }
             _ => ToolOutput::error(format!("tool `{name}` is not implemented")),
         }
+    }
+
+    async fn execute_fs_find(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let query = match object.get("query").and_then(Value::as_str) {
+            Some(query) if !query.trim().is_empty() => query.trim().to_string(),
+            _ => return ToolOutput::error("`query` must be a non-empty string"),
+        };
+        let limit = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20)
+            .clamp(1, 100) as usize;
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let roots = jail.roots().to_vec();
+        let matches = search::find_files(&roots, &query, limit);
+        let rendered = search::render_file_matches(&matches);
+        ToolOutput::ok(rendered).with_structured(search::file_matches_payload(&matches))
+    }
+
+    async fn execute_fs_grep(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let pattern = match object.get("pattern").and_then(Value::as_str) {
+            Some(pattern) if !pattern.trim().is_empty() => pattern.to_string(),
+            _ => return ToolOutput::error("`pattern` must be a non-empty string"),
+        };
+        let limit = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .clamp(1, 100) as usize;
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let roots = jail.roots().to_vec();
+        let matches = match search::grep_files(&roots, &pattern, limit) {
+            Ok(matches) => matches,
+            Err(error) => return ToolOutput::error(error),
+        };
+        let rendered = search::render_content_matches(&matches);
+        ToolOutput::ok(rendered).with_structured(search::content_matches_payload(&matches))
+    }
+
+    async fn execute_view_image(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let path = match object.get("path").and_then(Value::as_str) {
+            Some(path) if !path.trim().is_empty() => path.trim().to_string(),
+            _ => return ToolOutput::error("`path` must be a non-empty string"),
+        };
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        // The image must live inside a workspace root: the tool reads files, so it is
+        // jailed exactly like `fs_read`.
+        let resolved = match jail.resolve_existing(&path) {
+            Ok(resolved) => resolved,
+            Err(error) => return ToolOutput::error(format!("cannot read `{path}`: {error}")),
+        };
+        let media_type = match resolved
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            Some("bmp") => "image/bmp",
+            _ => {
+                return ToolOutput::error(
+                    "`path` must name a PNG, JPEG, GIF, WebP or BMP image".to_string(),
+                )
+            }
+        };
+        let bytes = match std::fs::read(&resolved) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return ToolOutput::error(format!("cannot read the image: {error}"));
+            }
+        };
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return ToolOutput::error("the image is larger than 8 MiB");
+        }
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let relative = jail.display_relative(&resolved);
+        let structured = json!({
+            "path": relative,
+            "media_type": media_type,
+            "bytes": bytes.len(),
+            "data_base64": encoded,
+        });
+        ToolOutput::ok(format!(
+            "loaded the image {relative} ({media_type}, {} bytes)",
+            bytes.len()
+        ))
+        .with_structured(structured)
+    }
+
+    async fn execute_update_plan(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let Some(plan) = object.get("plan").and_then(Value::as_array) else {
+            return ToolOutput::error("`plan` must be an array of steps");
+        };
+        if plan.is_empty() {
+            return ToolOutput::error("`plan` must not be empty");
+        }
+        if plan.len() > 50 {
+            return ToolOutput::error("`plan` must have at most 50 steps");
+        }
+        let mut steps: Vec<Value> = Vec::with_capacity(plan.len());
+        let mut rendered: Vec<String> = Vec::with_capacity(plan.len());
+        for step in plan {
+            let Some(object) = step.as_object() else {
+                return ToolOutput::error("every plan step must be an object");
+            };
+            let text = match object.get("step").and_then(Value::as_str) {
+                Some(text) if !text.trim().is_empty() => text.trim().to_string(),
+                _ => return ToolOutput::error("every plan step needs a non-empty `step`"),
+            };
+            let status = match object.get("status").and_then(Value::as_str) {
+                Some(status @ ("pending" | "in_progress" | "completed")) => status.to_string(),
+                _ => {
+                    return ToolOutput::error(
+                        "every plan step needs a `status` of pending, in_progress or completed",
+                    )
+                }
+            };
+            rendered.push(format!("[{status}] {text}"));
+            steps.push(json!({ "step": text, "status": status }));
+        }
+        let explanation = object
+            .get("explanation")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut output = String::new();
+        if !explanation.trim().is_empty() {
+            output.push_str(explanation.trim());
+            output.push_str("\n\n");
+        }
+        output.push_str(&rendered.join("\n"));
+        ToolOutput::ok(output).with_structured(json!({
+            "explanation": explanation,
+            "plan": steps,
+        }))
     }
 
     async fn execute_skill(&self, arguments: &Value) -> ToolOutput {
@@ -2832,6 +3027,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_search_tools_find_files_and_content() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/main.rs"),
+            "fn main() { println!(\"hello\"); }\n",
+        )
+        .unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let found = registry
+            .execute("fs_find", &json!({"query": "mainrs"}))
+            .await;
+        assert!(!found.is_error, "{}", found.content);
+        assert!(found.content.contains("main.rs"), "{}", found.content);
+
+        let grepped = registry
+            .execute("fs_grep", &json!({"pattern": "println"}))
+            .await;
+        assert!(!grepped.is_error, "{}", grepped.content);
+        assert!(grepped.content.contains("main.rs:1"), "{}", grepped.content);
+    }
+
+    #[tokio::test]
+    async fn view_image_loads_a_picture_and_refuses_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // A one-pixel PNG.
+        let png = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(dir.path().join("shot.png"), png).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "text").unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let output = registry
+            .execute("view_image", &json!({"path": "shot.png"}))
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        let structured = output.structured.expect("the image payload");
+        assert_eq!(structured["media_type"], "image/png");
+        assert!(!structured["data_base64"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty());
+
+        // A non-image is refused, and a path outside the roots is refused too.
+        let refused = registry
+            .execute("view_image", &json!({"path": "notes.txt"}))
+            .await;
+        assert!(refused.is_error);
+        let outside = registry
+            .execute("view_image", &json!({"path": "../outside.png"}))
+            .await;
+        assert!(outside.is_error);
+    }
+
+    #[tokio::test]
+    async fn update_plan_validates_its_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let output = registry
+            .execute(
+                "update_plan",
+                &json!({
+                    "explanation": "starting",
+                    "plan": [
+                        {"step": "read the code", "status": "in_progress"},
+                        {"step": "write the fix", "status": "pending"},
+                    ],
+                }),
+            )
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("[in_progress] read the code"));
+        assert!(output.content.contains("starting"));
+
+        let invalid = registry
+            .execute(
+                "update_plan",
+                &json!({"plan": [{"step": "x", "status": "unknown"}]}),
+            )
+            .await;
+        assert!(invalid.is_error);
+    }
+
+    #[tokio::test]
     async fn read_only_tools_are_discovered_and_read_scoped_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.txt"), "private workspace note").unwrap();
@@ -2842,7 +3128,17 @@ mod tests {
                 .iter()
                 .map(|s| s.name.as_str())
                 .collect::<Vec<_>>(),
-            ["fs_read", "fs_list_dir", "skill", "fs_write", "apply_patch"]
+            [
+                "fs_read",
+                "fs_list_dir",
+                "skill",
+                "fs_find",
+                "fs_grep",
+                "view_image",
+                "update_plan",
+                "fs_write",
+                "apply_patch"
+            ]
         );
         let output = registry
             .execute("fs_read", &json!({"path":"note.txt"}))
@@ -2912,7 +3208,17 @@ mod tests {
             .iter()
             .map(|spec| spec.name.clone())
             .collect::<Vec<_>>();
-        assert_eq!(names, ["fs_read", "fs_list_dir", "skill"]);
+        assert_eq!(
+            names,
+            [
+                "fs_read",
+                "fs_list_dir",
+                "skill",
+                "fs_find",
+                "fs_grep",
+                "view_image"
+            ]
+        );
         assert!(
             registry
                 .execute("fs_write", &json!({"path":"x.txt","content":"x"}))

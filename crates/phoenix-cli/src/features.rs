@@ -1,0 +1,324 @@
+//! `phoenix features` — the effective capability report.
+//!
+//! The report is derived from the configuration and from the detected backends, so it
+//! answers "what can this installation actually do?" rather than listing what the code
+//! could do in principle.
+
+use anyhow::Result;
+use phoenix_config::Config;
+
+/// The state of one capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureState {
+    /// On in this configuration.
+    Enabled,
+    /// Off, but it can be turned on.
+    Available,
+    /// It cannot work here (a missing backend, a missing key).
+    Unavailable,
+    /// It does not apply to this platform.
+    NotApplicable,
+}
+
+impl FeatureState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FeatureState::Enabled => "enabled",
+            FeatureState::Available => "available",
+            FeatureState::Unavailable => "unavailable",
+            FeatureState::NotApplicable => "n/a",
+        }
+    }
+}
+
+/// One capability in the report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Feature {
+    pub name: &'static str,
+    pub state: FeatureState,
+    /// The configuration key that controls the capability.
+    pub control: &'static str,
+    /// What the capability does and why it is in this state.
+    pub note: String,
+}
+
+/// Build the report for a configuration.
+pub fn report(config: &Config) -> Vec<Feature> {
+    let mut features: Vec<Feature> = Vec::new();
+
+    // The process sandbox.
+    let capability = phoenix_sandbox::detect();
+    let (state, note) = match config.security.process_sandbox {
+        phoenix_core::ProcessSandboxMode::Disabled => (
+            FeatureState::Available,
+            format!(
+                "the OS-enforced sandbox is off; the {} backend is {}",
+                capability.backend.name(),
+                if capability.available {
+                    "available"
+                } else {
+                    "not available here"
+                }
+            ),
+        ),
+        phoenix_core::ProcessSandboxMode::TrustedLocal => (
+            FeatureState::Enabled,
+            "shell commands run with operator trust, not OS isolation".into(),
+        ),
+        phoenix_core::ProcessSandboxMode::OsEnforced => {
+            if capability.available {
+                (
+                    FeatureState::Enabled,
+                    format!(
+                        "shell commands are contained by the {} backend",
+                        capability.backend.name()
+                    ),
+                )
+            } else {
+                (
+                    FeatureState::Unavailable,
+                    capability
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| "the OS sandbox backend is unavailable".into()),
+                )
+            }
+        }
+    };
+    features.push(Feature {
+        name: "sandbox",
+        state,
+        control: "security.process_sandbox",
+        note,
+    });
+
+    // The shell tools.
+    let shell_ready = config.security.allow_shell
+        && !config.tools.shell_allowlist.is_empty()
+        && !matches!(
+            config.security.process_sandbox,
+            phoenix_core::ProcessSandboxMode::Disabled
+        );
+    features.push(Feature {
+        name: "shell",
+        state: if shell_ready {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "security.allow_shell",
+        note: if shell_ready {
+            format!(
+                "{} allowlisted executable(s) may run",
+                config.tools.shell_allowlist.len()
+            )
+        } else {
+            "the shell needs security.allow_shell, an executable allowlist and a process mode"
+                .into()
+        },
+    });
+
+    // The memory tools.
+    features.push(Feature {
+        name: "memory",
+        state: if config.memory.retrieval_enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.retrieval_enabled",
+        note: format!(
+            "workspace memory with a {} byte context budget",
+            config.memory.context_budget_bytes
+        ),
+    });
+
+    // The skills loader.
+    features.push(Feature {
+        name: "skills",
+        state: FeatureState::Available,
+        control: "(no switch)",
+        note: "SKILL.md files under the user and project skill directories are indexed".into(),
+    });
+
+    // The MCP client and server.
+    let mcp_servers = config.tools.mcp_servers.len();
+    features.push(Feature {
+        name: "mcp",
+        state: if mcp_servers > 0 {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "tools.mcp_servers",
+        note: if mcp_servers > 0 {
+            format!("{mcp_servers} MCP server(s) configured; Phoenix also serves its own tools")
+        } else {
+            "no MCP server is configured; Phoenix can still serve its own tools".into()
+        },
+    });
+
+    // The hooks.
+    let hooks = config.tools.hooks.len();
+    features.push(Feature {
+        name: "hooks",
+        state: if hooks > 0 {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "tools.hooks",
+        note: if hooks > 0 {
+            format!("{hooks} hook(s) configured")
+        } else {
+            "pre/post tool and turn hooks can be configured".into()
+        },
+    });
+
+    // The web search and the image generation.
+    features.push(Feature {
+        name: "web_search",
+        state: if config.tools.web_search {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "tools.web_search",
+        note: format!("the {} backend", config.tools.web_search_backend),
+    });
+    features.push(Feature {
+        name: "image_generation",
+        state: match (&config.tools.image_generation, &config.tools.image_model) {
+            (true, Some(model)) => FeatureState::Enabled,
+            (true, None) => FeatureState::Unavailable,
+            _ => FeatureState::Available,
+        },
+        control: "tools.image_generation",
+        note: match (&config.tools.image_generation, &config.tools.image_model) {
+            (true, Some(model)) => format!("the {model} model"),
+            (true, None) => "no image model is configured".into(),
+            _ => "off by default: it reaches a provider and costs money".into(),
+        },
+    });
+
+    // The OTLP export.
+    features.push(Feature {
+        name: "otel",
+        state: if config.observability.otlp_endpoint.trim().is_empty() {
+            FeatureState::Available
+        } else {
+            FeatureState::Enabled
+        },
+        control: "observability.otlp_endpoint",
+        note: if config.observability.otlp_endpoint.trim().is_empty() {
+            "no OTLP endpoint is configured".into()
+        } else {
+            config.observability.otlp_endpoint.clone()
+        },
+    });
+
+    // The compaction and the guardian.
+    features.push(Feature {
+        name: "compaction",
+        state: if config.agent.compaction_threshold > 0 {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "agent.compaction_threshold",
+        note: format!(
+            "the history is compacted above {} message(s), keeping {}",
+            config.agent.compaction_threshold, config.agent.compaction_keep_recent
+        ),
+    });
+    features.push(Feature {
+        name: "guardian",
+        state: if config.orchestrator.guardian {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "orchestrator.guardian",
+        note: "a guardian review must approve a scheduled task before it completes".into(),
+    });
+
+    // The collaboration mode and the subagent worker.
+    features.push(Feature {
+        name: "collaboration",
+        state: FeatureState::Enabled,
+        control: "orchestrator.collaboration",
+        note: format!("the {} mode", config.orchestrator.collaboration),
+    });
+    features.push(Feature {
+        name: "subagents",
+        state: if config.orchestrator.enable_subagents {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "orchestrator.enable_subagents",
+        note: "the scheduled worker that runs the goal's tasks".into(),
+    });
+
+    features
+}
+
+/// Run `phoenix features`.
+pub fn run(json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let features = report(&config);
+    if json {
+        let payload: Vec<_> = features
+            .iter()
+            .map(|feature| {
+                serde_json::json!({
+                    "name": feature.name,
+                    "state": feature.state.as_str(),
+                    "control": feature.control,
+                    "note": feature.note,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    println!(
+        "{:<18} {:<12} {:<28} {}",
+        "FEATURE", "STATE", "CONTROL", "NOTE"
+    );
+    for feature in &features {
+        println!(
+            "{:<18} {:<12} {:<28} {}",
+            feature.name,
+            feature.state.as_str(),
+            feature.control,
+            feature.note
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_report_reflects_the_configuration() {
+        let mut config = Config::default();
+        assert!(report(&config).iter().any(
+            |feature| feature.name == "web_search" && feature.state == FeatureState::Available
+        ));
+        config.tools.web_search = true;
+        assert!(report(&config)
+            .iter()
+            .any(|feature| feature.name == "web_search" && feature.state == FeatureState::Enabled));
+        config.tools.image_generation = true;
+        assert!(
+            report(&config)
+                .iter()
+                .any(|feature| feature.name == "image_generation"
+                    && feature.state == FeatureState::Unavailable),
+            "image generation without a model is unavailable"
+        );
+    }
+}

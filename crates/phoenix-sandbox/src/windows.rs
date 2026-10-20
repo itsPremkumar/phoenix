@@ -310,6 +310,86 @@ pub fn revoke_all_grants() -> Result<usize, SandboxError> {
     }
 }
 
+/// Resolve the program the way the operating system would.
+///
+/// A bare name is looked up on `PATH`; a path with a separator is used as given. The result
+/// is the file the child would actually run.
+pub fn resolve_executable(program: &str) -> Result<std::path::PathBuf, SandboxError> {
+    let candidate = std::path::Path::new(program);
+    if candidate.components().count() > 1 {
+        return Ok(candidate.to_path_buf());
+    }
+    let path = std::env::var_os("PATH").ok_or_else(|| {
+        SandboxError::Backend(format!("cannot resolve `{program}`: PATH is not set"))
+    })?;
+    for directory in std::env::split_paths(&path) {
+        let full = directory.join(program);
+        if full.is_file() {
+            return Ok(full);
+        }
+        // Windows also resolves the executable extensions.
+        for extension in ["exe", "cmd", "bat"] {
+            let with_extension = directory.join(format!("{program}.{extension}"));
+            if with_extension.is_file() {
+                return Ok(with_extension);
+            }
+        }
+    }
+    Err(SandboxError::Backend(format!(
+        "cannot resolve `{program}` on PATH"
+    )))
+}
+
+/// Check that the executable cannot be swapped out before the child runs it.
+///
+/// A read-only executable target does not make its lookup path trustworthy: the child can
+/// replace a binary that lives inside one of its own writable roots. The check therefore
+/// refuses an executable whose file (or any of its ancestors) is inside a writable root,
+/// and refuses a symlinked executable outright.
+pub fn ensure_trusted_executable(
+    path: &std::path::Path,
+    writable_roots: &[std::path::PathBuf],
+) -> Result<(), SandboxError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| {
+        SandboxError::Backend(format!(
+            "cannot inspect the executable `{}`: {error}",
+            path.display()
+        ))
+    })?;
+    if metadata.file_type().is_symlink() && is_inside_roots(path, writable_roots) {
+        return Err(SandboxError::Backend(format!(
+            "the executable `{}` is a symlink inside a writable root; \
+             a replaceable link cannot be trusted",
+            path.display()
+        )));
+    }
+    let mut ancestor = path.parent();
+    while let Some(directory) = ancestor {
+        if directory.as_os_str().is_empty() {
+            break;
+        }
+        if is_inside_roots(directory, writable_roots) {
+            return Err(SandboxError::Backend(format!(
+                "the executable `{}` lives under `{}`, which the sandboxed child can write; \
+                 a replaceable lookup path cannot be trusted",
+                path.display(),
+                directory.display()
+            )));
+        }
+        ancestor = directory.parent();
+    }
+    Ok(())
+}
+
+/// Whether `path` lies inside one of `roots`.
+fn is_inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let candidate = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        candidate.starts_with(&root)
+    })
+}
+
 /// Run a restricted `cmd.exe /c echo ...` and verify both the spawn and the output path.
 pub fn selftest() -> Result<String, SandboxError> {
     let policy = SandboxPolicy::read_only();
@@ -413,14 +493,29 @@ fn run_sandboxed_with_policy(
         SandboxScope::DangerFullAccess => unreachable!("checked above"),
     }
 
-    unsafe { spawn_restricted(command, &restricting_sids, capture_stdout) }
+    unsafe {
+        spawn_restricted(
+            command,
+            &restricting_sids,
+            capture_stdout,
+            &policy.writable_roots,
+        )
+    }
 }
 
 unsafe fn spawn_restricted(
     command: &[String],
     restricting_sids: &[String],
     capture_stdout: bool,
+    writable_roots: &[std::path::PathBuf],
 ) -> Result<RunOutcome, SandboxError> {
+    // A read-only executable target does not make its lookup path trustworthy: a symlink or
+    // a replaceable ancestor directory could still redirect the execution to another
+    // binary. The program is therefore resolved and checked before the token is built.
+    if let Some(program) = command.first() {
+        let resolved = resolve_executable(program)?;
+        ensure_trusted_executable(&resolved, writable_roots)?;
+    }
     // SID string -> SID, kept alive for the whole spawn.
     let mut sid_pointers: Vec<*mut c_void> = Vec::new();
     for value in restricting_sids {
@@ -970,5 +1065,38 @@ mod tests {
         assert_ne!(first, second);
         assert!(first.starts_with("S-1-5-21-"));
         assert_eq!(first.split('-').count(), 8);
+    }
+
+    #[test]
+    fn an_executable_inside_a_writable_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let program = root.join("tool.exe");
+        std::fs::write(&program, b"MZ").unwrap();
+        // The program lives inside a root the sandboxed child can write, so it could be
+        // replaced between the check and the spawn.
+        assert!(ensure_trusted_executable(&program, &[root.clone()]).is_err());
+        // With no writable roots the same program is trusted.
+        assert!(ensure_trusted_executable(&program, &[]).is_ok());
+    }
+
+    #[test]
+    fn the_executable_is_resolved_on_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("phoenix-test-tool.exe");
+        std::fs::write(&program, b"MZ").unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut entries: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+        entries.push(dir.path().to_path_buf());
+        let with_program = std::env::join_paths(entries).unwrap();
+        // SAFETY: the test sets the process-wide PATH for its own duration.
+        unsafe { std::env::set_var("PATH", &with_program) };
+        let resolved = resolve_executable("phoenix-test-tool").unwrap();
+        assert_eq!(
+            std::fs::canonicalize(resolved).unwrap(),
+            std::fs::canonicalize(&program).unwrap()
+        );
+        unsafe { std::env::set_var("PATH", path) };
+        assert!(resolve_executable("phoenix-test-tool-that-does-not-exist").is_err());
     }
 }

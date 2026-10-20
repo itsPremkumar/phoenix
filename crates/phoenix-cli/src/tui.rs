@@ -28,6 +28,8 @@ pub enum Row {
     Assistant(String),
     /// A tool call and its outcome.
     Tool { name: String, detail: String },
+    /// The plan the model published.
+    Plan(String),
     /// An error line.
     Error(String),
 }
@@ -40,7 +42,7 @@ impl Row {
                 Style::default().fg(theme.notice),
             )),
             Row::User(text) => Line::from(vec![
-                Span::styled("â€º ", Style::default().fg(theme.user)),
+                Span::styled("› ", Style::default().fg(theme.user)),
                 Span::raw(text.clone()),
             ]),
             Row::Assistant(text) => Line::from(vec![
@@ -48,12 +50,16 @@ impl Row {
                 Span::raw(text.clone()),
             ]),
             Row::Tool { name, detail } => Line::from(vec![
-                Span::styled("âš™ ", Style::default().fg(theme.tool)),
+                Span::styled("⚙ ", Style::default().fg(theme.tool)),
                 Span::styled(name.clone(), Style::default().add_modifier(Modifier::BOLD)),
                 Span::styled(format!(" {detail}"), Style::default().fg(theme.dim)),
             ]),
+            Row::Plan(text) => Line::from(Span::styled(
+                text.clone(),
+                Style::default().fg(theme.accent),
+            )),
             Row::Error(text) => Line::from(vec![
-                Span::styled("âœ— ", Style::default().fg(theme.error)),
+                Span::styled("✗ ", Style::default().fg(theme.error)),
                 Span::styled(text.clone(), Style::default().fg(theme.error)),
             ]),
         }
@@ -463,6 +469,11 @@ async fn event_loop(
                         if let Row::Tool { detail: d, .. } = row {
                             *d = detail;
                         }
+                    }
+                    // The plan is shown in full: it is the one tool whose whole output
+                    // matters to the operator.
+                    if tool == "update_plan" && !output.is_empty() {
+                        app.rows.push(Row::Plan(output.clone()));
                     }
                 }
                 phoenix_agent::AgentStreamEvent::Error { message, .. } => {

@@ -12,6 +12,7 @@ mod cli;
 mod doctor;
 mod exec;
 mod execpolicy;
+mod features;
 mod ide_context;
 mod login;
 mod mcp;
@@ -24,6 +25,7 @@ mod threads;
 mod trace;
 mod tui;
 mod usage;
+mod watch;
 mod worktree;
 
 use clap::{CommandFactory, Parser};
@@ -78,8 +80,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        Some(cli::Command::Features) => {
-            print_features();
+        Some(cli::Command::Features(args)) => {
+            features::run(args.json)?;
             Ok(())
         }
         Some(cli::Command::Sandbox(args)) => match sandbox::run(&args).await {
@@ -159,6 +161,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         eprintln!("error: {error}");
                         std::process::exit(1);
                     }
+                }
+            }
+        }
+        Some(cli::Command::Watch(args)) => {
+            let paths = if args.paths.is_empty() {
+                vec![std::path::PathBuf::from(".")]
+            } else {
+                args.paths.clone()
+            };
+            let interval = std::time::Duration::from_millis(args.interval_ms.clamp(100, 60_000));
+            match watch::run(&paths, interval) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
                 }
             }
         }
@@ -278,135 +295,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn print_completion(args: &cli::CompletionArgs) {
     let mut command = cli::Cli::command();
     clap_complete::generate(args.shell, &mut command, "phoenix", &mut std::io::stdout());
-}
-
-/// Implemented capability flags. Statuses intentionally mirror `docs/FEATURE_PARITY_MATRIX.md`;
-/// nothing here is a parity claim.
-fn print_features() {
-    const FEATURES: &[(&str, &str, &str)] = &[
-        (
-            "serve",
-            "implemented",
-            "loopback HTTP API and browser workspace",
-        ),
-        (
-            "exec",
-            "in_progress",
-            "non-interactive turn: JSONL events incl. tool items, resume/fork/review, output-schema",
-        ),
-        (
-            "apply",
-            "implemented",
-            "apply a task's persisted turn diff with git apply --3way",
-        ),
-        (
-            "doctor",
-            "implemented",
-            "schema-versioned local diagnostics with --json",
-        ),
-        (
-            "completion",
-            "implemented",
-            "clap-generated bash/zsh/fish/powershell scripts",
-        ),
-        (
-            "providers",
-            "in_progress",
-            "OpenAI-compatible (chat completions and responses), Anthropic, Gemini, Ollama and LM Studio; keyless local providers",
-        ),
-        (
-            "tasks",
-            "in_progress",
-            "persisted goal/task DAG, leases, worker, review queue",
-        ),
-        (
-            "workforce",
-            "in_progress",
-            "bots, swarms, message plane, fleet kill switch",
-        ),
-        (
-            "tools",
-            "in_progress",
-            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins; managed exec_command/write_stdin sessions (pipes or TTY); memory, skill and web-search tools",
-        ),
-        (
-            "execpolicy",
-            "implemented",
-            "layered .rules per-command decisions for shell_exec/exec_command; hidden execpolicy check CLI",
-        ),
-        (
-            "approvals",
-            "implemented",
-            "session-scoped grants, model auto-review (--approve-for-me), escalation requests, request_permissions, multi-call batches",
-        ),
-        (
-            "interrupts",
-            "implemented",
-            "Ctrl-C cancels the active run; aborted tool outputs, declined command items, interrupted-turn markers",
-        ),
-        (
-            "memory",
-            "in_progress",
-            "scoped SQLite memory with bounded retrieval",
-        ),
-        (
-            "plugins",
-            "in_progress",
-            "statically linked plugins with grants and teardown",
-        ),
-        (
-            "mcp",
-            "implemented",
-            "stdio JSON-RPC client; remote tools appear as mcp.<server>.<tool>",
-        ),
-        (
-            "skills",
-            "implemented",
-            "SKILL.md discovery, bounded prompt index and a skill tool",
-        ),
-        (
-            "hooks",
-            "implemented",
-            "pre/post tool and turn hooks; a hook may block a call, a failure never stops a run",
-        ),
-        (
-            "sandbox",
-            "implemented",
-            "OS-enforced process sandbox: restricted token on Windows, bwrap/seatbelt builders, allowlisting proxy; no elevation required",
-        ),
-        (
-            "tui",
-            "implemented",
-            "ratatui terminal interface with streaming turns, keyboard approvals and Ctrl-C interruption",
-        ),
-        (
-            "app_server",
-            "implemented",
-            "newline-delimited JSON-RPC 2.0 over stdio for editor integrations",
-        ),
-        (
-            "compaction",
-            "implemented",
-            "transcript-derived history summary with a keep-recent window",
-        ),
-        (
-            "guardian",
-            "implemented",
-            "fail-closed review that must approve a scheduled task before it completes",
-        ),
-        (
-            "web_search",
-            "implemented",
-            "opt-in search tool with a keyless default backend and Codex's exec item shape",
-        ),
-        (
-            "otel",
-            "implemented",
-            "opt-in OTLP/HTTP JSON export of run usage metrics",
-        ),
-    ];
-    println!("{:<12} {:<12} NOTE", "FEATURE", "STATUS");
-    for (name, status, note) in FEATURES {
-        println!("{name:<12} {status:<12} {note}");
-    }
 }

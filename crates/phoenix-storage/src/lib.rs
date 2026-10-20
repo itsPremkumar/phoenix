@@ -1,7 +1,7 @@
+pub mod board;
 pub mod capability;
 pub mod cognitive;
 pub mod groups;
-pub mod board;
 pub mod identity;
 pub mod operations;
 pub mod ownership;
@@ -13,13 +13,14 @@ pub mod workflow;
 pub mod workforce;
 pub mod workforce_surface;
 
+pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
-pub use board::BoardMessage;pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };

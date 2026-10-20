@@ -31,7 +31,7 @@ pub enum Command {
     /// Apply a task's persisted turn diff to this repository.
     Apply(ApplyArgs),
     /// List implemented capability flags.
-    Features,
+    Features(FeaturesArgs),
     /// Diagnose the local environment, configuration, database, and workspace roots.
     Doctor(DoctorArgs),
     /// Generate a shell completion script.
@@ -53,6 +53,8 @@ pub enum Command {
     Mcp(McpArgs),
     /// Read and post inter-agent board messages.
     Board(BoardArgs),
+    /// Report workspace changes as they happen.
+    Watch(WatchArgs),
     /// Run the JSON-RPC app server over stdio.
     AppServer(AppServerArgs),
     /// Replay persisted rollout events for a thread.
@@ -198,6 +200,23 @@ pub struct TraceArgs {
     /// Emit events as JSONL.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FeaturesArgs {
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct WatchArgs {
+    /// Paths to watch; the current directory by default.
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+    /// How often the paths are checked, in milliseconds.
+    #[arg(long, default_value_t = 1000)]
+    pub interval_ms: u64,
 }
 
 #[derive(Debug, Args)]
