@@ -418,6 +418,104 @@ async fn the_consensus_reports_where_two_agents_diverge() {
 }
 
 #[tokio::test]
+async fn a_belief_is_recorded_read_and_withdrawn() {
+    let (client, _store, _dir) = Client::new().await;
+    let response = client
+        .post(
+            "/api/memory/beliefs",
+            json!({
+                "proposition": "the project stores its state in SQLite",
+                "subject": "storage.engine",
+                "confidence": 0.8
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = body_json(response).await;
+    let id = body["data"]["id"].as_str().unwrap().to_string();
+    assert_eq!(body["data"]["status"], "held");
+    assert_eq!(body["data"]["confidence"], 0.8);
+
+    let response = client.get("/api/memory/beliefs").await;
+    let body = body_json(response).await;
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+
+    let response = client.delete(&format!("/api/memory/beliefs/{id}")).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn an_experience_is_gated_on_its_evidence() {
+    let (client, _store, _dir) = Client::new().await;
+    let response = client
+        .post(
+            "/api/memory/experiences",
+            json!({
+                "situation": "the integration test fails on the windows runner",
+                "action": "install the build tools",
+                "outcome": "the test passes",
+                "success": true,
+                "min_evidence": 2
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = body_json(response).await;
+    let id = body["data"]["id"].as_str().unwrap().to_string();
+    // One success is an anecdote, not a rule.
+    assert_eq!(body["data"]["success_count"], 1);
+
+    let response = client.get("/api/memory/experiences").await;
+    let body = body_json(response).await;
+    assert_eq!(body["data"][0]["usable"], false);
+
+    // The second success opens the gate.
+    let response = client
+        .post(
+            &format!("/api/memory/experiences/{id}/outcome"),
+            json!({"success": true}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client.get("/api/memory/experiences").await;
+    let body = body_json(response).await;
+    assert_eq!(body["data"][0]["usable"], true);
+}
+
+#[tokio::test]
+async fn the_consequence_simulator_reports_what_an_action_would_touch() {
+    let (client, _store, _dir) = Client::new().await;
+    client
+        .post(
+            "/api/memory/records",
+            json!({
+                "content": "run the migration before the release deploy",
+                "type": "procedural",
+                "source": "the runbook"
+            }),
+        )
+        .await;
+    let response = client
+        .post(
+            "/api/memory/consequence",
+            json!({"action": "run the migration before the release deploy"}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert!(!body["data"]["procedures"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_failure_report_groups_the_failed_runs() {
+    let (client, _store, _dir) = Client::new().await;
+    let response = client.get("/api/memory/failures").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert!(body["data"].is_array());
+}
+
+#[tokio::test]
 async fn a_record_can_be_forgotten() {
     let (client, _store, _dir) = Client::new().await;
     let body = body_json(

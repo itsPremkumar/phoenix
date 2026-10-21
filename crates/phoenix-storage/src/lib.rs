@@ -4,6 +4,7 @@ pub mod board;
 pub mod capability;
 pub mod cognitive;
 pub mod effects;
+pub mod epistemic;
 pub mod evolution;
 pub mod groups;
 pub mod identity;
@@ -21,6 +22,7 @@ pub mod workforce_surface;
 
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
+pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use groups::{

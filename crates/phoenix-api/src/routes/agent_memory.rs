@@ -78,6 +78,18 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/memory/dream", post(dream))
         .route("/api/memory/consensus", get(consensus).post(record_divergences))
+        .route("/api/memory/beliefs", get(beliefs).post(claim_belief))
+        .route(
+            "/api/memory/beliefs/{belief_id}",
+            axum::routing::delete(retract_belief),
+        )
+        .route("/api/memory/experiences", get(experiences).post(record_experience))
+        .route(
+            "/api/memory/experiences/{experience_id}/outcome",
+            post(record_experience_outcome),
+        )
+        .route("/api/memory/consequence", post(simulate_consequence))
+        .route("/api/memory/failures", get(failure_counts))
 }
 
 /// The query of `GET /api/memory/records`.
@@ -1137,6 +1149,221 @@ async fn record_divergences(
     let service = phoenix_memory::ConsensusService::new(state.memory.clone());
     match service.record_divergences(&scope).await {
         Ok(recorded) => Json(json!({"recorded": recorded, "scope": scope})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The body of `POST /api/memory/beliefs`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimBeliefRequest {
+    /// The proposition the agent holds.
+    pub proposition: String,
+    /// What the proposition is about, so beliefs about the same subject group together.
+    pub subject: Option<String>,
+    /// How sure the agent is, from 0 to 1.
+    pub confidence: Option<f64>,
+    /// Why the agent holds it.
+    pub reason: Option<String>,
+    pub scope: Option<String>,
+}
+
+/// The body of `POST /api/memory/experiences`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordExperienceRequest {
+    /// The situation the experience applies to.
+    pub situation: String,
+    /// What was done.
+    pub action: String,
+    /// What happened.
+    pub outcome: String,
+    /// Whether it worked.
+    #[serde(default = "default_true")]
+    pub success: bool,
+    /// The evidence the experience needs before it may be applied.
+    pub min_evidence: Option<i64>,
+    pub scope: Option<String>,
+}
+
+/// The body of `POST /api/memory/experiences/{id}/outcome`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExperienceOutcomeRequest {
+    /// Whether applying the experience worked.
+    pub success: bool,
+    /// The run that is the evidence.
+    pub evidence: Option<String>,
+}
+
+/// The body of `POST /api/memory/consequence`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsequenceRequest {
+    /// What the agent is about to do.
+    pub action: String,
+    pub scope: Option<String>,
+}
+
+/// The beliefs of a scope.
+async fn beliefs(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::EpistemicService::new(state.memory.clone());
+    match service.beliefs(&scope).await {
+        Ok(beliefs) => {
+            let data: Vec<Value> = beliefs
+                .iter()
+                .map(|belief| serde_json::to_value(belief).unwrap_or(Value::Null))
+                .collect();
+            Json(json!({"data": data, "scope": scope})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Record a belief.
+async fn claim_belief(
+    State(state): State<AppState>,
+    Json(body): Json<ClaimBeliefRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::EpistemicService::new(state.memory.clone());
+    let claim = phoenix_memory::BeliefClaim {
+        scope: Some(scope),
+        proposition: body.proposition.clone(),
+        subject: body.subject.clone(),
+        confidence: body.confidence,
+        evidence: Vec::new(),
+        reason: body.reason.clone(),
+        agent_id: None,
+    };
+    match service.claim(claim).await {
+        Ok(belief) => (StatusCode::CREATED, Json(json!({"data": belief}))).into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Withdraw a belief.
+async fn retract_belief(
+    State(state): State<AppState>,
+    Path(belief_id): Path<String>,
+) -> Response {
+    let service = phoenix_memory::EpistemicService::new(state.memory.clone());
+    match service.retract(&belief_id, None).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "the belief was not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The experiences of a scope.
+async fn experiences(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::EpistemicService::new(state.memory.clone());
+    match service.experiences(&scope).await {
+        Ok(experiences) => {
+            let data: Vec<Value> = experiences
+                .iter()
+                .map(|experience| {
+                    let mut value = serde_json::to_value(experience).unwrap_or(Value::Null);
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("usable".into(), json!(experience.is_usable()));
+                    }
+                    value
+                })
+                .collect();
+            Json(json!({"data": data, "scope": scope})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Record an experience.
+async fn record_experience(
+    State(state): State<AppState>,
+    Json(body): Json<RecordExperienceRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::EpistemicService::new(state.memory.clone());
+    let request = phoenix_memory::ExperienceRecord {
+        scope: Some(scope),
+        situation: body.situation.clone(),
+        action: body.action.clone(),
+        outcome: body.outcome.clone(),
+        evidence: None,
+        success: body.success,
+        min_evidence: body.min_evidence,
+    };
+    match service.record_experience(request).await {
+        Ok(experience) => (StatusCode::CREATED, Json(json!({"data": experience}))).into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Record the outcome of applying an experience.
+async fn record_experience_outcome(
+    State(state): State<AppState>,
+    Path(experience_id): Path<String>,
+    Json(body): Json<ExperienceOutcomeRequest>,
+) -> Response {
+    let service = phoenix_memory::EpistemicService::new(state.memory.clone());
+    match service
+        .record_experience_outcome(&experience_id, body.success, body.evidence.as_deref())
+        .await
+    {
+        Ok(true) => Json(json!({"recorded": experience_id, "success": body.success})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "the experience was not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// What would this action touch?
+async fn simulate_consequence(
+    State(state): State<AppState>,
+    Json(body): Json<ConsequenceRequest>,
+) -> Response {
+    if body.action.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "`action` must be a non-empty string");
+    }
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let simulator = phoenix_memory::ConsequenceSimulator::new(state.memory.clone());
+    match simulator.simulate(&scope, &body.action).await {
+        Ok(consequences) => Json(json!({"data": consequences})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The failed runs, grouped by their classification.
+async fn failure_counts(State(state): State<AppState>) -> Response {
+    match state.store.failure_counts().await {
+        Ok(counts) => {
+            let data: Vec<Value> = counts
+                .iter()
+                .map(|(kind, count)| json!({"kind": kind, "count": count}))
+                .collect();
+            Json(json!({"data": data})).into_response()
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }

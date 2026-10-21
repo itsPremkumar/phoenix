@@ -152,6 +152,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0031_consolidation_proposals",
         include_str!("../../../migrations/0031_consolidation_proposals.sql"),
     ),
+    (
+        "0032_epistemic_layer",
+        include_str!("../../../migrations/0032_epistemic_layer.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

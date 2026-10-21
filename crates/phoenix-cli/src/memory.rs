@@ -13,11 +13,128 @@ use phoenix_memory::{
 use serde_json::json;
 
 use crate::cli::{
-    MemoryArgs, MemoryBackupArgs, MemoryBenchmarkArgs, MemoryDecideArgs, MemoryIdArgs,
+    MemoryArgs, MemoryBackupArgs, MemoryBeliefSubcommand, MemoryBenchmarkArgs, MemoryDecideArgs,
+    MemoryExperienceSubcommand, MemoryIdArgs,
     MemoryImportArgs, MemoryListArgs, MemoryOutcomeArgs, MemoryPreferenceSubcommand,
     MemoryRecallArgs, MemoryRestoreArgs, MemoryResolveArgs, MemoryScopeArgs, MemorySummarizeArgs,
     MemorySubcommand,
 };
+
+/// Read or record what the agent believes.
+async fn belief(
+    memory: &MemoryService,
+    config: &Config,
+    command: MemoryBeliefSubcommand,
+) -> Result<()> {
+    let service = phoenix_memory::EpistemicService::new(memory.clone());
+    match command {
+        MemoryBeliefSubcommand::List(args) => {
+            let scope = scope_of(config, &args.scope);
+            let beliefs = service.beliefs(&scope).await?;
+            if beliefs.is_empty() {
+                println!("the agent holds no beliefs in scope {scope}");
+                return Ok(());
+            }
+            for belief in beliefs {
+                println!(
+                    "{} [{}] {} (confidence {:.2})",
+                    belief.id,
+                    belief.status.as_str(),
+                    belief.proposition,
+                    belief.confidence
+                );
+                if let Some(reason) = &belief.reason {
+                    println!("  reason: {reason}");
+                }
+            }
+        }
+        MemoryBeliefSubcommand::Claim(args) => {
+            let scope = scope_of(config, &args.scope);
+            let claim = phoenix_memory::BeliefClaim {
+                scope: Some(scope),
+                proposition: args.proposition.clone(),
+                subject: args.subject.clone(),
+                confidence: Some(args.confidence),
+                evidence: Vec::new(),
+                reason: args.reason.clone(),
+                agent_id: None,
+            };
+            let belief = service.claim(claim).await?;
+            println!(
+                "belief {} recorded: {} (confidence {:.2})",
+                belief.id, belief.proposition, belief.confidence
+            );
+        }
+        MemoryBeliefSubcommand::Retract(args) => {
+            if !service.retract(&args.id, None).await? {
+                bail!("belief `{}` was not found", args.id);
+            }
+            println!("withdrew belief {}", args.id);
+        }
+    }
+    Ok(())
+}
+
+/// Read or record what worked.
+async fn experience(
+    memory: &MemoryService,
+    config: &Config,
+    command: MemoryExperienceSubcommand,
+) -> Result<()> {
+    let service = phoenix_memory::EpistemicService::new(memory.clone());
+    match command {
+        MemoryExperienceSubcommand::List(args) => {
+            let scope = scope_of(config, &args.scope);
+            let experiences = service.experiences(&scope).await?;
+            if experiences.is_empty() {
+                println!("no experiences in scope {scope}");
+                return Ok(());
+            }
+            for experience in experiences {
+                println!(
+                    "{} {}{} ({} success, {} failure, needs {})",
+                    experience.id,
+                    if experience.is_usable() { "" } else { "[not usable] " },
+                    experience.situation,
+                    experience.success_count,
+                    experience.failure_count,
+                    experience.min_evidence
+                );
+            }
+        }
+        MemoryExperienceSubcommand::Record(args) => {
+            let scope = scope_of(config, &args.scope);
+            let request = phoenix_memory::ExperienceRecord {
+                scope: Some(scope),
+                situation: args.situation.clone(),
+                action: args.action.clone(),
+                outcome: args.outcome.clone(),
+                evidence: None,
+                success: args.success,
+                min_evidence: Some(args.min_evidence),
+            };
+            let experience = service.record_experience(request).await?;
+            println!(
+                "experience {} recorded ({} success so far, needs {})",
+                experience.id, experience.success_count, experience.min_evidence
+            );
+        }
+        MemoryExperienceSubcommand::Outcome(args) => {
+            if !service
+                .record_experience_outcome(&args.id, args.success, None)
+                .await?
+            {
+                bail!("experience `{}` was not found", args.id);
+            }
+            println!(
+                "recorded a {} outcome for experience {}",
+                if args.success { "successful" } else { "failed" },
+                args.id
+            );
+        }
+    }
+    Ok(())
+}
 
 /// Report what the agents in a shared scope agree on, and where they differ.
 async fn consensus(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
@@ -161,6 +278,8 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         MemorySubcommand::Decide(args) => decide(&memory, args).await?,
         MemorySubcommand::Dream(args) => dream(&memory, &config, args).await?,
         MemorySubcommand::Consensus(args) => consensus(&memory, &config, args).await?,
+        MemorySubcommand::Belief(command) => belief(&memory, &config, command).await?,
+        MemorySubcommand::Experience(command) => experience(&memory, &config, command).await?,
     }
     Ok(())
 }
