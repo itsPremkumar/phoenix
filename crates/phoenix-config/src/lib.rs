@@ -2110,6 +2110,11 @@ pub struct OrchestratorConfig {
     /// keep signalling that it is alive after the progress budget is spent.
     #[serde(default = "default_heartbeat_seconds")]
     pub heartbeat_seconds: u64,
+    /// Run each delegated child in its own detached git worktree. The child's filesystem tools
+    /// are re-rooted there, so its edits cannot race the parent. The worktree is kept for the
+    /// parent to inspect or merge. Off by default; the workspace must be a git repository.
+    #[serde(default)]
+    pub delegation_worktree: bool,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
@@ -2151,6 +2156,7 @@ impl Default for OrchestratorConfig {
             subagent_model: None,
             subagent_provider: None,
             heartbeat_seconds: default_heartbeat_seconds(),
+            delegation_worktree: false,
             collaboration: default_collaboration_mode(),
             guardian: false,
             tui: TuiConfig::default(),
@@ -2559,6 +2565,7 @@ api_token = "a-long-test-token-value"
         assert_eq!(defaults.orchestrator.max_concurrency, 4);
         assert!(!defaults.orchestrator.enable_subagents);
         assert_eq!(defaults.orchestrator.max_delegation_depth, 2);
+        assert!(!defaults.orchestrator.delegation_worktree);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
         assert!(invalid

@@ -53,6 +53,8 @@ pub enum Command {
     Mcp(McpArgs),
     /// Read and post inter-agent board messages.
     Board(BoardArgs),
+    /// Work the kanban board over goals and tasks.
+    Kanban(KanbanArgs),
     /// Report workspace changes as they happen.
     Watch(WatchArgs),
     /// Line up the next instruction for a thread.
@@ -637,6 +639,121 @@ pub struct BoardPostArgs {
     pub from: Option<String>,
     /// The message body.
     pub content: String,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanArgs {
+    #[command(subcommand)]
+    pub command: KanbanSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KanbanSubcommand {
+    /// List task cards, grouped by state.
+    List(KanbanListArgs),
+    /// Add a task card to a goal.
+    Add(KanbanAddArgs),
+    /// Move a card between the operator-owned states.
+    Move(KanbanMoveArgs),
+    /// Set or clear a card's owner.
+    Assign(KanbanAssignArgs),
+    /// Show one card.
+    Show(KanbanShowArgs),
+    /// Create a goal to hold cards.
+    Goal(KanbanGoalArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanListArgs {
+    /// Only cards belonging to this goal.
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Only cards in this state.
+    #[arg(long)]
+    pub state: Option<String>,
+    /// The maximum number of cards to read.
+    #[arg(long, default_value_t = 200)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanAddArgs {
+    /// The card title.
+    pub title: String,
+    /// The goal that owns the card.
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Create a new active goal with this title instead of naming one with `--goal`.
+    #[arg(long)]
+    pub goal_title: Option<String>,
+    /// The card body.
+    #[arg(long)]
+    pub description: Option<String>,
+    /// The starting state: pending, ready or blocked.
+    #[arg(long, default_value = "pending")]
+    pub state: String,
+    /// Higher values are claimed first.
+    #[arg(long, default_value_t = 0)]
+    pub priority: i64,
+    /// The kind of worker the card needs.
+    #[arg(long)]
+    pub role: Option<String>,
+    /// The acceptance criterion the worker must measure.
+    #[arg(long)]
+    pub acceptance: Option<String>,
+    /// How many attempts the scheduler may make.
+    #[arg(long, default_value_t = 1)]
+    pub max_attempts: i64,
+    /// Assign the card to this agent immediately.
+    #[arg(long)]
+    pub owner: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanMoveArgs {
+    /// The card id.
+    pub task: String,
+    /// The new state: pending, ready or blocked.
+    pub state: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanAssignArgs {
+    /// The card id.
+    pub task: String,
+    /// The agent that owns the card.
+    #[arg(long)]
+    pub owner: Option<String>,
+    /// Clear the owner instead.
+    #[arg(long)]
+    pub clear: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanShowArgs {
+    /// The card id.
+    pub task: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanGoalArgs {
+    /// The goal title.
+    pub title: String,
+    /// The goal body.
+    #[arg(long)]
+    pub description: Option<String>,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

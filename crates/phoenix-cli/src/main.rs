@@ -21,6 +21,7 @@ mod features;
 mod ide_context;
 mod insights;
 mod jobs;
+mod kanban;
 mod learn;
 mod login;
 mod mcp;
@@ -237,6 +238,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Kanban(args)) => match kanban::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Plugins(args)) => {
             let json = matches!(
                 args.command,

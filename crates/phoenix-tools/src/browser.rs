@@ -44,6 +44,20 @@ pub enum Action {
     Close,
 }
 
+/// The action a browser tool name asks for, if it is a browser tool at all.
+pub fn action_for(name: &str) -> Option<Action> {
+    Some(match name {
+        NAVIGATE_TOOL => Action::Navigate,
+        CLICK_TOOL => Action::Click,
+        TYPE_TOOL => Action::Type,
+        EXTRACT_TOOL => Action::Extract,
+        SCREENSHOT_TOOL => Action::Screenshot,
+        HISTORY_TOOL => Action::History,
+        CLOSE_TOOL => Action::Close,
+        _ => return None,
+    })
+}
+
 /// The largest page text a tool result carries. The rest is cut; the page remains readable
 /// because the cut is on a character boundary.
 pub const MAX_PAGE_BYTES: usize = 128 * 1024;

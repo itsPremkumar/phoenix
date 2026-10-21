@@ -152,6 +152,9 @@ pub struct App {
     /// A model the operator asked for with `/model`; the turn loop applies it to the runner
     /// before the next turn. The TUI cannot specialise the runner itself.
     requested_model: Option<String>,
+    /// Whether `/insights` asked for a usage report, optionally scoped to one run id. The
+    /// event loop owns the store, so it renders the report instead of the App.
+    insights_request: Option<Option<String>>,
     /// The model ids and aliases `/model` accepts. An empty list accepts any name, which is
     /// only the case in tests and in a configuration with no `[[models]]`.
     known_models: Vec<String>,
@@ -234,6 +237,7 @@ impl App {
             pending_approval: None,
             should_quit: false,
             requested_model: None,
+            insights_request: None,
             known_models: Vec::new(),
             streaming: None,
             scroll: 0,
@@ -264,6 +268,12 @@ impl App {
     /// before the next turn.
     pub fn take_requested_model(&mut self) -> Option<String> {
         self.requested_model.take()
+    }
+
+    /// Take the `/insights` request, if any. The event loop has the store. `Some(None)` means
+    /// the whole journal; `Some(Some(run))` scopes the report to one run.
+    pub fn take_insights_request(&mut self) -> Option<Option<String>> {
+        self.insights_request.take()
     }
 
     /// Append a turn's diff. The combined view is what the pane and `/diff` report.
@@ -316,10 +326,23 @@ impl App {
             }
             "/help" => {
                 self.rows.push(Row::Notice(
-                    "commands: /help, /clear, /model [name], /approvals, /diff, /quit. \
-                     Ctrl-C interrupts the active turn; y/n answers a pending approval."
+                    "commands: /help, /clear, /model [name], /insights [run], /approvals, /diff, \
+                     /quit. Ctrl-C interrupts the active turn; y/n answers a pending approval."
                         .into(),
                 ));
+                return None;
+            }
+            "/insights" => {
+                self.insights_request = Some(None);
+                return None;
+            }
+            other if other.starts_with("/insights ") => {
+                let run = other.trim_start_matches("/insights ").trim();
+                self.insights_request = Some(if run.is_empty() {
+                    None
+                } else {
+                    Some(run.to_string())
+                });
                 return None;
             }
             "/model" => {
@@ -487,6 +510,22 @@ async fn event_loop(
                             let line = app.composer.clone();
                             app.composer.clear();
                             let prompt = app.submit(&line);
+                            // `/insights` is rendered here because the App does not own the
+                            // store; a report never reaches the model.
+                            if let Some(run) = app.take_insights_request() {
+                                match store.list_usage_records(run, 200).await {
+                                    Ok(records) => {
+                                        let report = crate::insights::build(&records);
+                                        for line in crate::insights::render(&report).lines() {
+                                            app.rows.push(Row::Notice(line.to_string()));
+                                        }
+                                    }
+                                    Err(error) => app.rows.push(Row::Error(format!(
+                                        "insights: {}",
+                                        error.public_message()
+                                    ))),
+                                }
+                            }
                             // `/model <name>` records a request; the runner is specialised here,
                             // before the next turn, because the App cannot own the runner.
                             if let Some(model) = app.take_requested_model() {
@@ -738,6 +777,24 @@ mod tests {
         assert_eq!(app.submit("/model nope"), None);
         assert_eq!(app.take_requested_model(), None);
         assert_eq!(app.model, "other");
+    }
+
+    #[test]
+    fn the_insights_command_requests_a_report_without_a_turn() {
+        let mut app = App::new("m".into());
+        assert!(app.submit("/help").is_none());
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights"))));
+        assert_eq!(app.submit("/insights"), None);
+        assert_eq!(app.take_insights_request(), Some(None));
+        assert_eq!(app.take_insights_request(), None);
+        assert_eq!(app.submit("/insights run_123"), None);
+        assert_eq!(app.take_insights_request(), Some(Some("run_123".into())));
+        // The command never becomes a model turn.
+        assert_eq!(app.submit("/insights"), None);
+        assert!(app.take_insights_request().is_some());
     }
 
     #[test]

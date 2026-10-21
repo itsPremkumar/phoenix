@@ -624,6 +624,20 @@ impl AgentRunner {
         child.delegated_child = true;
         child.budget_observers.push(parent_budget);
         let child_thread_id = ThreadId::new();
+        // A worktree-isolated child keeps the same tools and rules, but its filesystem roots
+        // are the fresh worktree. The worktree is left in place for the parent to inspect.
+        let mut child_worktree = None;
+        if self.config.orchestrator.delegation_worktree {
+            let root = delegation_workspace_root(&self.config)?;
+            let path = create_delegation_worktree(&root, &bot.name, &child_thread_id)?;
+            child.tools = child
+                .tools
+                .with_workspace_roots(vec![path.clone()])
+                .map_err(|error| format!("cannot isolate the child tools: {error}"))?;
+            // The prompt names the workspace root, so it must name the worktree the tools use.
+            child.config.security.workspace_roots = vec![path.clone()];
+            child_worktree = Some(path);
+        }
         let title = format!(
             "Delegated to {}: {}",
             bot.name,
@@ -723,9 +737,15 @@ impl AgentRunner {
                 drop(permit);
             });
             return Ok(DelegationResult {
-                answer: format!(
-                    "Subagent started. Collect its result with run_id `{child_run_id}` or inspect it with list_subagents."
-                ),
+                answer: match &child_worktree {
+                    Some(path) => format!(
+                        "Subagent started. Collect its result with run_id `{child_run_id}` or inspect it with list_subagents. Worktree: {}",
+                        path.display()
+                    ),
+                    None => format!(
+                        "Subagent started. Collect its result with run_id `{child_run_id}` or inspect it with list_subagents."
+                    ),
+                },
                 group: task.group.clone(),
                 schema_valid: None,
                 schema_errors: Vec::new(),
@@ -774,6 +794,10 @@ impl AgentRunner {
             schema_valid = Some(valid);
             schema_errors = errors;
         }
+        let answer = match child_worktree {
+            Some(path) => format!("{answer}\n\n[worktree: {}]", path.display()),
+            None => answer,
+        };
         Ok(DelegationResult {
             answer,
             group: task.group.clone(),
@@ -4386,6 +4410,90 @@ async fn append_compaction_event(
         .map(|_| ())
 }
 
+/// The root a delegated worktree is created from: the first configured workspace root, or the
+/// process working directory when none is configured.
+fn delegation_workspace_root(config: &Config) -> std::result::Result<std::path::PathBuf, String> {
+    config
+        .security
+        .workspace_roots
+        .first()
+        .cloned()
+        .or_else(|| std::env::current_dir().ok())
+        .ok_or_else(|| "no workspace root is available for a delegated worktree".to_string())
+}
+
+/// Create a detached worktree beside the workspace, at HEAD, for one child.
+///
+/// The path is a sibling of the workspace (`.phoenix-worktrees/`) rather than inside it, so the
+/// parent's own diff never sees the child's checkout. The worktree is kept after the child
+/// finishes; the caller reports the path so the parent can inspect or merge it.
+fn create_delegation_worktree(
+    root: &std::path::Path,
+    bot: &str,
+    thread_id: &ThreadId,
+) -> std::result::Result<std::path::PathBuf, String> {
+    let slug: String = bot
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "agent" } else { slug };
+    let simple = thread_id.simple();
+    let short: String = simple.chars().take(8).collect();
+    // Keep the checkout outside the repository even when the configured workspace root is a
+    // subdirectory of it, so the parent's own diff never sees the child's tree.
+    let repo_root = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            std::path::PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        })
+        .unwrap_or_else(|| root.to_path_buf());
+    let parent = repo_root.parent().unwrap_or(&repo_root);
+    let path = parent
+        .join(".phoenix-worktrees")
+        .join(format!("{slug}-{short}"));
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|error| {
+            format!(
+                "cannot create the worktree directory {}: {error}",
+                directory.display()
+            )
+        })?;
+    }
+    let output = std::process::Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(&path)
+        .arg("HEAD")
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("cannot run git to create a delegated worktree: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let trimmed = stderr.trim();
+        let count = trimmed.chars().count();
+        let tail: String = if count > 400 {
+            trimmed.chars().skip(count - 400).collect()
+        } else {
+            trimmed.to_string()
+        };
+        return Err(format!(
+            "git worktree add failed for {}: {tail}",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4418,6 +4526,59 @@ mod tests {
         assert!(summary.contains("more messages"));
         // The same input always yields the same summary.
         assert_eq!(summary, summarize_history(&messages));
+    }
+
+    #[tokio::test]
+    async fn a_delegated_worktree_is_checked_out_at_head_beside_the_workspace() {
+        let dir = tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .expect("git is installed");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "--quiet"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Phoenix Test"]);
+        std::fs::write(repo.join("tracked.txt"), "hello").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "initial"]);
+
+        let thread = ThreadId::new();
+        let path = create_delegation_worktree(&repo, "Review Bot", &thread).unwrap();
+        assert!(path.starts_with(dir.path().join(".phoenix-worktrees")));
+        assert_eq!(
+            std::fs::read_to_string(path.join("tracked.txt")).unwrap(),
+            "hello"
+        );
+        assert!(path.join(".git").is_file());
+
+        // The registry keeps every capability but resolves files inside the worktree.
+        std::fs::write(repo.join("parent-only.txt"), "parent").unwrap();
+        let registry = ToolRegistry::new(&[repo.clone()], true, &[]).unwrap();
+        let isolated = registry.with_workspace_roots(vec![path.clone()]).unwrap();
+        let read = isolated
+            .execute("fs_read", &json!({"path":"tracked.txt"}))
+            .await;
+        assert!(!read.is_error, "{}", read.content);
+        let parent = isolated
+            .execute("fs_read", &json!({"path":"parent-only.txt"}))
+            .await;
+        assert!(parent.is_error, "the parent checkout leaked into the child");
+        let escape = isolated
+            .execute("fs_read", &json!({"path":"../repo/parent-only.txt"}))
+            .await;
+        assert!(escape.is_error, "a path escaped the child jail");
+
+        let _ = std::process::Command::new("git")
+            .args(["worktree", "remove", "--force"])
+            .arg(&path)
+            .current_dir(&repo)
+            .output();
     }
 
     #[test]
@@ -4566,7 +4727,12 @@ mod tests {
     struct ScriptedProvider {
         responses: Mutex<VecDeque<ChatResponse>>,
         requests: Option<Arc<Mutex<Vec<ChatRequest>>>>,
-        /// A delay before each answer, so a test can observe a long-running child.
+    }
+
+    /// A scripted provider that sleeps before every answer, so a test can observe a
+    /// long-running child without every scripted provider carrying a zero delay.
+    struct DelayedProvider {
+        inner: ScriptedProvider,
         delay: std::time::Duration,
     }
 
@@ -4665,9 +4831,6 @@ mod tests {
             if let Some(requests) = &self.requests {
                 requests.lock().unwrap().push(request.clone());
             }
-            if !self.delay.is_zero() {
-                tokio::time::sleep(self.delay).await;
-            }
             self.responses
                 .lock()
                 .unwrap()
@@ -4693,6 +4856,37 @@ mod tests {
             Err(PhoenixError::Unavailable(
                 "mock embeddings are not implemented".into(),
             ))
+        }
+    }
+
+    #[async_trait]
+    impl ChatProvider for DelayedProvider {
+        fn id(&self) -> &str {
+            self.inner.id()
+        }
+        fn kind(&self) -> ProviderKind {
+            self.inner.kind()
+        }
+
+        async fn complete(&self, request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            tokio::time::sleep(self.delay).await;
+            self.inner.complete(request).await
+        }
+
+        async fn stream(&self, request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            self.inner.stream(request).await
+        }
+
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            self.inner.list_models().await
+        }
+
+        async fn embeddings(
+            &self,
+            model: &str,
+            texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            self.inner.embeddings(model, texts).await
         }
     }
 
@@ -4940,10 +5134,12 @@ mod tests {
         delay: std::time::Duration,
     ) -> (AgentRunner, Arc<Mutex<Vec<ChatRequest>>>) {
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let provider = Arc::new(ScriptedProvider {
-            responses: Mutex::new(responses.into()),
-            requests: Some(requests.clone()),
+        let provider = Arc::new(DelayedProvider {
             delay,
+            inner: ScriptedProvider {
+                responses: Mutex::new(responses.into()),
+                requests: Some(requests.clone()),
+            },
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(vec![provider], registry, None, None);

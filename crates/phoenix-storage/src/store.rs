@@ -2826,6 +2826,52 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// All tasks, newest first. Used by the operator-facing kanban, where a card may not be
+    /// scoped to one goal.
+    pub async fn list_tasks(&self, limit: usize) -> Result<Vec<TaskRow>> {
+        let pool = self.pool.clone();
+        let limit = limit.clamp(1, 500) as i64;
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let mut stmt = c
+                    .prepare(
+                        "SELECT id, goal_id, parent_id, title, description, role, state, priority, \
+                         acceptance, result, error, attempts, max_attempts, model, created_at, \
+                         updated_at, started_at, ended_at, tokens_in, tokens_out, cost_micros, \
+                         owner_agent FROM tasks ORDER BY created_at DESC, id ASC LIMIT ?1",
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![limit], task_from_row)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Set or clear a task's owner without changing its lifecycle state.
+    pub async fn assign_task_owner(&self, id: TaskId, owner: Option<&str>) -> Result<bool> {
+        let pool = self.pool.clone();
+        let owner = owner.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let changed = c
+                    .execute(
+                        "UPDATE tasks SET owner_agent = ?1, updated_at = datetime('now') \
+                         WHERE id = ?2",
+                        params![owner, id.to_string()],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
     /// Tasks currently parked in one lifecycle state, newest first. Used by operator-facing
     /// queues such as the review list for `verifying` tasks.
     pub async fn list_tasks_by_state(
@@ -5154,6 +5200,61 @@ mod tests {
             store.get_task(task_id).await.unwrap().unwrap().state,
             "completed"
         );
+    }
+
+    #[tokio::test]
+    async fn kanban_lists_cards_and_assigns_an_owner() {
+        let store = memory_store().await;
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Kanban".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let first = TaskId::new();
+        let second = TaskId::new();
+        store
+            .insert_task(&test_task(first, goal_id, "first"))
+            .await
+            .unwrap();
+        store
+            .insert_task(&test_task(second, goal_id, "second"))
+            .await
+            .unwrap();
+        assert_eq!(store.list_tasks(10).await.unwrap().len(), 2);
+        assert!(store.assign_task_owner(first, Some("bot-a")).await.unwrap());
+        assert_eq!(
+            store
+                .get_task(first)
+                .await
+                .unwrap()
+                .unwrap()
+                .owner_agent
+                .as_deref(),
+            Some("bot-a")
+        );
+        assert!(store.assign_task_owner(first, None).await.unwrap());
+        assert!(store
+            .get_task(first)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_agent
+            .is_none());
+        assert!(!store
+            .assign_task_owner(TaskId::new(), Some("nobody"))
+            .await
+            .unwrap());
     }
 
     #[tokio::test]

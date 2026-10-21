@@ -6,6 +6,7 @@ pub mod capability;
 pub mod code_exec;
 pub mod code_index;
 pub mod deep_research;
+pub mod handlers;
 pub mod lifecycle;
 pub mod sandbox;
 pub mod search;
@@ -13,6 +14,7 @@ pub mod spill;
 pub mod syntax_guard;
 pub mod tool_search;
 pub mod toolsets;
+pub mod utility;
 pub mod vision;
 pub mod web_extract;
 pub mod web_search;
@@ -483,7 +485,7 @@ pub fn requests_escalation(arguments: &Value) -> bool {
 
 /// `request_permissions` only ever runs after an explicit approval; the grant itself is
 /// recorded by the approval flow. The output confirms what the session now holds.
-fn execute_request_permissions(arguments: &Value) -> ToolOutput {
+pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
     let permissions: Vec<String> = arguments
         .get("permissions")
         .and_then(Value::as_array)
@@ -580,6 +582,30 @@ impl ToolRegistry {
             denied_tools: denied_tools.to_vec(),
             ..Default::default()
         })
+    }
+
+    /// The workspace jail, when the operator configured a workspace root.
+    pub(crate) fn jail(&self) -> Option<&PathJail> {
+        self.jail.as_ref()
+    }
+
+    /// Clone this registry with every filesystem-reaching tool re-rooted at `roots`.
+    ///
+    /// Every other capability is shared: registered plugins, MCP clients, the model router, the
+    /// browser session, the store and the scheduler. Delegation uses this to give a child an
+    /// isolated checkout without rebuilding the host's whole tool stack.
+    pub fn with_workspace_roots(&self, roots: Vec<PathBuf>) -> Result<Self, String> {
+        if roots.is_empty() {
+            return Err("at least one workspace root is required".into());
+        }
+        let jail = PathJail::new(roots.iter().cloned()).map_err(|error| error.to_string())?;
+        let mut isolated = self.clone();
+        isolated.jail = Some(jail);
+        isolated.checkpoint_root = roots.first().cloned();
+        isolated.research_output_root = roots
+            .first()
+            .map(|root| root.join(".phoenix").join("research"));
+        Ok(isolated)
     }
 
     /// Build a registry that owns no built-in tools and only hosts plugin-provided ones.
@@ -792,6 +818,9 @@ impl ToolRegistry {
         if config.browser_enabled {
             specs.extend(browser::specs());
         }
+        // Small deterministic utilities. They belong to the workspace toolkit, so they
+        // appear with the workspace and nowhere else.
+        specs.extend(utility::specs(jail.is_some()));
         // The deep research tool reaches the network and spends model calls, so it is opt-in.
         if config.deep_research_enabled {
             specs.push(crate::deep_research::deep_research_spec());
@@ -1533,69 +1562,25 @@ impl ToolRegistry {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
+        // The built-ins dispatch through the handler table. A name the table does not serve
+        // belongs to a plugin, an MCP server or an external plugin, which are resolved by
+        // prefix rather than by a fixed catalogue.
+        if let Some(handler) = handlers::builtin_handler(name) {
+            return handler
+                .call(handlers::HandlerRequest {
+                    registry: self,
+                    name,
+                    arguments,
+                    patch_delta,
+                    approval,
+                    invocation: context,
+                })
+                .await;
+        }
         match name {
-            "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
-            "fs_write" => self.execute_fs_write(arguments, context).await,
-            "apply_patch" => {
-                self.execute_apply_patch(arguments, patch_delta, context)
-                    .await
-            }
-            "skill" => self.execute_skill(arguments).await,
-            "fs_find" => self.execute_fs_find(arguments).await,
-            "fs_grep" => self.execute_fs_grep(arguments).await,
-            "view_image" => self.execute_view_image(arguments).await,
-            "update_plan" => self.execute_update_plan(arguments).await,
-            "memory_read" => self.execute_memory_read(arguments).await,
-            "session_search" => self.execute_session_search(arguments).await,
-            "cronjob_manage" => self.execute_cronjob_manage(arguments).await,
             other if other.contains('.') && self.is_external_tool(other) => {
                 self.execute_external_tool(other, arguments).await
             }
-            "memory_write" => self.execute_memory_write(arguments).await,
-            "web_search" => self.execute_web_search(arguments).await,
-            "web_extract" => self.execute_web_extract(arguments).await,
-            "image_generate" => self.execute_image_generate(arguments).await,
-            vision::VISION_TOOL => self.execute_vision_analyze(arguments).await,
-            audio::TTS_TOOL => self.execute_text_to_speech(arguments).await,
-            audio::STT_TOOL => self.execute_transcribe_audio(arguments).await,
-            browser::NAVIGATE_TOOL => {
-                self.execute_browser(browser::Action::Navigate, arguments)
-                    .await
-            }
-            browser::CLICK_TOOL => {
-                self.execute_browser(browser::Action::Click, arguments)
-                    .await
-            }
-            browser::TYPE_TOOL => self.execute_browser(browser::Action::Type, arguments).await,
-            browser::EXTRACT_TOOL => {
-                self.execute_browser(browser::Action::Extract, arguments)
-                    .await
-            }
-            browser::SCREENSHOT_TOOL => {
-                self.execute_browser(browser::Action::Screenshot, arguments)
-                    .await
-            }
-            browser::HISTORY_TOOL => {
-                self.execute_browser(browser::Action::History, arguments)
-                    .await
-            }
-            browser::CLOSE_TOOL => {
-                self.execute_browser(browser::Action::Close, arguments)
-                    .await
-            }
-            "deep_research" => self.execute_deep_research(arguments).await,
-            "checkpoint" => self.execute_checkpoint(arguments).await,
-            "code_index" => self.execute_code_index(arguments).await,
-            code_exec::EXECUTE_CODE_TOOL => self.execute_code(arguments).await,
-            "capability" => self.execute_capability(arguments).await,
-            "mixture" => self.execute_mixture(arguments).await,
-            "shell_exec" => self.execute_shell(arguments).await,
-            "exec_command" => self.execute_exec_command(arguments).await,
-            "write_stdin" => self.execute_write_stdin(arguments).await,
-            "request_permissions" => execute_request_permissions(arguments),
-            tool_search::TOOL_SEARCH_NAME => self.execute_tool_search(arguments),
-            tool_search::TOOL_DESCRIBE_NAME => self.execute_tool_describe(arguments),
-            tool_search::TOOL_CALL_NAME => self.execute_tool_call(arguments, approval).await,
             other if other.starts_with("mcp.") => {
                 match self.call_mcp_tool(other, arguments).await {
                     Ok(text) => ToolOutput::ok(text),
@@ -5214,6 +5199,18 @@ mod tests {
                 "fs_grep",
                 "view_image",
                 "update_plan",
+                "fs_stat",
+                "fs_mkdir",
+                "fs_copy",
+                "fs_move",
+                "fs_checksum",
+                "text_base64",
+                "text_hash",
+                "text_json_query",
+                "text_regex",
+                "time_now",
+                "uuid_generate",
+                "url_inspect",
                 "code_index",
                 "capability",
                 "fs_write",
@@ -5297,6 +5294,15 @@ mod tests {
                 "fs_find",
                 "fs_grep",
                 "view_image",
+                "fs_stat",
+                "fs_checksum",
+                "text_base64",
+                "text_hash",
+                "text_json_query",
+                "text_regex",
+                "time_now",
+                "uuid_generate",
+                "url_inspect",
                 "code_index",
                 "capability"
             ]
