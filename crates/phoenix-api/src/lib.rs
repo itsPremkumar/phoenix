@@ -318,6 +318,7 @@ pub fn router_with_extras(
     .merge(routes::effects::router())
     .merge(routes::contracts::router())
     .merge(routes::batches::router())
+    .merge(routes::war_rooms::router())
     .merge(routes::engines::router())
     .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
@@ -4514,5 +4515,72 @@ mod tests {
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0]["state"], "completed");
         assert_eq!(batches[0]["completed"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_war_room_records_contributions_until_the_quorum_is_met() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/war-rooms")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"question":"should we ship this?","policy":"any"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let room_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "open");
+
+        // A supporting contribution meets the "any" quorum and closes the room.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/war-rooms/{room_id}/contributions"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"author":"a","stance":"supports","body":"the tests pass"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["agreed"], true);
+        assert_eq!(body["room"]["state"], "closed");
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/war-rooms/{room_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["tally"]["supports"], 1);
+        assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }
 }

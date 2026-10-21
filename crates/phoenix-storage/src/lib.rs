@@ -22,6 +22,7 @@ pub mod store;
 pub mod threads;
 pub mod workflow;
 pub mod workforce;
+pub mod war_rooms;
 pub mod workforce_surface;
 
 pub use audit::AuditRow;
