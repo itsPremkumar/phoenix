@@ -108,6 +108,13 @@ pub struct CreateAutomation {
     /// The owning account.
     #[serde(default)]
     pub owner_id: Option<String>,
+    /// The structured execution contract.
+    ///
+    /// When present, the contract is checked against the job before the job is armed.
+    /// A contract that cannot be satisfied is a configuration error, not a job that
+    /// fails at 3am.
+    #[serde(default)]
+    pub spec: Option<crate::spec::ExecutionSpec>,
 }
 
 /// The outcome of one execution of an automation.
@@ -299,9 +306,19 @@ impl AutomationService {
         job.delivery = request.delivery;
         job.delivery_url = request.delivery_url.clone();
         job.keep_after_run = request.keep_after_run;
+        job.spec = request.spec.clone();
 
         validate_job(&job)?;
         job.schedule.validate()?;
+
+        // The preflight is fail-closed and it runs *before* the job is armed. A contract
+        // that asks for a capability the job does not have, or that names a version this
+        // build does not understand, is a mistake in the configuration. Refusing it here
+        // is the whole point: the alternative is discovering it at 3am.
+        if let Some(spec) = &job.spec {
+            spec.preflight(&job.tools, &[])
+                .map_err(|error| AutomationError::Invalid(PhoenixError::Invalid(error.to_string())))?;
+        }
 
         // A job that cannot be scheduled is stored disabled with the reason recorded, rather
         // than silently disappearing. The operator can fix it and re-enable it.
@@ -895,6 +912,12 @@ pub fn job_to_row(job: &AutomationJob) -> Result<AutomationRow> {
         owner_id: job.owner_id.clone(),
         state_json,
         pacing_json,
+        spec_json: job
+            .spec
+            .as_ref()
+            .map(|spec| serde_json::to_string(spec))
+            .transpose()
+            .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?,
         next_run_at: job.state.next_run_at.clone(),
         last_run_at: job.state.last_run_at.clone(),
         last_status: job.state.last_status.map(|status| status.as_str().to_string()),
@@ -954,6 +977,9 @@ pub fn row_to_job(row: &AutomationRow) -> Result<AutomationJob> {
         state,
         pacing: row.pacing_json.as_deref().and_then(|json| {
             serde_json::from_str::<crate::job::PacingBounds>(json).ok()
+        }),
+        spec: row.spec_json.as_deref().and_then(|json| {
+            serde_json::from_str::<crate::spec::ExecutionSpec>(json).ok()
         }),
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
@@ -1049,6 +1075,7 @@ mod tests {
             delivery_url: None,
             keep_after_run: false,
             owner_id: Some("owner-1".into()),
+            spec: None,
         }
     }
 
@@ -1129,6 +1156,49 @@ mod tests {
         let run = service.run_now(&job.id).await.unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Ok);
         assert!(service.get(&job.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_job_with_a_broken_contract_is_never_armed() {
+        // The preflight runs at creation, so a contract that cannot be satisfied is
+        // refused before the job is ever scheduled.
+        let dir = tempfile::tempdir().unwrap();
+        let service = service(&dir, None);
+        let mut spec = crate::spec::ExecutionSpec::new("Report the open commitments");
+        // The contract permits a capability the job is not allowed to use.
+        spec.allowed_capabilities = vec!["shell_exec".to_string()];
+        let mut request = request("broken", Schedule::Cron {
+            expr: "0 9 * * *".to_string(),
+            stagger_seconds: None,
+        });
+        request.spec = Some(spec);
+        let error = service.create(request).await.unwrap_err();
+        assert!(
+            error.to_string().contains("shell_exec"),
+            "the refusal should name the capability, got: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_with_a_valid_contract_is_created_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = service(&dir, None);
+        let mut spec = crate::spec::ExecutionSpec::new("Report the open commitments");
+        spec.no_result_text = Some("No open commitments.".to_string());
+        let mut request = request("digest", Schedule::Cron {
+            expr: "0 9 * * *".to_string(),
+            stagger_seconds: None,
+        });
+        request.spec = Some(spec);
+        let job = service.create(request).await.unwrap();
+        assert!(job.enabled);
+        let stored = service.get(&job.id).await.unwrap().unwrap();
+        let stored_spec = stored.spec.expect("the contract is persisted");
+        assert_eq!(stored_spec.goal, "Report the open commitments");
+        assert_eq!(
+            stored_spec.no_result_text.as_deref(),
+            Some("No open commitments.")
+        );
     }
 
     #[tokio::test]

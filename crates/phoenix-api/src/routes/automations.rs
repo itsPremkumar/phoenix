@@ -73,6 +73,17 @@ pub struct CreateBody {
     /// Keep a one-shot job after a successful run.
     #[serde(default)]
     pub keep_after_run: Option<bool>,
+    /// The structured execution contract.
+    ///
+    /// ```json
+    /// {"version": 1, "goal": "...", "success_criteria": ["..."],
+    ///  "output_instructions": "...", "no_result_text": "..."}
+    /// ```
+    ///
+    /// The contract is checked against the job before the job is armed, so a contract
+    /// that cannot be satisfied is refused at creation rather than discovered at 3am.
+    #[serde(default)]
+    pub spec: Option<phoenix_automations::ExecutionSpec>,
 }
 
 /// Body of `PATCH /api/automations/{id}`.
@@ -199,6 +210,7 @@ async fn create(
         delivery_url: body.delivery_url.clone(),
         keep_after_run: body.keep_after_run.unwrap_or(false),
         owner_id: owner,
+        spec: body.spec.clone(),
     };
     match state.automations.create(request).await {
         Ok(job) => (StatusCode::CREATED, Json(job_json(&job))).into_response(),

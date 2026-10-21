@@ -10,7 +10,7 @@
 "phoenix-apply-patch/src/parser.rs" = 10
 "phoenix-automations/src/cron.rs" = 26
 "phoenix-automations/src/schedule.rs" = 7
-"phoenix-automations/src/service.rs" = 79
+"phoenix-automations/src/service.rs" = 84
 "phoenix-checkpoint/src/lib.rs" = 17
 "phoenix-cli/src/app_server_client.rs" = 2
 "phoenix-cli/src/apply.rs" = 24

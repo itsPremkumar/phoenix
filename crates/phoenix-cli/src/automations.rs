@@ -130,6 +130,7 @@ async fn add_job(service: &AutomationService, args: AutomationAddArgs) -> Result
             delivery_url: None,
             keep_after_run: args.keep_after_run,
             owner_id: None,
+             spec: None,
         })
         .await?;
     println!("Created automation {} ({})", job.id, job.name);

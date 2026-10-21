@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod audit;
 pub mod budget;
+pub mod cost;
 pub mod error;
 pub mod event;
 pub mod failure;

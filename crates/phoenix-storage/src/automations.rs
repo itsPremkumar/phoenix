@@ -36,6 +36,8 @@ pub struct AutomationRow {
     pub state_json: String,
     /// The pacing bounds, as a JSON document.
     pub pacing_json: Option<String>,
+    /// The structured execution contract, as a JSON document.
+    pub spec_json: Option<String>,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
@@ -78,7 +80,7 @@ pub struct AutomationReceiptRow {
     pub updated_at: String,
 }
 
-const AUTOMATION_COLUMNS: &str = "id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at";
+const AUTOMATION_COLUMNS: &str = "id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at, spec_json";
 
 const AUTOMATION_RUN_COLUMNS: &str =
     "id, job_id, status, trigger, started_at, finished_at, duration_ms, output, error, silent";
@@ -106,6 +108,7 @@ fn automation_row(row: &Row<'_>) -> rusqlite::Result<AutomationRow> {
         consecutive_errors: row.get(18)?,
         created_at: row.get(19)?,
         updated_at: row.get(20)?,
+        spec_json: row.get(21)?,
     })
 }
 
@@ -133,7 +136,7 @@ impl crate::Store {
             pool.with_conn(|connection| {
                 connection
                     .execute(
-                        "INSERT INTO automations(id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                        "INSERT INTO automations(id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at, spec_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                         params![
                             job.id,
                             job.name,
@@ -156,6 +159,7 @@ impl crate::Store {
                             job.consecutive_errors,
                             job.created_at,
                             job.updated_at,
+                            job.spec_json,
                         ],
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -174,7 +178,7 @@ impl crate::Store {
             pool.with_conn(|connection| {
                 let changed = connection
                     .execute(
-                        "UPDATE automations SET name = ?2, schedule_json = ?3, payload_json = ?4, session_target = ?5, thread_id = ?6, enabled = ?7, keep_after_run = ?8, tools = ?9, model = ?10, delivery = ?11, delivery_url = ?12, state_json = ?13, pacing_json = ?14, next_run_at = ?15, last_run_at = ?16, last_status = ?17, consecutive_errors = ?18, updated_at = ?19 WHERE id = ?1",
+                        "UPDATE automations SET name = ?2, schedule_json = ?3, payload_json = ?4, session_target = ?5, thread_id = ?6, enabled = ?7, keep_after_run = ?8, tools = ?9, model = ?10, delivery = ?11, delivery_url = ?12, state_json = ?13, pacing_json = ?14, next_run_at = ?15, last_run_at = ?16, last_status = ?17, consecutive_errors = ?18, updated_at = ?19, spec_json = ?20 WHERE id = ?1",
                         params![
                             job.id,
                             job.name,
@@ -195,6 +199,7 @@ impl crate::Store {
                             job.last_status,
                             job.consecutive_errors,
                             job.updated_at,
+                            job.spec_json,
                         ],
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -580,6 +585,7 @@ mod tests {
             owner_id: Some("owner-1".into()),
             state_json: "{}".into(),
             pacing_json: None,
+            spec_json: None,
             next_run_at: next_run_at.map(|value| value.to_string()),
             last_run_at: None,
             last_status: None,
