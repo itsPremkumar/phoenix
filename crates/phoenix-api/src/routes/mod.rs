@@ -17,6 +17,7 @@ pub mod effects;
 pub mod engines;
 pub mod evolution;
 pub mod groups;
+pub mod harness;
 pub mod inventory;
 pub mod memory;
 pub mod operations;

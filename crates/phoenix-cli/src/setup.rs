@@ -62,6 +62,21 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         image_generation_enabled: config.tools.image_generation,
         image_model: config.tools.image_model.clone(),
         image_model_id: config.tools.image_model.clone(),
+        vision_enabled: config.tools.vision,
+        vision_model: config
+            .tools
+            .vision_model
+            .clone()
+            .or_else(|| config.default_model.clone()),
+        tts_enabled: config.tools.tts,
+        tts_endpoint: config.tools.tts_endpoint.clone(),
+        tts_model: config.tools.tts_model.clone(),
+        tts_voice: config.tools.tts_voice.clone(),
+        tts_api_key: config.tools.tts_api_key.clone(),
+        stt_enabled: config.tools.stt,
+        stt_endpoint: config.tools.stt_endpoint.clone(),
+        stt_model: config.tools.stt_model.clone(),
+        stt_api_key: config.tools.stt_api_key.clone(),
         deep_research_enabled: config.tools.deep_research,
         research_model: config
             .tools
@@ -75,6 +90,14 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .map(|root| root.join(".phoenix").join("outputs")),
         checkpoints_enabled: config.tools.checkpoints,
         mixture_models: config.tools.mixture_models.clone(),
+        execute_code_enabled: config.tools.execute_code,
+        python_program: config.tools.python_program.clone(),
+        node_program: config.tools.node_program.clone(),
+        code_timeout_ms: config.tools.code_timeout_ms,
+        browser_enabled: config.tools.browser,
+        browser_program: config.tools.browser_program.clone(),
+        browser_headless: Some(config.tools.browser_headless),
+        browser_timeout_ms: config.tools.browser_timeout_ms,
         syntax_guard: config.security.syntax_guard,
         checkpoint_root: config
             .security
@@ -84,7 +107,67 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .cloned(),
         store: None,
         memory: None,
+        scheduler: None,
+        environment: None,
+        external_plugins: None,
+        enabled_toolsets: config.tools.enabled_toolsets.clone(),
+        disabled_toolsets: config.tools.disabled_toolsets.clone(),
+        tool_search: tool_search_config(config)?,
+        custom_toolsets: custom_toolsets(config),
     })
+}
+
+/// Build the tool search configuration from `[tools]`.
+///
+/// An unrecognised mode is a configuration error rather than a silent fallback: an operator
+/// who asked for the bridge and did not get it would have no way to tell.
+pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchConfig, String> {
+    let mode =
+        phoenix_tools::ToolSearchMode::parse(config.tools.tool_search.trim()).ok_or_else(|| {
+            format!(
+                "tools.tool_search `{}` is not one of off, on or auto",
+                config.tools.tool_search
+            )
+        })?;
+    Ok(phoenix_tools::ToolSearchConfig {
+        mode,
+        threshold: config.tools.tool_search_threshold,
+        search_default_limit: 8,
+        max_search_limit: 50,
+        defer: config.tools.tool_search_defer.iter().cloned().collect(),
+    })
+}
+
+/// The scheduler configuration from `[scheduler]`.
+pub fn scheduler_config(config: &Config) -> phoenix_scheduler::SchedulerConfig {
+    phoenix_scheduler::SchedulerConfig {
+        max_parallel_jobs: config.scheduler.max_parallel_jobs.max(1),
+        catch_up_missed: config.scheduler.catch_up_missed,
+        catch_up_grace_seconds: config.scheduler.catch_up_grace_seconds,
+        inactivity_timeout_seconds: config.scheduler.inactivity_timeout_seconds,
+        tick_seconds: config.scheduler.tick_seconds.max(5),
+    }
+}
+
+/// The operator-defined toolsets, in configuration order.
+pub fn custom_toolsets(config: &Config) -> Vec<phoenix_tools::Toolset> {
+    config
+        .toolsets
+        .iter()
+        .filter(|(_, toolset)| toolset.enabled)
+        .map(|(name, toolset)| {
+            phoenix_tools::Toolset::new(
+                name.clone(),
+                toolset.description.clone(),
+                &toolset.tools.iter().map(String::as_str).collect::<Vec<_>>(),
+                &toolset
+                    .includes
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
 }
 
 /// Build the containment policy from `[security]` configuration.
@@ -368,6 +451,41 @@ pub async fn build_tooling(
     tool_policy.memory = Some(std::sync::Arc::new(memory));
     // The store records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
+    // The scheduler backs the `cronjob_manage` tool, which manages the jobs that run
+    // unattended.
+    tool_policy.scheduler = Some(std::sync::Arc::new(phoenix_scheduler::Scheduler::new(
+        store.clone(),
+        scheduler_config(config),
+    )));
+    // The shell tools run in the configured environment. With nothing configured, the
+    // environment is the local machine and the local containment still applies.
+    if !config.environments.environments.is_empty() {
+        match config.environments.default_environment() {
+            Ok(environment) => {
+                tool_policy.environment = Some(std::sync::Arc::from(environment));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the default execution environment is unavailable; the shell tools stay local");
+            }
+        }
+    }
+    // The external plugins run as their own processes. A plugin that will not start is
+    // reported and skipped: one broken plugin must not take the whole catalogue down.
+    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
+        if directory.is_dir() {
+            let (manifests, errors) = phoenix_plugins::discover(&directory);
+            for error in errors {
+                tracing::warn!(%error, "an external plugin was not loaded");
+            }
+            let mut host = phoenix_plugins::ExternalPluginHost::new();
+            for manifest in manifests {
+                if let Err(error) = host.mount(manifest) {
+                    tracing::warn!(%error, "an external plugin could not be started");
+                }
+            }
+            tool_policy.external_plugins = Some(std::sync::Arc::new(host));
+        }
+    }
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();

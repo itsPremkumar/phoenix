@@ -155,7 +155,11 @@ pub fn payload_digest(tool: &str, arguments: &str) -> String {
     hasher.update(b"\n");
     hasher.update(arguments.as_bytes());
     let digest = hasher.finalize();
-    digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
+    digest
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 impl crate::Store {
@@ -334,9 +338,11 @@ impl crate::Store {
                     .next()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?
                 {
-                    Some(row) => Ok(Some(
-                        effect_row(row).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-                    )),
+                    Some(row) => {
+                        Ok(Some(effect_row(row).map_err(|error| {
+                            PhoenixError::Storage(error.to_string())
+                        })?))
+                    }
                     None => Ok(None),
                 }
             })
@@ -506,7 +512,14 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("effects.db")).unwrap();
         let run = RunId::new();
         store
-            .begin_side_effect(Some(run), None, Some("call-1"), "shell_exec", "destructive", "{}")
+            .begin_side_effect(
+                Some(run),
+                None,
+                Some("call-1"),
+                "shell_exec",
+                "destructive",
+                "{}",
+            )
             .await
             .unwrap();
 

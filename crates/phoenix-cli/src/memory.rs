@@ -19,6 +19,85 @@ use crate::cli::{
     MemorySubcommand,
 };
 
+/// Report what the agents in a shared scope agree on, and where they differ.
+async fn consensus(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let service = phoenix_memory::ConsensusService::new(memory.clone());
+    let reports = service.report(&scope).await?;
+    if reports.is_empty() {
+        println!("no subject in scope {scope} was written about by more than one agent");
+        return Ok(());
+    }
+    for report in &reports {
+        println!("{} [{}]", report.subject, report.agents.join(", "));
+        for statement in &report.agreed {
+            println!("  agreed    {statement}");
+        }
+        for statement in &report.divergent {
+            println!(
+                "  diverges  {} (agent {}): {}",
+                statement.record_id, statement.agent_id, statement.content
+            );
+        }
+    }
+    let divergences = reports.iter().filter(|report| report.has_divergence()).count();
+    if divergences > 0 {
+        println!(
+            "{divergences} subject(s) the agents disagree about; record them as conflicts with `phoenix memory conflicts`"
+        );
+    }
+    Ok(())
+}
+
+/// The consolidation service, with a model conflict detector when one is configured.
+///
+/// The heuristic detector finds the candidates and the model decides. Without a model
+/// the heuristic verdict stands on its own.
+fn cli_consolidation_service(
+    memory: &MemoryService,
+    config: &Config,
+) -> Result<phoenix_memory::ConsolidationService> {
+    let service = phoenix_memory::ConsolidationService::new(memory.clone()).with_policy(
+        phoenix_memory::ConsolidationPolicy {
+            max_items_per_type: config.memory.max_items_per_type,
+            ..phoenix_memory::ConsolidationPolicy::default()
+        },
+    );
+    if !config.memory.model_conflict_detection {
+        return Ok(service);
+    }
+    let Some(model) = config.default_model.clone() else {
+        return Ok(service);
+    };
+    let router = phoenix_models::build_router(config, None, None)
+        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
+    Ok(service.with_detector(std::sync::Arc::new(
+        phoenix_memory::ModelConflictDetector::new(std::sync::Arc::new(router), model),
+    )))
+}
+
+/// The summary service, with a model summarizer when one is configured.
+///
+/// The extractive summarizer is the fallback: it needs no model, so a summary is never
+/// blocked on a provider.
+fn cli_summary_service(
+    memory: &MemoryService,
+    config: &Config,
+) -> Result<phoenix_memory::SummaryService> {
+    let service = phoenix_memory::SummaryService::new(memory.clone());
+    if !config.memory.model_summarization {
+        return Ok(service);
+    }
+    let Some(model) = config.default_model.clone() else {
+        return Ok(service);
+    };
+    let router = phoenix_models::build_router(config, None, None)
+        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
+    Ok(service.with_summarizer(std::sync::Arc::new(
+        phoenix_memory::ModelSummarizer::new(std::sync::Arc::new(router), model),
+    )))
+}
+
 /// Open the memory service over the configured database.
 fn open_memory(config: &Config) -> Result<MemoryService> {
     let (store, _) = crate::exec::open_store(config, false)?;
@@ -81,6 +160,7 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         MemorySubcommand::Proposals(args) => proposals(&memory, &config, args).await?,
         MemorySubcommand::Decide(args) => decide(&memory, args).await?,
         MemorySubcommand::Dream(args) => dream(&memory, &config, args).await?,
+        MemorySubcommand::Consensus(args) => consensus(&memory, &config, args).await?,
     }
     Ok(())
 }
@@ -373,7 +453,7 @@ async fn summarize(
     if turns.is_empty() {
         bail!("thread {} has no messages to summarize", args.thread_id);
     }
-    let summaries = phoenix_memory::SummaryService::new(memory.clone());
+    let summaries = cli_summary_service(memory, config)?;
     let summary = summaries
         .summarize(&scope, Some(&args.thread_id), &turns)
         .await?;
@@ -670,12 +750,7 @@ async fn consolidate(
     args: MemoryScopeArgs,
 ) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let consolidation = phoenix_memory::ConsolidationService::new(memory.clone()).with_policy(
-        phoenix_memory::ConsolidationPolicy {
-            max_items_per_type: config.memory.max_items_per_type,
-            ..phoenix_memory::ConsolidationPolicy::default()
-        },
-    );
+    let consolidation = cli_consolidation_service(memory, config)?;
     let report = consolidation.consolidate(&scope).await?;
     println!(
         "consolidated scope {scope}: {} expired, {} deduplicated, {} promoted, {} conflicts, {} trimmed",

@@ -14,7 +14,8 @@ use serde::Serialize;
 use phoenix_core::{ErrorClass, PhoenixError, ProviderKind, Result as PResult, Usage};
 use phoenix_observability::Metrics;
 
-use crate::adapters::{AdapterConfig, ProviderAdapter};
+<use crate::adapters::{AdapterConfig, ProviderAdapter};
+use crate::auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 use crate::capabilities;
 use crate::circuit::CircuitBreaker;
 use crate::provider::{ChatProvider, UsageRecord, UsageSink};
@@ -69,7 +70,85 @@ pub struct ModelRouter {
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
     default_model: Option<String>,
-    strict_capabilities: bool,
+<    strict_capabilities: bool,
+    /// The chain an auxiliary request walks.
+    auxiliary: AuxiliaryRouter,
+}
+
+impl ModelRouter {
+    /// The auxiliary router.
+    pub fn auxiliary(&self) -> &AuxiliaryRouter {
+        &self.auxiliary
+    }
+
+    /// Ask an auxiliary model, walking the chain in order.
+    ///
+    /// A side task — compaction, the approval reviewer, the goal judge — is not the
+    /// conversation. It gets its own route, so a cheap model can answer it, and a route
+    /// that fails does not fail the turn: the chain simply moves on. The main model is
+    /// the last resort, so a side task is answered even when nothing cheaper works.
+    pub async fn complete_auxiliary(
+        &self,
+        request: &crate::types::ChatRequest,
+        primary_model: Option<&str>,
+    ) -> PResult<crate::types::ChatResponse> {
+        let mut failed: Vec<String> = Vec::new();
+        for route in self.auxiliary.chain_without(primary_model, &failed) {
+            // The model this hop asks. A named provider route names its own model; the
+            // `main` pseudo-route asks for the model the caller wanted.
+            let asked_model = if route.model.is_empty() {
+                request.model.clone()
+            } else {
+                route.model.clone()
+            };
+            let adapter = match self.providers.get(&route.provider) {
+                Some(entry) => entry.adapter.clone(),
+                None if route.provider == "main" || route.provider == "fallback" => {
+                    // The pseudo-provider means "the provider that serves this model".
+                    match self.provider_for(&asked_model) {
+                        Some(adapter) => adapter,
+                        None => {
+                            failed.push(route.provider.clone());
+                            continue;
+                        }
+                    }
+                }
+                None => {
+                    // A route whose provider is not configured is skipped, not failed: the
+                    // operator's route may name a provider they have not set up yet.
+                    failed.push(route.provider.clone());
+                    continue;
+                }
+            };
+            let mut attempt = request.clone();
+            attempt.model = asked_model;
+            match adapter.complete(&attempt).await {
+                Ok(response) => return Ok(response),
+                Err(error) => {
+                    tracing::warn!(%error, provider = %route.provider, "an auxiliary route failed");
+                    failed.push(route.provider.clone());
+                }
+            }
+        }
+        Err(PhoenixError::provider(
+            "auxiliary",
+            "no auxiliary route answered".to_string(),
+        ))
+    }
+
+    /// The provider that serves a model.
+    ///
+    /// The model is looked up in the registry, so the provider that answers a model is the
+    /// one the operator configured for it.
+    fn provider_for(&self, model: &str) -> Option<Arc<dyn ChatProvider>> {
+        if model.is_empty() {
+            return None;
+        }
+        let provider_id = self.registry.providers_for(model)?;
+        self.providers
+            .get(&provider_id)
+            .map(|entry| entry.adapter.clone())
+    }
 }
 
 impl ModelRouter {
@@ -96,9 +175,17 @@ impl ModelRouter {
             phoenix_security::redact::Redactor,
         )>,
     ) -> PResult<Self> {
+        // The provider profiles are resolved first: a provider that names a profile takes
+        // its base URL and wire protocol from it.
+        let resolved = config
+            .resolve_providers()
+            .map_err(|error| PhoenixError::Config(error))?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
-        for provider in config.providers.iter().filter(|provider| provider.enabled) {
+<        // The resolved providers are the ones that run: a provider that names a profile
+        // takes its base URL, wire protocol and credentials from it, and a disabled
+        // provider is never registered.
+        for provider in resolved.iter().filter(|provider| provider.enabled) {
             let adapter_config = AdapterConfig::from_parts(
                 provider.id.clone(),
                 provider.kind,
@@ -123,7 +210,7 @@ impl ModelRouter {
             );
             breakers.insert(id, CircuitBreaker::new(3, Duration::from_secs(30)));
         }
-        let registry = Arc::new(ModelRegistry::build(&config.models, &config.providers));
+        let registry = Arc::new(ModelRegistry::build(&config.models, &resolved));
         Ok(Self {
             providers: Arc::new(providers),
             registry,
@@ -131,7 +218,21 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: config.default_model.clone(),
-            strict_capabilities: config.agent.strict_capabilities,
+<            strict_capabilities: config.agent.strict_capabilities,
+            auxiliary: AuxiliaryRouter::new(AuxiliaryConfig {
+                routes: config
+                    .auxiliary
+                    .routes
+                    .iter()
+                    .map(|route| AuxiliaryRoute {
+                        provider: route.provider.clone(),
+                        model: route.model.clone(),
+                        base_url: route.base_url.clone(),
+                    })
+                    .collect(),
+                free_only: config.auxiliary.free_only,
+                fallback_model: config.auxiliary.fallback_model.clone(),
+            }),
         })
     }
 
@@ -169,7 +270,8 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: None,
-            strict_capabilities: false,
+<            strict_capabilities: false,
+            auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
         }
     }
 
