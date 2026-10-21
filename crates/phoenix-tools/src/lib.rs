@@ -1583,7 +1583,7 @@ impl ToolRegistry {
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments, context).await,
-<            "fs_mkdir" => self.execute_fs_mkdir(arguments).await,
+            "fs_mkdir" => self.execute_fs_mkdir(arguments).await,
             "fs_copy" => self.execute_fs_copy(arguments).await,
             "apply_patch" => {
                 self.execute_apply_patch(arguments, patch_delta, context)

@@ -22,6 +22,7 @@ pub mod inventory;
 pub mod memory;
 pub mod operations;
 pub mod projects;
+pub mod quality;
 pub mod skills;
 pub mod threads;
 pub mod webhooks;

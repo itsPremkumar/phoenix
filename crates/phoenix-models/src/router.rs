@@ -14,7 +14,7 @@ use serde::Serialize;
 use phoenix_core::{ErrorClass, PhoenixError, ProviderKind, Result as PResult, Usage};
 use phoenix_observability::Metrics;
 
-<use crate::adapters::{AdapterConfig, ProviderAdapter};
+use crate::adapters::{AdapterConfig, ProviderAdapter};
 use crate::auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 use crate::capabilities;
 use crate::circuit::CircuitBreaker;
@@ -70,7 +70,7 @@ pub struct ModelRouter {
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
     default_model: Option<String>,
-<    strict_capabilities: bool,
+    strict_capabilities: bool,
     /// The chain an auxiliary request walks.
     auxiliary: AuxiliaryRouter,
 }
@@ -182,7 +182,7 @@ impl ModelRouter {
             .map_err(|error| PhoenixError::Config(error))?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
-<        // The resolved providers are the ones that run: a provider that names a profile
+        // The resolved providers are the ones that run: a provider that names a profile
         // takes its base URL, wire protocol and credentials from it, and a disabled
         // provider is never registered.
         for provider in resolved.iter().filter(|provider| provider.enabled) {
@@ -218,7 +218,7 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: config.default_model.clone(),
-<            strict_capabilities: config.agent.strict_capabilities,
+            strict_capabilities: config.agent.strict_capabilities,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig {
                 routes: config
                     .auxiliary
@@ -270,7 +270,7 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: None,
-<            strict_capabilities: false,
+            strict_capabilities: false,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
         }
     }
