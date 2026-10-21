@@ -9,6 +9,8 @@ pub mod mixture;
 pub mod provider;
 pub mod registry;
 pub mod router;
+pub mod selection;
+pub mod smart_routing;
 pub mod types;
 
 pub use adapters::{AdapterConfig, ProviderAdapter};
@@ -23,6 +25,13 @@ pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use router::ModelRouter;
+pub use selection::{
+    ModelPreferences, ModelSelectionPolicy, SelectionError, UserModelPreference,
+};
+pub use smart_routing::{
+    score as score_complexity, ComplexityScore, ComplexityTier, Dimension, DimensionScore,
+    RequestShape, TierSelection,
+};
 pub use types::{
     ChatChunk, ChatRequest, ChatResponse, ChatStream, ReasoningEffort, ResponseFormat, ToolChoice,
     UpstreamModel,

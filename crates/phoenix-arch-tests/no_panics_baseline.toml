@@ -65,6 +65,7 @@
 "phoenix-models/src/images.rs" = 1
 "phoenix-models/src/registry.rs" = 2
 "phoenix-models/src/router.rs" = 1
+"phoenix-models/src/selection.rs" = 4
 "phoenix-observability/src/lib.rs" = 3
 "phoenix-observability/src/metrics.rs" = 7
 "phoenix-observability/src/otlp.rs" = 1
