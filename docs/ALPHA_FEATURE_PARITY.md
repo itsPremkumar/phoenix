@@ -196,7 +196,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 |---|---|---|
 | Self-tuning | NOT_STARTED | The skill curator archives stale skills on a schedule; nothing tunes the runtime itself. |
 | Self-repair verification | NOT_STARTED | No repair loop. |
-| Arena tournaments | NOT_STARTED | No bracket or judge. |
+| Arena tournaments | IMPLEMENTED | POST /api/arena/tournament runs a single-elimination bracket over strategy cards. The comparison is blind, a tie is broken by a fixed rule so the result never depends on the order the answers arrived in, an unjudged answer cannot win, and a tournament that runs out of rounds says it did not finish. |
 | War Room | IMPLEMENTED | See War rooms: the deliberation, its rounds and its quorum policy are durable, and the agreement is measured from the recorded contributions. |
 | External Alpha | NOT_STARTED | See Peer network. |
 | Dashboard | PARTIAL | The console surface (`/api/console/*`) reports stats, runs, usage and insights. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 80 |
+| IMPLEMENTED | 81 |
 | PARTIAL | 106 |
-| NOT_STARTED | 107 |
+| NOT_STARTED | 106 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can

@@ -5,6 +5,7 @@
 
 pub mod agent_memory;
 pub mod audit;
+pub mod arena;
 pub mod auth;
 pub mod batches;
 pub mod automations;
