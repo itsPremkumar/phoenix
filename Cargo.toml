@@ -5,6 +5,7 @@ members = [
     "crates/phoenix-config",
     "crates/phoenix-cron",
     "crates/phoenix-channels",
+    "crates/phoenix-codegraph",
     "crates/phoenix-decisions",
     "crates/phoenix-epistemic",
     "crates/phoenix-brain",
@@ -49,6 +50,7 @@ phoenix-core = { path = "crates/phoenix-core" }
 phoenix-config = { path = "crates/phoenix-config" }
 phoenix-cron = { path = "crates/phoenix-cron" }
 phoenix-channels = { path = "crates/phoenix-channels" }
+phoenix-codegraph = { path = "crates/phoenix-codegraph" }
 phoenix-decisions = { path = "crates/phoenix-decisions" }
 phoenix-epistemic = { path = "crates/phoenix-epistemic" }
 phoenix-brain = { path = "crates/phoenix-brain" }

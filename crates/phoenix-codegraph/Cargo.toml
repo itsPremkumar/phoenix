@@ -1,0 +1,38 @@
+[package]
+name = "phoenix-codegraph"
+description = "Structural code search: a symbol and call-edge graph built from the parse tree"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dependencies.tree-sitter]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-rust]
+version = "0.24"
+default-features = false
+
+[dependencies.tree-sitter-python]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-javascript]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-go]
+version = "0.25"
+default-features = false
+
+[dependencies.tree-sitter-typescript]
+version = "0.23"
+default-features = false

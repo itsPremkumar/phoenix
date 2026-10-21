@@ -3,6 +3,7 @@
 pub mod brain_tools;
 pub mod capability;
 pub mod catalog;
+pub mod code_graph;
 pub mod code_index;
 pub mod cron_tool;
 pub mod decisions;
@@ -590,6 +591,8 @@ impl ToolRegistry {
         // The code index reads the workspace's sources, so it needs a workspace.
         if jail.is_some() {
             specs.push(code_index_spec());
+            // The structural graph answers the questions the text heuristic cannot.
+            specs.push(crate::code_graph::code_graph_spec());
             // The capability tool reports what this workspace's runtime holds.
             specs.push(crate::capability::capability_spec());
         }
@@ -1258,6 +1261,16 @@ impl ToolRegistry {
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
             "code_index" => self.execute_code_index(arguments).await,
+            "code_graph" => {
+                let Some(roots) = self.roots() else {
+                    return ToolOutput::error("no workspace roots are configured");
+                };
+                let parsed = match crate::code_graph::CodeGraphArguments::parse(arguments) {
+                    Ok(parsed) => parsed,
+                    Err(error) => return ToolOutput::error(error),
+                };
+                crate::code_graph::execute(&roots, &parsed)
+            }
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
@@ -1315,6 +1328,10 @@ impl ToolRegistry {
         }
     }
 
+    /// The workspace roots, when there are any.
+    fn roots(&self) -> Option<Vec<PathBuf>> {
+        self.jail.as_ref().map(|jail| jail.roots().to_vec())
+    }
     /// The fingerprint of a read call, when it has one.
     ///
     /// A call whose fingerprint cannot be computed is never cached: an unfingerprintable
@@ -4070,6 +4087,7 @@ mod tests {
                 "view_image",
                 "update_plan",
                 "code_index",
+                "code_graph",
                 "capability",
                 "fs_write",
                 "apply_patch"
@@ -4153,6 +4171,7 @@ mod tests {
                 "fs_grep",
                 "view_image",
                 "code_index",
+                "code_graph",
                 "capability"
             ]
         );
