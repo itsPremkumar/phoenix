@@ -193,8 +193,22 @@ impl ModelRegistry {
                     m.model.clone()
                 },
                 display_name: display,
-                context_window: m.context_window,
-                max_output_tokens: m.max_output_tokens,
+                // A context window the operator did not set is filled in from the curated
+                // metadata table, when the model is in it. A model that is not in the table
+                // keeps the operator's value, and an unset value stays unset: the window is
+                // never guessed.
+                context_window: match m.context_window {
+                    Some(window) if window > 0 => Some(window),
+                    _ => crate::metadata::lookup(&m.provider, &m.model)
+                        .metadata()
+                        .map(|metadata| metadata.context_window),
+                },
+                max_output_tokens: match m.max_output_tokens {
+                    Some(tokens) if tokens > 0 => Some(tokens),
+                    _ => crate::metadata::lookup(&m.provider, &m.model)
+                        .metadata()
+                        .map(|metadata| metadata.max_output_tokens),
+                },
                 capabilities: caps,
                 capability_source: if m.capabilities.is_some() {
                     CapabilitySource::Configured
@@ -330,5 +344,44 @@ mod tests {
         }];
         let reg = ModelRegistry::build(&models, &providers);
         assert!(!reg.get("gpt").unwrap().supports_tools());
+    }
+
+    #[test]
+    fn an_unset_context_window_is_filled_in_from_the_curated_metadata() {
+        let models = vec![mc("gpt", "openai", "gpt-4o")];
+        let providers = vec![phoenix_config::ProviderConfig {
+            id: "openai".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        }];
+        let reg = ModelRegistry::build(&models, &providers);
+        assert_eq!(reg.get("gpt").unwrap().context_window, Some(128_000));
+    }
+
+    #[test]
+    fn a_configured_context_window_beats_the_curated_one() {
+        let mut models = vec![mc("gpt", "openai", "gpt-4o")];
+        models[0].context_window = Some(4096);
+        let providers = vec![phoenix_config::ProviderConfig {
+            id: "openai".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        }];
+        let reg = ModelRegistry::build(&models, &providers);
+        assert_eq!(reg.get("gpt").unwrap().context_window, Some(4096));
+    }
+
+    #[test]
+    fn an_unknown_model_keeps_its_context_window_unknown() {
+        // The window is never guessed: a model that is not in the table has an unknown
+        // window, not an assumed one.
+        let models = vec![mc("mystery", "nobody", "gpt-9-ultra")];
+        let providers = vec![phoenix_config::ProviderConfig {
+            id: "nobody".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        }];
+        let reg = ModelRegistry::build(&models, &providers);
+        assert_eq!(reg.get("mystery").unwrap().context_window, None);
     }
 }

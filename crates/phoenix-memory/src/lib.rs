@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod backup;
 pub mod benchmark;
+pub mod consensus;
 pub mod consolidation;
 pub mod context;
 pub mod decay;
@@ -40,9 +41,11 @@ mod tests;
 
 pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
 pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
+pub use consensus::{ConsensusService, DivergentStatement, SubjectConsensus};
 pub use consolidation::{
-    ApplyReport, Conflict, ConsolidationPlan, ConsolidationPolicy, ConsolidationProposal,
-    ConsolidationReport, ConsolidationService, DreamReport, PlannedFact, Promotion, Supersede,
+    ApplyReport, Conflict, ConflictVerdict, ConsolidationPlan, ConsolidationPolicy,
+    ConsolidationProposal, ConsolidationReport, ConsolidationService, DreamReport, ModelConflictDetector,
+    PlannedFact, Promotion, Supersede,
 };
 pub use context::{compress, items_of, ContextAssembler, PARAMETRIC_PREFIX, UNTRUSTED_PREFIX};
 pub use decay::{daily_decay_rate, decay_factor, decayed_importance, decayed_salience};
@@ -61,7 +64,9 @@ pub use service::{
     MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryWrite,
     PendingMemoryProposal, SearchHit,
 };
-pub use summarize::{ExtractiveSummarizer, Summarizer, SummaryService, Turn};
+pub use summarize::{
+    ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn,
+};
 pub use types::MemoryType;
 
 /// Errors raised by the memory subsystem.
