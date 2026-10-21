@@ -338,7 +338,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Teams | PARTIAL | See section 3. |
 | Companies | NOT_STARTED | — |
 | Skills workshop | PARTIAL | See section 3. |
-| Subagent batches | NOT_STARTED | — |
+| Subagent batches | IMPLEMENTED | The batch API creates a durable list of prompts, reports progress and completes when every task has finished. |
 | Input polish | IMPLEMENTED | `POST /api/input-polish`. |
 | Suggestions | IMPLEMENTED | `/api/suggestions/*`. |
 | Ops integration | IMPLEMENTED | `/api/ops/*`. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 77 |
+| IMPLEMENTED | 78 |
 | PARTIAL | 106 |
-| NOT_STARTED | 110 |
+| NOT_STARTED | 109 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
