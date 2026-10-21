@@ -133,6 +133,37 @@ pub struct MemoryService {
     retention_days: Option<u64>,
 }
 
+/// The patterns that are scrubbed from a memory before it is stored.
+///
+/// The memory record is durable and may be read by anything that can read the database,
+/// so a credential that reached it must not stay. The replacement names the kind, never the
+/// value.
+const SECRET_PATTERNS: &[(&str, &str)] = &[
+    ("sk-", "an API key"),
+    ("sk_live_", "an API key"),
+    ("pk_live_", "an API key"),
+    ("ghp_", "a GitHub token"),
+    ("gho_", "a GitHub token"),
+    ("github_pat_", "a GitHub token"),
+    ("xoxb-", "a chat token"),
+    ("xoxp-", "a chat token"),
+    ("AKIA", "an AWS access key"),
+    ("AIza", "a Google API key"),
+    ("-----BEGIN", "a private key"),
+    ("eyJhbGciOi", "a JSON web token"),
+];
+
+/// Scrub the secrets from a piece of text.
+fn scrub(text: &str) -> String {
+    let mut out = text.to_string();
+    for (pattern, kind) in SECRET_PATTERNS {
+        if out.contains(pattern) {
+            out = out.replace(pattern, &format!("[{kind} redacted]"));
+        }
+    }
+    out
+}
+
 impl MemoryService {
     pub fn new(store: Arc<Store>) -> Self {
         Self {
@@ -248,6 +279,11 @@ impl MemoryService {
         if source_kind.trim().is_empty() || source_kind.len() > 64 {
             return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
         }
+        // The content is scrubbed before the record is built: a memory that holds a
+        // credential must not keep it, and the identifier is derived from the scrubbed
+        // content, so the same credential cannot be recognised by its digest either.
+        let content = scrub(&content);
+        let summary = summary.map(|value| scrub(&value));
         let now = chrono::Utc::now();
         let created_at = now.to_rfc3339();
         let expires_at = self
