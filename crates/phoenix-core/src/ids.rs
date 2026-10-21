@@ -143,6 +143,10 @@ id_type!(
     /// A registered artifact produced by a run.
     ArtifactId, "art", "artifact"
 );
+id_type!(
+    /// A scheduled automation job.
+    AutomationId, "auto", "automation"
+);
 
 impl ThreadId {
     /// Deterministic nil identifier, useful in tests and for "no thread" cases.

@@ -137,20 +137,68 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0027_side_effects.sql"),
     ),
     (
-        "0028_typed_agent_memory",
-        include_str!("../../../migrations/0028_typed_agent_memory.sql"),
+        "0028_run_failure_class",
+        include_str!("../../../migrations/0028_run_failure_class.sql"),
     ),
     (
-        "0029_memory_evolution",
-        include_str!("../../../migrations/0029_memory_evolution.sql"),
+        "0029_contracts_jobs_deliveries",
+        include_str!("../../../migrations/0029_contracts_jobs_deliveries.sql"),
     ),
     (
-        "0030_owner_scope_runs",
-        include_str!("../../../migrations/0030_owner_scope_runs.sql"),
+        "0030_memory_engines",
+        include_str!("../../../migrations/0030_memory_engines.sql"),
     ),
     (
-        "0031_consolidation_proposals",
-        include_str!("../../../migrations/0031_consolidation_proposals.sql"),
+        "0031_automations",
+        include_str!("../../../migrations/0031_automations.sql"),
+    ),
+    (
+        "0032_audit",
+        include_str!("../../../migrations/0032_audit.sql"),
+    ),
+    (
+        "0033_rsi_predictions",
+        include_str!("../../../migrations/0033_rsi_predictions.sql"),
+    ),
+    (
+        "0034_subagent_batches",
+        include_str!("../../../migrations/0034_subagent_batches.sql"),
+    ),
+    (
+        "0035_war_rooms",
+        include_str!("../../../migrations/0035_war_rooms.sql"),
+    ),
+    (
+        "0036_affective_scenarios",
+        include_str!("../../../migrations/0036_affective_scenarios.sql"),
+    ),
+    (
+        "0040_typed_agent_memory",
+        include_str!("../../../migrations/0040_typed_agent_memory.sql"),
+    ),
+    (
+        "0041_memory_evolution",
+        include_str!("../../../migrations/0041_memory_evolution.sql"),
+    ),
+    (
+        "0042_owner_scope_runs",
+        include_str!("../../../migrations/0042_owner_scope_runs.sql"),
+    ),
+    (
+        "0043_consolidation_proposals",
+        include_str!("../../../migrations/0043_consolidation_proposals.sql"),
+    ),
+    (
+        "0044_session_search",
+        include_str!("../../../migrations/0044_session_search.sql"),
+    ),
+    (
+        "0045_scheduled_jobs",
+        include_str!("../../../migrations/0045_scheduled_jobs.sql"),
+    ),
+    (
+        "0046_goal_loops",
+        include_str!("../../../migrations/0046_goal_loops.sql"),
     ),
 ];
 
@@ -226,30 +274,42 @@ impl Pool {
             [],
         )
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        let applied: std::collections::HashSet<i64> = {
+        // A migration is identified by its *name*, not by its position in the list. A position
+        // changes whenever a migration is inserted, which would re-apply every later
+        // migration on an existing database. The name is stable, so an inserted migration is
+        // applied once and the others are left alone.
+        let applied: std::collections::HashSet<String> = {
             let mut stmt = conn
-                .prepare("SELECT version FROM schema_migrations")
+                .prepare("SELECT name FROM schema_migrations")
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
             let rows = stmt
-                .query_map([], |row| row.get::<_, i64>(0))
+                .query_map([], |row| row.get::<_, String>(0))
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
             rows.filter_map(|r| r.ok()).collect()
         };
+        let mut next_version: i64 = conn
+            .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         for (idx, (name, sql)) in MIGRATIONS.iter().enumerate() {
-            let version = (idx + 1) as i64;
-            if applied.contains(&version) {
+            if applied.contains(*name) {
                 continue;
             }
+            // The stop is a *position* in the list, which is how an old schema is reproduced
+            // for the upgrade tests. The recorded version is a separate, monotonic counter, so
+            // an inserted migration never collides with a version that is already recorded.
             if let Some(stop) = stop_at {
-                if version > stop {
+                if (idx as i64) + 1 > stop {
                     break;
                 }
             }
             conn.execute_batch(sql)
                 .map_err(|e| PhoenixError::Storage(format!("migration {} failed: {}", name, e)))?;
+            next_version += 1;
             conn.execute(
                 "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
-                params![version, name],
+                params![next_version, name],
             )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         }
@@ -718,7 +778,7 @@ impl Store {
                     id.to_string()
                 };
                 tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                let row = connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![approval_id], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let row = connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE id = ?1", params![approval_id], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(row)
             })
         }).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
@@ -727,10 +787,39 @@ impl Store {
     pub async fn get_approval(&self, id: ApprovalId) -> Result<Option<ApprovalRow>> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
-            connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))
+            connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// The approval bound to one tool call in one run.
+    ///
+    /// A clarification is parked as an approval, so the answer comes back through the
+    /// same row. The lookup is by `(run, call)`, which is unique: a call may only be parked
+    /// once.
+    pub async fn get_approval_for_call(
+        &self,
+        run_id: &RunId,
+        call_id: &str,
+    ) -> Result<Option<ApprovalRow>> {
+        let pool = self.pool.clone();
+        let run_id = run_id.to_string();
+        let call_id = call_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                conn.query_row(
+                    "SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE run_id = ?1 AND call_id = ?2 ORDER BY created_at_rfc3339 DESC LIMIT 1",
+                    params![run_id, call_id],
+                    approval_row_from_sql,
+                )
+                .optional()
+                .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The pending approvals.
     pub async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
@@ -753,7 +842,7 @@ impl Store {
                 }
             }
             tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
-            let mut statement = connection.prepare("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE state = 'pending' AND julianday(expires_at) > julianday('now') ORDER BY created_at_rfc3339 LIMIT ?1").map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let mut statement = connection.prepare("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE state = 'pending' AND julianday(expires_at) > julianday('now') ORDER BY created_at_rfc3339 LIMIT ?1").map_err(|error| PhoenixError::Storage(error.to_string()))?;
             let rows = statement.query_map(params![limit.clamp(1, 200) as i64], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             rows.collect::<std::result::Result<Vec<_>, _>>().map_err(|error| PhoenixError::Storage(error.to_string()))
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
@@ -810,7 +899,7 @@ impl Store {
                 tx.execute("UPDATE runs SET state = 'ready', updated_at = datetime('now') WHERE id = ?1 AND state = 'awaiting_approval'", params![run_id.to_string()]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "run.state_changed".into(), severity: Severity::Info.as_str().into(), message: "Run is ready to resume after approval decision".into(), payload: serde_json::json!({"from":"awaiting_approval","to":"ready"}).to_string(), created_at: decided_at })?;
             }
-            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?; Ok(row)
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
@@ -820,7 +909,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|error| PhoenixError::Storage(error.to_string()))?;
-            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "approval", id: id.to_string() })?;
+            let row = tx.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))?.ok_or_else(|| PhoenixError::NotFound { entity: "approval", id: id.to_string() })?;
             if !matches!(row.state.as_str(), "approved" | "denied") || row.consumed_at.is_some() || (row.state == "approved" && row.args_json.is_none()) || row.expires_at.as_deref().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()).is_none_or(|expiry| expiry <= chrono::Utc::now().fixed_offset()) {
                 return Err(PhoenixError::PermissionDenied("approval is not resolved, is expired, or has already been consumed".into()));
             }
@@ -1282,7 +1371,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE id = ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE id = ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 stmt.query_row(params![id.to_string()], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1303,13 +1392,45 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get(17)?,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).optional().map_err(|e| PhoenixError::Storage(e.to_string()))
             })
         })
         .await
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Record the class of the failure that stopped a run.
+    ///
+    /// The class is stored next to the free-form message: the message says what happened,
+    /// the class says what kind of thing it was. A run that did not fail has no class.
+    pub async fn set_run_failure_class(
+        &self,
+        id: RunId,
+        class: &str,
+    ) -> Result<bool> {
+        if class.trim().is_empty() || class.len() > 64 {
+            return Err(PhoenixError::Invalid(
+                "a failure class must be 1-64 bytes".into(),
+            ));
+        }
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        let class = class.trim().to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let changed = connection
+                    .execute(
+                        "UPDATE runs SET failure_class = ?2 WHERE id = ?1 AND state IN ('failed','cancelled')",
+                        params![id, class],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// List direct child runs created by Swarms-style delegation/handoff, oldest first.
@@ -1319,7 +1440,7 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 let mut statement = connection
-                    .prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE parent_run_id = ?1 ORDER BY created_at ASC, id ASC LIMIT ?2")
+                    .prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE parent_run_id = ?1 ORDER BY created_at ASC, id ASC LIMIT ?2")
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
                     .query_map(params![parent_run_id.to_string(), limit], |row| {
@@ -1330,7 +1451,7 @@ impl Store {
                             model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
                             ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
                             tokens_out: row.get(15)?, cost_micros: row.get(16)?,
-                            cancel_requested: row.get(17)?, checkpoint: row.get(18)?,
+                            cancel_requested: row.get(17)?, checkpoint: row.get(18)?, failure_class: row.get(19)?,
                         })
                     })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -1366,7 +1487,7 @@ impl Store {
                                 model: row.get(9)?, created_at: row.get(10)?, started_at: row.get(11)?,
                                 ended_at: row.get(12)?, steps: row.get(13)?, tokens_in: row.get(14)?,
                                 tokens_out: row.get(15)?, cost_micros: row.get(16)?,
-                                cancel_requested: row.get(17)?, checkpoint: row.get(18)?,
+                                cancel_requested: row.get(17)?, checkpoint: row.get(18)?, failure_class: row.get(19)?,
                             },
                             latest_progress_payload: row.get(19)?,
                             latest_progress_at: row.get(20)?,
@@ -1389,7 +1510,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs ORDER BY created_at DESC LIMIT ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs ORDER BY created_at DESC LIMIT ?1").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt.query_map(params![limit as i64], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1410,7 +1531,7 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get::<_, i64>(17)? != 0,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let mut out = Vec::new();
@@ -1426,7 +1547,7 @@ impl Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE state NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt.query_map([], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1447,7 +1568,7 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get(17)?,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))
@@ -1467,7 +1588,7 @@ impl Store {
         let limit = limit.clamp(1, 500) as i64;
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint FROM runs WHERE thread_id = ?1 ORDER BY created_at DESC LIMIT ?2").map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare("SELECT id, thread_id, goal_id, parent_run_id, agent_id, state, input, output, error, model, created_at, started_at, ended_at, steps, tokens_in, tokens_out, cost_micros, cancel_requested, checkpoint, failure_class FROM runs WHERE thread_id = ?1 ORDER BY created_at DESC LIMIT ?2").map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt.query_map(params![thread_id.to_string(), limit], |row| {
                     Ok(RunRow {
                         id: row.get(0)?,
@@ -1488,7 +1609,7 @@ impl Store {
                         tokens_out: row.get(15)?,
                         cost_micros: row.get(16)?,
                         cancel_requested: row.get(17)?,
-                        checkpoint: row.get(18)?,
+                        checkpoint: row.get(18)?, failure_class: row.get(19)?,
                     })
                 }).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))
@@ -1605,6 +1726,67 @@ impl Store {
                 };
                 append_event_in_conn(&tx, &event)?;
                 tx.commit().map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Record a heartbeat from a delegated agent.
+    ///
+    /// A heartbeat is deliberately not a progress note: a long-running child must still show
+    /// that it is alive after the progress-note budget (32) is spent. The same one-second
+    /// floor applies, so a caller cannot flood the event table.
+    pub async fn append_agent_heartbeat(&self, run_id: RunId, note: &str) -> Result<bool> {
+        const MAX_NOTE_BYTES: usize = 1024;
+        const MIN_INTERVAL_MS: i64 = 1000;
+        if note.trim().is_empty() || note.len() > MAX_NOTE_BYTES {
+            return Err(PhoenixError::Invalid(format!(
+                "heartbeat note must contain 1..={MAX_NOTE_BYTES} non-whitespace bytes"
+            )));
+        }
+        let pool = self.pool.clone();
+        let note = note.to_owned();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let run = run_id.to_string();
+                let latest: Option<String> = tx
+                    .query_row(
+                        "SELECT created_at FROM run_events WHERE run_id = ?1 AND kind = 'agent.heartbeat' ORDER BY seq DESC LIMIT 1",
+                        params![run],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let now = chrono::Utc::now();
+                if latest
+                    .as_deref()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .is_some_and(|last| {
+                        (now - last.with_timezone(&chrono::Utc)).num_milliseconds() < MIN_INTERVAL_MS
+                    })
+                {
+                    tx.commit()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(false);
+                }
+                let event = EventRow {
+                    id: EventId::new().to_string(),
+                    run_id: run.clone(),
+                    seq: 0,
+                    kind: "agent.heartbeat".into(),
+                    severity: Severity::Info.as_str().into(),
+                    message: "Delegated agent heartbeat".into(),
+                    payload: serde_json::json!({"note": note}).to_string(),
+                    created_at: now.to_rfc3339(),
+                };
+                append_event_in_conn(&tx, &event)?;
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(true)
             })
         })
@@ -3955,6 +4137,8 @@ pub struct RunRow {
     pub cost_micros: i64,
     pub cancel_requested: bool,
     pub checkpoint: Option<String>,
+    /// The class of the failure that stopped the run, when it stopped.
+    pub failure_class: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -3995,6 +4179,9 @@ pub struct ApprovalRow {
     pub decided_at: Option<String>,
     pub actor: Option<String>,
     pub consumed_at: Option<String>,
+    /// The note the operator left with the decision. For a clarification this note *is* the
+    /// answer.
+    pub note: Option<String>,
 }
 
 fn approval_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRow> {
@@ -4015,6 +4202,7 @@ fn approval_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRo
         decided_at: row.get(12)?,
         actor: row.get(13)?,
         consumed_at: row.get(14)?,
+        note: row.get(16)?,
     })
 }
 
@@ -4327,6 +4515,157 @@ mod tests {
     use chrono::Utc;
     use phoenix_core::{EventId, MemoryId};
     use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn the_automations_and_audit_schema_is_complete() {
+        // The scheduler, its run history, its receipts and the audit stream are one migration
+        // family. A missing column here is a runtime failure, so the shape is pinned.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("schema.db");
+        let store = Store::new(&path).unwrap();
+        let columns = |table: &str| -> Vec<String> {
+            store
+                .pool
+                .with_conn(|connection| {
+                    let mut statement = connection
+                        .prepare(&format!("PRAGMA table_info({table})"))
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let rows = statement
+                        .query_map([], |row| row.get::<_, String>(1))
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    rows.collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))
+                })
+                .unwrap()
+        };
+        let automations = columns("automations");
+        for column in [
+            "id",
+            "schedule_json",
+            "payload_json",
+            "enabled",
+            "next_run_at",
+            "state_json",
+            "pacing_json",
+            "owner_id",
+        ] {
+            assert!(
+                automations.iter().any(|name| name == column),
+                "the automations table is missing `{column}`"
+            );
+        }
+        let runs = columns("automation_runs");
+        for column in ["id", "job_id", "status", "output", "silent"] {
+            assert!(
+                runs.iter().any(|name| name == column),
+                "the automation_runs table is missing `{column}`"
+            );
+        }
+        let receipts = columns("automation_receipts");
+        for column in ["id", "job_id", "occurrence_at", "status"] {
+            assert!(
+                receipts.iter().any(|name| name == column),
+                "the automation_receipts table is missing `{column}`"
+            );
+        }
+        let audit = columns("audit_events");
+        for column in [
+            "seq",
+            "kind",
+            "outcome",
+            "action",
+            "summary",
+            "source_id",
+            "source_sequence",
+        ] {
+            assert!(
+                audit.iter().any(|name| name == column),
+                "the audit_events table is missing `{column}`"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_migration_is_identified_by_its_name_not_its_position() {
+        // A migration that is inserted into the list shifts every later migration's position.
+        // With a positional identity the shifted migrations would be skipped on a database
+        // that already has them, and the inserted one would be applied twice. The identity is
+        // the name, so neither happens.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("migrations.db");
+        let store = Store::new(&path).unwrap();
+        // Simulate a shifted history: one recorded migration is renamed.
+        store
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .execute(
+                        "UPDATE schema_migrations SET name = 'renamed_by_a_shift' WHERE name = '0002_atomic_run_events'",
+                        [],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+            .unwrap();
+
+        // Opening the store again must apply the missing migration and leave the rest alone.
+        let store = Store::new(&path).unwrap();
+        let recorded: Vec<String> = store
+            .pool
+            .with_conn(|connection| {
+                let mut statement = connection
+                    .prepare("SELECT name FROM schema_migrations")
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .unwrap();
+        for (name, _) in MIGRATIONS.iter() {
+            assert!(
+                recorded.contains(&name.to_string()),
+                "the migration {name} was not applied"
+            );
+        }
+        // Every migration is recorded exactly once.
+        let mut unique = recorded.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), recorded.len(), "a migration was applied twice");
+    }
+
+    #[tokio::test]
+    async fn opening_a_store_twice_applies_nothing_new() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("twice.db");
+        Store::new(&path).unwrap();
+        let before = Store::new(&path).unwrap();
+        let count = before
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .unwrap();
+        let after = Store::new(&path).unwrap();
+        let count_after = after
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .unwrap();
+        assert_eq!(count, count_after);
+        assert_eq!(count, MIGRATIONS.len() as i64);
+    }
 
     #[tokio::test]
     async fn approval_is_call_bound_one_shot_and_erases_arguments() {
@@ -6157,5 +6496,44 @@ mod tests {
             store.kv_get("key1").await.unwrap(),
             Some("val2".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod failure_class_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn a_failed_run_carries_the_class_of_its_failure() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store.create_run(run, thread, "the work").await.unwrap();
+        store
+            .transition_run_state_with_error(
+                run,
+                RunState::Failed,
+                Some("the provider rejected the credential".into()),
+            )
+            .await
+            .unwrap();
+        assert!(store.set_run_failure_class(run, "auth").await.unwrap());
+
+        let row = store.get_run(run).await.unwrap().expect("the run exists");
+        assert_eq!(row.failure_class.as_deref(), Some("auth"));
+    }
+
+    #[tokio::test]
+    async fn a_class_is_only_recorded_for_a_stopped_run() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run = RunId::new();
+        store.create_run(run, thread, "the work").await.unwrap();
+        assert!(!store.set_run_failure_class(run, "auth").await.unwrap());
     }
 }

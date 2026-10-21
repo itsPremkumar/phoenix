@@ -4,10 +4,17 @@
 //! route needs, and [`crate::Principal`] is the resolved identity of the caller.
 
 pub mod agent_memory;
+pub mod audit;
+pub mod arena;
 pub mod auth;
+pub mod batches;
+pub mod automations;
 pub mod capability_mesh;
+pub mod captures;
 pub mod checkpoints;
+pub mod contracts;
 pub mod effects;
+pub mod engines;
 pub mod evolution;
 pub mod groups;
 pub mod inventory;
@@ -17,5 +24,6 @@ pub mod projects;
 pub mod skills;
 pub mod threads;
 pub mod webhooks;
+pub mod war_rooms;
 pub mod workflows;
 pub mod workforce;

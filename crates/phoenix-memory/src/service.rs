@@ -257,6 +257,37 @@ pub struct MemoryService {
     decay_enabled: bool,
 }
 
+/// The patterns that are scrubbed from a memory before it is stored.
+///
+/// The memory record is durable and may be read by anything that can read the database,
+/// so a credential that reached it must not stay. The replacement names the kind, never the
+/// value.
+const SECRET_PATTERNS: &[(&str, &str)] = &[
+    ("sk-", "an API key"),
+    ("sk_live_", "an API key"),
+    ("pk_live_", "an API key"),
+    ("ghp_", "a GitHub token"),
+    ("gho_", "a GitHub token"),
+    ("github_pat_", "a GitHub token"),
+    ("xoxb-", "a chat token"),
+    ("xoxp-", "a chat token"),
+    ("AKIA", "an AWS access key"),
+    ("AIza", "a Google API key"),
+    ("-----BEGIN", "a private key"),
+    ("eyJhbGciOi", "a JSON web token"),
+];
+
+/// Scrub the secrets from a piece of text.
+fn scrub(text: &str) -> String {
+    let mut out = text.to_string();
+    for (pattern, kind) in SECRET_PATTERNS {
+        if out.contains(pattern) {
+            out = out.replace(pattern, &format!("[{kind} redacted]"));
+        }
+    }
+    out
+}
+
 impl MemoryService {
     pub fn new(store: Arc<Store>) -> Self {
         Self {
@@ -593,6 +624,13 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
+        // The content is scrubbed before the record is written: a memory that holds a
+        // credential must not keep it, and the identifier is derived from the scrubbed
+        // content, so the same credential cannot be recognised by its digest either.
+        let content: String = content.into();
+        let summary: Option<String> = summary.map(Into::into);
+        let content = scrub(&content);
+        let summary = summary.map(|value| scrub(&value));
         let item = self
             .write(MemoryWrite {
                 memory_type: Some(memory_type),

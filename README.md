@@ -20,6 +20,20 @@ Local workspace memory is available at `GET/POST /api/memory` and `DELETE /api/m
 
 **Self-evolution** lives in [`crates/phoenix-evolution/`](crates/phoenix-evolution/). It measures one of Phoenix's own artifacts — a `SKILL.md`, a prompt section or a tool description — against a fixed evaluation dataset, proposes rewrites in light of the failures it observed, and keeps a rewrite only when it measurably beats the current version. A candidate is never trusted because a model said it was better: it must score above the baseline on the same holdout split, pass every constraint, and be approved before it can go live. The previous version is always kept, so a promotion can be undone. Generated text is never executed, the history is immutable and restart-survivable, and private session transcripts are refused unless `allow_session_history` is explicitly enabled. Configure it under `[evolution]` in `phoenix.toml`; launch it with `phoenix evolution start --kind skill --name <skill> --dataset-source golden --dataset <file.json>`, and monitor it with `phoenix evolution list|show|candidates|report`. The same operations are available over HTTP at `/api/evolution`. See [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md), [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) and [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md).
 
+**Automations** live in [`crates/phoenix-automations/`](crates/phoenix-automations/). An automation is a schedule, a payload and the state of its last run; the whole thing persists in SQLite, so a schedule survives a restart. The schedule kinds are `at` (one-shot), `every` (a fixed interval) and `cron` (a 5- or 6-field expression evaluated in UTC, with the Vixie `OR` day rule and croner-style `+` `AND` modifier). The payload kinds are `system_event` (enqueue a system message, no model call), `agent_message` (a real model-backed turn through the same agent runtime the chat surface uses) and `command` (an explicit argv that goes through the `exec_command` tool, so the shell allowlist, the path jail, the process sandbox and the output bounds all still apply). A job that fails ten times in a row is auto-disabled with the reason recorded; a one-shot job removes itself only after a *successful* run, so a failure can still be inspected. Manage them with `phoenix automations` (alias `phoenix cron`): `list`, `add`, `show`, `enable`, `disable`, `remove`, `run`, `runs`. The same surface is available over HTTP at `/api/automations`, and the agent can manage its own automations through the `automation_manage` tool.
+
+**Guided onboarding** is `phoenix onboard`. It looks for AI access this machine already has — the provider environment variables, the credentials `phoenix login` stores, and a reachable local Ollama or LM Studio server — then verifies the candidate with a *real* completion before writing anything. The configuration it writes names one provider and one model, keeps the listener on loopback and starts the workspace read-only; no credential is ever written to disk, only the reference to the environment variable. `phoenix onboard --dry-run` prints the configuration instead of writing it.
+
+**The plugin registry** extends the linked plugin kernel with a package lifecycle: `phoenix plugins packages|search|install|enable|disable|remove`. A package is a *declarative* plugin — a `phoenix-plugin.json` manifest that describes tools, their schemas, their risk class and their bounded behaviour. There is no native code and nothing is executed at install time, the manifest is validated against the same rules as a linked plugin, and a package starts disabled. An enabled package is granted exactly the permissions it declared and nothing more, and its requests still pass Phoenix's egress guard. See [`docs/PLUGIN_SYSTEM_RESEARCH.md`](docs/PLUGIN_SYSTEM_RESEARCH.md) and [`docs/PLUGIN_REGISTRY.md`](docs/PLUGIN_REGISTRY.md).
+
+**The provider capture** is the diagnostic surface for "what did Phoenix actually send?". It is off by default (`[observability] capture_provider_traffic`), it writes to `[observability] capture_dir`, and everything it writes is redacted: a header whose name is credential-shaped is replaced wholesale, and every other value — in a header, a URL, a request body or a response body — goes through the value redactor. `GET /api/captures` and `phoenix captures list|show|coverage|clear` read it. The **coverage report** names the transport seams that are *not* recorded, so an empty capture is never a mystery: a streamed exchange records the request and the status but not the streamed body, because a body that arrives over time would be a partial transcript.
+
+**The audit stream** is a second, narrower view of what Phoenix did: metadata only, with a stable outcome vocabulary (`started`, `succeeded`, `failed`, `cancelled`, `timed_out`, `blocked`, `unknown`), readable across every run through a cursor. `GET /api/audit` and `phoenix audit list|show` read it. An audit record never holds a prompt, a tool argument or a model reply.
+
+**Credential plans** migrate a credential that is still lying in plaintext. `phoenix secrets plan <provider> --from-env NAME` writes a plan; `phoenix secrets validate|apply` checks it. The contract is strict because a credential migration writes to the machine's secrets: nothing is written before everything validates, a dry run changes nothing, a failed write restores the snapshots, and `--scrub` removes the plaintext from the file it came from.
+
+The OpenClaw 2.0 analysis, the gap list and the deliberate omissions are recorded in [`docs/OPENCLAW_2_FEATURE_ANALYSIS.md`](docs/OPENCLAW_2_FEATURE_ANALYSIS.md).
+
 See [`docs/FEATURE_PARITY_MATRIX.md`](docs/FEATURE_PARITY_MATRIX.md), [`docs/ROOT_PROMPT_ACCEPTANCE.md`](docs/ROOT_PROMPT_ACCEPTANCE.md), [`docs/ALPHA_BACKEND_ANALYSIS.md`](docs/ALPHA_BACKEND_ANALYSIS.md), and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for current status and backend priorities.
 
 ## Run locally on Windows
@@ -56,6 +70,7 @@ Non-interactive turns run through the same persisted lifecycle without the serve
 - `phoenix plugins list` prints the linked plugin catalog, and `phoenix app-server` speaks the JSON-RPC protocol for editor integrations (with `--print-startup-config` for one-shot discovery, `--client` for a scripted round-trip and `--daemon SOCKET` for a long-lived server). `phoenix exec --ide-context FILE` injects the editor's context (the open files, the selection, the diagnostics) as untrusted reference data.
 - The remaining Codex product surfaces have recorded decisions: image generation is implemented (the OpenAI-compatible `/v1/images/generations` contract plus the opt-in `image_generate` tool), and the cloud, ChatGPT-account, voice/realtime and code-mode surfaces are excluded with a rationale in [`docs/CODEX_PARITY_PROGRAM.md`](docs/CODEX_PARITY_PROGRAM.md) §14.1.
 - `phoenix features` lists capability status; the full Codex-parity ledger, including the documented divergences and the surfaces that are deliberately excluded, lives in [`docs/CODEX_PARITY_PROGRAM.md`](docs/CODEX_PARITY_PROGRAM.md).
+- `phoenix automations` (alias `phoenix cron`) manages scheduled work: `list`, `add`, `show`, `enable`, `disable`, `remove`, `run`, `runs`. `phoenix onboard` detects the AI access this machine already has, verifies it with a real completion and writes a working configuration; `phoenix onboard --wizard` walks the setup one question at a time. `phoenix plugins packages|search|install|enable|disable|remove` manages declarative plugin packages. `phoenix captures list|show|coverage|clear` reads the recorded provider traffic, `phoenix audit list|show` reads the audit stream, `phoenix secrets plan|validate|apply` migrates a credential out of plaintext, and `phoenix memory export|import` moves a memory set between installations. `phoenix doctor` reports the scheduler, the plugin registry, the captures and the detected provider credentials.
 
 The listener defaults to loopback. Do not expose Phoenix to an untrusted network because HTTP authentication and owner isolation are not implemented.
 
@@ -67,6 +82,33 @@ The listener defaults to loopback. Do not expose Phoenix to an untrusted network
 - Focused agent/tool/storage tests: `cargo test -p phoenix-agent -p phoenix-tools -p phoenix-storage`
 
 These commands do not establish Alpha parity. Optional services and incomplete features are listed in the parity and acceptance documents.
+
+## The Hermes Agent parity program
+
+Phoenix is porting the capabilities of the [Hermes Agent](https://github.com/NousResearch/hermes-agent) reference (MIT, © 2026 Nous Research). The program is locked in [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md), the row-by-row ledger is [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md), and the source analysis is [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md).
+
+What has landed so far:
+
+- **Toolsets and the tool-search bridge.** Tools are grouped into named toolsets that an operator selects, and the deferrable tools can be replaced by three discovery tools (`tool_search`, `tool_describe`, `tool_call`) so the model is not sent a catalogue it does not need. The bridge inherits the inner tool's risk, so a destructive tool reached through it still needs an approval.
+- **The learning loop.** A background review fork that may gather sources with read-only tools before it proposes; the `/learn` prompt that turns an experience into a skill; a curator that archives (never deletes) stale, unpinned, agent-managed skills and takes a recoverable backup first; an append-only skill ledger; curated `MEMORY.md` and `USER.md` files; and the learning graph.
+- **The session search.** An FTS5 index over the agent's own past conversations, and a `session_search` tool that makes no LLM calls: every result is a real transcript row.
+- **Provider profiles.** A provider is described by data — a TOML stanza saying where it lives, how it authenticates and which wire protocol it speaks — so a new provider is not a new Rust function.
+- **Two-layer compaction.** Old tool results are pruned first, without a model call, because they are most of the bulk and the cheapest thing to lose. Only what is left is summarized, and the head and the tail survive verbatim.
+- **Scheduled jobs.** A schedule is a duration, an every-phrase, a cron expression or a one-shot instant. A job fires at most once per occurrence, even across a restart.
+- **The persistent goal loop.** A goal outlives a turn: an auxiliary-model judge decides whether it is satisfied, and if it is not the agent takes another turn. The judge is fail-open, so a broken judge cannot end a goal that is not finished.
+- **Batch delegation.** A delegation may carry a batch of tasks. The tasks that share a group are reported together, and a failed child is reported rather than dropped.
+- **Execution environments.** The shell tools run in the local machine or in a container, behind one trait. A container is created once and reused, and its network is off unless the operator turns it on.
+- **External plugins.** A plugin that runs as its own process, not as a library in the server's address space. A `dylib` cannot be revoked once it is loaded; a process can be killed, and the tools it exposes go through the same policy as Phoenix's own. The catalog pins each entry by the SHA-256 of its source tree.
+- **The evaluation harnesses.** Not unit tests: experiments that measure properties nobody can see from the outside. The compaction recall harness takes a real transcript, generates questions about the region compaction is about to summarise away, compacts, and asks a fresh model the questions with only the post-compaction context. They run against the live system at `/api/diagnostics/evals`.
+- **A clarification tool.** The agent can ask the user a question and wait for the answer. The run parks the way an approval parks, and the operator's note on the decision *is* the answer.
+- **A web extractor.** A search that cannot be followed is a list of titles. The page is fetched, its HTML is reduced to readable text, and a URL that points at a private address is refused.
+- **A credential pool and an auxiliary routing chain.** A provider with one key has one point of failure, so the pool steps over the failing ones. Compaction, the approval reviewer and the goal judge are side tasks, not the conversation: they get their own route, and a failure in one cannot fail the turn.
+- **A React browser application.** Seven pages, a chat that streams over SSE instead of polling, and a login surface. It is built with `npm run build` in `apps/web` and served from disk, so a frontend rebuild does not need a server rebuild.
+- **The Agent Client Protocol.** `phoenix acp` speaks ACP over stdio, for editor integrations.
+
+The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models providers`, and the HTTP routes `/api/toolsets`, `/api/tools/visible`, `/api/sessions/search`, `/api/learning/graph`, `/api/jobs`, `/api/threads/{id}/goals` and `/api/diagnostics/evals`.
+
+The external plugins live in the plugin directory (`$PHOENIX_PLUGIN_DIR`, or `phoenix/plugins` under the Phoenix home). Each is a directory with a `plugin.toml` and a command that speaks the host protocol over stdio.
 
 ## Skill library and background learning
 
@@ -86,6 +128,8 @@ phoenix skills restore <archive-id> --workspace .
 phoenix memory pending
 phoenix memory approve <proposal-id>
 phoenix memory reject <proposal-id>
+phoenix memory export --scope workspace --file memories.jsonl
+phoenix memory import memories.jsonl
 ```
 
 The runtime tool supports `list`, `create`, `update`, `adopt`, `pin`, `unpin`, `archive`, `restore`, and `curate`. `update` requires `expected_sha256` from the current listing. The library uses `.phoenix-skill-library.json` in each owned skill root for usage and pin state and `.archive/` for recoverable archived skills. The optional post-turn reviewer stages new skill proposals in `.pending/`, and the optional curator archives stale unpinned Phoenix-managed skills on a schedule.
@@ -147,6 +191,7 @@ operator's list, and the endpoint stays closed while no secret is configured.
 - [`docs/PHOENIX_ARCHITECTURE.md`](docs/PHOENIX_ARCHITECTURE.md) — crate and service boundaries.
 - [`docs/architecture/agent-memory-system.md`](docs/architecture/agent-memory-system.md) — the agent-memory system: the taxonomy, the record store, hybrid retrieval, context budgeting, forgetting and reinforcement, consolidation and the privacy controls.
 - [`docs/ALPHA_FEATURE_PARITY.md`](docs/ALPHA_FEATURE_PARITY.md) — the ledger that maps every capability in Alpha's own feature list onto Phoenix.
+- [`docs/OPENCLAW_2_FEATURE_ANALYSIS.md`](docs/OPENCLAW_2_FEATURE_ANALYSIS.md) — the OpenClaw 2.0 analysis, the gap list, what this branch implements and the deliberate omissions.
 - [`docs/ALPHA_FEATURE_INVENTORY.md`](docs/ALPHA_FEATURE_INVENTORY.md) — source reference map.
 - [`docs/ALPHA_ARCHITECTURE_AUDIT.md`](docs/ALPHA_ARCHITECTURE_AUDIT.md) — porting findings.
 - [`docs/RUST_VS_PYTHON_DECISIONS.md`](docs/RUST_VS_PYTHON_DECISIONS.md) — language boundaries.
@@ -159,10 +204,15 @@ operator's list, and the endpoint stays closed while no secret is configured.
 - [`docs/CODEX_PARITY_PROGRAM.md`](docs/CODEX_PARITY_PROGRAM.md) — locked Codex-parity program: pinned reference, phase map, Phase 1 headless-CLI inventory, and provenance rules.
 - [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) — the Hermes Agent Self-Evolution reference: what it implements, what it only plans, and the licensing review.
 - [`docs/architecture/self-evolution.md`](docs/architecture/self-evolution.md) — how Phoenix's self-evolution subsystem works.
+- [`docs/architecture/automations.md`](docs/architecture/automations.md) — how the automation scheduler works, and what it refuses to do.
+- [`docs/PLUGIN_REGISTRY.md`](docs/PLUGIN_REGISTRY.md) — the plugin package registry: browse, search, install, enable, disable and remove declarative packages.
 - [`docs/implementation/self-evolution-migration.md`](docs/implementation/self-evolution-migration.md) — the implementation and migration record, with every deviation from the reference.
 - [`docs/testing/self-evolution-benchmarks.md`](docs/testing/self-evolution-benchmarks.md) — the test inventory and the benchmark procedure.
 - [`docs/security/self-evolution-security-and-rollback.md`](docs/security/self-evolution-security-and-rollback.md) — the safety invariants and the rollback path.
 - [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md) — the feature-parity matrix against the reference.
+- [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md) — the locked Hermes Agent parity program: the learning loop, the toolset and tool-search model, delegation, compaction, providers, the scheduler, the plugin ecosystem and the product surfaces, in eleven phases.
+- [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md) — the row-by-row Hermes Agent feature ledger, with the evidence rule that a row is only `IMPLEMENTED` when a test or a recorded run proves it.
+- [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md) — the Hermes Agent source analysis: what the reference actually implements, what it only advertises, and the porting notes.
 
 Python remains optional and is not required by the current runtime. Phoenix will reuse and adapt Alpha's Next.js/React/TypeScript frontend while Rust owns backend and agent behavior. PowerShell may support Windows installation and operations.
 

@@ -82,7 +82,12 @@ impl crate::ToolRegistry {
         let mut registries = Vec::new();
 
         let tools = self.specs().len();
-        registries.push(counted("tools", "capability", Some(tools), "tool(s) are offered"));
+        registries.push(counted(
+            "tools",
+            "capability",
+            Some(tools),
+            "tool(s) are offered",
+        ));
 
         let skill_dirs = phoenix_skills::default_skill_dirs(
             self.jail
@@ -145,12 +150,9 @@ impl crate::ToolRegistry {
                         Some(bots.len()),
                         "bot(s) are registered",
                     )),
-                    Err(_) => registries.push(counted(
-                        "bots",
-                        "workforce",
-                        None,
-                        "bot(s) are registered",
-                    )),
+                    Err(_) => {
+                        registries.push(counted("bots", "workforce", None, "bot(s) are registered"))
+                    }
                 }
                 match store.list_capability_records(None).await {
                     Ok(records) => registries.push(counted(
