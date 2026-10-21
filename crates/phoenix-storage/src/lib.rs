@@ -18,6 +18,7 @@ pub mod queue;
 pub mod skills;
 pub mod store;
 pub mod threads;
+pub mod tool_permissions;
 pub mod workflow;
 pub mod workforce;
 pub mod workforce_surface;
@@ -58,6 +59,7 @@ pub use threads::{
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
     ThreadSuggestionRow, ThreadUploadRow,
 };
+pub use tool_permissions::ToolPermissionRow;
 pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,

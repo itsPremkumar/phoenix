@@ -1539,6 +1539,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "phoenix-trust",
  "serde",
  "serde_json",
  "sha2",

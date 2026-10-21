@@ -156,6 +156,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0040_automation_execution_spec",
         include_str!("../../../migrations/0040_automation_execution_spec.sql"),
     ),
+    (
+        "0041_tool_permission_overrides",
+        include_str!("../../../migrations/0041_tool_permission_overrides.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

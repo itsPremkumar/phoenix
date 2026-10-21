@@ -20,6 +20,7 @@ pub mod operations;
 pub mod projects;
 pub mod skills;
 pub mod threads;
+pub mod tool_permissions;
 pub mod webhooks;
 pub mod workflows;
 pub mod workforce;

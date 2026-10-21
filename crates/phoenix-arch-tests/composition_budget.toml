@@ -1,7 +1,7 @@
 [budgets]
 phoenix-a2a = 0
 phoenix-agent = 6497
-phoenix-api = 23350
+phoenix-api = 23640
 phoenix-apply-patch = 1687
 phoenix-automations = 2918
 phoenix-checkpoint = 313
@@ -29,7 +29,7 @@ phoenix-sandbox = 2922
 phoenix-secrets = 938
 phoenix-security = 1985
 phoenix-skills = 2178
-phoenix-storage = 21784
+phoenix-storage = 21978
 phoenix-tools = 7430
 phoenix-trust = 1186
 phoenix-unified-exec = 1013

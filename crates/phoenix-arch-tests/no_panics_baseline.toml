@@ -118,6 +118,7 @@
 "phoenix-storage/src/identity.rs" = 37
 "phoenix-storage/src/queue.rs" = 9
 "phoenix-storage/src/store.rs" = 302
+"phoenix-storage/src/tool_permissions.rs" = 22
 "phoenix-storage/src/workforce.rs" = 143
 "phoenix-tools/src/automations.rs" = 5
 "phoenix-tools/src/code_index.rs" = 11

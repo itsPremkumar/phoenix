@@ -203,6 +203,7 @@ depends_on = [
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage",
+    "phoenix-trust",
     "phoenix-tools",
 ]
 
