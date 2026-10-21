@@ -77,6 +77,8 @@ pub enum Command {
     Auth(AuthArgs),
     /// Run and inspect self-evolution jobs.
     Evolution(EvolutionArgs),
+    /// Run and inspect the recursive agent harnessing loop.
+    Harness(HarnessArgs),
     /// Inspect and maintain the self-improving skill library.
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
@@ -311,6 +313,170 @@ pub struct OnboardArgs {
     /// Walk through the setup one question at a time.
     #[arg(long)]
     pub wizard: bool,
+}
+
+/// Arguments for `phoenix harness`.
+#[derive(Debug, Args)]
+pub struct HarnessArgs {
+    #[command(subcommand)]
+    pub command: HarnessSubcommand,
+}
+
+/// The `phoenix harness` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum HarnessSubcommand {
+    /// Run the harnessing loop over one task.
+    Run {
+        /// The task id. The first task of the stream is used when omitted.
+        #[arg(long)]
+        task: Option<String>,
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// The seed that fixes the task-stream order.
+        #[arg(long)]
+        seed: Option<i64>,
+        /// A tag that separates this run's namespace.
+        #[arg(long)]
+        tag: Option<String>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// A rubric file that scores the deliverables.
+        #[arg(long)]
+        rubric: Option<String>,
+        /// The model that proposes the harness edits.
+        #[arg(long)]
+        model: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Run the whole loop with no model and no network.
+    ///
+    /// The demo exercises the real wiring against a simulated rollout. It costs nothing.
+    Demo {
+        /// The task id. The first task of the file is used when omitted.
+        #[arg(long)]
+        task: Option<String>,
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Run the harnessing loop over the whole task stream.
+    Sweep {
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// The seed that fixes the task-stream order.
+        #[arg(long)]
+        seed: Option<i64>,
+        /// A tag that separates this run's namespace.
+        #[arg(long)]
+        tag: Option<String>,
+        /// The only tasks to run.
+        #[arg(long, value_delimiter = ',')]
+        only_tasks: Option<Vec<String>>,
+        /// The largest number of tasks to run per domain.
+        #[arg(long)]
+        max_tasks: Option<usize>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// A rubric file that scores the deliverables.
+        #[arg(long)]
+        rubric: Option<String>,
+        /// The model that proposes the harness edits.
+        #[arg(long)]
+        model: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Judge the recorded selections and print the summary.
+    Report {
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Show the experience library of one domain.
+    Library {
+        /// The domain.
+        #[arg(long)]
+        domain: String,
+        /// The recursion mode.
+        #[arg(long, default_value = "agg")]
+        mode: String,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Validate a harness tree against the surface.
+    Validate {
+        /// The harness directory. The configured base harness is used when omitted.
+        #[arg(long)]
+        base: Option<String>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+    },
+    /// Show the configured harnessing settings.
+    Config {
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes.
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
 }
 
 /// Arguments for `phoenix evolution`.

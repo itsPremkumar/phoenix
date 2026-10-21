@@ -23,6 +23,7 @@ mod evolution;
 mod exec;
 mod execpolicy;
 mod features;
+mod harness;
 mod ide_context;
 mod login;
 mod mcp;
@@ -405,6 +406,151 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 cli::EvolutionSubcommand::Config => evolution::config().await,
                 cli::EvolutionSubcommand::Targets => evolution::targets().await,
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Harness(args)) => {
+            let result = match args.command {
+                cli::HarnessSubcommand::Run {
+                    task,
+                    k,
+                    modes,
+                    seed,
+                    tag,
+                    tasks,
+                    base,
+                    rubric,
+                    model,
+                    runs,
+                    library,
+                } => {
+                    harness::run(
+                        task,
+                        harness::Overrides {
+                            k,
+                            modes,
+                            seed,
+                            tag,
+                            only_tasks: None,
+                            max_tasks: None,
+                            runs,
+                            library,
+                            tasks,
+                            base,
+                            rubric,
+                            model,
+                        },
+                    )
+                    .await
+                }
+                cli::HarnessSubcommand::Demo {
+                    task,
+                    k,
+                    modes,
+                    tasks,
+                    base,
+                    runs,
+                    library,
+                } => {
+                    harness::demo(
+                        task,
+                        harness::Overrides {
+                            k,
+                            modes,
+                            runs,
+                            library,
+                            tasks,
+                            base,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                }
+                cli::HarnessSubcommand::Sweep {
+                    k,
+                    modes,
+                    seed,
+                    tag,
+                    only_tasks,
+                    max_tasks,
+                    tasks,
+                    base,
+                    rubric,
+                    model,
+                    runs,
+                    library,
+                } => {
+                    harness::sweep(harness::Overrides {
+                        k,
+                        modes,
+                        seed,
+                        tag,
+                        only_tasks,
+                        max_tasks,
+                        runs,
+                        library,
+                        tasks,
+                        base,
+                        rubric,
+                        model,
+                    })
+                    .await
+                }
+                cli::HarnessSubcommand::Report {
+                    tasks,
+                    base,
+                    runs,
+                    library,
+                } => {
+                    harness::report(harness::Overrides {
+                        runs,
+                        library,
+                        tasks,
+                        base,
+                        ..Default::default()
+                    })
+                    .await
+                }
+                cli::HarnessSubcommand::Library {
+                    domain,
+                    mode,
+                    library,
+                } => {
+                    harness::library(
+                        domain,
+                        mode,
+                        harness::Overrides {
+                            library,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                }
+                cli::HarnessSubcommand::Validate { base, tasks } => {
+                    harness::validate(&harness::Overrides {
+                        tasks,
+                        base,
+                        ..Default::default()
+                    })
+                }
+                cli::HarnessSubcommand::Config {
+                    k,
+                    modes,
+                    runs,
+                    library,
+                } => harness::settings(&harness::Overrides {
+                    k,
+                    modes,
+                    runs,
+                    library,
+                    ..Default::default()
+                }),
             };
             match result {
                 Ok(()) => Ok(()),

@@ -1,4 +1,4 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 members = [
     "crates/phoenix-core",
@@ -31,6 +31,7 @@ members = [
     "crates/phoenix-secrets",
     "crates/phoenix-api",
     "crates/phoenix-cli",
+    "crates/phoenix-harness",
 ]
 
 [workspace.package]
@@ -71,6 +72,7 @@ phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
 phoenix-automations = { path = "crates/phoenix-automations" }
 phoenix-secrets = { path = "crates/phoenix-secrets" }
 phoenix-api = { path = "crates/phoenix-api" }
+phoenix-harness = { path = "crates/phoenix-harness" }
 
 anyhow = "1"
 async-trait = "0.1"
@@ -122,3 +124,5 @@ strip = "symbols"
 [profile.dev]
 opt-level = 0
 debug = 1
+
+

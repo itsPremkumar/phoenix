@@ -10,6 +10,7 @@ pub mod effects;
 pub mod engines;
 pub mod evolution;
 pub mod groups;
+pub mod harness;
 pub mod identity;
 pub mod operations;
 pub mod ownership;
@@ -33,6 +34,7 @@ pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
+pub use harness::{HarnessLessonRow, HarnessRunRow, HarnessSelectionRow};
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,

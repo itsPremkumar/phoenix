@@ -95,6 +95,12 @@ pub struct Config {
     /// at run time.
     #[serde(default)]
     pub evolution: EvolutionSettings,
+    /// Settings for the recursive agent harnessing subsystem.
+    ///
+    /// The subsystem optimises the harness around the model with the weights fixed. Its
+    /// bounds are validated at load time, like the evolution subsystem's.
+    #[serde(default)]
+    pub harness: HarnessSettings,
     /// Settings for the automation scheduler.
     #[serde(default)]
     pub automations: AutomationsSettings,
@@ -353,6 +359,152 @@ impl Default for EvolutionSettings {
             require_approval: true,
             allow_session_history: false,
         }
+    }
+}
+
+/// Settings for the recursive agent harnessing subsystem.
+///
+/// The subsystem optimises the *harness* -- the prompts, tools, memory, skills and
+/// orchestration around the model -- with the model weights fixed. The bounds here are the
+/// ones the method itself imposes: `k` is the width or the depth of the recursion, and the
+/// budget identity (`R = 4k` rollouts, `P = 3k` stages) follows from it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HarnessSettings {
+    /// The width or the depth of the recursion. `k = 1` runs one candidate per dimension and
+    /// one composition.
+    pub k: usize,
+    /// The recursion modes to run: `agg` (parallel) and `seq` (sequential).
+    pub modes: Vec<String>,
+    /// The model that proposes the harness edits and composes the final.
+    /// Empty means "use the default model".
+    pub proposer_model: String,
+    /// The model that chooses the final output.
+    /// Empty means "use the proposer model".
+    pub selector_model: String,
+    /// The seed that fixes the task-stream order.
+    pub seed: Option<i64>,
+    /// A tag that separates this run's namespace from another's.
+    pub tag: String,
+    /// The benchmark split to run.
+    pub split: String,
+    /// The only domains to run.
+    pub only_domains: Vec<String>,
+    /// The only tasks to run.
+    pub only_tasks: Vec<String>,
+    /// The largest number of tasks to run per domain.
+    pub max_tasks: Option<usize>,
+    /// Where the runs are written.
+    pub runs_dir: String,
+    /// Where the per-domain experience libraries are written.
+    pub library_dir: String,
+    /// The harness directory the base harness is read from.
+    pub base_harness_dir: String,
+    /// The task file the tasks are read from. A JSON list of task ids.
+    pub tasks_file: String,
+    /// The largest number of steps one improving session may take.
+    pub max_steps: usize,
+    /// The wall-clock budget of one improving session, in seconds.
+    pub session_timeout_secs: u64,
+    /// The largest always-on text a harness may carry, in characters.
+    pub always_on_max: usize,
+}
+
+fn default_harness_k() -> usize {
+    1
+}
+fn default_harness_modes() -> Vec<String> {
+    vec!["agg".to_string()]
+}
+fn default_harness_split() -> String {
+    "all".to_string()
+}
+fn default_harness_runs_dir() -> String {
+    "runs/harness".to_string()
+}
+fn default_harness_library_dir() -> String {
+    "runs/harness/library".to_string()
+}
+fn default_harness_base_harness_dir() -> String {
+    "harness/base".to_string()
+}
+fn default_harness_tasks_file() -> String {
+    "harness/tasks.json".to_string()
+}
+fn default_harness_max_steps() -> usize {
+    24
+}
+fn default_harness_session_timeout() -> u64 {
+    3_600
+}
+fn default_harness_always_on_max() -> usize {
+    24_000
+}
+
+impl Default for HarnessSettings {
+    fn default() -> Self {
+        Self {
+            k: default_harness_k(),
+            modes: default_harness_modes(),
+            proposer_model: String::new(),
+            selector_model: String::new(),
+            seed: None,
+            tag: String::new(),
+            split: default_harness_split(),
+            only_domains: Vec::new(),
+            only_tasks: Vec::new(),
+            max_tasks: None,
+            runs_dir: default_harness_runs_dir(),
+            library_dir: default_harness_library_dir(),
+            base_harness_dir: default_harness_base_harness_dir(),
+            tasks_file: default_harness_tasks_file(),
+            max_steps: default_harness_max_steps(),
+            session_timeout_secs: default_harness_session_timeout(),
+            always_on_max: default_harness_always_on_max(),
+        }
+    }
+}
+
+impl HarnessSettings {
+    /// Validate the settings.
+    ///
+    /// The bounds are checked at load time rather than at run time, so an unbounded harnessing
+    /// run is refused before it can spend anything.
+    pub fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        if self.k < 1 {
+            errors.push(ValidationError {
+                path: "harness.k".to_string(),
+                message: "k must be at least 1".to_string(),
+            });
+        }
+        if self.modes.is_empty() {
+            errors.push(ValidationError {
+                path: "harness.modes".to_string(),
+                message: "at least one recursion mode is required".to_string(),
+            });
+        }
+        for mode in &self.modes {
+            if !matches!(mode.as_str(), "agg" | "seq" | "parallel" | "sequential") {
+                errors.push(ValidationError {
+                path: "harness.modes".to_string(),
+                    message: format!("unknown recursion mode {mode:?}; expected agg | seq"),
+                });
+            }
+        }
+        if self.max_steps < 1 {
+            errors.push(ValidationError {
+                path: "harness.max_steps".to_string(),
+                message: "max_steps must be at least 1".to_string(),
+            });
+        }
+        if self.max_tasks == Some(0) {
+            errors.push(ValidationError {
+                path: "harness.max_tasks".to_string(),
+                message: "max_tasks must be at least 1 when it is set".to_string(),
+            });
+        }
+        errors
     }
 }
 
@@ -711,6 +863,9 @@ impl Config {
         }
         let mut model_ids = std::collections::HashSet::new();
         let mut model_aliases = std::collections::HashSet::new();
+        // Recursive agent harnessing settings. A run that cannot be bounded is refused at
+        // load time, exactly like the evolution subsystem's.
+        errs.extend(self.harness.validate());
         // Self-evolution settings. A run that cannot be bounded is refused at load time.
         if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
             errs.push(ValidationError {

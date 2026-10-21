@@ -145,7 +145,6 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0030_memory_engines.sql"),
     ),
     (
-    (
         "0031_automations",
         include_str!("../../../migrations/0031_automations.sql"),
     ),
@@ -156,6 +155,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0033_rsi_predictions",
         include_str!("../../../migrations/0033_rsi_predictions.sql"),
+    ),
+    (
+        "0034_harness",
+        include_str!("../../../migrations/0034_harness.sql"),
     ),
 ];
 

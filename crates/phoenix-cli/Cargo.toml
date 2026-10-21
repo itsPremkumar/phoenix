@@ -24,6 +24,7 @@ phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-execpolicy.workspace = true
 phoenix-evolution.workspace = true
+phoenix-harness.workspace = true
 phoenix-identity.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true

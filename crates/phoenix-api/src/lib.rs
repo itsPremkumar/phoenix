@@ -330,6 +330,7 @@ pub fn router_with_extras(
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
+        .merge(routes::harness::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {

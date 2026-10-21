@@ -1,0 +1,32 @@
+[package]
+name = "phoenix-harness"
+description = "Recursive agent harnessing for Phoenix: contrastive propose-probe-compose over the harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+phoenix-config.workspace = true
+phoenix-agent.workspace = true
+phoenix-hooks.workspace = true
+phoenix-models.workspace = true
+phoenix-skills.workspace = true
+phoenix-storage.workspace = true
+phoenix-tools.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+hex.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

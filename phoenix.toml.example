@@ -306,3 +306,61 @@ require_approval = true
 # private conversation history must not be used for optimization without an explicit
 # authorization.
 allow_session_history = false
+
+# Recursive agent harnessing: optimise the harness around the model -- the system prompt,
+# the standing rules, the durable memory, the tool guidance, the skills, the sub-agents,
+# the helper scripts and the hooks -- with the model weights fixed.
+#
+# The subsystem is inert until a run is launched with `phoenix harness run`. Its bounds
+# are always validated at load time: a run that cannot be bounded is refused before it
+# starts.
+[harness]
+# The width or the depth of the recursion. k = 1 draws one candidate per dimension and
+# composes one final. Every mode spends exactly 4k rollouts and 3k improvement stages.
+k = 1
+
+# The recursion modes to run: "agg" (parallel -- 2k candidates, then k independent
+# compositions) and "seq" (sequential -- k nested rounds, each editing the previous
+# checkpoint).
+modes = ["agg"]
+
+# The models the run uses. Leave the selector empty to reuse the proposer, and the
+# proposer empty to reuse the default model.
+proposer_model = ""
+selector_model = ""
+
+# The seed that fixes the task-stream order, and a tag that separates this run's
+# namespace from another's. Use the seed rather than the tag for ordering: a tag that
+# spells a seed would let two namespaces collide.
+seed = 0
+tag = ""
+
+# The benchmark split to run.
+split = "all"
+
+# The only domains and the only tasks to run, and the largest number of tasks per
+# domain. Leave them empty to run everything.
+only_domains = []
+only_tasks = []
+# max_tasks = 10
+
+# Where the runs are written, and where the per-domain experience libraries are written.
+# The library is what carries the experience of one task into the next one in the same
+# domain.
+runs_dir = "runs/harness"
+library_dir = "runs/harness/library"
+
+# The harness directory the run starts from. It needs at least a `systemprompt.md`.
+base_harness_dir = "harness/base"
+
+# The task file. A JSON list of tasks, or an object with a "tasks" key. Each task has an
+# id, a domain, a prompt, and optionally the source material the work is done against.
+tasks_file = "harness/tasks.json"
+
+# The limits on one improving session.
+max_steps = 24
+session_timeout_secs = 3600
+
+# The largest always-on text a harness may carry, in characters. Every token of the
+# always-on text competes with the agent's own output budget on every run.
+always_on_max = 24000

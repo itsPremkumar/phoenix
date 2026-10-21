@@ -17,6 +17,8 @@ Axum API ── auth / admission / observability
 
 Crate ownership is declared in `Cargo.toml`: `phoenix-core` owns domain contracts; config, security, storage, models, memory and observability are separate foundations; agent/runtime/API/CLI and protocol crates own the remaining vertical slices. Avoid dependency cycles; core knows no HTTP, SQL or provider implementation.
 
+`phoenix-harness` owns the recursive agent harnessing slice: it optimises the *harness* around a model — the system prompt, the standing rules, the durable memory, the tool guidance, the skills, the sub-agents, the helper scripts and the hooks — with the model weights fixed. It owns the editable component tree, the evidence layout, the prompt packs, the budget ledger, the per-domain experience library, the parallel and sequential recursion, the blind selection and the reflection. It depends on the model router, the tool registry, the agent runtime and the store, and it adds no dependency of its own. The accounting is in [`HARNESS2_PARITY.md`](HARNESS2_PARITY.md).
+
 `phoenix-plugins` supplies the reusable in-process extension kernel: versioned manifests, dependency-ordered activation, explicit permission grants, typed named services, per-plugin service visibility, lifecycle status and rollback. Native plugin implementations are trusted code linked into the local process. Tool/model/memory/UI implementations are not all migrated to independent plugin contributions yet; arbitrary native libraries are not loaded. Third-party plugins require a capability-limited WASM boundary before execution.
 
 ## Delivery boundaries
