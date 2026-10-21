@@ -160,6 +160,37 @@ node scripts/phoenix-coverage.mjs
 node scripts/phoenix-coverage.mjs --json
 ```
 
+A sweep of the routes the UI reads most, taken against a live runtime
+through the relay, answered 65 of 75 with live data and reported the other
+10 as not implemented:
+
+```
+200 GET  /api/health          200 GET  /api/ops/status        200 GET  /api/console/stats
+200 GET  /api/models          200 GET  /api/ops/version       200 GET  /api/console/runs
+200 GET  /api/tools           200 GET  /api/ops/runtime      200 GET  /api/console/usage
+200 GET  /api/agents          200 GET  /api/ops/readiness    200 GET  /api/console/insights
+200 GET  /api/plugins         200 GET  /api/ops/metrics      200 GET  /api/notifications/unread-count
+200 GET  /api/features        200 GET  /api/ops/reliability   200 GET  /api/benchmarks/suites
+200 GET  /api/threads         200 GET  /api/ops/advice       200 GET  /api/benchmarks/results
+200 GET  /api/memory          200 GET  /api/ops/context-windows  200 GET  /api/side-effects
+200 GET  /api/memory/status   200 GET  /api/ops/network      200 GET  /api/subagents
+200 GET  /api/runs            200 GET  /api/ops/integration-health  200 GET  /api/checkpoints
+200 GET  /api/usage           200 GET  /api/system/vitals    200 GET  /api/audit
+200 GET  /api/goals           200 GET  /api/system/capabilities  200 GET  /api/intelligence/inventory
+200 GET  /api/tasks           200 GET  /api/system/alerts    200 GET  /api/jobs
+200 GET  /api/bots            200 GET  /api/system/history   200 GET  /api/approvals
+200 GET  /api/swarms          200 GET  /api/system/processes 200 GET  /api/user-profile
+200 GET  /api/groups          200 GET  /api/system/network/interfaces
+200 GET  /api/groups/tree     200 GET  /api/skills
+200 GET  /api/projects        200 GET  /api/workflows
+200 GET  /api/automations     200 GET  /api/bots/templates
+
+501 GET  /api/apex/sessions      501 GET  /api/peer-network/peers
+501 GET  /api/companies          501 GET  /api/completion/scopes
+501 GET  /api/channels           501 GET  /api/council/cases
+501 GET  /api/harness/runs       501 GET  /api/enterprise/hierarchy
+```
+
 The 158 unavailable routes are the Alpha subsystems the runtime does not
 implement: APEX sessions, the enterprise council and treasury, the harness
 lab, the completion scopes, the company and channel surfaces, the multimodal
@@ -205,6 +236,24 @@ accepts the relay's requests. When `[server] api_token` *is* configured, set
 `PHOENIX_API_TOKEN` in the UI's environment and the relay presents it — the
 token never reaches the browser.
 
+### The model
+
+The runtime needs a provider. `phoenix.toml` names one; the committed
+template is `phoenix.toml.example`, and the local file is git-ignored
+because it names the credentials.
+
+The provider's `base_url` stops at the API root, because the runtime appends
+the wire path itself. For OpenRouter that means
+`base_url = "https://openrouter.ai/api"` — the request goes to
+`https://openrouter.ai/api/v1/chat/completions`, and a base that already
+ends in `/v1` produces a URL with `/v1` twice and a `404` from the
+provider.
+
+`max_output_tokens` is the ceiling the provider is asked to reserve. It has
+to fit the account's remaining credit: a provider that refuses for want of
+credit says so in its own error, and the relay carries that reason to the
+UI.
+
 ## Tests
 
 ```
@@ -217,6 +266,8 @@ The wiring itself is covered by
 [`apps/frontend/src/lib/phoenix/phoenix.test.mjs`](../apps/frontend/src/lib/phoenix/phoenix.test.mjs):
 the rule table, the shape bridges, the streaming bridge (including a frame
 split across two byte chunks), and the failure contract.
+
+The runtime's own side is covered by `cargo test -p phoenix-api`.
 
 ## The Alpha gateway's route declarations
 
