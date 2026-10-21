@@ -19,6 +19,7 @@ pub mod collaboration;
 pub mod flow;
 pub mod guardian;
 pub mod projection;
+pub mod quality;
 pub mod rsi;
 pub mod supervision;
 

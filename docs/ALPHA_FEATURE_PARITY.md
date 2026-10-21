@@ -53,7 +53,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Swarm acceptance in Team Ops | PARTIAL | Acceptance verdicts are persisted; completed-without-criteria is not labelled unverified. |
 | Opt-in rubric acceptance judge | NOT_STARTED | Only the evidence mode exists. |
 | Opt-in model decomposition | PARTIAL | `POST /api/goals/{id}/plan/generate` asks the model for a plan; the decomposition mode switch is not. |
-| Specialist report citation audit | NOT_STARTED | Cited receipts are not cross-checked against recorded tool calls. |
+| Specialist report citation audit | IMPLEMENTED | POST /api/quality/citations cross-checks the receipts a report cites against the calls that were recorded and names the receipts that were never recorded. |
 | Deterministic claim grounding | NOT_STARTED | Worker summaries are not re-checked against the workspace. |
 | Swarm operations surface | PARTIAL | Claims, leases, events, messages, progress and kill switch are exposed; revisions and replans are not. |
 | Multi-agent run controls | PARTIAL | Delegation depth and concurrency are configurable; the per-run chat opt-in is not. |
@@ -68,7 +68,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 |---|---|---|
 | Autonomous one-prompt planner | PARTIAL | `POST /api/goals/{id}/plan/generate` proposes a plan; it is not a general planner for any prompt. |
 | Lifecycle directives | NOT_STARTED | Request intent is not evaluated once per user turn. |
-| 8-dimension plan mode | NOT_STARTED | The plan validator checks structure, not the eight quality dimensions. |
+| 8-dimension plan mode | IMPLEMENTED | POST /api/quality/plan reads the plan against the eight dimensions — clarity, safety, feasibility, reversibility, resource intensity, architectural impact, empirical evidence and mission alignment — and names what it saw. A dimension that is missing keeps the plan from being ready. |
 | Mission hierarchy & work-queue DAG | PARTIAL | Goals, tasks and dependency edges exist; the macro hierarchy is not. |
 | Continuous goal engine & integrity gate | PARTIAL | A goal's state and acceptance are persisted; the integrity gate is not. |
 | Run acceptance evidence | PARTIAL | The review queue records an operator verdict and a reason; measured file readback, artifact digests and test results are not attached. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 81 |
-| PARTIAL | 106 |
-| NOT_STARTED | 106 |
+| IMPLEMENTED | 79 |
+| PARTIAL | 117 |
+| NOT_STARTED | 97 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
