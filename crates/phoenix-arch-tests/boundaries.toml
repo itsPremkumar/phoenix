@@ -78,6 +78,9 @@ depends_on = ["phoenix-core"]
 [crates.phoenix-extensions]
 depends_on = ["phoenix-core"]
 
+[crates.phoenix-events]
+depends_on = ["phoenix-core"]
+
 [crates.phoenix-plugins]
 depends_on = ["phoenix-core", "phoenix-security"]
 

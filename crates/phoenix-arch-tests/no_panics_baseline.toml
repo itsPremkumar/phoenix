@@ -30,6 +30,8 @@
 "phoenix-core/src/state.rs" = 1
 "phoenix-core/src/tool.rs" = 2
 "phoenix-core/src/workforce.rs" = 1
+"phoenix-events/src/log.rs" = 3
+"phoenix-events/src/streams.rs" = 5
 "phoenix-evolution/src/candidate.rs" = 4
 "phoenix-evolution/src/config.rs" = 1
 "phoenix-evolution/src/constraints.rs" = 6

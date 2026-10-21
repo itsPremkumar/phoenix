@@ -8,6 +8,7 @@ phoenix-checkpoint = 313
 phoenix-cli = 10904
 phoenix-config = 1974
 phoenix-core = 3322
+phoenix-events = 984
 phoenix-evolution = 5055
 phoenix-execpolicy = 2732
 phoenix-extensions = 721
