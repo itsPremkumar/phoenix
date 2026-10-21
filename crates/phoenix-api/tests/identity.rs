@@ -475,3 +475,223 @@ async fn profile_can_be_read_and_updated() {
     let body = body_json(updated).await;
     assert_eq!(body["display_name"], json!("Renamed Owner"));
 }
+
+#[tokio::test]
+async fn browser_inspection_replay_and_approval_calls_are_owner_scoped() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email":"owner@example.com","password":PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    let owner = store
+        .get_user_by_email("owner@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let stranger = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            stranger,
+            "stranger@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["owner".into()],
+        )
+        .await
+        .unwrap();
+    let thread = phoenix_core::ThreadId::new();
+    store
+        .create_thread(thread, Some("private thread"), None)
+        .await
+        .unwrap();
+    store
+        .set_resource_owner(
+            phoenix_storage::OwnedResource::Threads,
+            &thread.to_string(),
+            &owner.id.to_string(),
+        )
+        .await
+        .unwrap();
+    let run = phoenix_core::RunId::new();
+    store.create_run(run, thread, "private").await.unwrap();
+    store
+        .transition_run_state(run, phoenix_core::RunState::Ready)
+        .await
+        .unwrap();
+    store
+        .transition_run_state(run, phoenix_core::RunState::Running)
+        .await
+        .unwrap();
+    let approval = phoenix_core::ApprovalId::new();
+    store.create_tool_approval(approval,run,thread,"call","fs_write",r#"{"path":"secret","content":"private"}"#,&"a".repeat(64),"mutating","review required",
+        &(chrono::Utc::now()+chrono::Duration::minutes(5)).to_rfc3339(),r#"{"input_tokens":0,"output_tokens":0,"cost_micros":0,"steps":0,"tool_calls":0,"elapsed_ms":0}"#).await.unwrap();
+    let cookie = login(&app, "stranger@example.com").await;
+    for path in [
+        format!("/api/threads/{thread}/messages"),
+        format!("/api/threads/{thread}/runs"),
+        format!("/api/runs/{run}/inspector"),
+        format!("/api/runs/{run}/chat/events/stream"),
+        format!("/api/approvals/{approval}"),
+        format!("/api/usage?run_id={run}"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    for path in [
+        format!("/api/runs/{run}/cancel"),
+        format!("/api/approvals/{approval}/decision"),
+        format!("/api/approvals/{approval}/resume/async"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(path)
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{\"allow\":true}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/approvals")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(body_json(response).await["data"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/runs")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(body_json(response).await["data"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store.get_approval(approval).await.unwrap().unwrap().state,
+        "pending"
+    );
+    assert!(!store.get_run(run).await.unwrap().unwrap().cancel_requested);
+}
+
+#[tokio::test]
+async fn viewer_and_read_scoped_pat_cannot_start_browser_runs() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email":"owner@example.com","password":PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    let viewer = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            viewer,
+            "viewer@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["viewer".into()],
+        )
+        .await
+        .unwrap();
+    let thread = phoenix_core::ThreadId::new();
+    store.create_thread(thread, None, None).await.unwrap();
+    store
+        .set_resource_owner(
+            phoenix_storage::OwnedResource::Threads,
+            &thread.to_string(),
+            &viewer.to_string(),
+        )
+        .await
+        .unwrap();
+    let cookie = login(&app, "viewer@example.com").await;
+    let run = phoenix_core::RunId::new();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/threads/{thread}/runs"))
+                .header(header::COOKIE, &cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"run_id":run,"content":"hi"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(store.get_run(run).await.unwrap().is_none());
+    let owner_cookie = login(&app, "owner@example.com").await;
+    let owner_thread = app
+        .clone()
+        .oneshot(
+            Request::post("/api/threads")
+                .header(header::COOKIE, &owner_cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let owner_thread = body_json(owner_thread).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let token = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/pats")
+                .header(header::COOKIE, &owner_cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"name":"read only","scopes":["threads:read","runs:read"]}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let token = body_json(token).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/threads/{owner_thread}/runs"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"run_id":run,"content":"hi"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(store.get_run(run).await.unwrap().is_none());
+}

@@ -58,27 +58,27 @@ pub fn ownership_target(path: &str) -> Option<OwnershipTarget> {
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     match segments.as_slice() {
         // /api/threads/{id} and deeper sub-resources.
-        ["api", "threads", id] => Some(OwnershipTarget {
+        ["api", "threads", id, ..] => Some(OwnershipTarget {
             resource: OwnedResource::Threads,
             id: (*id).to_string(),
         }),
         // /api/goals/{goal_id}/tasks/{task_id}
-        ["api", "goals", _goal, "tasks", task] => Some(OwnershipTarget {
+        ["api", "goals", _goal, "tasks", task, ..] => Some(OwnershipTarget {
             resource: OwnedResource::Tasks,
             id: (*task).to_string(),
         }),
         // /api/goals/{goal_id}
-        ["api", "goals", id] => Some(OwnershipTarget {
+        ["api", "goals", id, ..] => Some(OwnershipTarget {
             resource: OwnedResource::Goals,
             id: (*id).to_string(),
         }),
         // /api/bots/{bot_id}
-        ["api", "bots", id] if !RESERVED_SEGMENTS.contains(id) => Some(OwnershipTarget {
+        ["api", "bots", id, ..] if !RESERVED_SEGMENTS.contains(id) => Some(OwnershipTarget {
             resource: OwnedResource::Bots,
             id: (*id).to_string(),
         }),
         // /api/swarms/{swarm_id}
-        ["api", "swarms", id] if !RESERVED_SEGMENTS.contains(id) => Some(OwnershipTarget {
+        ["api", "swarms", id, ..] if !RESERVED_SEGMENTS.contains(id) => Some(OwnershipTarget {
             resource: OwnedResource::Swarms,
             id: (*id).to_string(),
         }),
@@ -109,6 +109,8 @@ pub enum OwnershipVerdict {
     Forbidden,
     /// The resource does not exist.
     NotFound,
+    /// An authorization lookup failed. Do not dispatch the handler without verification.
+    Unavailable,
 }
 
 /// Check whether a principal may act on the resource addressed by a request path.
@@ -117,6 +119,49 @@ pub enum OwnershipVerdict {
 /// left to the handler, which answers `404` for a well-formed identifier and `400` for a
 /// malformed one. A resource owned by somebody else is refused here, before the handler runs.
 pub async fn check(store: &Store, principal: &Principal, path: &str) -> OwnershipVerdict {
+    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    // Runs and approvals inherit the thread's ownership. No competing owner migration is
+    // needed, and the check also applies to event replay and approval continuation.
+    if principal.can_own_resources() {
+        let thread = match segments.as_slice() {
+            ["api", "runs", raw, ..] => match raw.parse::<phoenix_core::RunId>() {
+                Ok(id) => match store.get_run(id).await {
+                    Ok(Some(row)) => Some(row.thread_id),
+                    Ok(None) => return OwnershipVerdict::NotFound,
+                    Err(_) => return OwnershipVerdict::Unavailable,
+                },
+                Err(_) => return OwnershipVerdict::NotFound,
+            },
+            ["api", "approvals", raw, ..] => match raw.parse::<phoenix_core::ApprovalId>() {
+                Ok(id) => match store.get_approval(id).await {
+                    Ok(Some(row)) => row.thread_id,
+                    Ok(None) => return OwnershipVerdict::NotFound,
+                    Err(_) => return OwnershipVerdict::Unavailable,
+                },
+                Err(_) => return OwnershipVerdict::NotFound,
+            },
+            ["api", "goals", goal, "tasks", _, ..] => {
+                // Task ownership follows its goal, including tasks inserted by the planner
+                // before individual task owner stamping exists.
+                return verdict(
+                    store
+                        .check_ownership(OwnedResource::Goals, goal, principal)
+                        .await,
+                );
+            }
+            _ => None,
+        };
+        if let Some(thread) = thread {
+            return verdict(
+                store
+                    .check_ownership(OwnedResource::Threads, &thread, principal)
+                    .await,
+            );
+        }
+        if matches!(segments.as_slice(), ["api", "approvals", _, ..]) {
+            return OwnershipVerdict::Forbidden;
+        }
+    }
     let Some(target) = ownership_target(path) else {
         return OwnershipVerdict::Allowed;
     };
@@ -125,16 +170,20 @@ pub async fn check(store: &Store, principal: &Principal, path: &str) -> Ownershi
     if !principal.can_own_resources() {
         return OwnershipVerdict::Allowed;
     }
-    match store
-        .check_ownership(target.resource, &target.id, principal)
-        .await
-    {
+    verdict(
+        store
+            .check_ownership(target.resource, &target.id, principal)
+            .await,
+    )
+}
+
+fn verdict(result: phoenix_core::Result<Ownership>) -> OwnershipVerdict {
+    match result {
         Ok(Ownership::Owned) => OwnershipVerdict::Allowed,
         Ok(Ownership::Foreign) => OwnershipVerdict::Forbidden,
         // Missing: the handler decides between `404` and `400`.
         Ok(Ownership::Missing) => OwnershipVerdict::NotFound,
-        // A storage failure is not an authorization decision; the handler will surface it.
-        Err(_) => OwnershipVerdict::Allowed,
+        Err(_) => OwnershipVerdict::Unavailable,
     }
 }
 
@@ -154,6 +203,30 @@ mod tests {
         let target = ownership_target("/api/goals/gol_1/tasks/tsk_1").unwrap();
         assert_eq!(target.resource, OwnedResource::Tasks);
         assert_eq!(target.id, "tsk_1");
+    }
+
+    #[test]
+    fn nested_operations_remain_owned_by_the_parent() {
+        assert_eq!(
+            ownership_target("/api/threads/thr_1/runs/stream")
+                .unwrap()
+                .id,
+            "thr_1"
+        );
+        assert_eq!(
+            ownership_target("/api/goals/goal_1/tasks/task_1/inspection")
+                .unwrap()
+                .id,
+            "task_1"
+        );
+        assert_eq!(
+            ownership_target("/api/bots/bot_1/pause").unwrap().id,
+            "bot_1"
+        );
+        assert_eq!(
+            verdict(Err(phoenix_core::PhoenixError::Storage("failed".into()))),
+            OwnershipVerdict::Unavailable
+        );
     }
 
     #[test]

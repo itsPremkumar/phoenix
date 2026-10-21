@@ -4,6 +4,7 @@
 pub mod adapters;
 pub mod capture;
 pub mod circuit;
+pub mod diagnostics;
 pub mod images;
 pub mod mixture;
 pub mod provider;
@@ -18,6 +19,7 @@ pub use capture::{
     TeeCaptureSink,
 };
 pub use circuit::CircuitBreaker;
+pub use diagnostics::PublicDiagnostic;
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
 pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};

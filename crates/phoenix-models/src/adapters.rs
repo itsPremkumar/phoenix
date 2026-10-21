@@ -342,6 +342,11 @@ impl ChatProvider for ProviderAdapter {
 
     async fn stream(&self, req: ChatRequest) -> PResult<ChatStream> {
         match self.inner.kind {
+            ProviderKind::OpenAiCompatible
+                if self.inner.wire_api == phoenix_config::WireApi::Responses =>
+            {
+                self.stream_responses(req).await
+            }
             ProviderKind::OpenAiCompatible => self.stream_openai(req).await,
             ProviderKind::Anthropic => self.stream_anthropic(req).await,
             ProviderKind::Ollama => self.stream_ollama(req).await,
@@ -654,19 +659,23 @@ impl ProviderAdapter {
                     }));
                 }
                 Role::Assistant => {
-                    input.push(json!({
-                        "role": "assistant",
-                        "content": [{ "type": "output_text", "text": text }],
-                    }));
+                    if !text.is_empty() {
+                        input.push(json!({"role":"assistant", "content":[{"type":"output_text","text":text}]}));
+                    }
+                    for call in &message.tool_calls {
+                        input.push(json!({"type":"function_call", "call_id":call.id,
+                            "name":call.name, "arguments":call.arguments.to_string()}));
+                    }
                 }
                 Role::Tool => {
-                    input.push(json!({
-                        "role": "user",
-                        "content": [{
-                            "type": "input_text",
-                            "text": text,
-                        }],
-                    }));
+                    let call_id = message.tool_call_id.as_deref().ok_or_else(|| {
+                        phoenix_core::PhoenixError::Invalid(
+                            "Responses tool result is missing its call ID".into(),
+                        )
+                    })?;
+                    input.push(
+                        json!({"type":"function_call_output", "call_id":call_id, "output":text}),
+                    );
                 }
             }
         }
@@ -913,6 +922,14 @@ impl ProviderAdapter {
     ///
     /// `output` holds typed items: `message` (with `content` parts) and `function_call`.
     fn from_responses_response(&self, v: Value) -> PResult<ChatResponse> {
+        if v["status"] == "failed" || !v["error"].is_null() {
+            return Err(phoenix_core::PhoenixError::provider(
+                self.inner.id.clone(),
+                v["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Responses generation failed"),
+            ));
+        }
         let mut content = String::new();
         let mut reasoning = None;
         let mut tool_calls: Vec<ToolCall> = Vec::new();
@@ -966,8 +983,17 @@ impl ProviderAdapter {
             content,
             tool_calls,
             reasoning_content: reasoning,
-            finish_reason: map_finish_reason(v["status"].as_str()).0,
-            usage: parse_openai_usage(&v["usage"]),
+            finish_reason: if !v["output"]
+                .as_array()
+                .is_none_or(|items| items.iter().all(|item| item["type"] != "function_call"))
+            {
+                FinishReason::ToolCalls
+            } else if v["status"] == "incomplete" {
+                FinishReason::Length
+            } else {
+                FinishReason::Stop
+            },
+            usage: parse_responses_usage(&v["usage"]),
             model: v["model"].as_str().unwrap_or_default().to_string(),
             latency_ms: 0,
             raw_finish: Some(v["status"].as_str().unwrap_or_default().to_string()),
@@ -1130,6 +1156,160 @@ impl ProviderAdapter {
 // ---------------------------------------------------------------------------
 
 impl ProviderAdapter {
+    /// Responses has typed events and a flat function-call schema, not chat choices/deltas.
+    async fn stream_responses(&self, req: ChatRequest) -> PResult<ChatStream> {
+        let body = self.to_responses_request(&req, true)?;
+        let started = std::time::Instant::now();
+        let resp = self
+            .request_builder(self.completion_path())
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| {
+                phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+            })?;
+        let status = resp.status();
+        self.record_capture(
+            "provider-transport-stream",
+            self.completion_path(),
+            &body,
+            Some(status.as_u16()),
+            None,
+            started,
+            None,
+        );
+        if !status.is_success() {
+            return Err(map_http_error(&self.inner.id, resp).await);
+        }
+        let provider = self.inner.id.clone();
+        let events = sse_data_lines(resp, &provider);
+        let result = stream! {
+            let mut events = Box::pin(events);
+            let mut ended = false;
+            let mut text_seen = false;
+            let mut calls: HashMap<usize, bool> = HashMap::new();
+            while let Some(event) = events.next().await {
+                let data = match event { Ok(data) => data, Err(error) => { yield Err(error); return; } };
+                let value: Value = match serde_json::from_str(&data) {
+                    Ok(value) => value,
+                    Err(error) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), format!("invalid Responses event: {error}"))); return; }
+                };
+                match value["type"].as_str().unwrap_or_default() {
+                    "response.output_text.delta" => {
+                        text_seen = true;
+                        yield Ok(ChatChunk {
+                            delta_text: value["delta"].as_str().unwrap_or_default().into(),
+                            ..Default::default()
+                        });
+                    }
+                    "response.reasoning_summary_text.delta" => {
+                        yield Ok(ChatChunk {
+                            delta_reasoning: value["delta"].as_str().unwrap_or_default().into(),
+                            ..Default::default()
+                        });
+                    }
+                    "response.output_item.added" | "response.output_item.done"
+                        if value["item"]["type"] == "function_call" =>
+                    {
+                        let index = value["output_index"].as_u64().unwrap_or(0) as usize;
+                        let item = &value["item"];
+                        let mut chunk = ChatChunk {
+                            tool_call_index: Some(index),
+                            ..Default::default()
+                        };
+                        if !calls.contains_key(&index) {
+                            chunk.tool_call_id = item["call_id"].as_str().map(str::to_owned);
+                            chunk.tool_call_name = item["name"].as_str().map(str::to_owned);
+                            calls.insert(index, false);
+                        }
+                        if !calls[&index] {
+                            if let Some(args) =
+                                item["arguments"].as_str().filter(|args| !args.is_empty())
+                            {
+                                chunk.tool_call_arguments_delta = Some(args.into());
+                                calls.insert(index, true);
+                            }
+                        }
+                        if chunk.tool_call_name.is_some()
+                            || chunk.tool_call_arguments_delta.is_some()
+                        {
+                            yield Ok(chunk);
+                        }
+                    }
+                    "response.function_call_arguments.delta" => {
+                        let index = value["output_index"].as_u64().unwrap_or(0) as usize;
+                        calls.insert(index, true);
+                        yield Ok(ChatChunk {
+                            tool_call_index: Some(index),
+                            tool_call_arguments_delta: value["delta"].as_str().map(str::to_owned),
+                            ..Default::default()
+                        });
+                    }
+                    "response.completed" | "response.incomplete" => {
+                        let response = &value["response"];
+                        if let Some(output) = response["output"].as_array() {
+                            for (index, item) in output.iter().enumerate() {
+                                if item["type"] == "function_call" && !calls.contains_key(&index) {
+                                    calls.insert(index, true);
+                                    yield Ok(ChatChunk {
+                                        tool_call_index: Some(index),
+                                        tool_call_id: item["call_id"].as_str().map(str::to_owned),
+                                        tool_call_name: item["name"].as_str().map(str::to_owned),
+                                        tool_call_arguments_delta: item["arguments"]
+                                            .as_str()
+                                            .map(str::to_owned),
+                                        ..Default::default()
+                                    });
+                                }
+                                if !text_seen && item["type"] == "message" {
+                                    if let Some(parts) = item["content"].as_array() {
+                                        for part in parts {
+                                            if let Some(text) = part["text"].as_str() {
+                                                yield Ok(ChatChunk {
+                                                    delta_text: text.into(),
+                                                    ..Default::default()
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let finish = if value["type"] == "response.incomplete" {
+                            FinishReason::Length
+                        } else if calls.is_empty() {
+                            FinishReason::Stop
+                        } else {
+                            FinishReason::ToolCalls
+                        };
+                        yield Ok(ChatChunk {
+                            finish_reason: Some(finish),
+                            usage: Some(parse_responses_usage(&response["usage"])),
+                            raw_finish: response["status"].as_str().map(str::to_owned),
+                            ..Default::default()
+                        });
+                        ended = true;
+                    }
+                    "response.failed" | "error" => {
+                        let message = value["error"]["message"]
+                            .as_str()
+                            .or_else(|| value["response"]["error"]["message"].as_str())
+                            .or_else(|| value["message"].as_str())
+                            .unwrap_or("Responses generation failed");
+                        yield Err(phoenix_core::PhoenixError::provider(
+                            provider.clone(),
+                            message,
+                        ));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if !ended { yield Err(phoenix_core::PhoenixError::provider(provider, "Responses stream ended before a terminal event")); }
+        };
+        Ok(Box::pin(result))
+    }
+
     async fn stream_openai(&self, req: ChatRequest) -> PResult<ChatStream> {
         let body = self.to_openai_request(&req, true)?;
         let started = std::time::Instant::now();
@@ -1189,17 +1369,19 @@ impl ProviderAdapter {
                         }
                         if let Some(tcs) = ch["delta"]["tool_calls"].as_array() {
                             for tc in tcs {
+                                let mut tool_chunk = ChatChunk::default();
                                 let idx = tc["index"].as_u64().unwrap_or(0) as usize;
-                                chunk.tool_call_index = Some(idx);
+                                tool_chunk.tool_call_index = Some(idx);
                                 if let Some(id) = tc["id"].as_str() {
-                                    chunk.tool_call_id = Some(id.to_string());
+                                    tool_chunk.tool_call_id = Some(id.to_string());
                                 }
                                 if let Some(name) = tc["function"]["name"].as_str() {
-                                    chunk.tool_call_name = Some(name.to_string());
+                                    tool_chunk.tool_call_name = Some(name.to_string());
                                 }
                                 if let Some(args) = tc["function"]["arguments"].as_str() {
-                                    chunk.tool_call_arguments_delta = Some(args.to_string());
+                                    tool_chunk.tool_call_arguments_delta = Some(args.to_string());
                                 }
+                                yield Ok(tool_chunk);
                             }
                         }
                         if let Some(fr) = ch["finish_reason"].as_str() {
@@ -1271,6 +1453,7 @@ impl ProviderAdapter {
             // Accumulate partial JSON tool-call arguments across input_json_delta events.
             let mut buf = Box::pin(s);
             let mut partial_args: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+            let mut usage = Usage::default();
             while let Some(item) = buf.next().await {
                 let (event, data) = match item {
                     Ok(d) => d,
@@ -1281,6 +1464,10 @@ impl ProviderAdapter {
                     Err(_) => continue,
                 };
                 match event.as_str() {
+                    "message_start" => {
+                        usage = parse_anthropic_usage(&v["message"]["usage"]);
+                        yield Ok(ChatChunk { usage: Some(usage), ..Default::default() });
+                    }
                     "content_block_delta" => {
                         if let Some(delta) = v["delta"].as_object() {
                             let mut chunk = ChatChunk::default();
@@ -1312,6 +1499,8 @@ impl ProviderAdapter {
                         }
                     }
                     "message_delta" => {
+                        if let Some(output_tokens) = v["usage"]["output_tokens"].as_u64() { usage.output_tokens = output_tokens; }
+                        yield Ok(ChatChunk { usage: Some(usage), ..Default::default() });
                         if let Some(fr) = v["delta"]["stop_reason"].as_str() {
                             let m = match fr {
                                 "tool_use" => (FinishReason::ToolCalls, Some("tool_use".to_string())),
@@ -1323,6 +1512,9 @@ impl ProviderAdapter {
                             chunk.raw_finish = m.1;
                             yield Ok(chunk);
                         }
+                    }
+                    "error" => {
+                        yield Err(phoenix_core::PhoenixError::provider(provider.clone(), v["error"]["message"].as_str().unwrap_or("Anthropic streaming failed"))); return;
                     }
                     _ => {}
                 }
@@ -1383,18 +1575,26 @@ impl ProviderAdapter {
                     chunk.delta_text = t.to_string();
                 }
                 if let Some(tcs) = v["message"]["tool_calls"].as_array() {
-                    for tc in tcs {
-                        let idx = tc["index"].as_u64().unwrap_or(0) as usize;
-                        chunk.tool_call_index = Some(idx);
+                    for (index, tc) in tcs.iter().enumerate() {
+                        let mut tool_chunk = ChatChunk {tool_call_index:Some(index),tool_call_id:Some(format!("call_{}",Uuid::now_v7().simple())), ..Default::default()};
                         if let Some(name) = tc["function"]["name"].as_str() {
-                            chunk.tool_call_name = Some(name.to_string());
+                            tool_chunk.tool_call_name = Some(name.to_string());
                         }
-                        if let Some(args) = tc["function"]["arguments"].as_str() {
-                            chunk.tool_call_arguments_delta = Some(args.to_string());
+                        if !tc["function"]["arguments"].is_null() {
+                            tool_chunk.tool_call_arguments_delta = Some(tc["function"]["arguments"].as_str().map(str::to_owned)
+                                .unwrap_or_else(||tc["function"]["arguments"].to_string()));
                         }
+                        yield Ok(tool_chunk);
                     }
                 }
-                if !chunk.delta_text.is_empty() || chunk.tool_call_arguments_delta.is_some() {
+                if v["done"] == true {
+                    chunk.finish_reason = Some(if v["message"]["tool_calls"].as_array().is_some_and(|calls| !calls.is_empty()) {FinishReason::ToolCalls} else {FinishReason::Stop});
+                    chunk.usage = Some(Usage { input_tokens:v["prompt_eval_count"].as_u64().unwrap_or(0),output_tokens:v["eval_count"].as_u64().unwrap_or(0),..Default::default() });
+                }
+                if !v["error"].is_null() {
+                    yield Err(phoenix_core::PhoenixError::provider(provider.clone(),v["error"].as_str().unwrap_or("Ollama failed")));return;
+                }
+                if !chunk.delta_text.is_empty() || chunk.finish_reason.is_some() || chunk.usage.is_some() {
                     yield Ok(chunk);
                 }
             }
@@ -1409,8 +1609,19 @@ impl ProviderAdapter {
 
 async fn map_http_error(provider: &str, resp: reqwest::Response) -> phoenix_core::PhoenixError {
     let status = resp.status().as_u16();
+    let retry_after = resp
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
     let text = resp.text().await.unwrap_or_default();
-    http_error(provider, status, &text)
+    let mut error = http_error(provider, status, &text);
+    if let phoenix_core::PhoenixError::RateLimited { retry_after_ms, .. } = &mut error {
+        if let Some(seconds) = retry_after {
+            *retry_after_ms = seconds.saturating_mul(1000);
+        }
+    }
+    error
 }
 
 /// Build the provider error for a failed response.
@@ -1453,6 +1664,16 @@ fn parse_openai_usage(v: &Value) -> Usage {
         output_tokens: v["completion_tokens"].as_u64().unwrap_or(0),
         cached_input_tokens: v["prompt_tokens_details"]["cached_tokens"].as_u64(),
         reasoning_tokens: v["completion_tokens_details"]["reasoning_tokens"].as_u64(),
+        ..Default::default()
+    }
+}
+
+fn parse_responses_usage(v: &Value) -> Usage {
+    Usage {
+        input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
+        output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
+        cached_input_tokens: v["input_tokens_details"]["cached_tokens"].as_u64(),
+        reasoning_tokens: v["output_tokens_details"]["reasoning_tokens"].as_u64(),
         ..Default::default()
     }
 }

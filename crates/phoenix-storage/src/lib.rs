@@ -3,6 +3,7 @@ pub mod audit;
 pub mod audit_recorder;
 pub mod automations;
 pub mod board;
+pub mod browser_runs;
 pub mod capability;
 pub mod cognitive;
 pub mod contracts;

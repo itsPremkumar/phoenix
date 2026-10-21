@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+mod browser;
 mod interim;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
@@ -1409,6 +1410,14 @@ impl AgentRunner {
     /// Continue the exact persisted turn/call authorized by one approved request. No new model
     /// call is made until this one-time invocation is rechecked and dispatched.
     pub async fn resume_approved_call(&self, approval_id: ApprovalId) -> Result<MessageRow> {
+        self.resume_approved_call_inner(approval_id, None).await
+    }
+
+    async fn resume_approved_call_inner(
+        &self,
+        approval_id: ApprovalId,
+        events: Option<mpsc::Sender<AgentStreamEvent>>,
+    ) -> Result<MessageRow> {
         let approval =
             self.store
                 .get_approval(approval_id)
@@ -1638,6 +1647,17 @@ impl AgentRunner {
         } else {
             ApprovalState::ApprovedOnce
         };
+        if let Some(events) = events.as_ref() {
+            events
+                .send(AgentStreamEvent::ToolCallStarted {
+                    run_id: run_id.to_string(),
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    arguments: call.arguments.clone(),
+                })
+                .await
+                .map_err(|_| PhoenixError::Cancelled)?;
+        }
         let outcome = self
             .tools
             .invoke(ToolInvocation {
@@ -1651,6 +1671,26 @@ impl AgentRunner {
             })
             .await;
         let (output, patch_delta) = outcome.into_parts();
+        if let Some(events) = events.as_ref() {
+            events
+                .send(AgentStreamEvent::ToolCallCompleted {
+                    run_id: run_id.to_string(),
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    is_error: output.is_error,
+                    status: if approval == ApprovalState::Denied {
+                        ToolCallStatus::Declined
+                    } else if output.is_error {
+                        ToolCallStatus::Failed
+                    } else {
+                        ToolCallStatus::Completed
+                    },
+                    output: output.content.clone(),
+                    structured: output.structured.clone(),
+                })
+                .await
+                .map_err(|_| PhoenixError::Cancelled)?;
+        }
         record_tool_event(
             &self.store,
             run_id,
@@ -1692,13 +1732,13 @@ impl AgentRunner {
             .run_loop(
                 thread_id,
                 run_id,
-                self.config
-                    .default_model
+                run.model
                     .clone()
+                    .or_else(|| self.config.default_model.clone())
                     .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?,
                 user,
                 cancellation.clone(),
-                None,
+                events,
                 true,
                 Some(budget_snapshot),
                 patch_delta,
@@ -1726,6 +1766,10 @@ impl AgentRunner {
                 Ok(row)
             }
             Err(error) => {
+                if matches!(&error, PhoenixError::ApprovalRequired { .. }) {
+                    // A second exact call may need review. Keep its checkpoint resumable.
+                    return Err(error);
+                }
                 if matches!(&error, PhoenixError::Cancelled)
                     && cancellation.is_cancelled()
                     && self.config.agent.interrupt_message
@@ -2075,6 +2119,7 @@ impl AgentRunner {
                 .create_run_with_parent(run_id, thread_id, content, parent_run_id)
                 .await?;
         }
+        self.store.set_run_model(run_id, &model_id).await?;
         if let Some(identity) = &self.identity {
             // Attribute the run to its bot so per-bot usage and budgets stay auditable.
             self.store

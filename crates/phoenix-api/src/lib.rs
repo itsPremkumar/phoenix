@@ -228,6 +228,9 @@ pub fn router_with_extras(
     let auth_for_middleware = auth.clone();
     let app = Router::new()
         .route("/", get(index))
+        .route("/assets/browser-client.mjs", get(browser_client_asset))
+        .route("/assets/workspace.js", get(workspace_asset))
+        .route("/assets/workspace.css", get(workspace_styles))
         .route("/api/health", get(health))
         .route("/api/models", get(models))
         .route("/api/tools", get(list_tools))
@@ -244,7 +247,7 @@ pub fn router_with_extras(
         .route("/api/runs/{run_id}/cancel", axum::routing::post(cancel_run))
         .route("/api/runs/{run_id}/events", get(list_run_events))
         .route("/api/runs/{run_id}/events/stream", get(stream_run_events))
-        .route("/api/approvals", get(list_pending_approvals))
+        .route("/api/approvals", get(routes::browser::approvals))
         .route(
             "/api/approvals/{approval_id}/decision",
             axum::routing::post(decide_approval),
@@ -305,12 +308,13 @@ pub fn router_with_extras(
             "/api/threads/{thread_id}/messages",
             get(list_messages).post(add_message),
         )
-        .route("/api/threads/{thread_id}/runs", get(list_thread_runs))
+        .route("/api/threads/{thread_id}/runs", get(list_thread_runs).post(routes::browser::start_run))
         .route(
             "/api/threads/{thread_id}/runs/stream",
             axum::routing::post(stream_message),
         )
         .merge(routes::auth::router())
+        .merge(routes::browser::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
     .merge(routes::checkpoints::router())
@@ -436,6 +440,9 @@ async fn authenticate(
                     );
                 }
                 ownership::OwnershipVerdict::NotFound => {}
+                ownership::OwnershipVerdict::Unavailable => {
+                    return api_error(StatusCode::SERVICE_UNAVAILABLE, "ownership verification is temporarily unavailable");
+                }
             }
         }
     }
@@ -479,6 +486,21 @@ async fn index() -> Html<&'static str> {
     Html(include_str!("../../../apps/web/index.html"))
 }
 
+async fn browser_client_asset() -> Response {
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
+        include_str!("../../../apps/web/browser-client.mjs")).into_response()
+}
+
+async fn workspace_asset() -> Response {
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
+        include_str!("../../../apps/web/workspace.js")).into_response()
+}
+
+async fn workspace_styles() -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
+        include_str!("../../../apps/web/workspace.css")).into_response()
+}
+
 async fn health(State(state): State<AppState>) -> Response {
     match state.store.health_check().await {
         Ok(()) => Json(json!({"status":"ok", "version": phoenix_core::VERSION})).into_response(),
@@ -487,12 +509,20 @@ async fn health(State(state): State<AppState>) -> Response {
 }
 
 async fn models(State(state): State<AppState>) -> Json<Value> {
-    let models = state.config.models.iter().map(|model| json!({
-        "id":model.id,"provider":model.provider,"model":model.model,"display_name":model.display_name,
-        "context_window":model.context_window,"max_output_tokens":model.max_output_tokens,
-        "capabilities":model.capabilities,"pricing":model.pricing,"tags":model.tags,
-    })).collect::<Vec<_>>();
-    Json(json!({"data":models,"default_model":state.config.default_model}))
+    let models = state.models.registry().all().into_iter().map(|model| {
+        let enabled = state.config.providers.iter().any(|provider| provider.id == model.provider && provider.enabled);
+        json!({"id":model.id,"provider":model.provider,"model":model.upstream_model,"display_name":model.display_name,
+            "context_window":model.context_window,"max_output_tokens":model.max_output_tokens,
+            "capabilities":model.capabilities,"pricing":model.pricing,"tags":model.tags,"selectable":enabled,
+            // The browser needs to know whether a model can drive tools before it offers it.
+            "tools":model.supports_tools(),
+            "streaming":model.kind != phoenix_core::ProviderKind::Gemini && model.capabilities.streaming != phoenix_core::CapabilityState::Unsupported})
+    }).collect::<Vec<_>>();
+    // The default may name an alias; resolve it so the browser can match a catalog entry.
+    let default_model = state.config.default_model.as_deref()
+        .and_then(|name| state.config.resolve_model_id(name))
+        .or_else(|| state.config.default_model.clone());
+    Json(json!({"data":models,"default_model":default_model}))
 }
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
@@ -656,8 +686,10 @@ struct UsageQuery {
 /// Provider consumption: totals plus the most recent observations, optionally scoped to a run.
 async fn list_usage(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<UsageQuery>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Read) { return response; }
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let run_filter = match query.run_id.as_deref() {
         None => None,
@@ -666,6 +698,12 @@ async fn list_usage(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
         },
     };
+    if principal.can_own_resources() {
+        let Some(raw) = run_filter.as_deref() else {
+            return api_error(StatusCode::BAD_REQUEST, "user-scoped usage requires a run_id");
+        };
+        if let Err(response) = routes::browser::checked_run(&state, &principal, raw.parse().unwrap()).await { return response; }
+    }
     let totals = match state.store.usage_totals(run_filter.clone()).await {
         Ok(totals) => totals,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -699,7 +737,8 @@ async fn list_usage(
 }
 
 /// Execution history for one thread, newest first.
-async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn list_thread_runs(State(state): State<AppState>, principal: Principal, Path(raw_id): Path<String>) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Read) { return response; }
     let thread_id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
@@ -722,9 +761,11 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
     }
 }
 
-async fn list_active_runs(State(state): State<AppState>) -> Response {
+async fn list_active_runs(State(state): State<AppState>, principal: Principal) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Read) { return response; }
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Threads).await;
     match state.store.list_active_runs().await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(|run| json!({
+        Ok(rows) => Json(json!({"data":rows.into_iter().filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.thread_id))).map(|run| json!({
             "id":run.id,"thread_id":run.thread_id,"state":run.state,
             "created_at":run.created_at,"started_at":run.started_at,
             "cancel_requested":run.cancel_requested,
@@ -734,7 +775,8 @@ async fn list_active_runs(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn cancel_run(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn cancel_run(State(state): State<AppState>, principal: Principal, Path(raw_id): Path<String>) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Execute) { return response; }
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
@@ -757,14 +799,6 @@ fn approval_json(row: ApprovalRow) -> Value {
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
-async fn list_pending_approvals(State(state): State<AppState>) -> Response {
-    match state.store.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
-            .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApprovalDecisionInput {
@@ -777,9 +811,11 @@ struct ApprovalDecisionInput {
 
 async fn decide_approval(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<ApprovalDecisionInput>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Write) { return response; }
     let id = match ApprovalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
@@ -794,7 +830,7 @@ async fn decide_approval(
         .decide_tool_approval(
             id,
             input.allow,
-            "local-operator",
+            &if principal.is_authenticated() { principal.id.to_string() } else { "local-operator".into() },
             input.note.as_deref(),
             scope,
         )
@@ -805,7 +841,8 @@ async fn decide_approval(
     }
 }
 
-async fn resume_approval(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn resume_approval(State(state): State<AppState>, principal: Principal, Path(raw_id): Path<String>) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Approvals, phoenix_identity::Action::Execute) { return response; }
     let id = match ApprovalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
@@ -816,7 +853,8 @@ async fn resume_approval(State(state): State<AppState>, Path(raw_id): Path<Strin
     }
 }
 
-async fn get_run(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn get_run(State(state): State<AppState>, principal: Principal, Path(raw_id): Path<String>) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Runs, phoenix_identity::Action::Read) { return response; }
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
@@ -1196,8 +1234,11 @@ struct TaskQuery {
 /// (`verifying`), which is where parked tasks wait for accept/reject decisions.
 async fn list_tasks(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<TaskQuery>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Tasks, phoenix_identity::Action::Read) { return response; }
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Goals).await;
     let raw_state = query.state.as_deref().unwrap_or("verifying");
     let task_state = match phoenix_core::TaskState::parse(raw_state) {
         Some(task_state) => task_state,
@@ -1205,7 +1246,7 @@ async fn list_tasks(
     };
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match state.store.list_tasks_by_state(task_state, limit).await {
-        Ok(tasks) => Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
+        Ok(tasks) => Json(json!({"data":tasks.into_iter().filter(|task| owned.as_ref().is_none_or(|ids| ids.contains(&task.goal_id))).map(task_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -1880,9 +1921,11 @@ struct TaskReviewRequest {
 /// decision, reviewer, reason and evidence are journaled as a `task.review_resolved` event.
 async fn resolve_goal_task(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
     Json(input): Json<TaskReviewRequest>,
 ) -> Response {
+    if let Err(response) = routes::browser::require_permission(&state, &principal, phoenix_identity::Resource::Tasks, phoenix_identity::Action::Write) { return response; }
     let (goal_id, task_id) = match parse_goal_task_ids(&raw_goal_id, &raw_task_id) {
         Ok(ids) => ids,
         Err(response) => return response,
@@ -1918,12 +1961,9 @@ async fn resolve_goal_task(
             "review reason must be at most 4096 bytes",
         );
     }
-    let reviewer = input
-        .reviewer
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("local_operator");
+    let actor = if principal.is_authenticated() { principal.id.to_string() }
+        else { input.reviewer.as_deref().unwrap_or("local_operator").trim().to_string() };
+    let reviewer = actor.as_str();
     let reason = input.reason.unwrap_or_default();
     let evidence = input
         .evidence
