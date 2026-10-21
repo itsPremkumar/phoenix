@@ -92,6 +92,9 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         tool_search_max_results: config.tools.tool_search_max_results,
         decision_mode: phoenix_decisions::DecisionMode::parse(&config.decisions.mode)
             .unwrap_or(phoenix_decisions::DecisionMode::Shadow),
+        stt_chain: build_stt_chain(config),
+        tts_chain: build_tts_chain(config),
+        browser: build_browser(config),
         store: None,
         memory: None,
     })
@@ -324,4 +327,90 @@ pub async fn build_tooling(
     }
     let statuses = plugin_host.statuses().to_vec();
     Ok((tools, plugin_host, statuses))
+}
+
+/// Build the speech-to-text chain from the configuration.
+///
+/// The engines are tried in the order the operator listed them, and the first one that
+/// answers wins. A chain is a preference order, not a vote.
+fn build_stt_chain(config: &Config) -> Option<std::sync::Arc<phoenix_voice::SttChain>> {
+    if config.stt.engines.is_empty() {
+        return None;
+    }
+    let mut chain = phoenix_voice::SttChain::new();
+    for entry in &config.stt.engines {
+        let Some(engine) = phoenix_voice::SttEngine::parse(&entry.engine) else {
+            tracing::warn!(engine = %entry.engine, "unknown speech-to-text engine; skipped");
+            continue;
+        };
+        let mut settings = phoenix_voice::SttConfig::new(engine);
+        if !entry.base_url.trim().is_empty() {
+            settings.base_url = entry.base_url.clone();
+        }
+        if !entry.model.trim().is_empty() {
+            settings.model = entry.model.clone();
+        }
+        settings.api_key = entry.api_key.as_ref().map(|key| key.expose().to_string());
+        let transcriber: Box<dyn phoenix_voice::Transcriber> = match engine {
+            phoenix_voice::SttEngine::Voicebox => {
+                Box::new(phoenix_voice::VoiceboxTranscriber::new())
+            }
+            phoenix_voice::SttEngine::LocalWhisper => {
+                Box::new(phoenix_voice::LocalWhisperTranscriber::new())
+            }
+            _ => Box::new(phoenix_voice::OpenAiTranscriber::new()),
+        };
+        chain.push(transcriber, settings);
+    }
+    (!chain.is_empty()).then(|| std::sync::Arc::new(chain))
+}
+
+/// Build the text-to-speech chain from the configuration.
+fn build_tts_chain(config: &Config) -> Option<std::sync::Arc<phoenix_voice::TtsChain>> {
+    if config.tts.engines.is_empty() {
+        return None;
+    }
+    let mut chain = phoenix_voice::TtsChain::new();
+    for entry in &config.tts.engines {
+        let Some(engine) = phoenix_voice::TtsEngine::parse(&entry.engine) else {
+            tracing::warn!(engine = %entry.engine, "unknown text-to-speech engine; skipped");
+            continue;
+        };
+        let mut settings = phoenix_voice::TtsConfig::new(engine);
+        if !entry.base_url.trim().is_empty() {
+            settings.base_url = entry.base_url.clone();
+        }
+        if !entry.model.trim().is_empty() {
+            settings.model = entry.model.clone();
+        }
+        if !entry.voice.trim().is_empty() {
+            settings.voice = entry.voice.clone();
+        }
+        settings.api_key = entry.api_key.as_ref().map(|key| key.expose().to_string());
+        let synthesizer: Box<dyn phoenix_voice::Synthesizer> = match engine {
+            phoenix_voice::TtsEngine::Voicebox => Box::new(phoenix_voice::OpenAiSynthesizer::new()),
+            _ => Box::new(phoenix_voice::OpenAiSynthesizer::new()),
+        };
+        chain.push(synthesizer, settings);
+    }
+    (!chain.is_empty()).then(|| std::sync::Arc::new(chain))
+}
+
+/// Build the browser client from the configuration.
+fn build_browser(config: &Config) -> Option<std::sync::Arc<phoenix_browser::Browser>> {
+    if !config.browser.enabled {
+        return None;
+    }
+    let settings = phoenix_browser::BrowserConfig {
+        binary: config.browser.binary.clone(),
+        headless: config.browser.headless,
+        debug_port: config.browser.debug_port,
+        command_timeout_ms: config.browser.command_timeout_ms,
+        allowed_hosts: config.browser.allowed_hosts.clone(),
+    };
+    if settings.detect_binary().is_none() {
+        tracing::warn!("no Chromium browser was found; the browser tool stays unavailable");
+        return None;
+    }
+    Some(std::sync::Arc::new(phoenix_browser::Browser::new(settings)))
 }

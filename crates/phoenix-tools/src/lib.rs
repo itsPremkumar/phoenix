@@ -156,6 +156,12 @@ pub struct ToolPolicyConfig {
     /// `shadow` is the default: it produces the accounting before anything is served
     /// from the cache.
     pub decision_mode: phoenix_decisions::DecisionMode,
+    /// The speech-to-text chain, when one is configured.
+    pub stt_chain: Option<Arc<phoenix_voice::SttChain>>,
+    /// The text-to-speech chain, when one is configured.
+    pub tts_chain: Option<Arc<phoenix_voice::TtsChain>>,
+    /// The browser, when one is configured.
+    pub browser: Option<Arc<phoenix_browser::Browser>>,
 }
 
 /// The default timezone a scheduled job uses.
@@ -400,6 +406,12 @@ pub struct ToolRegistry {
     core_tools: Vec<String>,
     /// How many tools `tool_search` returns at once.
     tool_search_max_results: usize,
+    /// The speech-to-text chain.
+    stt_chain: Option<Arc<phoenix_voice::SttChain>>,
+    /// The text-to-speech chain.
+    tts_chain: Option<Arc<phoenix_voice::TtsChain>>,
+    /// The browser.
+    browser: Option<Arc<phoenix_browser::Browser>>,
     /// The decision cache, shared by every clone of the registry.
     decisions: Option<crate::decisions::SharedCache>,
     specs: Vec<ToolSpec>,
@@ -458,6 +470,9 @@ impl ToolRegistry {
             lazy_tools: config.lazy_tools,
             core_tools: config.core_tools.clone(),
             tool_search_max_results: config.tool_search_max_results,
+            stt_chain: config.stt_chain.clone(),
+            tts_chain: config.tts_chain.clone(),
+            browser: config.browser.clone(),
             decisions: match config.decision_mode {
                 phoenix_decisions::DecisionMode::Off => None,
                 mode => Some(crate::decisions::new_cache(mode)),
@@ -726,6 +741,9 @@ impl ToolRegistry {
             lazy_tools: config.lazy_tools,
             core_tools: config.core_tools.clone(),
             tool_search_max_results: config.tool_search_max_results,
+            stt_chain: config.stt_chain.clone(),
+            tts_chain: config.tts_chain.clone(),
+            browser: config.browser.clone(),
             decisions: match config.decision_mode {
                 phoenix_decisions::DecisionMode::Off => None,
                 mode => Some(crate::decisions::new_cache(mode)),

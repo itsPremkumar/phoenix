@@ -122,6 +122,118 @@ pub struct Config {
     /// The messaging channels.
     #[serde(default)]
     pub channels: ChannelsConfig,
+    /// The speech-to-text engines.
+    #[serde(default)]
+    pub stt: SttConfig,
+    /// The text-to-speech engines.
+    #[serde(default)]
+    pub tts: TtsConfig,
+    /// The browser.
+    #[serde(default)]
+    pub browser: BrowserConfig,
+}
+
+/// The speech-to-text settings.
+///
+/// The engines are tried in the order they are listed, and the first one that answers
+/// wins. An empty chain means the capability is off.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SttConfig {
+    /// The engines, in the order they are tried.
+    #[serde(default)]
+    pub engines: Vec<SttEngineConfig>,
+}
+
+/// One speech-to-text engine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SttEngineConfig {
+    /// `openai_compatible`, `groq`, `voicebox` or `local_whisper`.
+    pub engine: String,
+    /// The base URL of the endpoint. Empty means the engine's default.
+    #[serde(default)]
+    pub base_url: String,
+    /// The API key, when the engine needs one.
+    #[serde(default)]
+    pub api_key: Option<phoenix_security::Secret>,
+    /// The model to use.
+    #[serde(default)]
+    pub model: String,
+}
+
+/// The text-to-speech settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TtsConfig {
+    /// The engines, in the order they are tried.
+    #[serde(default)]
+    pub engines: Vec<TtsEngineConfig>,
+}
+
+/// One text-to-speech engine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TtsEngineConfig {
+    /// `openai_compatible`, `voicebox` or `local_piper`.
+    pub engine: String,
+    /// The base URL of the endpoint. Empty means the engine's default.
+    #[serde(default)]
+    pub base_url: String,
+    /// The API key, when the engine needs one.
+    #[serde(default)]
+    pub api_key: Option<phoenix_security::Secret>,
+    /// The model to use.
+    #[serde(default)]
+    pub model: String,
+    /// The voice to speak with.
+    #[serde(default)]
+    pub voice: String,
+}
+
+/// The browser settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserConfig {
+    /// Run the browser. Off by default: a browser is a full-privilege surface.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The path to the browser binary. Empty means auto-detect a Chromium one.
+    #[serde(default)]
+    pub binary: String,
+    /// Run without a visible window.
+    #[serde(default = "default_true")]
+    pub headless: bool,
+    /// The port the DevTools endpoint listens on.
+    #[serde(default = "default_browser_debug_port")]
+    pub debug_port: u16,
+    /// How long a command may take, in milliseconds.
+    #[serde(default = "default_browser_timeout_ms")]
+    pub command_timeout_ms: u64,
+    /// The hosts the browser may reach. Empty means every host.
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            binary: String::new(),
+            headless: true,
+            debug_port: default_browser_debug_port(),
+            command_timeout_ms: default_browser_timeout_ms(),
+            allowed_hosts: Vec::new(),
+        }
+    }
+}
+
+fn default_browser_debug_port() -> u16 {
+    9222
+}
+
+fn default_browser_timeout_ms() -> u64 {
+    30_000
 }
 
 /// The messaging-channel settings.
