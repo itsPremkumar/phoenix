@@ -382,7 +382,8 @@ fn load_registry_packages() -> Vec<(
     loaded
 }
 
-/// Build the guardian's approval reviewer when the operator enabled it.///
+/// Build the guardian's approval reviewer when the operator enabled it.
+///
 /// The reviewer decides approval requests before they reach an operator, exactly like the
 /// upstream guardian: an approved call runs, a rejected call is denied, and a reviewer that
 /// cannot answer denies. The decision is fail-closed.
