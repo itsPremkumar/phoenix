@@ -32,7 +32,7 @@ use std::{
 use phoenix_apply_patch::{AppliedChange, AppliedPatch, PatchFs};
 use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest};
-use phoenix_security::{PathJail, PermissionPolicy, PolicyAction, Rule};
+use phoenix_security::{CopyLimits, PathJail, PermissionPolicy, PolicyAction, Rule};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -913,6 +913,22 @@ impl ToolRegistry {
             );
             specs.push(
                 ToolSpec::new(
+                    "fs_mkdir",
+                    "Create a directory inside a configured workspace root, including any missing parents. An existing directory is accepted; a file at the path is rejected.",
+                    json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory path"}},"required":["path"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(10_000).with_max_output_bytes(4 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "fs_copy",
+                    "Copy one file or directory tree to a new destination inside a configured workspace root. The destination must not exist; symbolic links and hard-linked files are rejected. The copy is bounded to 10,000 entries, 64 MiB and 64 directory levels.",
+                    json!({"type":"object","properties":{"source":{"type":"string","description":"Workspace-relative source file or directory"},"destination":{"type":"string","description":"Workspace-relative new destination path"}},"required":["source","destination"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(30_000).with_max_output_bytes(8 * 1024).with_categories(&["workspace", "filesystem"]),
+            );
+            specs.push(
+                ToolSpec::new(
                     "apply_patch",
                     "Apply a patch block (`*** Begin Patch` ... `*** End Patch`) to workspace files. Supports `*** Add File:`, `*** Delete File:` and `*** Update File:` hunks with `@@` context blocks and an optional `*** Move to:` target. Paths are workspace-relative; application is sequential, so a failing hunk can leave earlier changes applied.",
                     json!({"type":"object","properties":{"patch":{"type":"string","description":"Full apply_patch text; at most 256 KiB"}},"required":["patch"],"additionalProperties":false}),
@@ -1670,6 +1686,8 @@ impl ToolRegistry {
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments, context).await,
+            "fs_mkdir" => self.execute_fs_mkdir(arguments).await,
+            "fs_copy" => self.execute_fs_copy(arguments).await,
             "apply_patch" => {
                 self.execute_apply_patch(arguments, patch_delta, context)
                     .await
@@ -3793,6 +3811,94 @@ impl ToolRegistry {
         }
     }
 
+    async fn execute_fs_mkdir(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 1 || !object.contains_key("path") {
+            return ToolOutput::error("exactly `path` is required");
+        }
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `path` is missing");
+        };
+        if path.trim().is_empty() || path.len() > 4096 {
+            return ToolOutput::error("`path` must be non-empty and at most 4096 bytes");
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let relative = jail.display_relative(Path::new(path));
+        let jail = jail.clone();
+        let path = path.to_string();
+        match tokio::task::spawn_blocking(move || jail.create_dir_all(path)).await {
+            Ok(Ok(created)) => {
+                let message = if created {
+                    format!("created directory {relative}")
+                } else {
+                    format!("directory {relative} already exists")
+                };
+                ToolOutput::ok(message)
+                    .with_structured(json!({"path": relative, "created": created}))
+            }
+            Ok(Err(error)) => ToolOutput::error(format!("could not create directory: {error}")),
+            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
+    async fn execute_fs_copy(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 2
+            || !object.contains_key("source")
+            || !object.contains_key("destination")
+        {
+            return ToolOutput::error("exactly `source` and `destination` are required");
+        }
+        let Some(source) = arguments.get("source").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `source` is missing");
+        };
+        let Some(destination) = arguments.get("destination").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `destination` is missing");
+        };
+        if source.trim().is_empty()
+            || source.len() > 4096
+            || destination.trim().is_empty()
+            || destination.len() > 4096
+        {
+            return ToolOutput::error(
+                "`source` and `destination` must be non-empty and at most 4096 bytes",
+            );
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let source_display = jail.display_relative(Path::new(source));
+        let destination_display = jail.display_relative(Path::new(destination));
+        let jail = jail.clone();
+        let source = source.to_string();
+        let destination = destination.to_string();
+        match tokio::task::spawn_blocking(move || {
+            jail.copy(source, destination, CopyLimits::default())
+        })
+        .await
+        {
+            Ok(Ok(report)) => ToolOutput::ok(format!(
+                "copied {source_display} to {destination_display} ({} files, {} directories, {} bytes)",
+                report.files, report.directories, report.bytes
+            ))
+            .with_structured(json!({
+                "source": source_display,
+                "destination": destination_display,
+                "files": report.files,
+                "directories": report.directories,
+                "bytes": report.bytes,
+            })),
+            Ok(Err(error)) => ToolOutput::error(format!("could not copy: {error}")),
+            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
     /// Record one write in the artifact lineage.
     ///
     /// A lineage that cannot be written is reported in the tool output but never fails the
@@ -4579,7 +4685,6 @@ async fn run_allowlisted_command(
     timeout: std::time::Duration,
     sandbox: Option<&SandboxRuntime>,
 ) -> ToolOutput {
-    let started = Instant::now();
     let (spawn_program, spawn_args, sandbox_env) = match sandbox {
         None => (program.to_string(), args.to_vec(), Vec::new()),
         Some(runtime) => match runtime.wrap(program, args) {
@@ -4590,14 +4695,7 @@ async fn run_allowlisted_command(
         },
     };
     let mut command = tokio::process::Command::new(&spawn_program);
-    command
-        .args(&spawn_args)
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .env_clear();
+    command.args(&spawn_args).current_dir(cwd).env_clear();
     for key in SHELL_ENV_ALLOWLIST {
         if let Ok(value) = std::env::var(key) {
             command.env(key, value);
@@ -4606,57 +4704,42 @@ async fn run_allowlisted_command(
     for (key, value) in &sandbox_env {
         command.env(key, value);
     }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => return ToolOutput::error(format!("could not start `{program}`: {error}")),
+    // The capture runner drains both streams, bounds each one, kills the whole process tree on
+    // timeout, and returns after a short drain grace instead of waiting forever for a
+    // backgrounded grandchild that inherited the pipes.
+    let captured = match phoenix_unified_exec::capture::run(
+        command,
+        timeout,
+        phoenix_unified_exec::capture::Limits::shared(output_limit),
+    )
+    .await
+    {
+        Ok(captured) => captured,
+        Err(error) => return ToolOutput::error(format!("could not run `{program}`: {error}")),
     };
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let per_stream_limit = output_limit / 2;
-    let stdout_sink = Arc::new(std::sync::Mutex::new((Vec::<u8>::new(), false)));
-    let stderr_sink = Arc::new(std::sync::Mutex::new((Vec::<u8>::new(), false)));
-    // Reading and waiting are one bounded operation: a hung process must not outlive `timeout`.
-    let outcome = {
-        let lifecycle = async {
-            let (_, _, status) = tokio::join!(
-                read_into(stdout.take(), per_stream_limit, Arc::clone(&stdout_sink)),
-                read_into(stderr.take(), per_stream_limit, Arc::clone(&stderr_sink)),
-                child.wait(),
-            );
-            status
-        };
-        tokio::time::timeout(timeout, lifecycle).await
-    };
-    let (stdout_bytes, stdout_truncated) = take_sink(&stdout_sink);
-    let (stderr_bytes, stderr_truncated) = take_sink(&stderr_sink);
-    let status = match outcome {
-        Ok(Ok(status)) => status,
-        Ok(Err(error)) => return ToolOutput::error(format!("`{program}` failed to run: {error}")),
-        Err(_) => {
-            let _ = child.kill().await;
-            let elapsed = started.elapsed().as_millis() as u64;
-            return ToolOutput::error(format!(
-                "`{program}` exceeded the {} ms timeout and was killed",
-                timeout.as_millis()
-            ))
-            .with_structured(json!({
-                "program": program,
-                "args": args,
-                "timed_out": true,
-                "duration_ms": elapsed,
-                "stdout": String::from_utf8_lossy(&stdout_bytes),
-                "stderr": String::from_utf8_lossy(&stderr_bytes),
-            }));
-        }
-    };
-    let truncated = stdout_truncated || stderr_truncated;
-    let exit_code = status.code();
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&stdout_bytes),
-        String::from_utf8_lossy(&stderr_bytes)
-    );
-    let denial = (!status.success())
+    let stdout = String::from_utf8_lossy(&captured.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&captured.stderr).into_owned();
+    let duration_ms = captured.duration.as_millis() as u64;
+    let truncated = captured.stdout_truncated || captured.stderr_truncated;
+    if captured.timed_out {
+        return ToolOutput::error(format!(
+            "`{program}` exceeded the {} ms timeout and was killed",
+            timeout.as_millis()
+        ))
+        .with_structured(json!({
+            "program": program,
+            "args": args,
+            "timed_out": true,
+            "duration_ms": duration_ms,
+            "stdout": stdout,
+            "stderr": stderr,
+            "truncated": truncated,
+        }));
+    }
+    let exit_code = captured.exit_code;
+    let success = captured.success();
+    let combined = format!("{stdout}\n{stderr}");
+    let denial = (!success)
         .then(|| phoenix_sandbox::classify_denial(&combined, exit_code))
         .flatten();
     let summary = format!(
@@ -4671,57 +4754,22 @@ async fn run_allowlisted_command(
         "args": args,
         "cwd": cwd.display().to_string(),
         "exit_code": exit_code,
-        "success": status.success(),
+        "success": success,
         "timed_out": false,
-        "stdout": String::from_utf8_lossy(&stdout_bytes),
-        "stderr": String::from_utf8_lossy(&stderr_bytes),
+        "stdout": stdout,
+        "stderr": stderr,
         "truncated": truncated,
-        "duration_ms": started.elapsed().as_millis() as u64,
+        "duration_ms": duration_ms,
         "sandbox_denied": denial.is_some(),
         "sandbox_denied_reason": denial.as_ref().map(|denial| denial.reason),
         "sandbox_backend": denial.as_ref().map(|denial| denial.backend),
     }));
-    if status.success() {
+    if success {
         output
     } else {
         let mut failed = output;
         failed.is_error = true;
         failed
-    }
-}
-
-type OutputSink = Arc<std::sync::Mutex<(Vec<u8>, bool)>>;
-
-fn take_sink(sink: &OutputSink) -> (Vec<u8>, bool) {
-    let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    std::mem::take(&mut *guard)
-}
-
-/// Read a stream into a bounded shared sink while draining it fully, so a chatty child cannot
-/// deadlock on a full pipe. Only the first `limit` bytes are retained.
-async fn read_into<R>(stream: Option<R>, limit: usize, sink: OutputSink)
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    use tokio::io::AsyncReadExt;
-    let Some(mut stream) = stream else {
-        return;
-    };
-    let mut buffer = [0u8; 8192];
-    loop {
-        match stream.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let (kept, truncated) = &mut *guard;
-                if kept.len() < limit {
-                    let remaining = limit - kept.len();
-                    kept.extend_from_slice(&buffer[..read.min(remaining)]);
-                } else {
-                    *truncated = true;
-                }
-            }
-        }
     }
 }
 
@@ -6009,6 +6057,8 @@ mod tests {
                 "code_index",
                 "capability",
                 "fs_write",
+                "fs_mkdir",
+                "fs_copy",
                 "apply_patch"
             ]
         );
@@ -6158,6 +6208,66 @@ mod tests {
             )
             .await;
         assert!(extra.is_error);
+    }
+
+    #[tokio::test]
+    async fn workspace_tools_create_directories_and_copy_bounded_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let created = registry
+            .execute("fs_mkdir", &json!({"path":"source/nested"}))
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        assert_eq!(structured(&created)["created"], true);
+        assert!(dir.path().join("source/nested").is_dir());
+
+        let existing = registry
+            .execute("fs_mkdir", &json!({"path":"source/nested"}))
+            .await;
+        assert!(!existing.is_error, "{}", existing.content);
+        assert_eq!(structured(&existing)["created"], false);
+
+        let written = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"source/nested/file.txt","content":"copied"}),
+            )
+            .await;
+        assert!(!written.is_error, "{}", written.content);
+
+        let copied = registry
+            .execute(
+                "fs_copy",
+                &json!({"source":"source","destination":"destination"}),
+            )
+            .await;
+        assert!(!copied.is_error, "{}", copied.content);
+        let report = structured(&copied);
+        assert_eq!(report["files"], 1);
+        assert_eq!(report["directories"], 2);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("destination/nested/file.txt")).unwrap(),
+            "copied"
+        );
+
+        let clobber = registry
+            .execute(
+                "fs_copy",
+                &json!({"source":"source","destination":"destination"}),
+            )
+            .await;
+        assert!(clobber.is_error);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("destination/nested/file.txt")).unwrap(),
+            "copied"
+        );
+
+        let escape = registry
+            .execute("fs_copy", &json!({"source":"..","destination":"outside"}))
+            .await;
+        assert!(escape.is_error);
+        assert!(!dir.path().join("outside").exists());
     }
 
     #[tokio::test]

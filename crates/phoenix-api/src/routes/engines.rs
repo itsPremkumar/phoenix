@@ -31,7 +31,9 @@ pub fn router() -> Router<AppState> {
             "/api/memory/utility",
             get(list_utility).post(record_utility),
         )
-        .route("/api/memory/health", get(extraction_health))
+        // The agent-memory subsystem owns `/api/memory/health`; this is the narrower
+        // automatic-capture report the memory engines keep.
+        .route("/api/memory/extraction/health", get(extraction_health))
         .route("/api/memory/beliefs", post(check_beliefs))
 }
 

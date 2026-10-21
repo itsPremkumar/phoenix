@@ -26,3 +26,37 @@ Crate ownership is declared in `Cargo.toml`: `phoenix-core` owns domain contract
 The current web slice provides truthful health, configured model descriptors, durable thread CRUD, synchronous model chat, memory create/search/delete UI and APIs, and a thread-scoped SSE endpoint backed by real OpenAI-compatible, Anthropic and Ollama provider deltas. Agent turns can retrieve bounded local workspace memories into the prompt; user/agent isolation, embedding setup and measured retrieval quality remain incomplete. Run/task cancellation APIs and the chat run-stop control exist. The browser still uses synchronous chat submission. Call-bound approval inbox and decision/resume APIs are available, but the browser has no approval-review panel. Artifact APIs, scheduler-task approval parking, task-worker CLI startup, planner decomposition, budgets, protocol adapters, desktop and channel bridges remain incomplete. Bind local development to loopback; the executable rejects non-loopback bindings until authenticated resource ownership is implemented.
 
 Run events also have a cursor-based replay endpoint at `GET /api/runs/{run_id}/events/stream`, backed by SQLite sequence numbers and bounded polling batches. Chat approvals bind one pending request to the exact run/thread/tool/call/argument digest; the API hides stored arguments, decisions are one-time, expiry/cancellation/restart clear retained arguments, and resume rechecks the current tool policy and schema. Multi-call batches and scheduler-owned tasks remain fail-closed pending a safe continuation/lease design. Process tools have a Phoenix-owned `SandboxBackend` contract but no OS-enforced backend; `security.process_sandbox = "trusted_local"` is an explicit reduced-trust mode and must not be described as OS isolation. `os_enforced` requests fail config validation until a verified backend is supplied.
+
+## Model routing and agent execution bounds
+
+`phoenix-models` enforces a model descriptor's declared capabilities before dispatch. An
+explicitly unsupported request is refused with `PhoenixError::UnsupportedCapability`
+(HTTP 400); a capability that is merely unverified is a warning by default and an error when
+`agent.strict_capabilities = true`. Context-window and output-token limits are checked in the
+same preflight. Phoenix never strips a requested feature or infers support from a model name.
+
+Provider `max_retries` is backed by a bounded `RetryPolicy`: exponential delay, a configured
+maximum, optional full jitter, and a provider `retry-after` hint that takes precedence and is
+never jittered. Only errors classified as retryable are retried. Every attempt is recorded in
+`RouterTrace` with the applied delay and a public error message.
+
+Model fallback is explicit. `ModelDescriptor.fallback_mode` is `disabled` or `configured`; a
+non-empty `fallbacks` list without an explicit mode is inferred as `configured` for backward
+compatibility. Only the operator-authored ids are tried, in order, and only after the primary
+fails. `complete_traced`/`stream_traced` expose `RouterTrace`; the agent emits a durable
+`model.routing` event when a fallback was used or a request needed more than one attempt.
+
+The agent loop honours `agent.max_steps` (validated to 1..=100), bounds each model request
+with `agent.request_timeout_seconds`, and stops after `agent.max_consecutive_tool_errors`
+consecutive failing tool results (a success resets the count; 0 disables the guard). Trusted
+in-process middleware can observe model requests/responses and tool results and may deny a
+tool call before dispatch; it cannot widen tool policy, approvals or permissions. External
+`phoenix-hooks` command hooks remain available for operator-authored policy.
+
+Structured-output callers can build a JSON-schema `ResponseFormat` and parse a typed value
+with `phoenix_models::structured`; one Markdown code fence is tolerated, invalid JSON is
+reported as a validation error, and nothing is silently repaired or replaced by another
+model/provider.
+
+The design rationale, upstream research and verification record are in
+[`docs/research/rig/`](research/rig/).

@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use phoenix_core::{Budget, Capabilities, Pricing, ProcessSandboxMode, ProviderKind};
+use phoenix_core::{
+    Budget, Capabilities, FallbackMode, Pricing, ProcessSandboxMode, ProviderKind,
+};
 use phoenix_hooks::HookConfig;
 use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
@@ -1213,6 +1215,72 @@ impl Config {
                 });
             }
         }
+        if !(1..=100).contains(&self.agent.max_steps) {
+            errs.push(ValidationError {
+                path: "agent.max_steps".into(),
+                message: "must be between 1 and 100".into(),
+            });
+        }
+        if !(1..=3_600).contains(&self.agent.request_timeout_seconds) {
+            errs.push(ValidationError {
+                path: "agent.request_timeout_seconds".into(),
+                message: "must be between 1 and 3600 seconds".into(),
+            });
+        }
+        if self.agent.max_consecutive_tool_errors > 20 {
+            errs.push(ValidationError {
+                path: "agent.max_consecutive_tool_errors".into(),
+                message: "must be between 0 and 20".into(),
+            });
+        }
+        for provider in &self.providers {
+            if provider.retry_base_delay_ms == 0 || provider.retry_base_delay_ms > 300_000 {
+                errs.push(ValidationError {
+                    path: format!("providers.{}.retry_base_delay_ms", provider.id),
+                    message: "must be between 1 and 300000 milliseconds".into(),
+                });
+            }
+            if provider.retry_max_delay_ms < provider.retry_base_delay_ms
+                || provider.retry_max_delay_ms > 3_600_000
+            {
+                errs.push(ValidationError {
+                    path: format!("providers.{}.retry_max_delay_ms", provider.id),
+                    message: "must be at least the base delay and at most one hour".into(),
+                });
+            }
+            if provider.max_retries > 12 {
+                errs.push(ValidationError {
+                    path: format!("providers.{}.max_retries", provider.id),
+                    message: "must be between 0 and 12".into(),
+                });
+            }
+        }
+        for model in &self.models {
+            let mode = model.fallback_mode.unwrap_or(if model.fallbacks.is_empty() {
+                FallbackMode::Disabled
+            } else {
+                FallbackMode::Configured
+            });
+            if mode == FallbackMode::Configured && model.fallbacks.is_empty() {
+                errs.push(ValidationError {
+                    path: format!("models.{}.fallbacks", model.id),
+                    message: "fallback_mode is `configured` but no fallbacks are listed".into(),
+                });
+            }
+            for fallback in &model.fallbacks {
+                if fallback == &model.id {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.fallbacks", model.id),
+                        message: "a model cannot fall back to itself".into(),
+                    });
+                } else if !self.models.iter().any(|other| &other.id == fallback) {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.fallbacks", model.id),
+                        message: format!("unknown fallback model `{fallback}`"),
+                    });
+                }
+            }
+        }
         if self.providers.is_empty() {
             errs.push(ValidationError {
                 path: "providers".into(),
@@ -1735,6 +1803,17 @@ pub struct ProviderConfig {
     pub timeout_ms: u64,
     #[serde(default = "default_max_retries")]
     pub max_retries: u32,
+    /// First retry delay. The delay doubles per attempt, is capped by
+    /// `retry_max_delay_ms`, and honours a provider `retry-after` hint instead.
+    #[serde(default = "default_retry_base_delay_ms")]
+    pub retry_base_delay_ms: u64,
+    /// Upper bound for a single retry delay.
+    #[serde(default = "default_retry_max_delay_ms")]
+    pub retry_max_delay_ms: u64,
+    /// Randomise the delay between half and the full exponential value. A `retry-after`
+    /// hint is never jittered.
+    #[serde(default = "default_true")]
+    pub retry_jitter: bool,
     #[serde(default)]
     pub headers: HashMap<String, String>,
 }
@@ -1751,6 +1830,9 @@ impl Default for ProviderConfig {
             api_key: Secret::new(String::new()),
             timeout_ms: default_timeout_ms(),
             max_retries: default_max_retries(),
+            retry_base_delay_ms: default_retry_base_delay_ms(),
+            retry_max_delay_ms: default_retry_max_delay_ms(),
+            retry_jitter: true,
             headers: HashMap::new(),
         }
     }
@@ -1777,8 +1859,13 @@ pub struct ModelConfig {
     pub pricing: Pricing,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Ordered fallback model ids.
     #[serde(default)]
     pub fallbacks: Vec<String>,
+    /// Whether the ordered fallbacks may be used. Unset preserves the historical behaviour:
+    /// a non-empty `fallbacks` list means `configured`, an empty one means `disabled`.
+    #[serde(default)]
+    pub fallback_mode: Option<FallbackMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1996,6 +2083,18 @@ pub struct AgentConfig {
     pub system_prompt: Option<String>,
     #[serde(default = "default_max_steps")]
     pub max_steps: u64,
+    /// Deadline for one model request, including a streamed response. The provider client
+    /// also has a transport timeout; this bound is enforced by the agent loop so a cancelled
+    /// or stalled run can be classified even when the transport does not time out.
+    #[serde(default = "default_agent_request_timeout_seconds")]
+    pub request_timeout_seconds: u64,
+    /// Stop a run after this many consecutive tool failures. `0` disables the circuit.
+    #[serde(default = "default_max_consecutive_tool_errors")]
+    pub max_consecutive_tool_errors: u64,
+    /// Refuse a request when a required capability is `NotVerified` instead of proceeding with
+    /// a warning. Explicitly `Unsupported` capabilities are always refused.
+    #[serde(default)]
+    pub strict_capabilities: bool,
     #[serde(default)]
     pub verifier_enabled: bool,
     /// Record Codex's `<turn_aborted>` marker in the thread when the operator interrupts a run,
@@ -2116,6 +2215,9 @@ impl Default for AgentConfig {
         Self {
             system_prompt: None,
             max_steps: default_max_steps(),
+            request_timeout_seconds: default_agent_request_timeout_seconds(),
+            max_consecutive_tool_errors: default_max_consecutive_tool_errors(),
+            strict_capabilities: false,
             verifier_enabled: false,
             interrupt_message: default_interrupt_message(),
             temperature: None,
@@ -2531,6 +2633,18 @@ fn default_context_file_read_timeout_ms() -> u64 {
 fn default_max_steps() -> u64 {
     60
 }
+fn default_agent_request_timeout_seconds() -> u64 {
+    120
+}
+fn default_max_consecutive_tool_errors() -> u64 {
+    3
+}
+fn default_retry_base_delay_ms() -> u64 {
+    250
+}
+fn default_retry_max_delay_ms() -> u64 {
+    30_000
+}
 fn default_interrupt_message() -> bool {
     true
 }
@@ -2932,6 +3046,73 @@ api_token = "a-long-test-token-value"
             .iter()
             .any(|error| error.path == "orchestrator.max_delegation_depth"));
     }
+    #[test]
+    fn agent_execution_limits_are_validated() {
+        let mut invalid_steps = Config::default();
+        invalid_steps.agent.max_steps = 0;
+        assert!(invalid_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
+        invalid_steps.agent.max_steps = 101;
+        assert!(invalid_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
+
+        let mut invalid_timeout = Config::default();
+        invalid_timeout.agent.request_timeout_seconds = 0;
+        assert!(invalid_timeout
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.request_timeout_seconds"));
+
+        let mut invalid_tool_errors = Config::default();
+        invalid_tool_errors.agent.max_consecutive_tool_errors = 21;
+        assert!(invalid_tool_errors
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_consecutive_tool_errors"));
+    }
+
+    #[test]
+    fn a_configured_fallback_mode_requires_a_known_non_self_fallback() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "p".into(),
+            ..Default::default()
+        });
+        config.models.push(ModelConfig {
+            id: "primary".into(),
+            provider: "p".into(),
+            model: "primary".into(),
+            fallbacks: vec!["missing".into()],
+            ..Default::default()
+        });
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "models.primary.fallbacks"
+                && error.message.contains("unknown fallback")));
+
+        config.models[0].fallbacks = vec!["primary".into()];
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.message.contains("fall back to itself")));
+
+        // A non-empty list without an explicit mode keeps the historical configured
+        // behaviour; an empty list is disabled.
+        let mut secondary = config.models[0].clone();
+        secondary.id = "secondary".into();
+        config.models.push(secondary);
+        config.models[0].fallbacks = vec!["secondary".into()];
+        assert!(config
+            .validate()
+            .iter()
+            .all(|error| error.path != "models.primary.fallbacks"));
+    }
+
     #[test]
     fn invalid_provider_reference_is_caught_in_validation() {
         let raw = r#"

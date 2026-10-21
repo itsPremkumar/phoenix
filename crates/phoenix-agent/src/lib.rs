@@ -31,11 +31,13 @@ mod interim;
 pub mod compaction;
 pub mod context_files;
 pub mod micro;
+pub mod middleware;
 pub mod personality;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
+pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
@@ -154,6 +156,8 @@ pub struct AgentRunner {
     /// An interactive run and a scheduled automation make the same tool calls, and they
     /// are not the same risk. The origin is what tells the gate matrix the difference.
     origin: phoenix_tools::Origin,
+    /// In-process observers/guards for model and tool calls.
+    middleware: MiddlewareStack,
 }
 
 impl AgentRunner {
@@ -189,6 +193,7 @@ impl AgentRunner {
             delegated_child: false,
             budget_observers: Vec::new(),
             audit,
+            middleware: MiddlewareStack::new(),
             origin: phoenix_tools::Origin::LoopRun,
         }
     }
@@ -199,6 +204,22 @@ impl AgentRunner {
     /// gate matrix treats it more strictly than an interactive run.
     pub fn with_origin(mut self, origin: phoenix_tools::Origin) -> Self {
         self.origin = origin;
+        self
+    }
+
+    /// Install an ordered stack of in-process middleware.
+    ///
+    /// Middleware observes every model request/response and every tool call/result in
+    /// this runner's turn loop. A tool middleware may deny a call, but it cannot
+    /// widen permissions or bypass the tool registry's policy.
+    pub fn with_middleware(mut self, middleware: MiddlewareStack) -> Self {
+        self.middleware = middleware;
+        self
+    }
+
+    /// Append one in-process middleware to this runner.
+    pub fn with_agent_middleware(mut self, middleware: Arc<dyn AgentMiddleware>) -> Self {
+        self.middleware.push(middleware);
         self
     }
 
@@ -283,6 +304,53 @@ impl AgentRunner {
             observer.check()?;
         }
         Ok(())
+    }
+
+    /// Surface degraded routing (retries or a configured fallback) in the run's durable
+    /// event stream. The router already logs; this makes the decision visible to API/UI
+    /// consumers that never see server logs.
+    async fn observe_route(&self, run_id: RunId, trace: &phoenix_models::RouterTrace) {
+        if !trace.fallback_used && trace.attempts.len() <= 1 {
+            return;
+        }
+        let severity = if trace.fallback_used {
+            Severity::Warn
+        } else {
+            Severity::Info
+        };
+        let message = if trace.fallback_used {
+            format!(
+                "The request for `{}` was served by the configured fallback `{}`",
+                trace.requested_model,
+                trace.served_model.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            format!(
+                "The request for `{}` needed {} provider attempts",
+                trace.requested_model,
+                trace.attempts.len()
+            )
+        };
+        tracing::warn!(
+            requested = %trace.requested_model,
+            served = ?trace.served_model,
+            fallback = trace.fallback_used,
+            attempts = trace.attempts.len(),
+            "model routing was degraded"
+        );
+        let _ = self
+            .store
+            .append_event(&EventRow {
+                id: EventId::new().to_string(),
+                run_id: run_id.to_string(),
+                seq: 0,
+                kind: "model.routing".into(),
+                severity: severity.as_str().into(),
+                message,
+                payload: serde_json::to_string(trace).unwrap_or_default(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await;
     }
 
     fn record_step_hierarchy(&self, local: &phoenix_core::BudgetTracker) {
@@ -3219,7 +3287,13 @@ impl AgentRunner {
                 .with_categories(&["agents", "delegation"]),
             );
         }
-        let step_limit = self.config.agent.max_steps.clamp(1, 8) as usize;
+        // `max_steps` is validated to 1..=100 by the configuration layer. Clamp again here
+        // so a hand-built Config in an embedding cannot make an unbounded loop.
+        let step_limit = self.config.agent.max_steps.clamp(1, 100) as usize;
+        // Consecutive failed tool results in this turn. A success resets the count; the run
+        // stops once the configured ceiling is reached (0 disables the guard).
+        let max_consecutive_tool_errors = self.config.agent.max_consecutive_tool_errors as usize;
+        let mut consecutive_tool_errors = 0usize;
         // Whether the model has already been asked again for a real result.
         let mut interim_retried = false;
         // Budgets are checked *before* each model and tool call; accounting is updated as soon
@@ -3342,6 +3416,14 @@ impl AgentRunner {
             {
                 request.reasoning_effort = Some(effort);
             }
+            let middleware_context = MiddlewareContext {
+                thread_id: thread_id.to_string(),
+                run_id: run_id.to_string(),
+                model: model_id.clone(),
+                step,
+            };
+            self.middleware
+                .on_model_request(&middleware_context, &mut request);
             // The model-request hooks are observation-only: their output is reported, never
             // interpreted as control flow.
             for note in self.tools.run_hooks(
@@ -3352,11 +3434,22 @@ impl AgentRunner {
                 tracing::info!(%note, "model request hook");
             }
             let response = if let Some(event_tx) = events.as_ref() {
-                let stream = tokio::select! {
+                let request_deadline = tokio::time::Instant::now()
+                    + std::time::Duration::from_secs(
+                        self.config.agent.request_timeout_seconds.max(1),
+                    );
+                let (stream, route_trace) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     _ = event_tx.closed() => return Err(PhoenixError::Cancelled),
-                    result = self.models.stream_with(request, Some(run_id.to_string())) => result?,
+                    _ = tokio::time::sleep_until(request_deadline) => {
+                        return Err(PhoenixError::Timeout(format!(
+                            "model request exceeded agent.request_timeout_seconds ({}s)",
+                            self.config.agent.request_timeout_seconds
+                        )))
+                    }
+                    result = self.models.stream_traced(request, Some(run_id.to_string())) => result?,
                 };
+                self.observe_route(run_id, &route_trace).await;
                 let mut chunks = stream;
                 let mut text = String::new();
                 let mut last_usage: Option<phoenix_core::Usage> = None;
@@ -3368,6 +3461,12 @@ impl AgentRunner {
                 while let Some(item) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
                     _ = event_tx.closed() => return Err(PhoenixError::Cancelled),
+                    _ = tokio::time::sleep_until(request_deadline) => {
+                        return Err(PhoenixError::Timeout(format!(
+                            "model stream exceeded agent.request_timeout_seconds ({}s)",
+                            self.config.agent.request_timeout_seconds
+                        )))
+                    }
                     item = chunks.next() => item,
                 } {
                     let chunk = item?;
@@ -3407,11 +3506,26 @@ impl AgentRunner {
                     raw_finish: None,
                 }
             } else {
-                tokio::select! {
+                let (response, route_trace) = tokio::select! {
                     _ = cancellation.cancelled() => return Err(PhoenixError::Cancelled),
-                    response = self.models.complete_with(&request, Some(run_id.to_string())) => response?,
-                }
+                    _ = tokio::time::sleep_until(
+                        tokio::time::Instant::now()
+                            + std::time::Duration::from_secs(
+                                self.config.agent.request_timeout_seconds.max(1),
+                            ),
+                    ) => {
+                        return Err(PhoenixError::Timeout(format!(
+                            "model request exceeded agent.request_timeout_seconds ({}s)",
+                            self.config.agent.request_timeout_seconds
+                        )))
+                    }
+                    response = self.models.complete_traced(&request, Some(run_id.to_string())) => response?,
+                };
+                self.observe_route(run_id, &route_trace).await;
+                response
             };
+            self.middleware
+                .on_model_response(&middleware_context, &response);
             self.record_step_hierarchy(&budget);
             self.record_usage_hierarchy(&budget, &response.usage);
             for note in self.tools.run_hooks(
@@ -3534,7 +3648,23 @@ impl AgentRunner {
                         return Err(PhoenixError::Cancelled);
                     }
                 }
-                let outcome = match self
+                let middleware_denial = match self.middleware.on_tool_call(&middleware_context, call)
+                {
+                    ToolGate::Allow => None,
+                    ToolGate::Deny(reason) => Some(reason),
+                };
+                let outcome = if let Some(reason) = middleware_denial {
+                    ToolOutcome {
+                        call_id: call.id.clone(),
+                        tool: call.name.clone(),
+                        decision: ToolDecision::Deny {
+                            reason: reason.clone(),
+                        },
+                        approval: ApprovalState::NotRequired,
+                        result: ToolCallResult::Denied { reason },
+                    }
+                } else {
+                    match self
                     .resolve_tool_call(
                         call,
                         &session_scope,
@@ -3588,8 +3718,11 @@ impl AgentRunner {
                             approval_id,
                         });
                     }
+                }
                 };
                 let output = outcome.output();
+                self.middleware
+                    .on_tool_result(&middleware_context, call, &output);
                 let kind = if matches!(&outcome.result, ToolCallResult::Denied { .. }) {
                     EventKind::ToolCallDenied
                 } else if output.is_error {
@@ -3702,6 +3835,21 @@ impl AgentRunner {
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
                 history.push(result_message);
+                if output.is_error {
+                    consecutive_tool_errors += 1;
+                    if max_consecutive_tool_errors > 0
+                        && consecutive_tool_errors >= max_consecutive_tool_errors
+                    {
+                        return Err(PhoenixError::Tool {
+                            tool: call.name.clone(),
+                            message: format!(
+                                "{consecutive_tool_errors} consecutive tool calls failed; stopping the run (agent.max_consecutive_tool_errors = {max_consecutive_tool_errors})"
+                            ),
+                        });
+                    }
+                } else {
+                    consecutive_tool_errors = 0;
+                }
                 if aborted {
                     // The interrupted call keeps its terminal aborted output in the transcript
                     // and completion event before the run stops; a dedicated aborted item
@@ -6934,6 +7082,327 @@ mod tests {
         let runs = store.list_runs_for_thread(thread, 5).await.unwrap();
         assert_eq!(runs[0].state, "failed");
         assert!(runs[0].error.as_deref().unwrap().contains("steps"));
+    }
+
+    #[tokio::test]
+    async fn configured_max_steps_above_the_historical_cap_is_honored() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(phoenix_core::Budget::default());
+        config.agent.max_steps = 9;
+        // The tool result is irrelevant to the assertion; disable the consecutive-error
+        // guard so this test measures only the step limit.
+        config.agent.max_consecutive_tool_errors = 0;
+        let mut responses: Vec<ChatResponse> = (0..9)
+            .map(|index| {
+                mock_response(
+                    "",
+                    vec![ToolCall::new(
+                        "fs_read",
+                        json!({"path": format!("missing-{index}.txt")}),
+                    )],
+                )
+            })
+            .collect();
+        responses.push(mock_response("final answer", Vec::new()));
+        let (runner, requests) = scripted_runner(store.clone(), &config, responses);
+
+        let message = runner.execute_turn(thread, "use nine steps").await.unwrap();
+        assert_eq!(message.role, "assistant");
+        assert!(message.parts.contains("final answer"));
+        assert_eq!(
+            requests.lock().unwrap().len(),
+            10,
+            "agent.max_steps = 9 must permit ten model calls (steps 0 through 9), not be clamped to 8"
+        );
+    }
+
+    #[tokio::test]
+    async fn consecutive_tool_errors_stop_the_run_at_the_configured_limit() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(phoenix_core::Budget::default());
+        config.agent.max_steps = 10;
+        config.agent.max_consecutive_tool_errors = 2;
+        let (runner, requests) = scripted_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall::new("fs_read", json!({"path": "missing-a.txt"}))],
+                ),
+                mock_response(
+                    "",
+                    vec![ToolCall::new("fs_read", json!({"path": "missing-b.txt"}))],
+                ),
+                mock_response("this response must never be requested", Vec::new()),
+            ],
+        );
+
+        let error = runner
+            .execute_turn(thread, "read two missing files")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, PhoenixError::Tool { .. }),
+            "expected a bounded tool-error failure, got {error:?}"
+        );
+        assert_eq!(
+            requests.lock().unwrap().len(),
+            2,
+            "the runner must stop before asking the model again"
+        );
+    }
+
+    #[tokio::test]
+    async fn degraded_routing_is_recorded_as_a_durable_event() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let run_id = RunId::new();
+        store
+            .create_run_with_parent(run_id, thread, "route this turn", None)
+            .await
+            .unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let (runner, _requests) = scripted_runner(store.clone(), &config, Vec::new());
+        let trace = phoenix_models::RouterTrace {
+            requested_model: "primary".into(),
+            served_model: Some("backup".into()),
+            fallback_used: true,
+            attempts: vec![phoenix_models::RouterAttempt {
+                model_id: "backup".into(),
+                provider: "mock".into(),
+                attempt: 1,
+                ok: true,
+                error: None,
+                retry_after_ms: None,
+                fallback: true,
+            }],
+        };
+
+        runner.observe_route(run_id, &trace).await;
+
+        let events = store.list_events(run_id, 10).await.unwrap();
+        let event = events
+            .iter()
+            .find(|event| event.kind == "model.routing")
+            .expect("a degraded route must be visible in the durable event stream");
+        assert_eq!(event.severity, "warn");
+        assert!(event.message.contains("backup"));
+        assert!(event.payload.contains("\"fallback_used\":true"));
+    }
+
+    /// A tool the middleware can veto. It counts its executions so a test can prove the
+    /// call never reached the registry.
+    struct CountingTool(Arc<std::sync::atomic::AtomicUsize>);
+
+    #[async_trait]
+    impl PhoenixTool for CountingTool {
+        fn plugin_id(&self) -> &str {
+            "test.counting"
+        }
+        fn spec(&self) -> phoenix_core::ToolSpec {
+            phoenix_core::ToolSpec::new(
+                "counting_test",
+                "A test-only counter",
+                json!({"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}),
+                phoenix_core::RiskLevel::ReadOnly,
+            )
+        }
+        async fn execute(&self, arguments: &serde_json::Value) -> ToolOutput {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolOutput::ok(arguments["value"].as_str().unwrap_or_default())
+        }
+    }
+
+    struct DenyToolCalls;
+
+    impl AgentMiddleware for DenyToolCalls {
+        fn on_tool_call(
+            &self,
+            _context: &MiddlewareContext,
+            call: &ToolCall,
+        ) -> ToolGate {
+            ToolGate::Deny(format!("`{}` is not allowed by policy", call.name))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_middleware_denial_never_dispatches_the_tool_and_is_reported_to_the_model() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let config = budget_config(phoenix_core::Budget::default());
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(
+                vec![
+                    mock_response(
+                        "",
+                        vec![ToolCall::new(
+                            "counting_test",
+                            json!({"value": "should never run"}),
+                        )],
+                    ),
+                    mock_response("finished without the tool", vec![]),
+                ]
+                .into(),
+            ),
+            requests: None,
+            delay: std::time::Duration::ZERO,
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let mut tools = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            max_auto_risk: Some(phoenix_core::RiskLevel::ReadOnly),
+            ..Default::default()
+        })
+        .unwrap();
+        let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tools
+            .register_plugin_tool(Arc::new(CountingTool(executions.clone())))
+            .unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools)
+            .with_agent_middleware(Arc::new(DenyToolCalls));
+
+        let message = runner
+            .execute_turn(thread, "call the counting tool")
+            .await
+            .expect("a denied call is reported to the model, not fatal");
+        assert!(
+            message.parts.contains("finished without the tool"),
+            "the run must continue after a denial"
+        );
+        assert_eq!(
+            executions.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a denied call must never reach the tool registry"
+        );
+        let messages = store.list_messages(thread, 20).await.unwrap();
+        let denial = messages
+            .iter()
+            .find(|row| row.role == "tool")
+            .expect("the denial is written to the transcript");
+        assert!(
+            denial.parts.contains("not allowed by policy"),
+            "the model must learn why the call was refused: {}",
+            denial.parts
+        );
+        let runs = store.list_runs_for_thread(thread, 5).await.unwrap();
+        let run_id: RunId = runs[0].id.parse().unwrap();
+        let events = store.list_events(run_id, 20).await.unwrap();
+        assert!(
+            events.iter().any(|event| event.kind == "tool.denied"),
+            "the denial is recorded in the durable event stream"
+        );
+    }
+
+    struct HangingProvider;
+
+    #[async_trait]
+    impl ChatProvider for HangingProvider {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            // The provider never answers within the test; the agent's request timeout
+            // must end the run instead of waiting for it.
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            Err(PhoenixError::Unavailable("the provider never answered".into()))
+        }
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            Err(PhoenixError::Unavailable("the provider never answered".into()))
+        }
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(vec![])
+        }
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(vec![])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_model_request_that_never_answers_fails_with_a_timeout() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(phoenix_core::Budget::default());
+        config.agent.request_timeout_seconds = 1;
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![Arc::new(HangingProvider)], registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let started = std::time::Instant::now();
+        let error = runner
+            .execute_turn(thread, "wait forever")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, PhoenixError::Timeout(_)),
+            "expected a timeout, got {error:?}"
+        );
+        assert!(
+            error.to_string().contains("request_timeout_seconds"),
+            "the error names the setting that bounds the request: {error}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "the run must end at the configured deadline"
+        );
+        let runs = store.list_runs_for_thread(thread, 5).await.unwrap();
+        assert_eq!(runs[0].state, "failed");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_never_yields_fails_with_a_timeout() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(phoenix_core::Budget::default());
+        config.agent.request_timeout_seconds = 1;
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![Arc::new(HangingProvider)], registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        let mut events = runner.execute_turn_stream(thread, "wait forever".into());
+        let mut failure = None;
+        loop {
+            let event = tokio::select! {
+                event = events.recv() => event,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {
+                    panic!("the stream did not end at the configured deadline")
+                }
+            };
+            let Some(event) = event else { break };
+            if let AgentStreamEvent::Error { message, .. } = event {
+                failure = Some(message);
+                break;
+            }
+        }
+        let failure = failure.expect("the stream must report the timeout");
+        assert!(
+            failure.contains("request_timeout_seconds"),
+            "the error names the setting that bounds the request: {failure}"
+        );
     }
 
     fn mock_response(content: &str, tool_calls: Vec<ToolCall>) -> ChatResponse {

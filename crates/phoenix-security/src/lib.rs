@@ -5,6 +5,7 @@
 
 pub mod capture;
 pub mod consequence;
+pub mod fs_ops;
 pub mod path;
 pub mod policy;
 pub mod redact;
@@ -15,6 +16,7 @@ pub mod taint;
 
 pub use capture::{is_sensitive_header, redact_headers, redact_json, redact_url};
 pub use consequence::{analyze, Consequence};
+pub use fs_ops::{CopyLimits, CopyReport};
 pub use path::{JailError, PathJail};
 pub use policy::{PermissionPolicy, PolicyAction, Rule};
 pub use redact::{Redactor, REDACTED};

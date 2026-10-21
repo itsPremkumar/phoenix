@@ -227,6 +227,7 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
             }
         }
         PhoenixError::ApprovalRequired { .. } => NodeFailureClass::ApprovalRequired,
+        PhoenixError::UnsupportedCapability { .. } => NodeFailureClass::InvalidInput,
         PhoenixError::Tool { .. } => NodeFailureClass::ToolFailed,
         PhoenixError::BudgetExhausted(_) => NodeFailureClass::BudgetExhausted,
         PhoenixError::Io(_) => NodeFailureClass::StorageError,
