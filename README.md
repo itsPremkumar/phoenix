@@ -83,6 +83,33 @@ The listener defaults to loopback. Do not expose Phoenix to an untrusted network
 
 These commands do not establish Alpha parity. Optional services and incomplete features are listed in the parity and acceptance documents.
 
+## The Hermes Agent parity program
+
+Phoenix is porting the capabilities of the [Hermes Agent](https://github.com/NousResearch/hermes-agent) reference (MIT, © 2026 Nous Research). The program is locked in [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md), the row-by-row ledger is [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md), and the source analysis is [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md).
+
+What has landed so far:
+
+- **Toolsets and the tool-search bridge.** Tools are grouped into named toolsets that an operator selects, and the deferrable tools can be replaced by three discovery tools (`tool_search`, `tool_describe`, `tool_call`) so the model is not sent a catalogue it does not need. The bridge inherits the inner tool's risk, so a destructive tool reached through it still needs an approval.
+- **The learning loop.** A background review fork that may gather sources with read-only tools before it proposes; the `/learn` prompt that turns an experience into a skill; a curator that archives (never deletes) stale, unpinned, agent-managed skills and takes a recoverable backup first; an append-only skill ledger; curated `MEMORY.md` and `USER.md` files; and the learning graph.
+- **The session search.** An FTS5 index over the agent's own past conversations, and a `session_search` tool that makes no LLM calls: every result is a real transcript row.
+- **Provider profiles.** A provider is described by data — a TOML stanza saying where it lives, how it authenticates and which wire protocol it speaks — so a new provider is not a new Rust function.
+- **Two-layer compaction.** Old tool results are pruned first, without a model call, because they are most of the bulk and the cheapest thing to lose. Only what is left is summarized, and the head and the tail survive verbatim.
+- **Scheduled jobs.** A schedule is a duration, an every-phrase, a cron expression or a one-shot instant. A job fires at most once per occurrence, even across a restart.
+- **The persistent goal loop.** A goal outlives a turn: an auxiliary-model judge decides whether it is satisfied, and if it is not the agent takes another turn. The judge is fail-open, so a broken judge cannot end a goal that is not finished.
+- **Batch delegation.** A delegation may carry a batch of tasks. The tasks that share a group are reported together, and a failed child is reported rather than dropped.
+- **Execution environments.** The shell tools run in the local machine or in a container, behind one trait. A container is created once and reused, and its network is off unless the operator turns it on.
+- **External plugins.** A plugin that runs as its own process, not as a library in the server's address space. A `dylib` cannot be revoked once it is loaded; a process can be killed, and the tools it exposes go through the same policy as Phoenix's own. The catalog pins each entry by the SHA-256 of its source tree.
+- **The evaluation harnesses.** Not unit tests: experiments that measure properties nobody can see from the outside. The compaction recall harness takes a real transcript, generates questions about the region compaction is about to summarise away, compacts, and asks a fresh model the questions with only the post-compaction context. They run against the live system at `/api/diagnostics/evals`.
+- **A clarification tool.** The agent can ask the user a question and wait for the answer. The run parks the way an approval parks, and the operator's note on the decision *is* the answer.
+- **A web extractor.** A search that cannot be followed is a list of titles. The page is fetched, its HTML is reduced to readable text, and a URL that points at a private address is refused.
+- **A credential pool and an auxiliary routing chain.** A provider with one key has one point of failure, so the pool steps over the failing ones. Compaction, the approval reviewer and the goal judge are side tasks, not the conversation: they get their own route, and a failure in one cannot fail the turn.
+- **A React browser application.** Seven pages, a chat that streams over SSE instead of polling, and a login surface. It is built with `npm run build` in `apps/web` and served from disk, so a frontend rebuild does not need a server rebuild.
+- **The Agent Client Protocol.** `phoenix acp` speaks ACP over stdio, for editor integrations.
+
+The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models providers`, and the HTTP routes `/api/toolsets`, `/api/tools/visible`, `/api/sessions/search`, `/api/learning/graph`, `/api/jobs`, `/api/threads/{id}/goals` and `/api/diagnostics/evals`.
+
+The external plugins live in the plugin directory (`$PHOENIX_PLUGIN_DIR`, or `phoenix/plugins` under the Phoenix home). Each is a directory with a `plugin.toml` and a command that speaks the host protocol over stdio.
+
 ## Skill library and background learning
 
 Phoenix keeps an agent-managed skill library inspired by the Hermes learning loop. The agent can save a reusable workflow with `skill_manage`, revise a skill only when the content hash it read is still current, and track skill use. Skills can be pinned, archived, restored, and curated when stale. Archives are recoverable; curator passes are explicit, only Phoenix-owned user/workspace skill directories are managed, and hand-written skills must be explicitly adopted before curation.
@@ -183,6 +210,9 @@ operator's list, and the endpoint stays closed while no secret is configured.
 - [`docs/testing/self-evolution-benchmarks.md`](docs/testing/self-evolution-benchmarks.md) — the test inventory and the benchmark procedure.
 - [`docs/security/self-evolution-security-and-rollback.md`](docs/security/self-evolution-security-and-rollback.md) — the safety invariants and the rollback path.
 - [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md) — the feature-parity matrix against the reference.
+- [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md) — the locked Hermes Agent parity program: the learning loop, the toolset and tool-search model, delegation, compaction, providers, the scheduler, the plugin ecosystem and the product surfaces, in eleven phases.
+- [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md) — the row-by-row Hermes Agent feature ledger, with the evidence rule that a row is only `IMPLEMENTED` when a test or a recorded run proves it.
+- [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md) — the Hermes Agent source analysis: what the reference actually implements, what it only advertises, and the porting notes.
 
 Python remains optional and is not required by the current runtime. Phoenix will reuse and adapt Alpha's Next.js/React/TypeScript frontend while Rust owns backend and agent behavior. PowerShell may support Windows installation and operations.
 

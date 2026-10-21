@@ -75,11 +75,15 @@ fn prompt_for(event: &str, payload: &Value) -> Option<String> {
             let issue = payload.get("issue");
             (
                 "issue",
-                issue.and_then(|issue| issue.get("number")).and_then(Value::as_u64),
-                issue.and_then(|issue| issue.get("title"))
+                issue
+                    .and_then(|issue| issue.get("number"))
+                    .and_then(Value::as_u64),
+                issue
+                    .and_then(|issue| issue.get("title"))
                     .and_then(Value::as_str)
                     .unwrap_or(""),
-                issue.and_then(|issue| issue.get("body"))
+                issue
+                    .and_then(|issue| issue.get("body"))
                     .and_then(Value::as_str)
                     .unwrap_or(""),
             )
@@ -88,9 +92,11 @@ fn prompt_for(event: &str, payload: &Value) -> Option<String> {
             let comment = payload.get("comment");
             (
                 "comment",
-                comment.and_then(|comment| comment.get("id"))
+                comment
+                    .and_then(|comment| comment.get("id"))
                     .and_then(Value::as_u64),
-                comment.and_then(|comment| comment.get("body"))
+                comment
+                    .and_then(|comment| comment.get("body"))
                     .and_then(Value::as_str)
                     .unwrap_or(""),
                 "",
@@ -101,7 +107,8 @@ fn prompt_for(event: &str, payload: &Value) -> Option<String> {
             (
                 "release",
                 None,
-                release.and_then(|release| release.get("tag_name"))
+                release
+                    .and_then(|release| release.get("tag_name"))
                     .and_then(Value::as_str)
                     .unwrap_or(""),
                 release
@@ -131,9 +138,8 @@ Review the change and report what changed and whether it needs attention."
         Some(number) => format!("#{number}"),
         None => String::new(),
     };
-    let mut prompt = format!(
-        "The repository {repository} received a {kind} event ({action}){number}: {title}."
-    );
+    let mut prompt =
+        format!("The repository {repository} received a {kind} event ({action}){number}: {title}.");
     if !body.trim().is_empty() {
         prompt.push_str("\n\n");
         prompt.push_str(&body.trim());
@@ -162,7 +168,10 @@ async fn github_webhook(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     if !verify(secret.expose(), &body, signature) {
-        return crate::api_error(StatusCode::UNAUTHORIZED, "the webhook signature is not valid");
+        return crate::api_error(
+            StatusCode::UNAUTHORIZED,
+            "the webhook signature is not valid",
+        );
     }
     let event = headers
         .get(EVENT_HEADER)
@@ -198,14 +207,14 @@ async fn github_webhook(
         .create_thread(
             thread_id,
             Some(title.as_str()),
-            workspace.as_ref().map(|path| path.to_string_lossy().to_string()).as_deref(),
+            workspace
+                .as_ref()
+                .map(|path| path.to_string_lossy().to_string())
+                .as_deref(),
         )
         .await
     {
-        return crate::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        );
+        return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
     }
     // The turn runs in the background: the webhook answers as soon as the work is queued.
     let agent = state.agent.clone();
