@@ -141,9 +141,23 @@ export function searchThreadsResponse(body: unknown, context?: { body?: unknown 
 
 /* ── Messages ───────────────────────────────────────────────────────────── */
 
-/** The text of a Phoenix content-part list. */
+/**
+ * The text of a Phoenix content-part list.
+ *
+ * The parts are stored as a JSON document. The runtime publishes them
+ * parsed, but a value that arrives as the document's own text is read as
+ * one — otherwise a reader would see the whole document as the message.
+ */
 export function partsText(parts: unknown): string {
-  if (typeof parts === "string") return parts;
+  if (typeof parts === "string") {
+    try {
+      const parsed: unknown = JSON.parse(parts);
+      if (parsed !== parts) return partsText(parsed);
+    } catch {
+      // Not a JSON document: it is the text.
+    }
+    return parts;
+  }
   if (!Array.isArray(parts)) return "";
   return parts
     .map((part) => {

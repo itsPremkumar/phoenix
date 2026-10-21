@@ -137,6 +137,21 @@ test("a message row carries its text, its role and its sequence", () => {
   assert.equal(row.run_id, "run-1");
 });
 
+test("content parts that arrive as their own text are read as content", () => {
+  // The stored parts are a JSON document. A reader that took the document's
+  // own text would show the whole document as the message.
+  const row = transform.toMessageRow(
+    {
+      id: "msg-1",
+      role: "user",
+      parts: '[{"type":"text","text":"hello"}]',
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    1,
+  );
+  assert.equal(row.content.content, "hello");
+});
+
 test("a tool result is filed against its call, not shown as an answer", () => {
   const row = transform.toMessageRow(
     {
