@@ -40,6 +40,15 @@ owner_role = "owner"
 url = "phoenix.db"
 
 [memory]
+# The embedding model, recorded with every stored vector so a change of model is visible
+# rather than silently wrong. The search has two lanes: a keyword lane (FTS5, ranked by
+# BM25) and a semantic lane (the persisted embeddings, ranked by cosine). The two are
+# fused by Reciprocal Rank Fusion, which needs no score calibration between them.
+#
+# An embedding is computed once, when a memory is written, and stored with the memory. A
+# vector that is recomputed on every query is a vector that is paid for on every query.
+embedding_model = ""
+embedding_provider = ""
 retrieval_enabled = true
 retrieval_limit = 4
 context_budget_bytes = 4096
@@ -208,6 +217,18 @@ shell_allowlist = []
 
 [agent]
 max_steps = 6
+# Who answers the question "may this run?" for a call that needs an approval:
+#
+#   ask           the operator decides. This is the default.
+#   auto_session  the call is approved and the grant is remembered for the session, so
+#                 the same command shape does not ask again.
+#   auto_always   the call is approved outright.
+#
+# The policy never answers "may this run at all?": a forbidden execpolicy rule and a
+# denied tool are decided before this point and are terminal. The policy is also bounded
+# by the max_auto_risk setting in [security] -- a call riskier than the ceiling is never
+# auto-approved, whatever the policy says.
+approval_policy = "ask"
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
 # provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
 # reasoning_effort = "medium"
@@ -295,10 +316,10 @@ require_approval = true
 # private conversation history must not be used for optimization without an explicit
 # authorization.
 allow_session_history = false
-# -- The wall-clock scheduler ----------------------------------------
+# ── The wall-clock scheduler ────────────────────────────────────────
 # Phoenix stored cron-shaped rows for a long time but nothing ever evaluated them, so a
-# "scheduled" job was an inert row. The scheduler makes those rows real: it evaluates the
-# expression, creates a thread, and runs the prompt through the same agent loop an
+# "scheduled" job was an inert row. The scheduler makes those rows real: it evaluates
+# the expression, creates a thread, and runs the prompt through the same agent loop an
 # operator would drive. A scheduled job has no privileged path.
 [scheduler]
 # Run the scheduler loop. Off by default: a scheduled job runs unattended.
@@ -315,11 +336,11 @@ run_timeout_secs = 3600
 # that was closed for a week should not wake up and run a week of backlog.
 catch_up = false
 
-# -- The workspace directive files ----------------------------------
+# ── The workspace directive files ──────────────────────────────────
 # The brain files shape how the agent behaves. Three are injected in full on every turn
 # (SOUL.md, USER.md, AGENTS.md); the rest appear in the prompt only as an index and are
-# loaded on demand through the `load_brain_file` tool. Every file declares what it owns
-# in a `> **Owns:**` header.
+# loaded on demand through the load_brain_file tool. Every file declares what it owns
+# in a "> **Owns:**" header, which gives the evolution subsystem a routing signal.
 [brain]
 # Load the brain files into the system prompt.
 enabled = false
@@ -335,25 +356,27 @@ max_bytes_per_file = 262144
 # that already exists.
 seed_templates = true
 
-# -- The slash-command catalog --------------------------------------
+# ── The slash-command catalog ──────────────────────────────────────
 # A command is a named prompt the operator can invoke. The built-in commands are always
 # available; a user command with the same name replaces the built-in one.
 [commands]
 enabled = true
 # The command file, relative to the Phoenix state directory.
 path = "commands.toml"
-# -- The decision cache ---------------------------------------------
+
+# ── The decision cache ─────────────────────────────────────────────
 # The cache holds answers the runtime has already computed. Only deterministic,
 # side-effect-free work is eligible, and every entry carries a fingerprint of the inputs
 # it depends on, so a changed input is a miss rather than a stale answer.
 #
-# `shadow` is the default and the right first step: it does the work every time and
+# "shadow" is the default and the right first step: it does the work every time and
 # records what a cache would have served, so you can see the saving before trusting it.
-# `live` serves the recorded answer. `off` disables the cache entirely.
+# "live" serves the recorded answer. "off" disables the cache entirely.
 [decisions]
 mode = "shadow"
 capacity = 512
-# -- The messaging channels ----------------------------------------
+
+# ── The messaging channels ─────────────────────────────────────────
 # A channel is a way to reach the agent when you are not in the browser. The conversation
 # is a Phoenix thread, so the same history, tools, budget and approval rules apply.
 #
@@ -373,8 +396,8 @@ rate_per_minute = 20
 rate_burst = 5
 
 # A generic webhook channel. The request body is signed with HMAC-SHA256 and the
-# signature travels in the `X-Phoenix-Signature: sha256=<hex>` header; an unsigned
-# request is refused before the body is read.
+# signature travels in the X-Phoenix-Signature header; an unsigned request is refused
+# before the body is read.
 [channels.webhook.hook]
 enabled = false
 secret = "env:PHOENIX_WEBHOOK_SECRET"
@@ -382,17 +405,18 @@ secret = "env:PHOENIX_WEBHOOK_SECRET"
 callback_url = ""
 allowed_users = []
 respond_to = "auto"
-# -- Provider settings ---------------------------------------------
-# A long context is mostly a stable prefix � the system prompt, the brain files, the
+
+# ── The provider settings ──────────────────────────────────────────
+# A long context is mostly a stable prefix -- the system prompt, the brain files, the
 # earlier turns. A provider that caches that prefix charges for it once and a fraction
 # on every reuse, which is what makes a large context window affordable.
 #
 # The cache TTL is deliberately conservative: a longer TTL keeps the cache alive on the
 # provider's servers during idle time, which is where cache billing runs away.
 #
-# `context_window` overrides the model's window and is what the compaction thresholds
-# are measured against. `vision_model` and `generation_model` run on the same provider
-# endpoint, so no second API key is needed.
+# context_window overrides the model's window and is what the compaction thresholds are
+# measured against. vision_model and generation_model run on the same provider endpoint,
+# so no second API key is needed.
 #
 # [[providers]]
 # id = "anthropic"
@@ -404,33 +428,3 @@ respond_to = "auto"
 # context_window = 200000
 # vision_model = "claude-sonnet-4-5"
 # generation_model = ""
-# -- The hybrid retrieval ------------------------------------------
-# The memory search has two lanes: a keyword lane (FTS5, ranked by BM25) and a semantic
-# lane (the persisted embeddings, ranked by cosine). The two are fused by Reciprocal
-# Rank Fusion, which needs no score calibration between them.
-#
-# An embedding is computed once, when a memory is written, and stored with the memory. A
-# vector that is recomputed on every query is a vector that is paid for on every query.
-[memory]
-# The embedding model, recorded with every stored vector so a change of model is visible
-# rather than silently wrong.
-embedding_model = ""
-embedding_provider = ""
-retention_days = 90
-retrieval_enabled = true
-retrieval_limit = 6
-context_budget_bytes = 4096
-# -- The approval policy --------------------------------------------
-# Who answers the question "may this run?" for a call that needs an approval:
-#
-#   ask           the operator decides. This is the default.
-#   auto_session  the call is approved and the grant is remembered for the session, so
-#                 the same command shape does not ask again.
-#   auto_always   the call is approved outright.
-#
-# The policy never answers "may this run at all?": a `forbidden` execpolicy rule and a
-# denied tool are decided before this point and are terminal. The policy is also bounded
-# by `[security] max_auto_risk` � a call riskier than the ceiling is never
-# auto-approved, whatever the policy says.
-[agent]
-approval_policy = "ask"
