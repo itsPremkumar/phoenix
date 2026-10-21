@@ -7227,6 +7227,7 @@ mod tests {
                 .into(),
             ),
             requests: None,
+            delay: std::time::Duration::ZERO,
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(vec![provider], registry, None, None);

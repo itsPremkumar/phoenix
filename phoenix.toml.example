@@ -424,7 +424,7 @@ shell_allowlist = []
 
 [agent]
 max_steps = 6
-<# A single model request (including a streamed response) must finish within this many
+# A single model request (including a streamed response) must finish within this many
 # seconds; the run fails with a timeout instead of hanging.
 # request_timeout_seconds = 120
 # Stop the run after this many tool calls in a row return an error. A successful call
