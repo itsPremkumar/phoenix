@@ -220,7 +220,11 @@ pub fn router_with_extras(
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
-        .with_retention_days(config.memory.retention_days);
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        // The embedder the configuration names makes the semantic half of hybrid
+        // retrieval work; the local embedder is the fallback when none is configured.
+        .with_embedder(phoenix_memory::embedder_for(&config));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = AuthService::new(store.clone(), &config)
@@ -317,11 +321,15 @@ pub fn router_with_extras(
     .merge(routes::inventory::router())
     .merge(routes::effects::router())
     .merge(routes::contracts::router())
+    .merge(routes::batches::router())
+    .merge(routes::war_rooms::router())
+    .merge(routes::arena::router())
     .merge(routes::engines::router())
     .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
+        .merge(routes::agent_memory::router())
         .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::captures::router())
@@ -656,6 +664,7 @@ struct UsageQuery {
 /// Provider consumption: totals plus the most recent observations, optionally scoped to a run.
 async fn list_usage(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<UsageQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
@@ -666,6 +675,15 @@ async fn list_usage(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
         },
     };
+    // A usage record belongs to the run that incurred it, so the principal's own runs
+    // decide which records it may see. A record with no run is provider-level and is
+    // hidden from a user, because there is nothing to attribute it to.
+    let owned_runs = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+    if let (Some(run_id), Some(owned)) = (run_filter.as_ref(), owned_runs.as_ref()) {
+        if !owned.iter().any(|id| id == run_id) {
+            return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
+        }
+    }
     let totals = match state.store.usage_totals(run_filter.clone()).await {
         Ok(totals) => totals,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -678,6 +696,17 @@ async fn list_usage(
         Ok(records) => records,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
+    let records: Vec<_> = records
+        .into_iter()
+        .filter(|record| match &owned_runs {
+            // The machine identity sees everything.
+            None => true,
+            Some(ids) => record
+                .run_id
+                .as_ref()
+                .is_some_and(|run_id| ids.iter().any(|id| id == run_id)),
+        })
+        .collect();
     Json(json!({
         "scope": {"run_id": run_filter},
         "totals": {
@@ -722,13 +751,20 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
     }
 }
 
-async fn list_active_runs(State(state): State<AppState>) -> Response {
+async fn list_active_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the runs it owns.
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
     match state.store.list_active_runs().await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(|run| json!({
-            "id":run.id,"thread_id":run.thread_id,"state":run.state,
-            "created_at":run.created_at,"started_at":run.started_at,
-            "cancel_requested":run.cancel_requested,
-        })).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
+            .map(|run| json!({
+                "id":run.id,"thread_id":run.thread_id,"state":run.state,
+                "created_at":run.created_at,"started_at":run.started_at,
+                "cancel_requested":run.cancel_requested,
+            })).collect::<Vec<_>>()}))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -757,9 +793,21 @@ fn approval_json(row: ApprovalRow) -> Value {
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
-async fn list_pending_approvals(State(state): State<AppState>) -> Response {
+async fn list_pending_approvals(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the approvals raised against its own runs.
+    let owned = owned_ids(
+        &state,
+        &principal,
+        phoenix_storage::OwnedResource::Approvals,
+    )
+    .await;
     match state.store.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+            .map(approval_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -4433,5 +4481,154 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .contains("acceptance criteria")));
+    }
+
+    #[tokio::test]
+    async fn subagent_batches_are_created_observed_and_completed() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/subagents/batches")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"prompts":["read the sources","write the fix"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batch_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "planning");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/subagents/batches/{batch_id}/tasks"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let tasks = body["data"].as_array().expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+        let task_id = tasks[0]["id"].as_str().unwrap();
+
+        // Complete both tasks; the batch becomes completed.
+        for task in tasks.iter() {
+            let id = task["id"].as_str().unwrap();
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::patch(format!("/api/subagents/batches/{batch_id}/tasks/{id}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"state":"completed","result":"done"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let _ = task_id;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/subagents/batches")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batches = body["data"].as_array().expect("batches are listed");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0]["state"], "completed");
+        assert_eq!(batches[0]["completed"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_war_room_records_contributions_until_the_quorum_is_met() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/war-rooms")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"question":"should we ship this?","policy":"any"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let room_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "open");
+
+        // A supporting contribution meets the "any" quorum and closes the room.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/war-rooms/{room_id}/contributions"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"author":"a","stance":"supports","body":"the tests pass"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["agreed"], true);
+        assert_eq!(body["room"]["state"], "closed");
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/war-rooms/{room_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["tally"]["supports"], 1);
+        assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }
 }

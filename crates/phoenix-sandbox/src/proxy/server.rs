@@ -18,7 +18,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::matcher::{normalize_host, HostMatcher};
+use super::matcher::{normalize_host, NetworkHosts};
 
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -48,6 +48,8 @@ pub struct ProxyConfig {
     pub enabled: bool,
     /// Allowlisted destination hosts (default deny when empty).
     pub allowed_hosts: Vec<String>,
+    /// Denied destination hosts. A denial always wins over an allowance.
+    pub denied_hosts: Vec<String>,
     /// Whether loopback/private destinations are reachable directly.
     pub allow_local_binding: bool,
 }
@@ -58,6 +60,7 @@ impl ProxyConfig {
         Self {
             enabled: false,
             allowed_hosts: Vec::new(),
+            denied_hosts: Vec::new(),
             allow_local_binding: false,
         }
     }
@@ -67,7 +70,7 @@ impl ProxyConfig {
 pub struct ProxyServer {
     listener: TcpListener,
     config: ProxyConfig,
-    matcher: HostMatcher,
+    matcher: NetworkHosts,
 }
 
 /// A running proxy. Dropping the handle leaves the listener alive; call [`ProxyHandle::shutdown`]
@@ -92,7 +95,7 @@ impl ProxyHandle {
 impl ProxyServer {
     /// Bind `127.0.0.1:0` and compile the allowlist.
     pub async fn bind(config: ProxyConfig) -> Result<(Self, SocketAddr), std::io::Error> {
-        let matcher = HostMatcher::new(&config.allowed_hosts)
+        let matcher = NetworkHosts::new(&config.allowed_hosts, &config.denied_hosts)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let addr = listener.local_addr()?;
@@ -171,7 +174,7 @@ impl Denied {
 async fn handle_connection(
     mut stream: TcpStream,
     config: &ProxyConfig,
-    matcher: &HostMatcher,
+    matcher: &NetworkHosts,
 ) -> std::io::Result<()> {
     // A SOCKS5 client starts with the version byte; an HTTP client starts with a method.
     let mut first = [0u8; 1];
@@ -315,7 +318,7 @@ async fn handle_connection(
 }
 
 /// Decide whether `host` may be reached. `Ok(())` allows, `Err(denied)` denies.
-fn authorize(host: &str, config: &ProxyConfig, matcher: &HostMatcher) -> Result<(), Denied> {
+fn authorize(host: &str, config: &ProxyConfig, matcher: &NetworkHosts) -> Result<(), Denied> {
     let normalized = normalize_host(host);
     if let Ok(address) = normalized.parse::<IpAddr>() {
         if is_private(address) && !config.allow_local_binding && !matcher.allows(&normalized) {
@@ -467,7 +470,7 @@ async fn read_head_with_first(
 async fn handle_socks5(
     mut stream: TcpStream,
     config: &ProxyConfig,
-    matcher: &HostMatcher,
+    matcher: &NetworkHosts,
 ) -> std::io::Result<()> {
     if !config.enabled {
         // A disabled proxy answers the SOCKS5 greeting with "no acceptable methods".
@@ -590,6 +593,7 @@ mod tests {
         let handle = start_proxy(ProxyConfig {
             enabled: true,
             allowed_hosts: vec!["example.com".into()],
+            denied_hosts: vec![],
             allow_local_binding: false,
         })
         .await
@@ -627,6 +631,7 @@ mod tests {
         let handle = start_proxy(ProxyConfig {
             enabled: true,
             allowed_hosts: vec!["example.com".into()],
+            denied_hosts: vec![],
             allow_local_binding: false,
         })
         .await
@@ -669,6 +674,7 @@ mod tests {
         let handle = start_proxy(ProxyConfig {
             enabled: true,
             allowed_hosts: vec!["**".into()],
+            denied_hosts: vec![],
             allow_local_binding: false,
         })
         .await
@@ -719,6 +725,7 @@ mod tests {
         let handle = start_proxy(ProxyConfig {
             enabled: true,
             allowed_hosts: vec!["127.0.0.1".into()],
+            denied_hosts: vec![],
             allow_local_binding: true,
         })
         .await

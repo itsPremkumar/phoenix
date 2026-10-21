@@ -193,14 +193,25 @@ Targeted commands and results are recorded below. Counts refer to the tests in t
 | `cargo test -p phoenix-security --lib` (filesystem slice) | 72 passed |
 | `cargo test -p phoenix-tools --lib` (filesystem slice) | 76 passed |
 | `cargo test -p phoenix-cli --lib` (filesystem slice) | see the table note below |
+| `cargo check -p phoenix-cli --lib` (filesystem slice) | Pass |
 
 The filesystem slice re-ran the two owning packages end to end after the copy and directory
 tools landed: `phoenix-security` reports 72 passing tests (13 in `path::tests` plus the new
 `fs_ops::tests` and the natural-ordering cases) and `phoenix-tools` reports 76 passing tests,
-including `workspace_tools_create_directories_and_copy_bounded_trees`. The `phoenix-cli` run
-covers the new file-change rendering for `fs_mkdir` and `fs_copy`.
+including `workspace_tools_create_directories_and_copy_bounded_trees`. Both runs used an
+isolated target directory so that concurrent workspace builds in the shared directory could
+not invalidate the artifacts mid-run.
+
+The `phoenix-cli` change (publishing `fs_mkdir` and `fs_copy` as file-change items) compiles:
+`cargo check -p phoenix-cli --lib` passes. Its test binary could not be executed here. Every
+attempt to build it was terminated by the environment while several other concurrent
+workspace builds were compiling, and the host repeatedly fell below 1 GB of free memory. The
+new assertions in the CLI's item-rendering test are therefore unexecuted; rerun
+`cargo test -p phoenix-cli` on a quiet host.
 
 Workspace-wide checking initially failed on a merge artifact outside this integration: `crates/phoenix-storage/src/store.rs` contained a duplicated `(` in the migration table introduced by the concurrent OpenClaw parity merge. Removing that one stray line restored compilation; the workspace check then passed. That one-line fix is intentionally separate from the Terax slices and is called out here rather than hidden in the integration.
+
+A second stray character appeared later in the same class of artifact: `crates/phoenix-cli/src/setup.rs` carried a `<` in front of a doc comment, which made the whole `phoenix-cli` binary fail to compile. The single character was removed so the crate builds again. It is unrelated to this integration and is recorded here for the same reason.
 
 `cargo test --workspace` was attempted twice with an isolated target directory. Both attempts were terminated by the environment while compiling test binaries, with several concurrent workspace test builds competing for about 6 GB of RAM (free memory fell below 1 GB). No test binary reported a failure, but the workspace test run did not complete. The three affected crates and the direct tool integration were tested independently; rerun `cargo test --workspace` when the host is not running concurrent builds.
 

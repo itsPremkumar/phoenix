@@ -15,6 +15,7 @@ mod effects;
 mod failures;
 mod apply;
 mod auth;
+mod backup;
 mod board;
 mod cli;
 mod commands;
@@ -428,7 +429,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path) {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
@@ -449,7 +464,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        Some(cli::Command::Captures(args)) => match captures::run(args).await {            Ok(()) => Ok(()),
+        Some(cli::Command::Captures(args)) => match captures::run(args).await {
+            Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
                 std::process::exit(1);

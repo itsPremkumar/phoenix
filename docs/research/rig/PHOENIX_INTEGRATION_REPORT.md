@@ -207,18 +207,30 @@ Executed on this host:
 
 ```text
 cargo check --workspace --all-targets          # passed
-cargo test -p phoenix-models --lib             # 35 passed
+cargo test -p phoenix-models --lib             # 36 passed
 cargo test -p phoenix-config --lib             # 23 passed
-cargo test -p phoenix-agent --lib              # 59 passed
-cargo test -p phoenix-orchestrator --lib       # 43 passed
-cargo test -p phoenix-tools --lib              # 76 passed
+cargo test -p phoenix-agent --lib              # 62 passed
+cargo test -p phoenix-orchestrator --lib       # 48 passed
+cargo test -p phoenix-tools --lib              # 79 passed
 cargo test -p phoenix-api --test evolution     # 12 passed
+cargo test -p phoenix-core --doc               # passed
+cargo test -p phoenix-models --doc             # passed
+cargo test -p phoenix-agent --doc              # passed
 ```
 
+Another merge, started in this working tree by other work, left conflict markers in
+`README.md`, `docs/FEATURE_PARITY_MATRIX.md` and `crates/phoenix-cli/src/setup.rs`; the last
+one broke the build. The conflicts were resolved (keeping both sides' accurate content) and
+the workspace check passes with no exclusions. The same merge also brought two routers that
+both claimed `GET /api/memory/health`; the agent-memory handler keeps the path the
+documents describe and the engines' narrower report moved to
+`/api/memory/extraction/health`. The baseline doctest failure
+(`extern location for phoenix_core does not exist`) was a build-directory state problem and
+no longer occurs.
+
 Live provider tests, audio/video paths and OS-sandbox integration tests were not executed
-because the credentials/hardware are not available here. Doctests remain blocked by the
-pre-existing rustdoc environment failure. Two `phoenix-tools` tests failed in one run under
-heavy concurrent build load and passed on rerun; the details are in
+because the credentials/hardware are not available here. Two `phoenix-tools` tests failed in
+one run under heavy concurrent build load and passed on rerun; the details are in
 `PHOENIX_TEST_REPORT.md`, section 10.1. See that report for logs and caveats.
 
 ## 7. Rollback

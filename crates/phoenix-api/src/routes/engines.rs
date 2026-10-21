@@ -25,7 +25,9 @@ pub fn router() -> Router<AppState> {
             post(record_procedure_verdict),
         )
         .route("/api/memory/utility", get(list_utility).post(record_utility))
-        .route("/api/memory/health", get(extraction_health))
+        // The agent-memory subsystem owns `/api/memory/health`; this is the narrower
+        // automatic-capture report the memory engines keep.
+        .route("/api/memory/extraction/health", get(extraction_health))
         .route("/api/memory/beliefs", post(check_beliefs))
 }
 
@@ -115,7 +117,7 @@ pub struct UtilityQuery {
 /// The reminders that are waiting.
 async fn list_reminders(
     State(state): State<AppState>,
-    Query(query): Query<UtilityQuery>,
+    Query(_query): Query<UtilityQuery>,
 ) -> Response {
     let scope = "workspace".to_string();
     match state.store.list_prospective(&scope).await {

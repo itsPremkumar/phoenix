@@ -81,6 +81,10 @@ pub enum Command {
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Back up the whole local database.
+    Backup(DatabaseBackupArgs),
+    /// Restore the whole local database from a backup.
+    Restore(DatabaseRestoreArgs),
     /// Manage scheduled automations.
     #[command(visible_alias = "cron")]
     Automations(AutomationsArgs),
@@ -490,34 +494,246 @@ pub enum MemorySubcommand {
     Approve(MemoryProposalArgs),
     /// Reject a pending proposal.
     Reject(MemoryProposalArgs),
-    /// Write the workspace memories to a file as JSON lines.
-    Export(MemoryExportArgs),
-    /// Read memories from a JSON-lines file and store them.
+    /// List the live memory records of a scope.
+    List(MemoryListArgs),
+    /// Search the memories with hybrid retrieval.
+    Recall(MemoryRecallArgs),
+    /// Print the memory taxonomy: every type Phoenix supports and its policy.
+    Types,
+    /// Print the live record count of every memory type in a scope.
+    Overview(MemoryScopeArgs),
+    /// Record or read user preferences.
+    #[command(subcommand)]
+    Preferences(MemoryPreferenceSubcommand),
+    /// Print the knowledge-graph edges of a record.
+    Graph(MemoryIdArgs),
+    /// Print the detected contradictions in a scope.
+    Conflicts(MemoryScopeArgs),
+    /// Resolve a contradiction by keeping one record and refuting the other.
+    ResolveConflict(MemoryResolveArgs),
+    /// Run one consolidation pass over a scope.
+    Consolidate(MemoryScopeArgs),
+    /// Export the memory of a scope as JSON, for backup or migration.
+    Export(MemoryScopeArgs),
+    /// Import memory records from a JSON export.
     Import(MemoryImportArgs),
+    /// Write a checksummed backup of a scope to a file.
+    Backup(MemoryBackupArgs),
+    /// Restore a scope from a checksummed backup file.
+    Restore(MemoryRestoreArgs),
+    /// Measure the retrieval quality, latency and storage cost of the memory store.
+    Benchmark(MemoryBenchmarkArgs),
+    /// Record that a memory was used, which resets its decay.
+    Reinforce(MemoryIdArgs),
+    /// Record the outcome of following a procedure.
+    Outcome(MemoryOutcomeArgs),
+    /// Compress a thread's turns into a summary memory.
+    Summarize(MemorySummarizeArgs),
+    /// Show how much of each memory's salience has faded.
+    Decay(MemoryScopeArgs),
+    /// Report the health of the memory subsystem: what it captured, what it forgot and
+    /// what is broken.
+    Health(MemoryScopeArgs),
+    /// Plan a consolidation and review it before anything is changed.
+    Plan(MemoryScopeArgs),
+    /// List the consolidation proposals waiting for a decision.
+    Proposals(MemoryScopeArgs),
+    /// Apply or refuse a consolidation proposal.
+    Decide(MemoryDecideArgs),
+    /// Run the dreaming pass: discover the relations the memory already implies.
+    Dream(MemoryScopeArgs),
 }
 
-/// Arguments for `phoenix memory export`.
+/// The arguments of a database backup or restore.
 #[derive(Debug, Args)]
-pub struct MemoryExportArgs {
-    /// The memory scope to export.
-    #[arg(long, default_value = "workspace")]
-    pub scope: String,
-    /// The file to write. Without it the export goes to standard output.
+pub struct DatabaseBackupArgs {
+    /// The file to write the backup to. The snapshot is written next to it.
+    pub path: String,
+}
+
+/// The arguments of a database restore.
+#[derive(Debug, Args)]
+pub struct DatabaseRestoreArgs {
+    /// The backup to restore. The manifest is read next to it.
+    pub path: String,
+}
+
+/// The arguments of a consolidation decision.
+#[derive(Debug, Args)]
+pub struct MemoryDecideArgs {
+    /// The proposal to decide.
+    pub id: String,
+    /// `apply` carries the plan out; `reject` refuses it.
+    #[arg(long, default_value = "apply")]
+    pub action: String,
+    /// Why the operator accepted or refused it.
     #[arg(long)]
-    pub file: Option<PathBuf>,
-    /// The largest number of memories to export.
-    #[arg(long, default_value_t = 1000)]
+    pub note: Option<String>,
+}
+
+/// The arguments of a backup.
+#[derive(Debug, Args)]
+pub struct MemoryBackupArgs {
+    /// The file to write the backup to. Use `-` for standard output.
+    pub path: String,
+    /// The scope to back up.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of a restore.
+#[derive(Debug, Args)]
+pub struct MemoryRestoreArgs {
+    /// The backup file to read. Use `-` for standard input.
+    pub path: String,
+    /// The scope to restore into. Defaults to the scope in the backup.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of the retrieval benchmark.
+#[derive(Debug, Args)]
+pub struct MemoryBenchmarkArgs {
+    /// How many records the synthetic corpus holds.
+    #[arg(long, default_value_t = 200)]
+    pub records: usize,
+    /// How many topics the corpus is divided into.
+    #[arg(long, default_value_t = 20)]
+    pub topics: usize,
+    /// How many queries to run.
+    #[arg(long, default_value_t = 40)]
+    pub queries: usize,
+    /// The depth the recall metrics are measured at.
+    #[arg(long, default_value_t = 10)]
+    pub top_k: usize,
+    /// Whether the corpus is removed when the benchmark finishes.
+    #[arg(long, default_value_t = true)]
+    pub cleanup: bool,
+    /// Whether the full per-query detail is printed.
+    #[arg(long)]
+    pub verbose: bool,
+}
+
+/// The arguments of a procedure outcome.
+#[derive(Debug, Args)]
+pub struct MemoryOutcomeArgs {
+    /// The procedure record.
+    pub id: String,
+    /// Whether the procedure worked.
+    #[arg(long)]
+    pub success: bool,
+}
+
+/// The arguments of a thread summary.
+#[derive(Debug, Args)]
+pub struct MemorySummarizeArgs {
+    /// The thread to summarize.
+    pub thread_id: String,
+    /// The scope the summary belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// How many of the thread's most recent turns to cover.
+    #[arg(long, default_value_t = 40)]
+    pub turns: usize,
+}
+
+/// The scope and type a listing covers.
+#[derive(Debug, Args)]
+pub struct MemoryListArgs {
+    /// The scope to list. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// Restrict the listing to one memory type.
+    #[arg(long)]
+    pub memory_type: Option<String>,
+    /// The maximum number of records to print.
+    #[arg(long, default_value_t = 50)]
     pub limit: usize,
 }
 
-/// Arguments for `phoenix memory import`.
+/// The scope a command acts on.
+#[derive(Debug, Args)]
+pub struct MemoryScopeArgs {
+    /// The scope to act on. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of a hybrid recall.
+#[derive(Debug, Args)]
+pub struct MemoryRecallArgs {
+    /// The text to search for.
+    pub query: String,
+    /// The scope to search. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// Restrict the recall to one memory type.
+    #[arg(long)]
+    pub memory_type: Option<String>,
+    /// The maximum number of hits to print.
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+}
+
+/// Identifies one memory record by id.
+#[derive(Debug, Args)]
+pub struct MemoryIdArgs {
+    pub id: String,
+}
+
+/// The arguments of a conflict resolution.
+#[derive(Debug, Args)]
+pub struct MemoryResolveArgs {
+    /// The conflict id.
+    pub id: String,
+    /// The record that survives.
+    #[arg(long)]
+    pub keep: String,
+    /// The record that is refuted.
+    #[arg(long)]
+    pub refute: String,
+    /// Why the conflict was resolved.
+    #[arg(long)]
+    pub resolution: Option<String>,
+}
+
+/// The arguments of a memory import.
 #[derive(Debug, Args)]
 pub struct MemoryImportArgs {
-    /// The JSON-lines file to read. `-` reads standard input.
-    pub file: String,
-    /// The memory scope to import into.
-    #[arg(long, default_value = "workspace")]
-    pub scope: String,
+    /// The JSON file to import. Use `-` for standard input.
+    pub path: String,
+    /// The scope the imported records belong to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The preference commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryPreferenceSubcommand {
+    /// List the preferences of a scope.
+    List(MemoryScopeArgs),
+    /// Record a preference.
+    Set(MemoryPreferenceSetArgs),
+    /// Withdraw a preference.
+    Remove(MemoryIdArgs),
+}
+
+/// The arguments of a preference write.
+#[derive(Debug, Args)]
+pub struct MemoryPreferenceSetArgs {
+    /// The preference key, e.g. `response_style`.
+    pub key: String,
+    /// The preference value.
+    pub value: String,
+    /// Who the preference is about. Defaults to `user`.
+    #[arg(long, default_value = "user")]
+    pub subject: String,
+    /// The scope the preference belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// How sensitive the preference is: public, normal, private or secret.
+    #[arg(long, default_value = "normal")]
+    pub sensitivity: String,
 }
 
 #[derive(Debug, Subcommand)]

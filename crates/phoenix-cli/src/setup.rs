@@ -153,19 +153,28 @@ static PROXY: tokio::sync::OnceCell<Option<ProxyBundle>> = tokio::sync::OnceCell
 /// When `os_enforced` is active and an allowed-host list is configured, the local default-deny
 /// proxy is started (once per process) and children are pointed at it through the proxy
 /// environment.
+///
+/// The proxy's allow and deny lists are the union of the configured hosts and the
+/// `network_rule` entries of the execpolicy, so a rule the operator wrote in
+/// `rules.d` is enforced rather than merely recorded. `ignore_user_and_project` skips
+/// the user and project rule layers, exactly as `--ignore-rules` does for the
+/// per-command rules.
 pub async fn sandbox_policy_with_proxy(
     config: &Config,
+    ignore_user_and_project: bool,
 ) -> Result<(phoenix_sandbox::SandboxPolicy, Vec<(String, String)>), String> {
     let mut policy = sandbox_policy(config)?;
+    let (allowed_hosts, denied_hosts) = network_hosts(config, ignore_user_and_project)?;
     let enforce = config.security.process_sandbox == phoenix_core::ProcessSandboxMode::OsEnforced;
-    if !enforce || !policy.is_contained() || config.security.sandbox_allowed_hosts.is_empty() {
+    if !enforce || !policy.is_contained() || allowed_hosts.is_empty() {
         return Ok((policy, Vec::new()));
     }
     let bundle = PROXY
         .get_or_try_init(|| async {
             let proxy_config = phoenix_sandbox::proxy::ProxyConfig {
                 enabled: true,
-                allowed_hosts: config.security.sandbox_allowed_hosts.clone(),
+                allowed_hosts: allowed_hosts.clone(),
+                denied_hosts: denied_hosts.clone(),
                 allow_local_binding: config.security.sandbox_allow_local_binding,
             };
             let handle = phoenix_sandbox::proxy::start_proxy(proxy_config)
@@ -180,7 +189,7 @@ pub async fn sandbox_policy_with_proxy(
         })
         .await?;
     if let Some(bundle) = bundle {
-        policy.allowed_hosts = config.security.sandbox_allowed_hosts.clone();
+        policy.allowed_hosts = allowed_hosts.clone();
         policy.proxy = Some(phoenix_sandbox::ProxySettings {
             http_url: bundle.handle.http_url.clone(),
             socks_url: None,
@@ -192,6 +201,58 @@ pub async fn sandbox_policy_with_proxy(
         return Ok((policy, bundle.env.clone()));
     }
     Ok((policy, Vec::new()))
+}
+
+/// The allow and deny lists the network proxy enforces.
+///
+/// The configured hosts and the execpolicy's `network_rule` entries are merged. A
+/// `forbidden` network rule always wins over an allowance, so an operator who wrote
+/// one can be certain it is not overridden by a broader allow.
+fn network_hosts(
+    config: &Config,
+    ignore_user_and_project: bool,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    // The operator layer always applies; the user and project layers do too, because a
+    // network rule is a rule about the network rather than about one command.
+    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let dirs = phoenix_execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
+    if dirs.is_empty() {
+        return Ok((
+            config.security.sandbox_allowed_hosts.clone(),
+            Vec::new(),
+        ));
+    }
+    let loaded = phoenix_execpolicy::load_policy_from_dirs(&dirs)
+        .map_err(|error| format!("cannot load execpolicy rules: {error}"))?;
+    for warning in &loaded.warnings {
+        tracing::warn!("{warning}");
+    }
+    Ok(merge_network_hosts(
+        &config.security.sandbox_allowed_hosts,
+        &loaded.policy,
+    ))
+}
+
+/// Merge the configured hosts with the execpolicy's compiled network domains.
+///
+/// The merge is the whole point of the feature: a `network_rule` the operator wrote
+/// has to reach the proxy, and a denial has to beat an allowance.
+pub(crate) fn merge_network_hosts(
+    configured_allowed: &[String],
+    policy: &phoenix_execpolicy::Policy,
+) -> (Vec<String>, Vec<String>) {
+    let (rule_allowed, rule_denied) = policy.compiled_network_domains();
+    let mut allowed: Vec<String> = configured_allowed.to_vec();
+    for host in rule_allowed {
+        if !allowed.contains(&host) {
+            allowed.push(host);
+        }
+    }
+    let denied = rule_denied;
+    // A host that is denied is removed from the allowlist, so the two lists cannot
+    // contradict each other.
+    allowed.retain(|host| !denied.contains(host));
+    (allowed, denied)
 }
 
 /// Load the enabled declarative packages from the plugin registry.
@@ -238,7 +299,8 @@ fn load_registry_packages() -> Vec<(
     loaded
 }
 
-/// Build the guardian's approval reviewer when the operator enabled it.///
+/// Build the guardian's approval reviewer when the operator enabled it.
+///
 /// The reviewer decides approval requests before they reach an operator, exactly like the
 /// upstream guardian: an approved call runs, a rejected call is denied, and a reviewer that
 /// cannot answer denies. The decision is fail-closed.
@@ -293,13 +355,17 @@ pub async fn build_tooling(
     let (rules, _rule_warnings) = load_exec_policy(ignore_rules)?;
     let mut tool_policy = tool_policy_config(config)?;
     tool_policy.rules = rules;
-    let (sandbox_policy, sandbox_env) = sandbox_policy_with_proxy(config).await?;
+    let (sandbox_policy, sandbox_env) = sandbox_policy_with_proxy(config, ignore_rules).await?;
     tool_policy.sandbox_policy = sandbox_policy;
     tool_policy.sandbox_env = sandbox_env;
-    // Durable memory backs the `memory_read`/`memory_write` tools.
-    tool_policy.memory = Some(std::sync::Arc::new(phoenix_memory::MemoryService::new(
-        std::sync::Arc::new(store.clone()),
-    )));
+    // Durable memory backs the `memory_read`/`memory_write` tools. The embedder the
+    // configuration names makes the semantic half of hybrid retrieval work; the local
+    // embedder is the fallback when no provider is configured.
+    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        .with_embedder(phoenix_memory::embedder_for(config));
+    tool_policy.memory = Some(std::sync::Arc::new(memory));
     // The store records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
@@ -377,4 +443,44 @@ pub async fn build_tooling(
     }
     let statuses = plugin_host.statuses().to_vec();
     Ok((tools, plugin_host, statuses))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_execpolicy::{Decision, NetworkRuleProtocol};
+
+    #[test]
+    fn a_network_rule_allowance_reaches_the_proxy_allowlist() {
+        let mut policy = phoenix_execpolicy::Policy::empty();
+        policy
+            .add_network_rule(
+                "allowed.example",
+                NetworkRuleProtocol::Https,
+                Decision::Allow,
+                None,
+            )
+            .unwrap();
+        let (allowed, denied) = merge_network_hosts(&["configured.example".to_string()], &policy);
+        assert!(allowed.contains(&"configured.example".to_string()));
+        assert!(allowed.contains(&"allowed.example".to_string()));
+        assert!(denied.is_empty());
+    }
+
+    #[test]
+    fn a_network_rule_denial_reaches_the_proxy_denylist_and_beats_the_allowlist() {
+        let mut policy = phoenix_execpolicy::Policy::empty();
+        policy
+            .add_network_rule(
+                "blocked.example",
+                NetworkRuleProtocol::Https,
+                Decision::Forbidden,
+                None,
+            )
+            .unwrap();
+        // The host is also on the configured allowlist: the denial must win.
+        let (allowed, denied) = merge_network_hosts(&["blocked.example".to_string()], &policy);
+        assert!(!allowed.contains(&"blocked.example".to_string()));
+        assert_eq!(denied, vec!["blocked.example".to_string()]);
+    }
 }

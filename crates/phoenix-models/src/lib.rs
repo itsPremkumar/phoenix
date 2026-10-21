@@ -5,6 +5,7 @@ pub mod adapters;
 pub mod capabilities;
 pub mod capture;
 pub mod circuit;
+pub mod embeddings;
 pub mod images;
 pub mod mixture;
 pub mod provider;
@@ -25,6 +26,10 @@ pub use capture::{
     TeeCaptureSink,
 };
 pub use circuit::CircuitBreaker;
+pub use embeddings::{
+    build_embedder, Embedder, EmbedderConfig, GeminiEmbedder, OllamaEmbedder,
+    OpenAiCompatibleEmbedder,
+};
 pub use images::{GeneratedImage, ImageRequest, ImageResponse};
 pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};

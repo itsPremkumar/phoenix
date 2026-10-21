@@ -20,7 +20,11 @@ const POOL_SIZE: usize = 4;
 
 /// Column list of `memory_items`. Every insert path shares it so the schema cannot drift
 /// between a direct write and an approved pending proposal.
-const MEMORY_ITEM_COLUMNS: &str = "id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata";
+///
+/// The typed-record columns (migration 0027) live in the same table on purpose: Phoenix
+/// keeps one record store for agent memory, so a record cannot be half-written to the flat
+/// note store and half to the typed store.
+pub(crate) const MEMORY_ITEM_COLUMNS: &str = "id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata, memory_key, provenance, state, importance, uncertainty, valid_from, valid_to, observed_at, accessed_at, access_count, embedding, embedding_dim, embedding_model, affect_valence, affect_arousal, success_count, failure_count, last_reinforced_at";
 
 /// Embedded migration scripts. Each tuple is (name, sql).
 const MIGRATIONS: &[(&str, &str)] = &[
@@ -156,6 +160,34 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0033_rsi_predictions",
         include_str!("../../../migrations/0033_rsi_predictions.sql"),
     ),
+    (
+        "0034_subagent_batches",
+        include_str!("../../../migrations/0034_subagent_batches.sql"),
+    ),
+    (
+        "0034_subagent_batches",
+        include_str!("../../../migrations/0034_subagent_batches.sql"),
+    ),
+    (
+        "0035_war_rooms",
+        include_str!("../../../migrations/0035_war_rooms.sql"),
+    ),
+    (
+        "0040_typed_agent_memory",
+        include_str!("../../../migrations/0040_typed_agent_memory.sql"),
+    ),
+    (
+        "0041_memory_evolution",
+        include_str!("../../../migrations/0041_memory_evolution.sql"),
+    ),
+    (
+        "0042_owner_scope_runs",
+        include_str!("../../../migrations/0042_owner_scope_runs.sql"),
+    ),
+    (
+        "0043_consolidation_proposals",
+        include_str!("../../../migrations/0043_consolidation_proposals.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -212,6 +244,15 @@ impl Pool {
     }
 
     fn migrate(conn: &mut Connection) -> Result<()> {
+        Self::migrate_to_version(conn, None)
+    }
+
+    /// Apply the migrations, optionally stopping at a version.
+    ///
+    /// `Some(version)` applies the migrations up to and including that version and
+    /// stops. This is how an old database is reproduced for the upgrade tests, and it
+    /// is the tool an operator uses to pin an installation to a schema version.
+    fn migrate_to_version(conn: &mut Connection, stop_at: Option<i64>) -> Result<()> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
@@ -239,9 +280,17 @@ impl Pool {
                 row.get::<_, i64>(0)
             })
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-        for (name, sql) in MIGRATIONS.iter() {
+        for (idx, (name, sql)) in MIGRATIONS.iter().enumerate() {
             if applied.contains(*name) {
                 continue;
+            }
+            // The stop is a *position* in the list, which is how an old schema is reproduced
+            // for the upgrade tests. The recorded version is a separate, monotonic counter, so
+            // an inserted migration never collides with a version that is already recorded.
+            if let Some(stop) = stop_at {
+                if (idx as i64) + 1 > stop {
+                    break;
+                }
             }
             conn.execute_batch(sql)
                 .map_err(|e| PhoenixError::Storage(format!("migration {} failed: {}", name, e)))?;
@@ -263,6 +312,31 @@ pub struct Store {
 }
 
 impl Store {
+    /// Create a database and bring it up to a schema version.
+    ///
+    /// `version` stops the migration at that point. This is how the upgrade tests
+    /// reproduce a database that an older Phoenix would have left behind.
+    pub fn new_at_version(path: &Path, version: i64) -> Result<Self> {
+        let mut conns = Vec::with_capacity(POOL_SIZE);
+        for _ in 0..POOL_SIZE {
+            let conn = Connection::open(path).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conn.pragma_update(None, "journal_mode", "WAL")
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conn.pragma_update(None, "busy_timeout", "5000")
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conn.pragma_update(None, "foreign_keys", "ON")
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            conns.push(Mutex::new(conn));
+        }
+        Pool::migrate_to_version(&mut conns[0].lock(), Some(version))?;
+        Ok(Self {
+            pool: Arc::new(Pool {
+                conns,
+                idx: AtomicUsize::new(0),
+            }),
+        })
+    }
+
     pub fn new(path: &Path) -> Result<Self> {
         Ok(Self {
             pool: Arc::new(Pool::new(path)?),
@@ -281,6 +355,62 @@ impl Store {
                         "SQLite health probe returned an unexpected value".into(),
                     ));
                 }
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Execute one statement against the database.
+    ///
+    /// This is the maintenance escape hatch. It exists for two honest reasons: writing
+    /// to a database that is still at an older schema version before it is upgraded,
+    /// and repairing a database by hand after a bad migration. It is not part of the
+    /// ordinary application API, and the caller is responsible for the statement being
+    /// correct.
+    pub async fn execute_statement(&self, sql: &str) -> Result<usize> {
+        let pool = self.pool.clone();
+        let sql = sql.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .execute(&sql, [])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The highest migration this database has been brought to.
+    pub async fn schema_version(&self) -> Result<i64> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                c.query_row(
+                    "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Write a consistent snapshot of the database to a file.
+    ///
+    /// `VACUUM INTO` is the only safe way to copy a WAL database while it is open: a
+    /// plain file copy misses the commits that live in the write-ahead sidecar.
+    pub async fn vacuum_into(&self, target: &std::path::Path) -> Result<()> {
+        let pool = self.pool.clone();
+        let target = target.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                c.execute("VACUUM INTO ?1", rusqlite::params![target.to_string_lossy()])
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
         })
@@ -541,7 +671,11 @@ impl Store {
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 tx.execute(
-                    "INSERT INTO runs (id, thread_id, parent_run_id, state, input, created_at) VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))",
+                    // A run belongs to whoever owns its thread. The owner is inherited
+                    // at write time so that no path can create an unowned run.
+                    "INSERT INTO runs (id, thread_id, parent_run_id, state, input, created_at, owner_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'),
+                             COALESCE((SELECT owner_id FROM threads WHERE id = ?2), '__legacy__'))",
                     params![id.to_string(), thread_id.to_string(), parent_run_id.map(|parent| parent.to_string()), RunState::Created.as_str(), input],
                 )
                 .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -625,7 +759,7 @@ impl Store {
                     }
                     existing_id
                 } else {
-                    tx.execute("INSERT INTO approvals (id, run_id, thread_id, call_id, tool, args_json, argument_digest, args_redacted, risk, reason, state, created_at_rfc3339, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8, ?9, 'pending', ?10, ?11)", params![id.to_string(), run_id.to_string(), thread_id.to_string(), call_id, tool, args_json, argument_digest, risk, reason, chrono::Utc::now().to_rfc3339(), expires_at]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    tx.execute("INSERT INTO approvals (id, run_id, thread_id, call_id, tool, args_json, argument_digest, args_redacted, risk, reason, state, created_at_rfc3339, expires_at, owner_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '{}', ?8, ?9, 'pending', ?10, ?11, COALESCE((SELECT owner_id FROM runs WHERE id = ?2), '__legacy__'))", params![id.to_string(), run_id.to_string(), thread_id.to_string(), call_id, tool, args_json, argument_digest, risk, reason, chrono::Utc::now().to_rfc3339(), expires_at]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                     append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "approval.requested".into(), severity: Severity::Warn.as_str().into(), message: "Tool call is waiting for operator approval".into(), payload: serde_json::json!({"approval_id":id.to_string(),"tool":tool,"call_id":call_id,"risk":risk,"reason":reason,"argument_digest":argument_digest,"expires_at":expires_at}).to_string(), created_at: chrono::Utc::now().to_rfc3339() })?;
                     tx.execute("UPDATE runs SET state = 'awaiting_approval', checkpoint = ?1, updated_at = datetime('now') WHERE id = ?2 AND state = 'running'", params![checkpoint_json,run_id.to_string()]).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                     append_event_in_conn(&tx, &EventRow { id: EventId::new().to_string(), run_id: run_id.to_string(), seq: 0, kind: "run.state_changed".into(), severity: Severity::Info.as_str().into(), message: "Run is awaiting a tool approval".into(), payload: serde_json::json!({"from":"running","to":"awaiting_approval"}).to_string(), created_at: chrono::Utc::now().to_rfc3339() })?;
@@ -3250,31 +3384,12 @@ impl Store {
         let now = chrono::Utc::now().to_rfc3339();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                let sql = "SELECT id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata FROM memory_items WHERE (content LIKE ?1 ESCAPE '\\' OR summary LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') AND (?2 IS NULL OR scope = ?2) AND (expires_at IS NULL OR julianday(expires_at) > julianday(?3)) AND superseded_by IS NULL ORDER BY salience DESC, updated_at DESC LIMIT ?4";
+                let sql = format!("SELECT {MEMORY_ITEM_COLUMNS} FROM memory_items WHERE (content LIKE ?1 ESCAPE '\\' OR summary LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') AND (?2 IS NULL OR scope = ?2) AND (expires_at IS NULL OR julianday(expires_at) > julianday(?3)) AND superseded_by IS NULL AND state = 'active' ORDER BY salience DESC, updated_at DESC LIMIT ?4");
                 let like = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-                let mut stmt = c.prepare(sql).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let mut stmt = c.prepare(&sql).map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = stmt
                     .query_map(params![like, scope, now, limit.clamp(1, 500) as i64], |row| {
-                        Ok(MemoryRow {
-                            id: row.get(0)?,
-                            kind: row.get(1)?,
-                            scope: row.get(2)?,
-                            workspace: row.get(3)?,
-                            agent_id: row.get(4)?,
-                            content: row.get(5)?,
-                            summary: row.get(6)?,
-                            source_kind: row.get(7)?,
-                            source_ref: row.get(8)?,
-                            confidence: row.get(9)?,
-                            salience: row.get(10)?,
-                            tags: row.get(11)?,
-                            created_at: row.get(12)?,
-                            updated_at: row.get(13)?,
-                            expires_at: row.get(14)?,
-                            content_hash: row.get(15)?,
-                            superseded_by: row.get(16)?,
-                            metadata: row.get(17)?,
-                        })
+                        MemoryRow::from_row(row)
                     })
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| PhoenixError::Storage(e.to_string()))
@@ -3289,20 +3404,10 @@ impl Store {
         let id = id.to_string();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                c.query_row(
-                    "SELECT id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata FROM memory_items WHERE id = ?1",
-                    params![id],
-                    |row| Ok(MemoryRow {
-                        id: row.get(0)?, kind: row.get(1)?, scope: row.get(2)?,
-                        workspace: row.get(3)?, agent_id: row.get(4)?, content: row.get(5)?,
-                        summary: row.get(6)?, source_kind: row.get(7)?, source_ref: row.get(8)?,
-                        confidence: row.get(9)?, salience: row.get(10)?, tags: row.get(11)?,
-                        created_at: row.get(12)?, updated_at: row.get(13)?, expires_at: row.get(14)?,
-                        content_hash: row.get(15)?, superseded_by: row.get(16)?, metadata: row.get(17)?,
-                    }),
-                )
-                .optional()
-                .map_err(|e| PhoenixError::Storage(e.to_string()))
+                let sql = format!("SELECT {MEMORY_ITEM_COLUMNS} FROM memory_items WHERE id = ?1");
+                c.query_row(&sql, params![id], |row| MemoryRow::from_row(row))
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))
             })
         })
         .await
@@ -3340,7 +3445,7 @@ impl Store {
             .join(" OR ");
         let limit_parameter = terms.len() + 3;
         let sql = format!(
-            "SELECT id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata FROM memory_items WHERE ({predicates}) AND (?1 IS NULL OR scope = ?1) AND (expires_at IS NULL OR julianday(expires_at) > julianday(?2)) AND superseded_by IS NULL ORDER BY salience DESC, updated_at DESC LIMIT ?{limit_parameter}"
+            "SELECT {MEMORY_ITEM_COLUMNS} FROM memory_items WHERE ({predicates}) AND (?1 IS NULL OR scope = ?1) AND (expires_at IS NULL OR julianday(expires_at) > julianday(?2)) AND superseded_by IS NULL AND state = 'active' ORDER BY salience DESC, updated_at DESC LIMIT ?{limit_parameter}"
         );
         let mut values = Vec::with_capacity(terms.len() + 3);
         values.push(scope.map_or(SqlValue::Null, |scope| SqlValue::Text(scope.into())));
@@ -3363,28 +3468,7 @@ impl Store {
                     .prepare(&sql)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(params_from_iter(values.iter()), |row| {
-                        Ok(MemoryRow {
-                            id: row.get(0)?,
-                            kind: row.get(1)?,
-                            scope: row.get(2)?,
-                            workspace: row.get(3)?,
-                            agent_id: row.get(4)?,
-                            content: row.get(5)?,
-                            summary: row.get(6)?,
-                            source_kind: row.get(7)?,
-                            source_ref: row.get(8)?,
-                            confidence: row.get(9)?,
-                            salience: row.get(10)?,
-                            tags: row.get(11)?,
-                            created_at: row.get(12)?,
-                            updated_at: row.get(13)?,
-                            expires_at: row.get(14)?,
-                            content_hash: row.get(15)?,
-                            superseded_by: row.get(16)?,
-                            metadata: row.get(17)?,
-                        })
-                    })
+                    .query_map(params_from_iter(values.iter()), |row| MemoryRow::from_row(row))
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -3648,11 +3732,11 @@ impl Store {
 
 /// Insert one memory row. Shared by the direct write path and the approval path so both
 /// always write the same columns.
-fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -> Result<()> {
+pub(crate) fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -> Result<()> {
     connection
         .execute(
             &format!(
-                "INSERT INTO memory_items ({MEMORY_ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+                "INSERT INTO memory_items ({MEMORY_ITEM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)"
             ),
             params![
                 item.id,
@@ -3673,6 +3757,27 @@ fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -> Result<()
                 item.content_hash,
                 item.superseded_by,
                 item.metadata,
+                item.memory_key,
+                // `provenance` and `state` are NOT NULL in the schema; a record written
+                // through the legacy path simply has neither, so the neutral defaults
+                // are substituted here rather than at every call site.
+                item.provenance.as_deref().unwrap_or("{}"),
+                item.state.as_deref().unwrap_or("active"),
+                item.importance,
+                item.uncertainty,
+                item.valid_from,
+                item.valid_to,
+                item.observed_at,
+                item.accessed_at,
+                item.access_count,
+                item.embedding,
+                item.embedding_dim,
+                item.embedding_model,
+                item.affect_valence,
+                item.affect_arousal,
+                item.success_count,
+                item.failure_count,
+                item.last_reinforced_at,
             ],
         )
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -4126,6 +4231,139 @@ pub struct MemoryRow {
     pub content_hash: Option<String>,
     pub superseded_by: Option<String>,
     pub metadata: Option<String>,
+    /// A stable key inside the scope. A keyed record is updated in place rather than
+    /// duplicated, which is what makes working memory and preferences behave.
+    pub memory_key: Option<String>,
+    /// The chain of sources that produced the record, as JSON.
+    pub provenance: Option<String>,
+    /// `active` | `superseded` | `refuted` | `expired` | `deleted`.
+    pub state: Option<String>,
+    /// How much the record matters, independent of how relevant it happens to be now.
+    pub importance: f64,
+    /// How unsure the system is about the record, in `[0, 1]`.
+    pub uncertainty: f64,
+    /// When the record started being true.
+    pub valid_from: Option<String>,
+    /// When the record stopped being true.
+    pub valid_to: Option<String>,
+    /// When the system learned the record.
+    pub observed_at: Option<String>,
+    /// The last time the record was retrieved.
+    pub accessed_at: Option<String>,
+    /// How often the record has been retrieved.
+    pub access_count: i64,
+    /// The vector used by the semantic half of hybrid retrieval, as little-endian `f32`s.
+    pub embedding: Option<Vec<u8>>,
+    pub embedding_dim: Option<i64>,
+    pub embedding_model: Option<String>,
+    /// The emotional tone of the record, in `[-1, 1]`. Negative is unpleasant.
+    pub affect_valence: f64,
+    /// How strongly the record is felt, in `[0, 1]`.
+    pub affect_arousal: f64,
+    /// How many times a procedure was followed successfully.
+    pub success_count: i64,
+    /// How many times a procedure was followed unsuccessfully.
+    pub failure_count: i64,
+    /// When the record was last used. This resets its decay.
+    pub last_reinforced_at: Option<String>,
+}
+
+impl MemoryRow {
+    /// A minimal record with the typed-record defaults applied.
+    ///
+    /// Callers set the fields they care about; everything else keeps the neutral default
+    /// so a partially built record is still a valid row.
+    pub fn new(
+        id: impl Into<String>,
+        kind: impl Into<String>,
+        scope: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        let now = chrono::Utc::now().to_rfc3339();
+        MemoryRow {
+            id: id.into(),
+            kind: kind.into(),
+            scope: scope.into(),
+            workspace: None,
+            agent_id: None,
+            content: content.into(),
+            summary: None,
+            source_kind: None,
+            source_ref: None,
+            confidence: 0.5,
+            salience: 0.5,
+            tags: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+            expires_at: None,
+            content_hash: None,
+            superseded_by: None,
+            metadata: None,
+            memory_key: None,
+            provenance: None,
+            state: Some("active".into()),
+            importance: 0.5,
+            uncertainty: 0.5,
+            valid_from: None,
+            valid_to: None,
+            observed_at: None,
+            accessed_at: None,
+            access_count: 0,
+            embedding: None,
+            embedding_dim: None,
+            embedding_model: None,
+            affect_valence: 0.0,
+            affect_arousal: 0.0,
+            success_count: 0,
+            failure_count: 0,
+            last_reinforced_at: None,
+        }
+    }
+
+    /// Read one `memory_items` row by column name.
+    ///
+    /// Named access keeps the mapping in one place: the column list is long and a
+    /// positional `row.get(n)` would silently mis-read the record if the list ever moved.
+    pub fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(MemoryRow {
+            id: row.get("id")?,
+            kind: row.get("kind")?,
+            scope: row.get("scope")?,
+            workspace: row.get("workspace")?,
+            agent_id: row.get("agent_id")?,
+            content: row.get("content")?,
+            summary: row.get("summary")?,
+            source_kind: row.get("source_kind")?,
+            source_ref: row.get("source_ref")?,
+            confidence: row.get("confidence")?,
+            salience: row.get("salience")?,
+            tags: row.get("tags")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+            expires_at: row.get("expires_at")?,
+            content_hash: row.get("content_hash")?,
+            superseded_by: row.get("superseded_by")?,
+            metadata: row.get("metadata")?,
+            memory_key: row.get("memory_key")?,
+            provenance: row.get("provenance")?,
+            state: row.get("state")?,
+            importance: row.get("importance")?,
+            uncertainty: row.get("uncertainty")?,
+            valid_from: row.get("valid_from")?,
+            valid_to: row.get("valid_to")?,
+            observed_at: row.get("observed_at")?,
+            accessed_at: row.get("accessed_at")?,
+            access_count: row.get("access_count")?,
+            embedding: row.get("embedding")?,
+            embedding_dim: row.get("embedding_dim")?,
+            embedding_model: row.get("embedding_model")?,
+            affect_valence: row.get("affect_valence")?,
+            affect_arousal: row.get("affect_arousal")?,
+            success_count: row.get("success_count")?,
+            failure_count: row.get("failure_count")?,
+            last_reinforced_at: row.get("last_reinforced_at")?,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4507,27 +4745,12 @@ mod tests {
     }
 
     fn memory_row(id: &str, content: &str) -> MemoryRow {
-        let now = Utc::now().to_rfc3339();
-        MemoryRow {
-            id: id.into(),
-            kind: "semantic".into(),
-            scope: "workspace".into(),
-            workspace: Some("main".into()),
-            agent_id: None,
-            content: content.into(),
-            summary: None,
-            source_kind: Some("test".into()),
-            source_ref: None,
-            confidence: 0.8,
-            salience: 0.8,
-            tags: String::new(),
-            created_at: now.clone(),
-            updated_at: now,
-            expires_at: None,
-            content_hash: None,
-            superseded_by: None,
-            metadata: None,
-        }
+        let mut row = MemoryRow::new(id, "semantic", "workspace", content);
+        row.workspace = Some("main".into());
+        row.source_kind = Some("test".into());
+        row.confidence = 0.8;
+        row.salience = 0.8;
+        row
     }
 
     fn test_task(id: TaskId, goal_id: GoalId, title: &str) -> TaskRow {
@@ -6044,26 +6267,12 @@ mod tests {
     #[tokio::test]
     async fn memory_search_by_keyword() {
         let store = memory_store().await;
-        let item = MemoryRow {
-            id: MemoryId::new().to_string(),
-            kind: "semantic".into(),
-            scope: "workspace".into(),
-            workspace: Some("main".into()),
-            agent_id: None,
-            content: "Important details about the project architecture".into(),
-            summary: Some("architecture notes".into()),
-            source_kind: Some("conversation".into()),
-            source_ref: None,
-            confidence: 0.9,
-            salience: 1.0,
-            tags: "rust,design".into(),
-            created_at: Utc::now().to_rfc3339(),
-            updated_at: Utc::now().to_rfc3339(),
-            expires_at: None,
-            content_hash: None,
-            superseded_by: None,
-            metadata: None,
-        };
+        let mut item = memory_row(&MemoryId::new().to_string(), "Important details about the project architecture");
+        item.summary = Some("architecture notes".into());
+        item.source_kind = Some("conversation".into());
+        item.confidence = 0.9;
+        item.salience = 1.0;
+        item.tags = "rust,design".into();
         store.insert_memory(&item).await.unwrap();
         let results = store.search_memory("architecture", None, 10).await.unwrap();
         assert_eq!(results.len(), 1);

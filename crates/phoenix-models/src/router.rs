@@ -767,6 +767,8 @@ mod tests {
     use phoenix_core::{Capabilities, CapabilityState, FinishReason, Message, ProviderKind};
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    use crate::types::ChatChunk;
+
     struct EchoProvider {
         id: String,
         should_fail: std::sync::atomic::AtomicBool,
@@ -952,6 +954,92 @@ mod tests {
         let req = ChatRequest::new("m1", vec![]);
         assert!(router.complete(&req).await.is_err());
         assert_eq!(backup.complete_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// A provider whose stream can be made to fail, so the streaming fallback path can
+    /// be exercised without a network.
+    struct StreamProvider {
+        id: String,
+        stream_calls: AtomicU32,
+        fail_stream: std::sync::atomic::AtomicBool,
+    }
+
+    impl StreamProvider {
+        fn new(id: &str) -> Self {
+            Self {
+                id: id.into(),
+                stream_calls: AtomicU32::new(0),
+                fail_stream: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ChatProvider for StreamProvider {
+        fn id(&self) -> &str {
+            &self.id
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _req: &ChatRequest) -> PResult<ChatResponse> {
+            Err(PhoenixError::Internal("the stream path must not be used".into()))
+        }
+        async fn stream(&self, _req: ChatRequest) -> PResult<ChatStream> {
+            self.stream_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_stream.load(Ordering::SeqCst) {
+                return Err(PhoenixError::provider(&self.id, "the stream could not be opened"));
+            }
+            Ok(Box::pin(futures_util::stream::iter(vec![
+                Ok(ChatChunk {
+                    delta_text: format!("streamed by {}", self.id),
+                    ..Default::default()
+                }),
+            ])))
+        }
+        async fn list_models(&self) -> PResult<Vec<UpstreamModel>> {
+            Ok(vec![])
+        }
+        async fn embeddings(&self, _model: &str, _texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+            Ok(vec![])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_configured_fallback_serves_a_stream_when_the_primary_cannot_open_it() {
+        let mut cfg = test_config();
+        cfg.providers.push(ProviderConfig {
+            id: "backup".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        cfg.models.push(ModelConfig {
+            id: "m2".into(),
+            provider: "backup".into(),
+            model: "upstream-m2".into(),
+            ..Default::default()
+        });
+        cfg.models[0].fallbacks = vec!["m2".into()];
+        let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let primary = Arc::new(StreamProvider::new("echo"));
+        primary.fail_stream.store(true, Ordering::SeqCst);
+        let backup = Arc::new(StreamProvider::new("backup"));
+        let router = ModelRouter::new(vec![primary.clone(), backup.clone()], reg, None, None);
+
+        let (mut stream, trace) = router
+            .stream_traced(ChatRequest::new("m1", vec![]), None)
+            .await
+            .expect("the configured fallback opens the stream");
+        assert!(trace.fallback_used);
+        assert_eq!(trace.served_model.as_deref(), Some("m2"));
+        assert_eq!(primary.stream_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backup.stream_calls.load(Ordering::SeqCst), 1);
+        let mut text = String::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.expect("the fallback stream must not fail");
+            text.push_str(&chunk.delta_text);
+        }
+        assert_eq!(text, "streamed by backup");
     }
 
     #[tokio::test]
