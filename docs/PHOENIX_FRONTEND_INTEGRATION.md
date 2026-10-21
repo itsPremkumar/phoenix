@@ -140,6 +140,27 @@ client reads. A tool result is filed against the call it answers and kept out
 of the transcript: a tool output is not an answer, and the UI shows it as a
 tool receipt.
 
+### The two paths the merge doubled
+
+The upstream merge that brought the parity branch into `main` left the
+router with routes declared twice, and a route declared twice is not a
+warning — axum refuses to build a router that has one, and the server dies
+with it. Six paths were affected, and the runtime could not start at all
+until they were settled:
+
+| Path | Now | Why |
+| --- | --- | --- |
+| `/api/jobs` | `/api/jobs` (the contract's jobs) | the scheduler's own tracker is a different thing and is served at `/api/scheduler/jobs` |
+| `/api/scheduler/jobs` | the scheduler's job tracker | the old inline route, renamed for what it is |
+| `/api/memory/health` | `/api/memory/health` (the memory system's report) | the extraction engine's health is a different question |
+| `/api/memory/extraction/health` | the extraction engine's health | the old route, renamed for what it is |
+
+Four routers were also merged into the transport twice. Each is merged once
+now. None of the handlers changed; only the paths and the merges did.
+
+The UI reads none of these paths directly, so the renames cost the UI
+nothing.
+
 ## What is connected
 
 `apps/frontend/scripts/phoenix-coverage.mjs` reads the paths the UI's
