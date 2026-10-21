@@ -317,6 +317,7 @@ pub fn router_with_extras(
     .merge(routes::inventory::router())
     .merge(routes::effects::router())
     .merge(routes::contracts::router())
+    .merge(routes::batches::router())
     .merge(routes::engines::router())
     .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
@@ -4431,5 +4432,87 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .contains("acceptance criteria")));
+    }
+
+    #[tokio::test]
+    async fn subagent_batches_are_created_observed_and_completed() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/subagents/batches")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"prompts":["read the sources","write the fix"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batch_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "planning");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/subagents/batches/{batch_id}/tasks"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let tasks = body["data"].as_array().expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+        let task_id = tasks[0]["id"].as_str().unwrap();
+
+        // Complete both tasks; the batch becomes completed.
+        for task in tasks.iter() {
+            let id = task["id"].as_str().unwrap();
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::patch(format!("/api/subagents/batches/{batch_id}/tasks/{id}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"state":"completed","result":"done"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let _ = task_id;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/subagents/batches")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batches = body["data"].as_array().expect("batches are listed");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0]["state"], "completed");
+        assert_eq!(batches[0]["completed"], 2);
     }
 }

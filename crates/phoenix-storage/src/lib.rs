@@ -2,6 +2,7 @@ pub mod artifacts;
 pub mod audit;
 pub mod audit_recorder;
 pub mod automations;
+pub mod batches;
 pub mod board;
 pub mod capability;
 pub mod cognitive;
