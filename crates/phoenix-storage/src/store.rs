@@ -165,10 +165,6 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0034_subagent_batches.sql"),
     ),
     (
-        "0034_subagent_batches",
-        include_str!("../../../migrations/0034_subagent_batches.sql"),
-    ),
-    (
         "0035_war_rooms",
         include_str!("../../../migrations/0035_war_rooms.sql"),
     ),
