@@ -29,6 +29,7 @@ mod memory;
 mod models;
 mod plugins;
 mod queue;
+mod repair;
 mod sandbox;
 mod serve;
 mod setup;
@@ -37,6 +38,7 @@ mod threads;
 mod trace;
 mod tui;
 mod usage;
+mod usage_dashboard;
 mod watch;
 mod worktree;
 
@@ -434,6 +436,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Brain(args)) => match brain::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Usage(args)) => match usage_dashboard::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

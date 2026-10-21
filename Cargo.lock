@@ -1942,6 +1942,7 @@ dependencies = [
  "phoenix-identity",
  "phoenix-memory",
  "phoenix-models",
+ "phoenix-observability",
  "phoenix-orchestrator",
  "phoenix-plugins",
  "phoenix-runtime",
@@ -2290,6 +2291,7 @@ dependencies = [
 name = "phoenix-observability"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "parking_lot",
  "phoenix-core",
  "reqwest",

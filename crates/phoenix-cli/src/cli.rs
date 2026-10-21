@@ -89,10 +89,23 @@ pub enum Command {
     Feedback(FeedbackArgs),
     /// Inspect and drive the messaging channels.
     Channels(ChannelArgs),
+    /// Report the token and cost usage.
+    Usage(UsageArgs),
     /// Run the lightweight terminal interface.
     Tui,
 }
 
+
+/// Arguments for `phoenix usage`.
+#[derive(Debug, Args)]
+pub struct UsageArgs {
+    /// The period to report: today, week, month or all.
+    #[arg(long, default_value = "week")]
+    pub period: String,
+    /// Print the raw JSON instead of a table.
+    #[arg(long)]
+    pub json: bool,
+}
 /// Arguments for `phoenix channels`.
 #[derive(Debug, Args)]
 pub struct ChannelArgs {
@@ -952,6 +965,13 @@ pub struct DoctorArgs {
     /// Emit a redacted, machine-readable JSON report.
     #[arg(long)]
     pub json: bool,
+    /// Repair the state the runtime can repair: a stuck scheduled job, a stale memory
+    /// index, an orphaned side effect.
+    #[arg(long)]
+    pub fix: bool,
+    /// Confirm a destructive repair. A repair that can lose data asks for it.
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Args)]

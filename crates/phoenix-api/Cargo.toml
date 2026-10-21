@@ -23,6 +23,7 @@ phoenix-plugins.workspace = true
 phoenix-skills.workspace = true
 phoenix-memory.workspace = true
 phoenix-orchestrator.workspace = true
+phoenix-observability.workspace = true
 phoenix-runtime.workspace = true
 phoenix-security.workspace = true
 phoenix-storage.workspace = true

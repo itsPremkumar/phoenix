@@ -18,6 +18,7 @@ pub mod queue;
 pub mod skills;
 pub mod store;
 pub mod threads;
+pub mod usage;
 pub mod workflow;
 pub mod workforce;
 pub mod workforce_surface;
@@ -57,6 +58,7 @@ pub use store::{
     TaskClaim, TaskDependencyResult, TaskEventRow, TaskReviewDecision, TaskRoute,
     TaskRouteCondition, TaskRow, ThreadRow, UsageRecord, UsageTotals,
 };
+pub use usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
