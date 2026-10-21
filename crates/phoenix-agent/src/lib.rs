@@ -933,6 +933,262 @@ impl AgentRunner {
         }
     }
 
+    /// Read the context window archive back.
+    ///
+    /// The archive is the model's own record of the windows it has been through. These
+    /// three tools are how it consults that record: the list of windows, one window read
+    /// verbatim, and a search across every window.
+    ///
+    /// They are read-only and they never leave the thread they belong to, so a window
+    /// cannot be read across threads by accident.
+    async fn resolve_context_archive(&self, call: &ToolCall, thread_id: ThreadId) -> ToolOutcome {
+        let finish = |output: ToolOutput| ToolOutcome {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            decision: ToolDecision::Allow,
+            approval: ApprovalState::NotRequired,
+            result: ToolCallResult::Output {
+                output: output.truncate_to(16 * 1024),
+                patch_delta: None,
+            },
+        };
+        let Some(object) = call.arguments.as_object() else {
+            return finish(ToolOutput::error(
+                "context archive arguments must be a JSON object",
+            ));
+        };
+        // The archive is optional, and the model may not read it back when the operator
+        // has switched it off. The check lives here rather than in the dispatcher, so
+        // there is one place that decides whether the archive is readable.
+        if !self.config.agent.context_archive.enabled
+            || !self.config.agent.context_archive.retrieve_enabled
+        {
+            return finish(ToolOutput::error(
+                "the context window archive is not enabled for this installation",
+            ));
+        }
+        let thread = thread_id.to_string();
+        match call.name.as_str() {
+            "context_history" => {
+                let limit = object
+                    .get("limit")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(20)
+                    .clamp(1, 200);
+                let windows = match self.store.list_context_windows(&thread, limit).await {
+                    Ok(windows) => windows,
+                    Err(error) => return finish(ToolOutput::error(error.public_message())),
+                };
+                if windows.is_empty() {
+                    return finish(ToolOutput::ok(
+                        "No context windows have been archived for this thread yet.",
+                    ));
+                }
+                // The list reads oldest first: the order is the information.
+                let mut windows = windows;
+                windows.reverse();
+                let mut rendered = Vec::with_capacity(windows.len());
+                for window in &windows {
+                    rendered.push(format!(
+                        "window {} ({}): {} message(s), {} byte(s), archived {}\n  request: {}\n  summary: {}",
+                        window.seq,
+                        window.reason,
+                        window.message_count,
+                        window.bytes,
+                        window.created_at,
+                        if window.prompt.is_empty() {
+                            "(none)"
+                        } else {
+                            &window.prompt
+                        },
+                        if window.summary.is_empty() {
+                            "(none)"
+                        } else {
+                            &window.summary
+                        },
+                    ));
+                }
+                let structured = json!({
+                    "windows": windows
+                        .iter()
+                        .map(|window| json!({
+                            "seq": window.seq,
+                            "reason": window.reason,
+                            "message_count": window.message_count,
+                            "bytes": window.bytes,
+                            "prompt": window.prompt,
+                            "summary": window.summary,
+                            "created_at": window.created_at,
+                        }))
+                        .collect::<Vec<_>>(),
+                });
+                finish(ToolOutput::ok(rendered.join("\n")).with_structured(structured))
+            }
+            "context_window_read" => {
+                let window = match self.resolve_context_window(&object, &thread).await {
+                    Ok(window) => window,
+                    Err(message) => return finish(ToolOutput::error(message)),
+                };
+                let offset = object
+                    .get("offset")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(0);
+                let limit = object
+                    .get("limit")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(40)
+                    .clamp(1, 200);
+                let total = self
+                    .store
+                    .count_context_window_messages(&window.id)
+                    .await
+                    .unwrap_or(window.message_count);
+                let messages = match self
+                    .store
+                    .list_context_window_messages(&window.id, offset, limit)
+                    .await
+                {
+                    Ok(messages) => messages,
+                    Err(error) => return finish(ToolOutput::error(error.public_message())),
+                };
+                let mut rendered = vec![format!(
+                    "window {} ({}): {} message(s) in total, showing {} from offset {}\n  request: {}\n  summary: {}\n",
+                    window.seq,
+                    window.reason,
+                    total,
+                    messages.len(),
+                    offset,
+                    if window.prompt.is_empty() {
+                        "(none)"
+                    } else {
+                        &window.prompt
+                    },
+                    if window.summary.is_empty() {
+                        "(none)"
+                    } else {
+                        &window.summary
+                    },
+                )];
+                for message in &messages {
+                    rendered.push(format!(
+                        "[{}] {}{}",
+                        message.role,
+                        message.content,
+                        message
+                            .name
+                            .as_deref()
+                            .map(|name| format!(" (tool: {name})"))
+                            .unwrap_or_default(),
+                    ));
+                }
+                let structured = json!({
+                    "window_seq": window.seq,
+                    "total_messages": total,
+                    "offset": offset,
+                    "messages": messages
+                        .iter()
+                        .map(|message| json!({
+                            "position": message.position,
+                            "role": message.role,
+                            "name": message.name,
+                            "content": message.content,
+                        }))
+                        .collect::<Vec<_>>(),
+                });
+                finish(ToolOutput::ok(rendered.join("\n\n")).with_structured(structured))
+            }
+            "context_history_search" => {
+                let Some(query) = object
+                    .get("query")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|query| !query.is_empty())
+                else {
+                    return finish(ToolOutput::error(
+                        "context search needs a non-empty `query`",
+                    ));
+                };
+                let limit = object
+                    .get("limit")
+                    .and_then(serde_json::Value::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(20)
+                    .clamp(1, 100);
+                let (hits, strategy) = match self
+                    .store
+                    .search_context_window_messages(Some(&thread), query, limit)
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => return finish(ToolOutput::error(error.public_message())),
+                };
+                if hits.is_empty() {
+                    return finish(ToolOutput::ok(format!(
+                        "No archived window of this thread mentions `{query}`."
+                    )));
+                }
+                let mut rendered = Vec::with_capacity(hits.len());
+                for hit in &hits {
+                    rendered.push(format!(
+                        "window {} [{}] {}: {}",
+                        hit.window_seq,
+                        hit.role,
+                        hit.message_id,
+                        hit.content
+                    ));
+                }
+                let structured = json!({
+                    "strategy": strategy,
+                    "query": query,
+                    "hits": hits
+                        .iter()
+                        .map(|hit| json!({
+                            "window_seq": hit.window_seq,
+                            "role": hit.role,
+                            "message_id": hit.message_id,
+                            "content": hit.content,
+                        }))
+                        .collect::<Vec<_>>(),
+                });
+                finish(ToolOutput::ok(rendered.join("\n")).with_structured(structured))
+            }
+            _ => finish(ToolOutput::error("unknown context archive tool")),
+        }
+    }
+
+    /// Find the window a read refers to.
+    ///
+    /// The window is named either by its number in the thread or by its id. A number is
+    /// what a model that is counting windows will use; an id is what a copy-paste gives.
+    async fn resolve_context_window(
+        &self,
+        object: &serde_json::Map<String, serde_json::Value>,
+        thread: &str,
+    ) -> Result<phoenix_storage::ContextWindowRow, String> {
+        if let Some(id) = object.get("window_id").and_then(serde_json::Value::as_str) {
+            return self
+                .store
+                .get_context_window(id)
+                .await
+                .map_err(|error| error.public_message())?
+                .ok_or_else(|| format!("no archived context window with id `{id}`"));
+        }
+        let Some(seq) = object
+            .get("window")
+            .and_then(serde_json::Value::as_i64)
+        else {
+            return Err("context window read needs a `window` number or a `window_id`".into());
+        };
+        self.store
+            .get_context_window_at(thread, seq)
+            .await
+            .map_err(|error| error.public_message())?
+            .ok_or_else(|| format!("this thread has no archived window {seq}"))
+    }
+
     /// Allow an identified bot to submit a prompt-only change for operator review. This never
     /// changes the active bot profile or its capabilities.
     async fn resolve_profile_proposal(&self, call: &ToolCall) -> ToolOutcome {
@@ -1172,6 +1428,14 @@ impl AgentRunner {
         if call.name == "report_progress" {
             return Ok(CallResolution::Outcome(
                 self.resolve_progress_note(call, run_id).await,
+            ));
+        }
+        if matches!(
+            call.name.as_str(),
+            "context_history" | "context_window_read" | "context_history_search"
+        ) {
+            return Ok(CallResolution::Outcome(
+                self.resolve_context_archive(call, thread_id).await,
             ));
         }
         if call.name == "propose_bot_profile" {
@@ -3408,6 +3672,47 @@ impl AgentRunner {
             }
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
+            }
+            // The context window archive. It is advertised only when the archive is on and
+            // the operator allows the model to read it back: an archive the model cannot
+            // consult is a record, not a tool.
+            if archive_settings.enabled && archive_settings.retrieve_enabled {
+                tool_specs.push(
+                    ToolSpec::new(
+                        "context_history",
+                        "List the context windows this conversation has been through, oldest first. Each window is a checkpoint of the conversation: the request that opened it, the summary of the work it did, and how big it was. Use it to find out what has already happened in a long task.",
+                        json!({"type":"object","properties":{"limit":{"type":"integer","description":"How many windows to list; defaults to 20"}},"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    )
+                    .with_timeout_ms(5_000)
+                    .with_max_output_bytes(16 * 1024)
+                    .with_categories(&["conversation", "memory"])
+                    .with_idempotent(true),
+                );
+                tool_specs.push(
+                    ToolSpec::new(
+                        "context_window_read",
+                        "Read one archived context window back, message by message, exactly as it was. Give the window number (`window`) or its id (`window_id`). Use it when the summary of a window is not enough and you need the exact text of what the agent saw.",
+                        json!({"type":"object","properties":{"window":{"type":"integer","description":"Which window of this conversation to read, counting from 1"},"window_id":{"type":"string","description":"The id of the window to read"},"offset":{"type":"integer","description":"Where to start reading, counting from 0; defaults to 0"},"limit":{"type":"integer","description":"How many messages to read; defaults to 40"}},"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    )
+                    .with_timeout_ms(5_000)
+                    .with_max_output_bytes(16 * 1024)
+                    .with_categories(&["conversation", "memory"])
+                    .with_idempotent(true),
+                );
+                tool_specs.push(
+                    ToolSpec::new(
+                        "context_history_search",
+                        "Search every archived context window of this conversation for a term. It returns the matching messages with the window they came from. Use it when you need a fact that an earlier window held and the summaries no longer carry.",
+                        json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for"},"limit":{"type":"integer","description":"How many matches to return; defaults to 20"}},"required":["query"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    )
+                    .with_timeout_ms(10_000)
+                    .with_max_output_bytes(16 * 1024)
+                    .with_categories(&["conversation", "memory"])
+                    .with_idempotent(true),
+                );
             }
             request_messages.push(Message::system(system_text.clone()));
             request_messages.extend(history.iter().cloned());
@@ -9155,5 +9460,338 @@ mod tests {
             rendered.contains("redacted"),
             "the transcript must say that something was redacted: {rendered}"
         );
+    }
+
+    // ---- the context window archive ---------------------------------------
+
+    /// A store with a thread, and the archive settings a test wants.
+    async fn archive_fixture() -> (Store, ThreadId, phoenix_config::ContextArchiveConfig) {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
+        let mut settings = phoenix_config::ContextArchiveConfig::default();
+        // A window is a checkpoint, not a turn: a test moves the conversation on by one
+        // message rather than by forty.
+        settings.window_span = 1;
+        (store, thread, settings)
+    }
+
+    #[tokio::test]
+    async fn a_compacted_window_is_archived_whole() {
+        let (store, thread, settings) = archive_fixture().await;
+        let runner = runner(store.clone(), Config::default());
+        let window = vec![
+            Message::user("the original request"),
+            Message::assistant("the answer"),
+            Message::tool_result("call-1", "fs_read", "the file contents"),
+        ];
+        let digest = runner
+            .archive_context_window(thread, RunId::new(), &window, "the summary", &settings)
+            .await
+            .expect("the window is archived");
+        assert_eq!(digest.seq, 1);
+        assert_eq!(digest.prompt, "the original request");
+        assert_eq!(digest.summary, "the summary");
+
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].message_count, 3);
+        assert_eq!(windows[0].prompt, "the original request");
+        assert_eq!(windows[0].summary, "the summary");
+
+        // The window is kept whole: every message, verbatim, tool output included.
+        let messages = store
+            .list_context_window_messages(&windows[0].id, 0, 100)
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0].content, "the original request");
+        assert_eq!(messages[2].content, "the file contents");
+        assert_eq!(messages[2].name.as_deref(), Some("fs_read"));
+    }
+
+    #[tokio::test]
+    async fn the_lineage_names_every_window_in_order() {
+        let (store, thread, settings) = archive_fixture().await;
+        let runner = runner(store.clone(), Config::default());
+        let run_id = RunId::new();
+        for index in 0..3 {
+            // The conversation moves on, so the window is archived again.
+            let message = Message::user(format!("request {index}"));
+            store
+                .insert_message(&message_row(thread, Some(run_id), &message).unwrap())
+                .await
+                .unwrap();
+            let window = vec![message];
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .expect("the window is archived");
+        }
+        let lineage = runner.load_context_lineage(thread, 20).await;
+        assert_eq!(lineage.len(), 3);
+        // The lineage reads oldest first: the order is the information.
+        assert_eq!(lineage[0].seq, 1);
+        assert_eq!(lineage[1].seq, 2);
+        assert_eq!(lineage[2].seq, 3);
+        let rendered = context_archive::render_lineage(&lineage, 20);
+        assert!(rendered.contains("window 1"));
+        assert!(rendered.contains("window 3"));
+    }
+
+    #[tokio::test]
+    async fn a_window_is_not_archived_until_the_conversation_moves_on() {
+        let (store, thread, settings) = archive_fixture().await;
+        let runner = runner(store.clone(), Config::default());
+        let run_id = RunId::new();
+        let message = Message::user("the only request");
+        store
+            .insert_message(&message_row(thread, Some(run_id), &message).unwrap())
+            .await
+            .unwrap();
+        let window = vec![message.clone()];
+        assert!(
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .is_some()
+        );
+        // The conversation has not moved on, so the same window is not archived twice.
+        assert!(
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .is_none()
+        );
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert_eq!(windows.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_context_tools_read_the_archive_back() {
+        let (store, thread, settings) = archive_fixture().await;
+        let runner = runner(store.clone(), Config::default());
+        let window = vec![Message::user("the migration is called aurora")];
+        runner
+            .archive_context_window(thread, RunId::new(), &window, "summary", &settings)
+            .await
+            .expect("the window is archived");
+
+        // The list.
+        let listed = runner
+            .resolve_context_archive(
+                &ToolCall::new("context_history", json!({})),
+                thread,
+            )
+            .await;
+        let text = listed.output().content.clone();
+        assert!(text.contains("window 1"), "{text}");
+        assert!(text.contains("aurora"), "{text}");
+
+        // The window itself.
+        let read = runner
+            .resolve_context_archive(
+                &ToolCall::new("context_window_read", json!({"window": 1})),
+                thread,
+            )
+            .await;
+        let text = read.output().content.clone();
+        assert!(text.contains("the migration is called aurora"), "{text}");
+
+        // The search.
+        let searched = runner
+            .resolve_context_archive(
+                &ToolCall::new("context_history_search", json!({"query": "aurora"})),
+                thread,
+            )
+            .await;
+        let text = searched.output().content.clone();
+        assert!(text.contains("aurora"), "{text}");
+
+        // A window that does not exist is an error, not an empty answer.
+        let missing = runner
+            .resolve_context_archive(
+                &ToolCall::new("context_window_read", json!({"window": 99})),
+                thread,
+            )
+            .await;
+        assert!(missing.output().is_error);
+    }
+
+    #[tokio::test]
+    async fn the_archive_can_be_switched_off() {
+        let (store, thread, settings) = archive_fixture().await;
+        let mut config = Config::default();
+        config.agent.context_archive.enabled = false;
+        let runner = runner(store.clone(), config);
+        assert!(
+            runner
+                .archive_context_window(
+                    thread,
+                    RunId::new(),
+                    &[Message::user("hello")],
+                    "summary",
+                    &settings
+                )
+                .await
+                .is_some()
+        );
+        // The archive is off, so the model may not read it back.
+        let outcome = runner
+            .resolve_context_archive(
+                &ToolCall::new("context_history", json!({})),
+                thread,
+            )
+            .await;
+        assert!(outcome.output().is_error);
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_fills_the_window_archives_it_and_carries_the_lineage() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
+        let run_id = RunId::new();
+        // A conversation that is already over the compaction threshold.
+        for index in 0..8 {
+            let message = Message::user(format!("request number {index}"));
+            store
+                .insert_message(&message_row(thread, Some(run_id), &message).unwrap())
+                .await
+                .unwrap();
+        }
+
+        let mut config = budget_config(Budget::default());
+        config.agent.compaction_threshold = 5;
+        config.agent.compaction_keep_recent = 2;
+        config.agent.micro_compaction_threshold = 0;
+        config.agent.context_archive.window_span = 1;
+        // The provider answers twice: once for the compaction summary, once for the turn.
+        let (runner, requests) = scripted_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("the summary of the earlier work", Vec::new()),
+                mock_response("the answer", Vec::new()),
+            ],
+        );
+
+        runner
+            .execute_turn(thread, "the latest request")
+            .await
+            .expect("the turn runs");
+
+        // The window was archived.
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert_eq!(windows.len(), 1, "the filled window is archived");
+        let window = &windows[0];
+        assert_eq!(window.reason, "compaction");
+        assert_eq!(window.summary, "the summary of the earlier work");
+        // The opening request is kept, so a later turn can find what the task was.
+        assert_eq!(window.prompt, "request number 0");
+
+        // The window holds the whole conversation, not just the part that was summarised.
+        let messages = store
+            .list_context_window_messages(&window.id, 0, 500)
+            .await
+            .unwrap();
+        assert!(messages.len() >= 9, "the window keeps every message");
+        assert_eq!(messages[0].content, "request number 0");
+
+        // The lineage reaches the model: the request it was given names the window.
+        let recorded = requests.lock().unwrap();
+        let request = recorded
+            .iter()
+            .find(|request| {
+                request
+                    .messages
+                    .iter()
+                    .any(|message| message.text().contains("the latest request"))
+            })
+            .expect("the turn's model request");
+        let system = request
+            .messages
+            .iter()
+            .find(|message| message.role == Role::System)
+            .map(|message| message.text())
+            .unwrap_or_default();
+        assert!(system.contains("window 1"), "{system}");
+        assert!(system.contains("the summary of the earlier work"), "{system}");
+    }
+
+    #[tokio::test]
+    async fn a_second_window_carries_the_first_one_in_the_lineage() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
+        let run_id = RunId::new();
+        for index in 0..8 {
+            let message = Message::user(format!("request number {index}"));
+            store
+                .insert_message(&message_row(thread, Some(run_id), &message).unwrap())
+                .await
+                .unwrap();
+        }
+
+        let mut config = budget_config(Budget::default());
+        config.agent.compaction_threshold = 5;
+        config.agent.compaction_keep_recent = 2;
+        config.agent.micro_compaction_threshold = 0;
+        config.agent.context_archive.window_span = 1;
+        let (runner, requests) = scripted_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response("the first window's summary", Vec::new()),
+                mock_response("the first answer", Vec::new()),
+                mock_response("the second window's summary", Vec::new()),
+                mock_response("the second answer", Vec::new()),
+            ],
+        );
+
+        runner
+            .execute_turn(thread, "the first request")
+            .await
+            .expect("the first turn runs");
+        // The conversation moves on, so the next window is archived too.
+        for index in 8..16 {
+            let message = Message::user(format!("request number {index}"));
+            store
+                .insert_message(&message_row(thread, Some(run_id), &message).unwrap())
+                .await
+                .unwrap();
+        }
+        runner
+            .execute_turn(thread, "the second request")
+            .await
+            .expect("the second turn runs");
+
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert_eq!(windows.len(), 2, "both windows are archived");
+
+        // The second turn's prompt names the first window: the model can see the window
+        // it can no longer hold.
+        let recorded = requests.lock().unwrap();
+        let request = recorded
+            .iter()
+            .find(|request| {
+                request
+                    .messages
+                    .iter()
+                    .any(|message| message.text().contains("the second request"))
+            })
+            .expect("the second turn's model request");
+        let system = request
+            .messages
+            .iter()
+            .find(|message| message.role == Role::System)
+            .map(|message| message.text())
+            .unwrap_or_default();
+        assert!(system.contains("window 1"), "{system}");
+        assert!(system.contains("the first window's summary"), "{system}");
+        assert!(system.contains("window 2"), "{system}");
     }
 }

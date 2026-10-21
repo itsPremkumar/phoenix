@@ -365,6 +365,7 @@ pub fn router_with_extras(
         .merge(routes::captures::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
+        .merge(routes::context_windows::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())

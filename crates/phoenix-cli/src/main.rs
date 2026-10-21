@@ -18,6 +18,7 @@ mod captures;
 mod checkpoint;
 mod cli;
 mod commands;
+mod context;
 mod doctor;
 mod effects;
 mod evolution;
@@ -48,7 +49,6 @@ mod tui;
 mod usage;
 mod watch;
 mod worktree;
-
 use clap::{CommandFactory, Parser};
 
 #[tokio::main]
@@ -348,6 +348,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
                 };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Context(args)) => {
+            let result = match args.command {
+                Some(cli::ContextSubcommand::List(a)) => {
+                    context::list(&a.thread, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Show(a)) => {
+                    context::show(&a.thread, a.window, a.offset, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Search(a)) => {
+                    context::search(&a.thread, &a.query, a.limit, a.json).await
+                }
+                None => {
+                    eprintln!("error: `phoenix context` needs a subcommand: list, show or search");
+                    std::process::exit(2);
+                }
+            };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {

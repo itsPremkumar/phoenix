@@ -289,6 +289,21 @@ pub fn report(config: &Config) -> Vec<Feature> {
         ),
     });
     features.push(Feature {
+        name: "context-archive",
+        state: if config.agent.context_archive.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "agent.context_archive.enabled",
+        note: format!(
+            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage",
+            config.agent.context_archive.window_span,
+            config.agent.context_archive.max_windows,
+            config.agent.context_archive.lineage_windows,
+        ),
+    });
+    features.push(Feature {
         name: "guardian",
         state: if config.orchestrator.guardian {
             FeatureState::Enabled

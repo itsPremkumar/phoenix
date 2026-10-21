@@ -69,6 +69,8 @@ pub enum Command {
     Failures(FailuresArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
+    /// Inspect the context window archive: the windows a conversation has been through.
+    Context(ContextArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
     /// Take, inspect and restore git shadow checkpoints.
@@ -1451,6 +1453,68 @@ pub struct ThreadsListArgs {
 #[derive(Debug, Args)]
 pub struct ThreadsShowArgs {
     pub thread_id: String,
+}
+
+/// Arguments for `phoenix context`.
+#[derive(Debug, Args)]
+pub struct ContextArgs {
+    #[command(subcommand)]
+    pub command: Option<ContextSubcommand>,
+}
+
+/// The context archive subcommands.
+#[derive(Debug, Subcommand)]
+pub enum ContextSubcommand {
+    /// List the archived context windows of a thread, oldest first.
+    List(ContextListArgs),
+    /// Read one archived context window back, message by message.
+    Show(ContextShowArgs),
+    /// Search every archived context window of a thread.
+    Search(ContextSearchArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ContextListArgs {
+    /// The thread whose windows are listed.
+    #[arg(long)]
+    pub thread: String,
+    /// How many windows to list.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ContextShowArgs {
+    /// The thread whose window is read.
+    #[arg(long)]
+    pub thread: String,
+    /// Which window to read, counting from one.
+    #[arg(long)]
+    pub window: i64,
+    /// Where to start reading, counting from zero.
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+    /// How many messages to read.
+    #[arg(long, default_value_t = 100)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ContextSearchArgs {
+    /// The thread whose windows are searched.
+    #[arg(long)]
+    pub thread: String,
+    /// What to search for.
+    pub query: String,
+    /// How many matches to return.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

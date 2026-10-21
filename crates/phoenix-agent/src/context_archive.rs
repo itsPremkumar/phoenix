@@ -103,7 +103,8 @@ pub fn capture(history: &[Message], reason: WindowReason) -> CapturedWindow {
     let mut tokens = 0u64;
     for (position, message) in history.iter().enumerate() {
         let content = render_message(message);
-        bytes += content.len();
+        let content_bytes = content.len();
+        bytes += content_bytes;
         tokens += message.estimated_tokens();
         messages.push(CapturedMessage {
             position: position as i64,
@@ -111,7 +112,7 @@ pub fn capture(history: &[Message], reason: WindowReason) -> CapturedWindow {
             role: message.role.as_str().to_string(),
             name: message.name.clone(),
             content,
-            bytes: content.len() as i64,
+            bytes: content_bytes as i64,
             created_at: message.created_at.to_rfc3339(),
         });
     }
@@ -244,12 +245,15 @@ full window is still archived if you need the exact text.";
 
 /// Cut a string to at most `bytes` bytes, on a character boundary.
 ///
-/// The cut is marked, because a silently truncated string reads as a complete one.
+/// The mark is part of the budget: a cut that overshoots the bound it was given is a cut
+/// that does not bound anything. A cut is marked, because a silently truncated string
+/// reads as a complete one.
 pub fn truncate_bytes(text: &str, bytes: usize) -> String {
     if text.len() <= bytes {
         return text.to_string();
     }
-    let mut end = bytes.min(text.len());
+    let limit = bytes.saturating_sub("…".len()).max(1);
+    let mut end = limit.min(text.len());
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -393,8 +397,10 @@ mod tests {
 
     #[test]
     fn a_truncation_is_marked() {
-        let cut = truncate_bytes("abcdefghij", 5);
-        assert_eq!(cut, "abcd…");
+        let cut = truncate_bytes("abcdefghij", 8);
+        assert_eq!(cut, "abcde…");
+        // The mark is part of the budget: the result never exceeds the bound.
+        assert!(cut.len() <= 8);
     }
 
     #[test]
@@ -404,9 +410,10 @@ mod tests {
 
     #[test]
     fn a_multibyte_string_is_cut_on_a_character_boundary() {
-        let cut = truncate_bytes("ééééé", 5);
+        let cut = truncate_bytes("ééééé", 8);
         assert!(cut.ends_with('…'));
-        // The cut is valid UTF-8.
+        // The cut is valid UTF-8 and it respects the byte budget.
+        assert!(cut.len() <= 8);
         assert_eq!(cut.chars().count(), 3);
     }
 }
