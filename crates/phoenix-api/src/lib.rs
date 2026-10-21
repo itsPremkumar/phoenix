@@ -346,6 +346,7 @@ pub fn router_with_extras(
         .merge(routes::batches::router())
         .merge(routes::war_rooms::router())
         .merge(routes::arena::router())
+        .merge(routes::quality::router())
         .merge(routes::engines::router())
         .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
