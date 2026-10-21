@@ -1706,6 +1706,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-extensions"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "phoenix-hooks"
 version = "0.1.0"
 dependencies = [
