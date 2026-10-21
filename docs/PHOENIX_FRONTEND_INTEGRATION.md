@@ -145,15 +145,15 @@ tool receipt.
 The upstream merge that brought the parity branch into `main` left the
 router with routes declared twice, and a route declared twice is not a
 warning — axum refuses to build a router that has one, and the server dies
-with it. Six paths were affected, and the runtime could not start at all
-until they were settled:
+with it. The runtime could not start at all until the collisions were
+settled:
 
 | Path | Now | Why |
 | --- | --- | --- |
-| `/api/jobs` | `/api/jobs` (the contract's jobs) | the scheduler's own tracker is a different thing and is served at `/api/scheduler/jobs` |
-| `/api/scheduler/jobs` | the scheduler's job tracker | the old inline route, renamed for what it is |
-| `/api/memory/health` | `/api/memory/health` (the memory system's report) | the extraction engine's health is a different question |
-| `/api/memory/extraction/health` | the extraction engine's health | the old route, renamed for what it is |
+| `/api/jobs` | the scheduler's job tracker | the path `phoenix jobs` and the web client read, so it keeps it |
+| `/api/contracts/jobs` | the contract's jobs | the work a run hands off, with its own state filter and its own update route |
+| `/api/memory/health` | the memory system's report | the agent-memory handler keeps the documented path |
+| `/api/memory/extraction/health` | the extraction engine's health | the narrower automatic-capture report the memory engines keep |
 
 Four routers were also merged into the transport twice. Each is merged once
 now. None of the handlers changed; only the paths and the merges did.
