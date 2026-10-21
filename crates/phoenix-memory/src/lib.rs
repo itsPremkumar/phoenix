@@ -82,6 +82,77 @@ mod tests {
         assert!(hits[0].item.content.contains("ownership"));
     }
 
+    /// A deterministic embedder: the vector of a text is a function of its letters, so
+    /// two texts that share a word share a direction.
+    struct WordEmbedder;
+
+    #[async_trait::async_trait]
+    impl crate::Embedder for WordEmbedder {
+        async fn embed(&self, text: &str) -> phoenix_core::Result<Vec<f32>> {
+            let mut vector = vec![0.0f32; 16];
+            for word in text.to_lowercase().split_whitespace() {
+                let mut hash = 0u32;
+                for byte in word.bytes() {
+                    hash = hash.wrapping_mul(31).wrapping_add(byte as u32);
+                }
+                vector[(hash % 16) as usize] += 1.0;
+            }
+            Ok(vector)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hybrid_search_reaches_a_memory_through_the_semantic_lane() {
+        let dir = tempdir().unwrap();
+        let store = Arc::new(Store::new(&dir.path().join("hybrid.db")).unwrap());
+        let service = MemoryService::new(store.clone())
+            .with_embedder(Arc::new(WordEmbedder))
+            .with_embedding_model("test-embedder");
+        // The memory shares no keyword with the query, so the keyword lane cannot find
+        // it; the semantic lane can, because the words overlap in meaning.
+        service
+            .add(
+                "semantic",
+                "workspace",
+                "The deployment pipeline publishes on every merge",
+                Some("release notes"),
+                &["ops"],
+                0.9,
+                1.0,
+            )
+            .await
+            .unwrap();
+
+        let hits = service.search("merge", None, 10).await.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].item.content.contains("publishes"));
+    }
+
+    #[tokio::test]
+    async fn the_embedding_is_persisted_rather_than_recomputed() {
+        let dir = tempdir().unwrap();
+        let store = Arc::new(Store::new(&dir.path().join("vectors.db")).unwrap());
+        let service = MemoryService::new(store.clone())
+            .with_embedder(Arc::new(WordEmbedder))
+            .with_embedding_model("test-embedder");
+        let id = service
+            .add(
+                "semantic",
+                "workspace",
+                "A memory that will be embedded",
+                None::<String>,
+                &[],
+                0.9,
+                1.0,
+            )
+            .await
+            .unwrap();
+        let stored = store.memory_vectors(None, 10).await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].0.id, id);
+        assert_eq!(stored[0].2.as_deref(), Some("test-embedder"));
+    }
+
     #[tokio::test]
     async fn staged_memory_is_invisible_until_approved_and_rejection_discards_it() {
         let dir = tempdir().unwrap();

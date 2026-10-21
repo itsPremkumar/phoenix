@@ -111,6 +111,11 @@ pub struct AgentRunner {
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The self-heal detectors, shared by every clone of the runner.
     self_heal_detectors: Arc<Vec<Box<dyn selfheal::SelfHealDetector>>>,
+    /// The largest risk level that may be auto-approved.
+    ///
+    /// An auto-approval mode without a risk ceiling is a way to run anything, so the
+    /// ceiling is a separate setting from the policy.
+    max_auto_risk: Option<phoenix_core::RiskLevel>,
 }
 
 impl AgentRunner {
@@ -118,6 +123,7 @@ impl AgentRunner {
         let memory = MemoryService::new(Arc::new(store.clone()))
             .with_retention_days(config.memory.retention_days);
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
+        let max_auto_risk = phoenix_core::RiskLevel::parse(config.security.max_auto_risk.trim());
         Self {
             store,
             config,
@@ -135,6 +141,7 @@ impl AgentRunner {
             delegated_child: false,
             budget_observers: Vec::new(),
             self_heal_detectors: Arc::new(selfheal::default_detectors()),
+            max_auto_risk,
         }
     }
 
@@ -1084,11 +1091,28 @@ impl AgentRunner {
                 result: ToolCallResult::ApprovalRequired { reason },
             }));
         }
+        let context = phoenix_tools::InvocationContext {
+            thread_id: Some(thread_id),
+            run_id: Some(run_id),
+        };
+        // The approval policy decides **who** answers the question "may this run?".
+        // It never decides "may this run at all?": a `forbidden` execpolicy rule and a
+        // denied tool were already decided, before this point, and they are terminal.
+        //
+        // The policy is also bounded by `[security] max_auto_risk`: a call that is
+        // riskier than the operator allowed is never auto-approved, whatever the policy
+        // says. An auto-approval mode without a risk ceiling is a way to run anything.
+        if let Some(decision) = self.approval_policy_decision(call) {
+            if decision == "auto_session" {
+                // A session grant stops the same command shape from asking again.
+                self.approvals.record_session_grant(scope, keys);
+            }
+            let outcome = self
+                .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation, context)
+                .await;
+            return Ok(CallResolution::Outcome(outcome));
+        }
         if self.auto_review {
-            let context = phoenix_tools::InvocationContext {
-                thread_id: Some(thread_id),
-                run_id: Some(run_id),
-            };
             let answer = self
                 .review_call(call, &reason, model_id, run_id, budget, cancellation)
                 .await?;
@@ -1181,6 +1205,25 @@ impl AgentRunner {
             tool: call.name.clone(),
             reason,
         })
+    }
+
+
+/// The approval policy's answer for a call, when the policy answers it.
+    ///
+    /// `None` means the policy does not answer: the operator does, or the model
+    /// auto-reviewer does.
+    fn approval_policy_decision(&self, call: &ToolCall) -> Option<&'static str> {
+        let risk = self
+            .tools
+            .specs()
+            .iter()
+            .find(|spec| spec.name == call.name)
+            .map(|spec| spec.risk);
+        auto_approval_decision(
+            &self.config.agent.approval_policy,
+            risk,
+            self.max_auto_risk,
+        )
     }
 
     /// Auto-review one approval-required call with the run's configured model. The reviewer sees
@@ -3354,6 +3397,39 @@ impl Drop for ActiveRunGuard {
     }
 }
 
+    /// The approval policy's answer for a call.
+///
+/// `None` means the policy does not answer: the operator does, or the model
+/// auto-reviewer does.
+///
+/// The policy decides **who** answers the question "may this run?". It never decides
+/// "may this run at all?": a `forbidden` execpolicy rule and a denied tool are decided
+/// before this point and are terminal.
+///
+/// The policy is also bounded by the risk ceiling. A call that is riskier than the
+/// operator allowed is never auto-approved, whatever the policy says: an auto-approval
+/// mode without a risk ceiling is a way to run anything.
+pub fn auto_approval_decision(
+    policy: &str,
+    risk: Option<phoenix_core::RiskLevel>,
+    max_auto_risk: Option<phoenix_core::RiskLevel>,
+) -> Option<&'static str> {
+    let policy = policy.trim();
+    if policy != "auto_session" && policy != "auto_always" {
+        return None;
+    }
+    if let (Some(risk), Some(max_risk)) = (risk, max_auto_risk) {
+        if risk > max_risk {
+            return None;
+        }
+    }
+    Some(if policy == "auto_always" {
+        "auto_always"
+    } else {
+        "auto_session"
+    })
+}
+
 fn message_row(
     thread_id: ThreadId,
     run_id: Option<RunId>,
@@ -3621,6 +3697,55 @@ mod tests {
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         AgentRunner::new(store, config, models, tools)
+    }
+
+    #[test]
+    fn the_approval_policy_answers_only_when_it_is_configured_to() {
+        use phoenix_core::RiskLevel;
+        // The default: the operator answers.
+        assert_eq!(auto_approval_decision("ask", Some(RiskLevel::Mutating), None), None);
+        // A policy that is not one of the three is not one of the three.
+        assert_eq!(
+            auto_approval_decision("whatever", Some(RiskLevel::Mutating), None),
+            None
+        );
+        // The two auto modes answer.
+        assert_eq!(
+            auto_approval_decision("auto_session", Some(RiskLevel::Mutating), None),
+            Some("auto_session")
+        );
+        assert_eq!(
+            auto_approval_decision("auto_always", Some(RiskLevel::Mutating), None),
+            Some("auto_always")
+        );
+    }
+
+    #[test]
+    fn the_risk_ceiling_bounds_the_auto_approval() {
+        use phoenix_core::RiskLevel;
+        // A destructive call is not auto-approved when the ceiling is `Mutating`.
+        assert_eq!(
+            auto_approval_decision(
+                "auto_always",
+                Some(RiskLevel::Destructive),
+                Some(RiskLevel::Mutating)
+            ),
+            None
+        );
+        // A call at the ceiling is.
+        assert_eq!(
+            auto_approval_decision(
+                "auto_always",
+                Some(RiskLevel::Mutating),
+                Some(RiskLevel::Mutating)
+            ),
+            Some("auto_always")
+        );
+        // Without a ceiling there is no bound.
+        assert_eq!(
+            auto_approval_decision("auto_always", Some(RiskLevel::Privileged), None),
+            Some("auto_always")
+        );
     }
 
     #[tokio::test]

@@ -130,6 +130,11 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
 pub struct MemoryService {
     store: Arc<Store>,
     embedder: Option<Arc<dyn Embedder>>,
+    /// The model that produced the stored embeddings.
+    ///
+    /// The name is recorded with every vector, so a change of model is visible rather
+    /// than silently wrong.
+    embedding_model: Option<String>,
     retention_days: Option<u64>,
 }
 
@@ -138,6 +143,7 @@ impl MemoryService {
         Self {
             store,
             embedder: None,
+            embedding_model: None,
             retention_days: None,
         }
     }
@@ -148,9 +154,18 @@ impl MemoryService {
         self
     }
 
-    /// Attach a semantic embedder to enable cosine reranking of keyword candidates.
+    /// Attach a semantic embedder to enable the semantic lane of the hybrid search.
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
         self.embedder = Some(embedder);
+        self
+    }
+
+    /// Name the model that produces the embeddings.
+    ///
+    /// The name is stored with every vector, so a change of model is visible rather
+    /// than silently wrong.
+    pub fn with_embedding_model(mut self, model: impl Into<String>) -> Self {
+        self.embedding_model = Some(model.into());
         self
     }
 
@@ -198,6 +213,16 @@ impl MemoryService {
         )?;
         let id = row.id.clone();
         self.store.insert_memory(&row).await?;
+        // The embedding is computed once, here, and persisted. A vector that is
+        // recomputed on every query is a vector that is paid for on every query.
+        if let Some(embedder) = &self.embedder {
+            if let Ok(vector) = embedder.embed(&row.content).await {
+                let _ = self
+                    .store
+                    .upsert_memory_vector(&id, vector.len(), &vector, self.embedding_model.as_deref())
+                    .await;
+            }
+        }
         Ok(id)
     }
 
@@ -391,6 +416,17 @@ impl MemoryService {
     }
 
     /// Keyword search, optionally reranked by a semantic embedder.
+    /// Search the memory.
+    ///
+    /// The search is **hybrid**: a keyword lane (FTS5, ranked by BM25) and a semantic
+    /// lane (the persisted embeddings, ranked by cosine) are fused by Reciprocal Rank
+    /// Fusion.
+    ///
+    /// Fusing by rank rather than by score is the point. A BM25 score and a cosine
+    /// similarity are on different scales and cannot be averaged without calibrating
+    /// them; their *ranks* can. A document that both lanes found comes first, a
+    /// document only one lane found still appears, and a document that shares no
+    /// keyword with the query is still reachable through the semantic lane.
     pub async fn search(
         &self,
         query: &str,
@@ -403,54 +439,105 @@ impl MemoryService {
             ));
         }
         let limit = limit.clamp(1, 50);
-        let terms = query_terms(query);
-        let rows = if terms.is_empty() {
-            self.store
-                .search_memory("", scope, (limit * 4).min(200))
-                .await?
-        } else {
-            self.store
-                .search_memory_terms(&terms, scope, (limit * 8).min(400))
-                .await?
+        let candidates = (limit * 8).clamp(20, 400);
+
+        // The keyword lane.
+        let keyword_rows = self.store.search_memory_fts(query, scope, candidates).await?;
+        let keyword_ids: Vec<String> = keyword_rows.iter().map(|row| row.id.clone()).collect();
+
+        // The semantic lane, when there is an embedder and a stored vector.
+        let (vector_ids, vector_rows) = match &self.embedder {
+            Some(embedder) => self.semantic_lane(query, scope, candidates, embedder).await,
+            None => (Vec::new(), Vec::new()),
         };
-        let mut hits: Vec<SearchHit> = rows
-            .into_iter()
-            .filter_map(|row| {
-                let lexical = keyword_score(&terms, &row);
-                (lexical > 0.0).then(|| SearchHit {
-                    score: lexical * 0.75
-                        + unit_interval(row.salience) * 0.15
-                        + unit_interval(row.confidence) * 0.10,
-                    item: row_to_item(row),
-                })
-            })
+
+        // The fused ranking.
+        let fused = phoenix_storage::fuse(
+            &[keyword_ids, vector_ids],
+            phoenix_storage::DEFAULT_RRF_K,
+        );
+
+        // Assemble the hits, keeping the salience and confidence as tie-breakers.
+        let mut hits: Vec<SearchHit> = Vec::with_capacity(fused.len());
+        let mut keyword_by_id: std::collections::HashMap<String, f64> =
+            std::collections::HashMap::new();
+        let terms = query_terms(query);
+        for row in &keyword_rows {
+            keyword_by_id.insert(row.id.clone(), keyword_score(&terms, row));
+        }
+        let vector_by_id: std::collections::HashMap<String, f64> = vector_rows
+            .iter()
+            .map(|(row, similarity)| (row.id.clone(), *similarity))
             .collect();
+
+        for (id, fused_score) in fused {
+            let row = keyword_rows
+                .iter()
+                .chain(vector_rows.iter().map(|(row, _)| row))
+                .find(|row| row.id == id);
+            let Some(row) = row else {
+                continue;
+            };
+            // The fused rank is the primary signal. The salience and the confidence are
+            // small tie-breakers, so a memory the operator marked as important is not
+            // buried by a rank difference of a fraction.
+            let lexical = keyword_by_id.get(&id).copied().unwrap_or(0.0);
+            let similarity = vector_by_id.get(&id).copied().unwrap_or(0.0);
+            hits.push(SearchHit {
+                score: fused_score * 10.0
+                    + lexical * 0.15
+                    + unit_interval(row.salience) * 0.10
+                    + unit_interval(row.confidence) * 0.05
+                    + similarity * 0.05,
+                item: row_to_item(row.clone()),
+            });
+        }
 
         hits.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some(embedder) = &self.embedder {
-            let rerank = async {
-                if let Ok(query_vector) = embedder.embed(query).await {
-                    for hit in hits.iter_mut().take(limit.min(8)) {
-                        if let Ok(vector) = embedder.embed(&hit.item.content).await {
-                            let similarity = cosine(&query_vector, &vector).max(0.0);
-                            hit.score = hit.score * 0.5 + similarity * 0.5;
-                        }
-                    }
-                }
-            };
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(900), rerank).await;
-        }
-        hits.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.item.id.cmp(&b.item.id))
         });
         hits.truncate(limit);
         Ok(hits)
+    }
+
+    /// The semantic lane: the stored vectors ranked by cosine similarity.
+    async fn semantic_lane(
+        &self,
+        query: &str,
+        scope: Option<&str>,
+        candidates: usize,
+        embedder: &Arc<dyn Embedder>,
+    ) -> (Vec<String>, Vec<(phoenix_storage::MemoryRow, f64)>) {
+        let stored = match self.store.memory_vectors(scope, 2000).await {
+            Ok(stored) => stored,
+            Err(_) => return (Vec::new(), Vec::new()),
+        };
+        if stored.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let query_vector = match embedder.embed(query).await {
+            Ok(vector) => vector,
+            Err(_) => return (Vec::new(), Vec::new()),
+        };
+        let mut scored: Vec<(phoenix_storage::MemoryRow, f64)> = stored
+            .into_iter()
+            .filter_map(|(row, vector, _model)| {
+                let similarity = cosine(&query_vector, &vector).max(0.0);
+                (similarity > 0.0).then_some((row, similarity))
+            })
+            .collect();
+        scored.sort_by(|left, right| {
+            right
+                .1
+                .partial_cmp(&left.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        scored.truncate(candidates);
+        let ids = scored.iter().map(|(row, _)| row.id.clone()).collect();
+        (ids, scored)
     }
 
     /// Remove a memory by id.

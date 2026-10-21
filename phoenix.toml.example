@@ -404,3 +404,33 @@ respond_to = "auto"
 # context_window = 200000
 # vision_model = "claude-sonnet-4-5"
 # generation_model = ""
+# -- The hybrid retrieval ------------------------------------------
+# The memory search has two lanes: a keyword lane (FTS5, ranked by BM25) and a semantic
+# lane (the persisted embeddings, ranked by cosine). The two are fused by Reciprocal
+# Rank Fusion, which needs no score calibration between them.
+#
+# An embedding is computed once, when a memory is written, and stored with the memory. A
+# vector that is recomputed on every query is a vector that is paid for on every query.
+[memory]
+# The embedding model, recorded with every stored vector so a change of model is visible
+# rather than silently wrong.
+embedding_model = ""
+embedding_provider = ""
+retention_days = 90
+retrieval_enabled = true
+retrieval_limit = 6
+context_budget_bytes = 4096
+# -- The approval policy --------------------------------------------
+# Who answers the question "may this run?" for a call that needs an approval:
+#
+#   ask           the operator decides. This is the default.
+#   auto_session  the call is approved and the grant is remembered for the session, so
+#                 the same command shape does not ask again.
+#   auto_always   the call is approved outright.
+#
+# The policy never answers "may this run at all?": a `forbidden` execpolicy rule and a
+# denied tool are decided before this point and are terminal. The policy is also bounded
+# by `[security] max_auto_risk` — a call riskier than the ceiling is never
+# auto-approved, whatever the policy says.
+[agent]
+approval_policy = "ask"
