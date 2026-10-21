@@ -1,16 +1,26 @@
+pub mod affective;
 pub mod artifacts;
+pub mod audit;
+pub mod audit_recorder;
+pub mod automations;
+pub mod backup;
+pub mod batches;
 pub mod board;
 pub mod capability;
 pub mod cognitive;
+pub mod contracts;
 pub mod effects;
+pub mod engines;
 pub mod evolution;
 pub mod goals;
 pub mod groups;
 pub mod identity;
+pub mod memory_records;
 pub mod operations;
 pub mod ownership;
 pub mod projects;
 pub mod queue;
+pub mod rsi;
 pub mod scheduled;
 pub mod search;
 pub mod skills;
@@ -18,8 +28,13 @@ pub mod store;
 pub mod threads;
 pub mod workflow;
 pub mod workforce;
+pub mod war_rooms;
 pub mod workforce_surface;
 
+pub use audit::AuditRow;
+pub use audit_recorder::AuditRecorder;
+pub use automations::{AutomationRow, AutomationRunRow};
+pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
@@ -29,6 +44,11 @@ pub use groups::{
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
 pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use memory_records::{
+    ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
+    MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
+    MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, VectorCandidate,
+};
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };

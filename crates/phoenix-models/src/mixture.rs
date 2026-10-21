@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use phoenix_core::redact;
 use serde_json::{json, Value};
 
 /// One model's answer.
@@ -103,39 +104,6 @@ impl Mixture {
         }
         out
     }
-}
-
-/// The patterns that are redacted from an answer before it is aggregated.
-const SECRET_PATTERNS: &[(&str, &str)] = &[
-    ("sk-", "an API key"),
-    ("ghp_", "a GitHub token"),
-    ("github_pat_", "a GitHub token"),
-    ("AKIA", "an AWS access key"),
-    ("-----BEGIN", "a private key"),
-];
-
-/// The patterns that look like an email address or a card number.
-const PRIVATE_PATTERNS: &[(&str, &str)] = &[
-    ("@", "an email address"),
-    ("4111 1111 1111 1111", "a card number"),
-];
-
-/// Redact the secrets and private data in one answer.
-///
-/// The redactions are reported by kind, never by value: a reader learns that a secret was
-/// removed, not what it was.
-pub fn redact(text: &str) -> (String, Vec<String>) {
-    let mut out = text.to_string();
-    let mut kinds = Vec::new();
-    for (pattern, kind) in SECRET_PATTERNS.iter().chain(PRIVATE_PATTERNS.iter()) {
-        if out.contains(pattern) {
-            out = out.replace(pattern, &format!("[{kind} redacted]"));
-            if !kinds.iter().any(|held| held == kind) {
-                kinds.push((*kind).to_string());
-            }
-        }
-    }
-    (out, kinds)
 }
 
 /// The model fan-out.

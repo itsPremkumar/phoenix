@@ -87,6 +87,25 @@ pub fn ownership_target(path: &str) -> Option<OwnershipTarget> {
             resource: OwnedResource::Memories,
             id: (*id).to_string(),
         }),
+        // /api/runs/{run_id} and its sub-resources (children, events, cancel).
+        ["api", "runs", id, ..] => Some(OwnershipTarget {
+            resource: OwnedResource::Runs,
+            id: (*id).to_string(),
+        }),
+        // /api/approvals/{approval_id}/decision and /resume.
+        ["api", "approvals", id, ..] => Some(OwnershipTarget {
+            resource: OwnedResource::Approvals,
+            id: (*id).to_string(),
+        }),
+        // /api/automations/{id} and its operations.
+        ["api", "automations", id] if *id != "runs" => Some(OwnershipTarget {
+            resource: OwnedResource::Automations,
+            id: (*id).to_string(),
+        }),
+        ["api", "automations", id, _operation] if *id != "runs" => Some(OwnershipTarget {
+            resource: OwnedResource::Automations,
+            id: (*id).to_string(),
+        }),
         _ => None,
     }
 }
@@ -167,5 +186,18 @@ mod tests {
         assert!(ownership_target("/api/bots/organization-chart").is_none());
         assert!(ownership_target("/api/swarms/evaluate").is_none());
         assert!(ownership_target("/api/swarms/governor/status").is_none());
+        assert!(ownership_target("/api/automations/runs").is_none());
+    }
+
+    #[test]
+    fn automation_paths_resolve_to_the_automation_family() {
+        let target = ownership_target("/api/automations/auto_1").unwrap();
+        assert_eq!(target.resource, OwnedResource::Automations);
+        assert_eq!(target.id, "auto_1");
+
+        // The operations on one automation are owned by the same resource.
+        let target = ownership_target("/api/automations/auto_1/run").unwrap();
+        assert_eq!(target.resource, OwnedResource::Automations);
+        assert_eq!(target.id, "auto_1");
     }
 }

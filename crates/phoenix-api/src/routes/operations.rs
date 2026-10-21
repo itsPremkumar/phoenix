@@ -39,6 +39,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/ops/network", get(ops_network))
         .route("/api/ops/network/recheck", post(ops_network_recheck))
         .route("/api/security/audit", get(security_audit))
+        // The failure taxonomy.
+        .route("/api/failures/taxonomy", get(failure_taxonomy))
+        // The metacognitive supervision and the execution modes.
+        .route("/api/runs/{run_id}/supervision", get(run_supervision))
+        .route("/api/ops/execution-modes", get(execution_modes))
+        // The predictive RSI service.
+        .route("/api/intelligence/forecast", get(rsi_forecast))
+        .route("/api/intelligence/calibration", get(rsi_calibration))
         // Artifact lineage.
         .route("/api/artifacts", get(artifact_lineage))
         .route("/api/runs/{run_id}/artifacts", get(run_artifacts))
@@ -543,6 +551,116 @@ async fn console_insights(State(state): State<AppState>) -> Response {
         "insights": runs.len(),
     }))
     .into_response()
+}
+
+/// The patterns the supervisor found in one run.
+///
+/// The supervisor reads the run's own event stream: it names the loops, the thrashing and
+/// the drift, with the rule that produced each finding. It never stops the run.
+async fn run_supervision(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let run_id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let events = match state.store.list_events(run_id, 10_000).await {
+        Ok(events) => events,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let calls = phoenix_orchestrator::supervision::calls_from_events(&events);
+    let findings = phoenix_orchestrator::supervision::supervise(&calls, None);
+    Json(json!({
+        "run_id": run_id.to_string(),
+        "calls": calls.len(),
+        "data": findings
+            .iter()
+            .map(|finding| {
+                json!({
+                    "kind": finding.kind,
+                    "detail": finding.detail,
+                    "rule": finding.rule,
+                })
+            })
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// The execution modes the backend declares.
+async fn execution_modes() -> Response {
+    let modes = phoenix_orchestrator::supervision::ExecutionMode::all()
+        .iter()
+        .map(|mode| {
+            json!({
+                "mode": mode.as_str(),
+                "meaning": mode.meaning(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": modes, "total": modes.len()})).into_response()
+}
+
+/// The advisory forecast for the next run.
+///
+/// The forecast is advisory: it never changes what a run does. It is read from the runs
+/// that finished, and the calibration is measured over the forecasts that were checked.
+async fn rsi_forecast(State(state): State<AppState>) -> Response {
+    // The wins and losses come from the persisted runs of every thread.
+    let (wins, losses) = state
+        .store
+        .count_run_outcomes()
+        .await
+        .unwrap_or((0, 0));
+    let forecast = phoenix_orchestrator::rsi::Forecast::from_outcomes(wins, losses);
+    match serde_json::to_value(&forecast) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the forecast could not be read: {error}"),
+        ),
+    }
+}
+
+/// How well the forecasts were.
+async fn rsi_calibration(State(state): State<AppState>) -> Response {
+    let recorded = state.store.list_rsi_predictions(1_000).await.unwrap_or_default();
+    let predictions: Vec<phoenix_orchestrator::rsi::Prediction> = recorded
+        .iter()
+        .map(|prediction| phoenix_orchestrator::rsi::Prediction {
+            predicted: prediction.predicted,
+            outcome: prediction.outcome,
+        })
+        .collect();
+    let calibration = phoenix_orchestrator::rsi::calibrate(&predictions);
+    match serde_json::to_value(&calibration) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the calibration could not be read: {error}"),
+        ),
+    }
+}
+
+/// The failure taxonomy: every class and the rule that produced it.
+///
+/// The rule is part of the answer. A reader who cannot see how a class was reached has to
+/// trust the classification, and a taxonomy that is trusted rather than checked is a
+/// taxonomy that decays.
+async fn failure_taxonomy() -> Response {
+    let classes = phoenix_core::NodeFailureClass::all()
+        .iter()
+        .map(|class| {
+            json!({
+                "class": class.as_str(),
+                "rule": class.rule(),
+                "retryable": class.is_retryable(),
+                "needs_human": class.needs_human(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": classes, "total": classes.len()})).into_response()
 }
 
 /// The query for the artifact lineage.

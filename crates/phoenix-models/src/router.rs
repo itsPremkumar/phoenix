@@ -120,6 +120,23 @@ impl ModelRouter {
         usage_sink: Option<Arc<dyn UsageSink>>,
         metrics: Option<Arc<Metrics>>,
     ) -> PResult<Self> {
+        Self::build_with_capture(config, usage_sink, metrics, None)
+    }
+
+    /// Build a router that also records the provider traffic.
+    ///
+    /// The capture sink is optional and the redactor is built from the configured
+    /// credentials, so a capture never holds a credential even when the provider put one in
+    /// a header, a URL or a body.
+    pub fn build_with_capture(
+        config: &phoenix_config::Config,
+        usage_sink: Option<Arc<dyn UsageSink>>,
+        metrics: Option<Arc<Metrics>>,
+        capture: Option<(
+            Arc<dyn crate::capture::CaptureSink>,
+            phoenix_security::redact::Redactor,
+        )>,
+    ) -> PResult<Self> {
         // The provider profiles are resolved first: a provider that names a profile takes
         // its base URL and wire protocol from it.
         let resolved = config
@@ -128,7 +145,11 @@ impl ModelRouter {
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
         for cfg in adapter_configs(&resolved) {
-            let adapter = Arc::new(ProviderAdapter::new(cfg.clone())?);
+            let mut adapter = ProviderAdapter::new(cfg.clone())?;
+            if let Some((sink, redactor)) = capture.as_ref() {
+                adapter = adapter.with_capture(sink.clone(), redactor.clone());
+            }
+            let adapter = Arc::new(adapter);
             let id = cfg.id.clone();
             providers.insert(
                 id.clone(),

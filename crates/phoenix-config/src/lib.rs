@@ -102,6 +102,9 @@ pub struct Config {
     /// at run time.
     #[serde(default)]
     pub evolution: EvolutionSettings,
+    /// Settings for the automation scheduler.
+    #[serde(default)]
+    pub automations: AutomationsSettings,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
@@ -292,6 +295,35 @@ impl Default for LearningConfig {
             review_model: None,
             review_max_turns: default_review_max_turns(),
             curated_memory_enabled: true,
+        }
+    }
+}
+
+/// Settings for the automation scheduler.
+///
+/// The scheduler runs inside the Phoenix process. It is on by default because a schedule that
+/// silently does not fire is worse than one that does, but an operator who never wants
+/// scheduled work can turn it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationsSettings {
+    /// Whether the scheduler may run automations.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How often the scheduler looks for due automations, in seconds.
+    #[serde(default = "default_automations_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+fn default_automations_tick_seconds() -> u64 {
+    5
+}
+
+impl Default for AutomationsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: default_automations_tick_seconds(),
         }
     }
 }
@@ -514,6 +546,10 @@ impl Default for AuthConfig {
 
 fn default_syntax_guard() -> bool {
     true
+}
+
+fn default_plan_lint() -> String {
+    "warn".to_string()
 }
 
 fn default_curator_interval_hours() -> u64 {
@@ -1159,6 +1195,30 @@ impl Config {
             errs.push(ValidationError {
                 path: "memory.context_budget_bytes".into(),
                 message: "must be between 512 and 8192 bytes".into(),
+            });
+        }
+        if !(256..=8192).contains(&self.memory.parametric_budget_bytes) {
+            errs.push(ValidationError {
+                path: "memory.parametric_budget_bytes".into(),
+                message: "must be between 256 and 8192 bytes".into(),
+            });
+        }
+        if !(0..=4096).contains(&self.memory.preference_budget_bytes) {
+            errs.push(ValidationError {
+                path: "memory.preference_budget_bytes".into(),
+                message: "must be between 0 and 4096 bytes".into(),
+            });
+        }
+        if self.memory.consolidation_interval_hours > 24 * 365 {
+            errs.push(ValidationError {
+                path: "memory.consolidation_interval_hours".into(),
+                message: "must not exceed 8760 hours".into(),
+            });
+        }
+        if self.memory.max_items_per_type > 100_000 {
+            errs.push(ValidationError {
+                path: "memory.max_items_per_type".into(),
+                message: "must not exceed 100000 items per type".into(),
             });
         }
         errs
@@ -1919,6 +1979,7 @@ impl Default for AgentConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryConfig {
     #[serde(default)]
     pub embedding_provider: Option<String>,
@@ -1934,6 +1995,58 @@ pub struct MemoryConfig {
     pub retrieval_limit: usize,
     #[serde(default = "default_memory_context_budget_bytes")]
     pub context_budget_bytes: usize,
+    /// Whether retrieval consults the lexical index, the vector index, or both.
+    #[serde(default = "default_true")]
+    pub hybrid_search: bool,
+    /// Whether the built-in local embedder is used when no embedding provider is
+    /// configured. The local embedder needs no API key and no network, so hybrid
+    /// retrieval works out of the box.
+    #[serde(default = "default_true")]
+    pub local_embedder: bool,
+    /// The byte budget of the standing profile that is always in context.
+    #[serde(default = "default_memory_parametric_budget_bytes")]
+    pub parametric_budget_bytes: usize,
+    /// The byte budget of the stated-preferences block.
+    #[serde(default = "default_memory_preference_budget_bytes")]
+    pub preference_budget_bytes: usize,
+    /// Whether contradictions between records are detected.
+    #[serde(default = "default_true")]
+    pub conflict_detection: bool,
+    /// Whether a completed turn is recorded as an episodic memory.
+    #[serde(default = "default_true")]
+    pub record_episodes: bool,
+    /// Whether the consolidation pipeline may run.
+    #[serde(default)]
+    pub consolidation_enabled: bool,
+    /// How often the consolidation pipeline may run, in hours.
+    #[serde(default = "default_memory_consolidation_interval_hours")]
+    pub consolidation_interval_hours: u64,
+    /// The maximum number of live records of one type in one scope. Zero is unbounded.
+    #[serde(default)]
+    pub max_items_per_type: usize,
+    /// The scope the runtime reads and writes agent memory in.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// The base URL of the embedding provider. Defaults to the base URL of the
+    /// provider named by `embedding_provider`.
+    #[serde(default)]
+    pub embedding_base_url: Option<String>,
+    /// The request timeout for an embedding call, in milliseconds.
+    #[serde(default = "default_memory_embedding_timeout_ms")]
+    pub embedding_timeout_ms: u64,
+    /// Whether a record fades when it is not used.
+    #[serde(default = "default_true")]
+    pub decay_enabled: bool,
+}
+
+impl MemoryConfig {
+    /// The scope the runtime reads and writes agent memory in.
+    ///
+    /// The scope is the isolation axis: a record in one scope is not visible from
+    /// another, and the runtime only ever reads the workspace scope.
+    pub fn scope_name(&self) -> String {
+        self.scope.clone().unwrap_or_else(|| "workspace".to_string())
+    }
 }
 
 impl Default for MemoryConfig {
@@ -1946,6 +2059,19 @@ impl Default for MemoryConfig {
             retrieval_enabled: true,
             retrieval_limit: default_memory_retrieval_limit(),
             context_budget_bytes: default_memory_context_budget_bytes(),
+            hybrid_search: true,
+            local_embedder: true,
+            parametric_budget_bytes: default_memory_parametric_budget_bytes(),
+            preference_budget_bytes: default_memory_preference_budget_bytes(),
+            conflict_detection: true,
+            record_episodes: true,
+            consolidation_enabled: false,
+            consolidation_interval_hours: default_memory_consolidation_interval_hours(),
+            max_items_per_type: 0,
+            scope: None,
+            embedding_base_url: None,
+            embedding_timeout_ms: default_memory_embedding_timeout_ms(),
+            decay_enabled: true,
         }
     }
 }
@@ -1989,6 +2115,12 @@ pub struct SecurityConfig {
     /// checked rather than as a pass.
     #[serde(default = "default_syntax_guard")]
     pub syntax_guard: bool,
+    /// What the specification lint does with a plan it refuses: `warn` reports the finding
+    /// and registers the plan anyway, `refuse` refuses the registration. The default is
+    /// `warn`, because a plan without acceptance criteria is common and the operator
+    /// decides whether it is a problem.
+    #[serde(default = "default_plan_lint")]
+    pub plan_lint: String,
     /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
@@ -2034,6 +2166,7 @@ impl Default for SecurityConfig {
             max_auto_risk: String::new(),
             denied_tools: Vec::new(),
             syntax_guard: default_syntax_guard(),
+            plan_lint: default_plan_lint(),
         }
     }
 }
@@ -2049,6 +2182,19 @@ pub struct ObservabilityConfig {
     /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
     #[serde(default)]
     pub otlp_endpoint: String,
+    /// Record the provider traffic in a redacted debug capture.
+    ///
+    /// Off by default: a capture writes provider payloads to disk. Everything it writes is
+    /// redacted, so it never holds a credential.
+    #[serde(default)]
+    pub capture_provider_traffic: bool,
+    /// Where the captures are written.
+    #[serde(default = "default_capture_dir")]
+    pub capture_dir: String,
+}
+
+fn default_capture_dir() -> String {
+    ".phoenix/captures".into()
 }
 
 impl Default for ObservabilityConfig {
@@ -2058,6 +2204,8 @@ impl Default for ObservabilityConfig {
             log_format: default_log_format(),
             metrics_interval_sec: default_metrics_interval_sec(),
             otlp_endpoint: String::new(),
+            capture_provider_traffic: false,
+            capture_dir: default_capture_dir(),
         }
     }
 }
@@ -2203,6 +2351,18 @@ fn default_memory_retrieval_limit() -> usize {
 }
 fn default_memory_context_budget_bytes() -> usize {
     4096
+}
+fn default_memory_parametric_budget_bytes() -> usize {
+    1024
+}
+fn default_memory_preference_budget_bytes() -> usize {
+    512
+}
+fn default_memory_consolidation_interval_hours() -> u64 {
+    24
+}
+fn default_memory_embedding_timeout_ms() -> u64 {
+    30_000
 }
 fn default_log_level() -> String {
     "info".into()

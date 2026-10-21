@@ -5,6 +5,7 @@ use std::time::Duration;
 use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
 use phoenix_config::Config;
+use phoenix_storage::Store;
 
 use crate::setup;
 use crate::usage;
@@ -49,7 +50,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The model router reports one usage observation per provider request; the sink folds each
     // into durable run accounting.
     let usage_sink = Arc::new(usage::StoreUsageSink::new(store.clone()));
-    let models = phoenix_models::build_router(&config, Some(usage_sink), None)?;
+    // The provider capture is opt-in and always redacted.
+    let capture = phoenix_models::build_capture(&config);
+    let models = match capture.as_ref() {
+        Some((sink, redactor)) => phoenix_models::ModelRouter::build_with_capture(
+            &config,
+            Some(usage_sink),
+            None,
+            Some((sink.clone(), redactor.clone())),
+        )?,
+        None => phoenix_models::build_router(&config, Some(usage_sink), None)?,
+    };
+    let capture_sink = capture.as_ref().map(|(sink, _)| sink.clone());
     let (tools, mut plugin_host, plugin_statuses) =
         setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
             .await
@@ -57,6 +69,15 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
+    spawn_memory_maintenance(&config, &store, cancellation.clone());
+    // The scheduler and the HTTP API share one automation service, so a job the API runs is
+    // recorded exactly like a job the scheduler runs.
+    let automations = build_automation_service(&config, store.clone(), models.clone(), tools.clone());
+    let automation_worker = spawn_automation_scheduler(
+        automations.clone(),
+        config.automations.tick_seconds,
+        cancellation.clone(),
+    );
     let subagent_worker = if config.orchestrator.enable_subagents {
         let mut scheduler = phoenix_orchestrator::TaskScheduler::new(
             store.clone(),
@@ -126,7 +147,17 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let server = axum::serve(
         listener,
-        phoenix_api::router_with_plugin_status(store, config, models, tools, plugin_statuses),
+        phoenix_api::router_with_extras(
+            store,
+            config,
+            models,
+            tools,
+            plugin_statuses,
+            phoenix_api::Extras {
+                automations: Some(automations),
+                capture: capture_sink,
+            },
+        ),
     )
     .with_graceful_shutdown(cancellation.clone().cancelled_owned())
     .into_future();
@@ -138,6 +169,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await;
     cancellation.cancel();
+    if let Some(worker) = automation_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "automation scheduler task panicked");
+        }
+    }
     if let Some(worker) = subagent_worker {
         match worker.await {
             Ok(Ok((summary, concurrency))) => {
@@ -151,6 +187,125 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     server_result??;
     plugin_shutdown?;
     Ok(())
+}
+
+/// Build the automation service with the executor that runs the jobs.
+///
+/// The executor uses the same agent runtime and the same tool registry as the chat surface,
+/// so a scheduled turn is persisted, budgeted and audited exactly like an interactive one.
+pub fn build_automation_service(
+    config: &Config,
+    store: phoenix_storage::Store,
+    models: phoenix_models::ModelRouter,
+    tools: phoenix_tools::ToolRegistry,
+) -> phoenix_automations::AutomationService {
+    let agent =
+        phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone());
+    let workspace = config
+        .security
+        .workspace_roots
+        .first()
+        .map(|root| root.display().to_string());
+    let executor = std::sync::Arc::new(crate::automation_runtime::RuntimeExecutor::new(
+        store.clone(),
+        agent,
+        tools,
+        workspace,
+    ));
+    let endpoints = phoenix_automations::local_endpoints(config);
+    if !endpoints.is_empty() {
+        tracing::info!(
+            count = endpoints.len(),
+            "the scheduler checks the local provider endpoints before a run"
+        );
+    }
+    phoenix_automations::AutomationService::new(std::sync::Arc::new(store))
+        .with_executor(executor)
+        .with_preflight(endpoints)
+}
+
+/// Spawn the automation scheduler.
+///
+/// The scheduler wakes every few seconds, claims the jobs that are due, runs them and records
+/// the outcome. A job that keeps failing is auto-disabled by the service, so the loop cannot
+/// spin forever.
+fn spawn_automation_scheduler(
+    service: phoenix_automations::AutomationService,
+    tick_seconds: u64,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let tick_seconds = tick_seconds.clamp(1, 3600);
+    Some(tokio::spawn(async move {
+        let tick = Duration::from_secs(tick_seconds);
+        let mut ticker = tokio::time::interval(tick);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = ticker.tick() => {
+                    match service.run_due(chrono::Utc::now()).await {
+                        Ok(jobs) if !jobs.is_empty() => {
+                            tracing::info!(count = jobs.len(), "ran due automations");
+                        }
+                        Ok(_) => {}
+                        Err(error) => tracing::warn!(%error, "the automation scheduler tick failed"),
+                    }
+                }
+            }
+        }
+    }))
+}
+
+/// Spawn the memory maintenance pass.
+///
+/// The pass expires the records that outlived their window, merges the duplicates, distils the
+/// strong episodes into facts, promotes the reinforced short-term records and detects the
+/// contradictions. It is opt-in: consolidation is a write, and a write the operator did not ask
+/// for is a write the operator did not want.
+fn spawn_memory_maintenance(
+    config: &Config,
+    store: &Store,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    if !config.memory.consolidation_enabled {
+        return;
+    }
+    let interval = Duration::from_secs(
+        config.memory.consolidation_interval_hours.clamp(1, 24 * 365) * 3600,
+    );
+    let scope = config.memory.scope_name();
+    let max_items_per_type = config.memory.max_items_per_type;
+    let store = store.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = ticker.tick() => {
+                    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                        .with_retention_days(0);
+                    let consolidation = phoenix_memory::ConsolidationService::new(memory)
+                        .with_policy(phoenix_memory::ConsolidationPolicy {
+                            max_items_per_type,
+                            ..phoenix_memory::ConsolidationPolicy::default()
+                        });
+                    match consolidation.consolidate(&scope).await {
+                        Ok(report) => tracing::info!(
+                            scope=%scope,
+                            expired=report.expired,
+                            deduplicated=report.deduplicated,
+                            promoted=report.promoted.len(),
+                            conflicts=report.conflicts.len(),
+                            trimmed=report.trimmed,
+                            "memory maintenance pass finished"
+                        ),
+                        Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {
