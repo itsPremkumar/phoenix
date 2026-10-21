@@ -2342,6 +2342,9 @@ impl ToolRegistry {
                     message.push_str(&failure.applied.summary_lines());
                 }
                 let mut output = ToolOutput::error(message);
+                // The patch is atomic, so a failure normally leaves nothing behind and
+                // there is no committed delta to report. The delta channel means "these
+                // changes landed", so it is only attached when something did.
                 if !failure.applied.is_empty() {
                     *patch_delta = Some(display_patch_delta(&display_jail, &failure.applied));
                     output = output.with_structured(patch_change_payload(
@@ -4650,7 +4653,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apply_patch_tool_reports_partial_progress_on_failure() {
+    async fn apply_patch_tool_leaves_nothing_behind_on_failure() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.txt"), "content\n").unwrap();
         let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
@@ -4675,28 +4678,18 @@ mod tests {
             "{}",
             output.content
         );
+        // The patch is atomic: the hunk that could not be prepared is found before
+        // anything is written, so the add never happened.
         assert!(
-            output
-                .content
-                .contains("Partially applied changes:\nA added.txt"),
-            "{}",
-            output.content
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("added.txt")).unwrap(),
-            "ok\n"
+            !dir.path().join("added.txt").exists(),
+            "a failed patch must not leave files behind"
         );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("note.txt")).unwrap(),
             "content\n"
         );
-        let structured = structured(&output);
-        assert_eq!(structured["partial"], true);
-        assert_eq!(structured["added"], json!(["added.txt"]));
-        assert_eq!(
-            structured["changes"],
-            json!([{"path": "added.txt", "kind": "add"}])
-        );
+        // Nothing was committed, so there is no delta to report.
+        assert!(output.structured.is_none());
     }
 
     #[tokio::test]
@@ -4767,7 +4760,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn patch_delta_channel_reports_partial_progress() {
+    async fn patch_delta_channel_reports_nothing_for_an_atomic_failure() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.txt"), "content\n").unwrap();
         let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
@@ -4785,9 +4778,11 @@ mod tests {
             .execute_with_patch_delta("apply_patch", &json!({"patch": patch}))
             .await;
         assert!(output.is_error, "{}", output.content);
-        let delta = delta.expect("partial apply reports the committed delta");
-        assert_eq!(delta.added, ["kept.txt"]);
-        assert_eq!(delta.changes.len(), 1);
+        // The patch is atomic, so nothing was committed and there is no delta.
+        assert!(
+            delta.is_none(),
+            "a failed atomic apply must not report a committed delta"
+        );
     }
 
     #[tokio::test]

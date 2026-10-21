@@ -237,7 +237,7 @@ async fn run_command(args: &SandboxRunArgs) -> Result<i32> {
         bail!("configuration is invalid after command-line overrides: {details}");
     }
 
-    let (policy, _env) = crate::setup::sandbox_policy_with_proxy(&config)
+    let (policy, _env) = crate::setup::sandbox_policy_with_proxy(&config, false)
         .await
         .map_err(|error| anyhow::anyhow!(error))?;
     let (program, rest) = args
