@@ -1,0 +1,39 @@
+[package]
+name = "phoenix-documents"
+description = "Document parsing and generation: thirteen input formats, four output formats"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dependencies.calamine]
+version = "0.37"
+default-features = false
+features = ["dates"]
+
+[dependencies.quick-xml]
+version = "0.37"
+default-features = false
+
+[dependencies.csv]
+version = "1"
+default-features = false
+
+[dependencies.pdf-extract]
+version = "0.12"
+default-features = false
+
+[dependencies.rust_xlsxwriter]
+version = "0.101"
+default-features = false
+
+[dependencies.zip]
+version = "2"
+default-features = false
+features = ["deflate"]

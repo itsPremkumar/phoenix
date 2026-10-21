@@ -7,6 +7,7 @@ pub mod code_graph;
 pub mod code_index;
 pub mod cron_tool;
 pub mod decisions;
+pub mod documents;
 pub mod deep_research;
 pub mod lifecycle;
 pub mod sandbox;
@@ -593,6 +594,11 @@ impl ToolRegistry {
             specs.push(code_index_spec());
             // The structural graph answers the questions the text heuristic cannot.
             specs.push(crate::code_graph::code_graph_spec());
+            // The document tools read a file of any supported kind and write one of three.
+            specs.push(crate::documents::parse_document_spec());
+            if !config.read_only {
+                specs.push(crate::documents::generate_document_spec());
+            }
             // The capability tool reports what this workspace's runtime holds.
             specs.push(crate::capability::capability_spec());
         }
@@ -1261,6 +1267,26 @@ impl ToolRegistry {
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
             "code_index" => self.execute_code_index(arguments).await,
+            "parse_document" => {
+                let Some(root) = self.jail.as_ref().map(|jail| jail.primary_root().to_path_buf()) else {
+                    return ToolOutput::error("no workspace roots are configured");
+                };
+                let path = match crate::documents::resolve(&root, arguments) {
+                    Ok(path) => path,
+                    Err(error) => return ToolOutput::error(error),
+                };
+                crate::documents::execute_parse(&path)
+            }
+            "generate_document" => {
+                let Some(root) = self.jail.as_ref().map(|jail| jail.primary_root().to_path_buf()) else {
+                    return ToolOutput::error("no workspace roots are configured");
+                };
+                let path = match crate::documents::resolve(&root, arguments) {
+                    Ok(path) => path,
+                    Err(error) => return ToolOutput::error(error),
+                };
+                crate::documents::execute_generate(&path, arguments)
+            }
             "code_graph" => {
                 let Some(roots) = self.roots() else {
                     return ToolOutput::error("no workspace roots are configured");
@@ -4088,6 +4114,8 @@ mod tests {
                 "update_plan",
                 "code_index",
                 "code_graph",
+                "parse_document",
+                "generate_document",
                 "capability",
                 "fs_write",
                 "apply_patch"
@@ -4172,7 +4200,8 @@ mod tests {
                 "view_image",
                 "code_index",
                 "code_graph",
-                "capability"
+                "parse_document",
+                "capability",
             ]
         );
         assert!(
