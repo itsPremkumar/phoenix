@@ -1506,6 +1506,16 @@ pub struct MemoryConfig {
     /// Whether a record fades when it is not used.
     #[serde(default = "default_true")]
     pub decay_enabled: bool,
+    /// Whether a model confirms each conflict candidate.
+    ///
+    /// The heuristic detector finds the candidates and the model decides. It costs a
+    /// model call per candidate, so it is off by default.
+    #[serde(default)]
+    pub model_conflict_detection: bool,
+    /// Whether a conversation is summarized by a model rather than by the extractive
+    /// summarizer.
+    #[serde(default)]
+    pub model_summarization: bool,
 }
 
 impl MemoryConfig {
@@ -1541,6 +1551,8 @@ impl Default for MemoryConfig {
             embedding_base_url: None,
             embedding_timeout_ms: default_memory_embedding_timeout_ms(),
             decay_enabled: true,
+            model_conflict_detection: false,
+            model_summarization: false,
         }
     }
 }

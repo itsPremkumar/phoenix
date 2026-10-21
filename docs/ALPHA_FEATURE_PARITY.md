@@ -219,7 +219,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Swarm modes | PARTIAL | Four strategies exist; Alpha's ten topologies are not. |
 | Swarm worker types | PARTIAL | The scheduler, the subagent worker and the bot worker exist; the isolated coding worktree worker does not. |
 | Subagent types | PARTIAL | Seven focus roles exist; the named deep-* subagent presets do not. |
-| Memory subsystems | PARTIAL | The cognitive, working, procedural, prospective, affective, reflective and parametric tiers exist, and the shared/agent/workspace/project scopes isolate them; the dreaming, scenario, utility, fabric, fusion and wiki tiers do not. The dreaming pass exists and only links — it never removes or rewrites a record. |
+| Memory subsystems | PARTIAL | The cognitive, working, procedural, prospective, affective, reflective and parametric tiers exist, and the shared/agent/workspace/project scopes isolate them; the dreaming, scenario, utility, fabric, fusion and wiki tiers do not. The dreaming pass exists and only links — it never removes or rewrites a record. The shared scope also has a consensus report: it groups the records by subject, says which statements several agents made and which they did not, and writes the divergences into the same conflict table the single-agent detector uses. |
 | Alpha-to-Alpha peer network | NOT_STARTED | See Peer network. |
 | Free model gateways & fail-closed routing | PARTIAL | See section 3. |
 | System One computer control | NOT_STARTED | See section 3. |
@@ -274,7 +274,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Computer | NOT_STARTED | No desktop control. |
 | Knowledge | PARTIAL | The memory and skill surfaces. |
 | Experience | NOT_STARTED | — |
-| Consensus / Negotiation | NOT_STARTED | — |
+| Consensus / Negotiation | PARTIAL | The shared memory scope has a consensus report: it groups the records by subject, says which statements several agents made and which they did not, and records the divergences as conflicts the operator resolves. The agents do not negotiate with each other, and the comparison is lexical rather than model-based. |
 | Teamwork | PARTIAL | The board, the inbox and the swarm message plane. |
 | Session | PARTIAL | `phoenix threads`, `phoenix queue`, `phoenix trace`, `phoenix exec --resume/--fork`. |
 | Skills | IMPLEMENTED | `phoenix skills` and the `skill`/`skill_manage` tools. |

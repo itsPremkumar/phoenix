@@ -1510,6 +1510,116 @@ async fn the_dreaming_pass_links_related_records_without_removing_anything() {
     assert_eq!(report.linked, 0);
 }
 
+// ---- the multi-agent consensus -----------------------------------------------
+
+#[tokio::test]
+async fn the_consensus_finds_where_two_agents_diverge() {
+    let service = service().await;
+    // Two agents write about the same subject and disagree.
+    service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Semantic),
+                scope: Some("shared".into()),
+                content: "the database engine is sqlite".into(),
+                key: Some("database.engine".into()),
+                agent_id: Some("agent-a".into()),
+                provenance: provenance("agent-a"),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Semantic),
+                scope: Some("shared".into()),
+                content: "the database engine is postgres".into(),
+                key: Some("database.engine".into()),
+                agent_id: Some("agent-b".into()),
+                provenance: provenance("agent-b"),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let consensus = crate::consensus::ConsensusService::new(service.clone());
+    let reports = consensus.report("shared").await.unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].subject, "database.engine");
+    assert_eq!(reports[0].agents.len(), 2);
+    assert!(reports[0].agreed.is_empty());
+    assert_eq!(reports[0].divergent.len(), 2);
+    assert!(reports[0].has_divergence());
+
+    // The divergence is recorded as a conflict, so the operator resolves it the same
+    // way they resolve a single agent's contradiction.
+    let recorded = consensus.record_divergences("shared").await.unwrap();
+    assert_eq!(recorded, 1);
+    let conflicts = service
+        .store()
+        .list_memory_conflicts("shared", Some("open"), 10)
+        .await
+        .unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].subject, "database.engine");
+}
+
+#[tokio::test]
+async fn the_consensus_reports_what_the_agents_agree_on() {
+    let service = service().await;
+    // Two agents say the same thing in slightly different words. The wording
+    // differs, so the records are distinct; the meaning agrees.
+    for (agent, content) in [
+        ("agent-a", "the project stores its state in SQLite"),
+        ("agent-b", "the project stores its state in the SQLite database"),
+    ] {
+        service
+            .write(
+                MemoryWrite {
+                    memory_type: Some(MemoryType::Semantic),
+                    scope: Some("shared".into()),
+                    content: content.into(),
+                    key: Some("storage.engine".into()),
+                    agent_id: Some(agent.into()),
+                    provenance: provenance(agent),
+                    ..MemoryWrite::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let consensus = crate::consensus::ConsensusService::new(service.clone());
+    let reports = consensus.report("shared").await.unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].agreed.len(), 1);
+    assert!(reports[0].divergent.is_empty());
+    assert!(!reports[0].has_divergence());
+}
+
+#[tokio::test]
+async fn one_agents_account_is_not_a_consensus() {
+    let service = service().await;
+    service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Semantic),
+                scope: Some("shared".into()),
+                content: "the project stores its state in SQLite".into(),
+                key: Some("storage.engine".into()),
+                agent_id: Some("agent-a".into()),
+                provenance: provenance("agent-a"),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    let consensus = crate::consensus::ConsensusService::new(service.clone());
+    assert!(consensus.report("shared").await.unwrap().is_empty());
+}
+
 // ---- the knowledge graph and summaries --------------------------------------
 
 #[tokio::test]

@@ -72,6 +72,12 @@ record_episodes = true
 # fades in days, a durable fact in years. Set to false to keep every record at full
 # strength.
 decay_enabled = true
+# Let a model confirm each conflict candidate. The heuristic detector finds the
+# candidates and the model decides; it costs a model call per candidate, so it is off
+# by default.
+model_conflict_detection = false
+# Let a model write the conversation summary instead of the extractive summarizer.
+model_summarization = false
 # The consolidation pipeline may promote episodes into facts, merge duplicates and
 # expire old records. It is off by default; run it with `phoenix memory consolidate`
 # or let the server run it on the interval below.

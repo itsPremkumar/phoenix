@@ -77,6 +77,7 @@ pub fn router() -> Router<AppState> {
             post(apply_proposal),
         )
         .route("/api/memory/dream", post(dream))
+        .route("/api/memory/consensus", get(consensus).post(record_divergences))
 }
 
 /// The query of `GET /api/memory/records`.
@@ -97,6 +98,9 @@ pub struct CreateRecord {
     pub memory_type: Option<String>,
     pub scope: Option<String>,
     pub key: Option<String>,
+    /// The agent that wrote the record. The shared scope uses it to tell the agents
+    /// apart when it reports where they disagree.
+    pub agent_id: Option<String>,
     pub summary: Option<String>,
     pub tags: Option<Vec<String>>,
     pub source: Option<String>,
@@ -348,6 +352,7 @@ async fn create_record(
         memory_type: Some(memory_type),
         scope: Some(scope),
         key: body.key.clone(),
+        agent_id: body.agent_id.clone(),
         content: body.content.clone(),
         summary: body.summary.clone(),
         tags: body.tags.clone().unwrap_or_default(),
@@ -752,7 +757,7 @@ async fn resolve_conflict(
     if body.keep.trim().is_empty() || body.refute.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "`keep` and `refute` are required");
     }
-    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    let consolidation = consolidation_service(&state);
     let resolution = body
         .resolution
         .clone()
@@ -779,11 +784,7 @@ async fn consolidate(
         .scope
         .clone()
         .unwrap_or_else(|| state.config.memory.scope_name());
-    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone())
-        .with_policy(phoenix_memory::ConsolidationPolicy {
-            max_items_per_type: state.config.memory.max_items_per_type,
-            ..phoenix_memory::ConsolidationPolicy::default()
-        });
+    let consolidation = consolidation_service(&state);
     match consolidation.consolidate(&scope).await {
         Ok(report) => Json(json!({
             "scope": scope,
@@ -796,6 +797,52 @@ async fn consolidate(
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
+}
+
+/// The consolidation service, with a model conflict detector when one is configured.
+fn consolidation_service(state: &AppState) -> phoenix_memory::ConsolidationService {
+    let service = phoenix_memory::ConsolidationService::new(state.memory.clone()).with_policy(
+        phoenix_memory::ConsolidationPolicy {
+            max_items_per_type: state.config.memory.max_items_per_type,
+            ..phoenix_memory::ConsolidationPolicy::default()
+        },
+    );
+    if !state.config.memory.model_conflict_detection {
+        return service;
+    }
+    match model_detector(state) {
+        Some(detector) => service.with_detector(detector),
+        None => service,
+    }
+}
+
+/// The model that confirms a conflict candidate.
+fn model_detector(state: &AppState) -> Option<std::sync::Arc<phoenix_memory::ModelConflictDetector>> {
+    let model = state.config.default_model.clone()?;
+    Some(std::sync::Arc::new(
+        phoenix_memory::ModelConflictDetector::new(
+            std::sync::Arc::new(state.models.clone()),
+            model,
+        ),
+    ))
+}
+
+/// The summary service, with a model summarizer when one is configured.
+///
+/// The extractive summarizer is the fallback: it needs no model, is deterministic and
+/// always available, so a summary is never blocked on a provider.
+fn summary_service(state: &AppState) -> phoenix_memory::SummaryService {
+    let service = phoenix_memory::SummaryService::new(state.memory.clone());
+    if !state.config.memory.model_summarization {
+        return service;
+    }
+    let Some(model) = state.config.default_model.clone() else {
+        return service;
+    };
+    service.with_summarizer(std::sync::Arc::new(phoenix_memory::ModelSummarizer::new(
+        std::sync::Arc::new(state.models.clone()),
+        model,
+    )))
 }
 
 fn api_error(status: StatusCode, message: &str) -> Response {
@@ -929,7 +976,7 @@ async fn summarize(
     if turns.is_empty() {
         return api_error(StatusCode::NOT_FOUND, "the thread has no messages to summarize");
     }
-    let summaries = phoenix_memory::SummaryService::new(state.memory.clone());
+    let summaries = summary_service(&state);
     match summaries.summarize(&scope, Some(&body.thread_id), &turns).await {
         Ok(summary) => Json(json!({"data": summary})).into_response(),
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
@@ -989,7 +1036,7 @@ async fn plan(
         .scope
         .clone()
         .unwrap_or_else(|| state.config.memory.scope_name());
-    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    let consolidation = consolidation_service(&state);
     match consolidation.plan(&scope).await {
         Ok(proposal) => (
             StatusCode::CREATED,
@@ -1045,6 +1092,51 @@ async fn dream(
     let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
     match consolidation.dream(&scope).await {
         Ok(report) => Json(json!({"data": report, "scope": scope})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// What the agents in a shared scope agree on, and where they differ.
+///
+/// A subject only one agent wrote about is not a consensus and is not reported.
+async fn consensus(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::ConsensusService::new(state.memory.clone());
+    match service.report(&scope).await {
+        Ok(reports) => {
+            let data: Vec<Value> = reports
+                .iter()
+                .map(|report| serde_json::to_value(report).unwrap_or(Value::Null))
+                .collect();
+            let divergences = reports.iter().filter(|report| report.has_divergence()).count();
+            Json(json!({
+                "data": data,
+                "scope": scope,
+                "agents": reports.len(),
+                "divergences": divergences,
+            }))
+            .into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Record the multi-agent divergences as conflicts, so the operator resolves them the
+/// same way they resolve a single agent's contradiction.
+async fn record_divergences(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::ConsensusService::new(state.memory.clone());
+    match service.record_divergences(&scope).await {
+        Ok(recorded) => Json(json!({"recorded": recorded, "scope": scope})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }

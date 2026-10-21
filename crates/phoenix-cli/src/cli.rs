@@ -312,6 +312,8 @@ pub enum MemorySubcommand {
     Decide(MemoryDecideArgs),
     /// Run the dreaming pass: discover the relations the memory already implies.
     Dream(MemoryScopeArgs),
+    /// Report what the agents in a shared scope agree on, and where they differ.
+    Consensus(MemoryScopeArgs),
 }
 
 /// The arguments of a database backup or restore.

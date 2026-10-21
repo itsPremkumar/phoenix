@@ -247,7 +247,7 @@ which contradictions were found. `apply` re-checks every action against the live
 so a plan that has gone stale is applied partially rather than wrongly, and the
 operator is told how much of it was carried out.
 
-### 6.2 The dreaming pass
+### 6.3 The dreaming pass
 
 The unattended half of consolidation never removes or rewrites a record. It only
 *links*: it finds the records that are about the same thing and connects them, so the
@@ -261,6 +261,39 @@ phoenix memory dream
 The pass is conservative: two records are linked when their significant words overlap
 by at least half, a raw sensory buffer is never linked (it is not knowledge), and an
 edge that already exists is not created twice.
+
+### 6.4 A model confirms the conflicts
+
+The heuristic detector compares significant words, which finds the obvious
+contradictions and misses the subtle ones. When `[memory] model_conflict_detection` is
+on, a model **confirms** each candidate: the heuristic finds the candidates and the
+model decides.
+
+That is the right way round. A model asked about every pair of records in a store
+would be far too expensive; a model asked to confirm one specific pair is cheap and
+precise. The model is asked for strict JSON and the answer is parsed strictly — an
+unparseable answer is *not* a contradiction, because a detector that guessed would
+report conflicts that do not exist, and an operator who learns to ignore its findings
+stops reading the real ones.
+
+When the model cannot be asked, the heuristic verdict stands. Losing one finding is
+better than losing every finding.
+
+### 6.5 Shared multi-agent memory
+
+The `shared` scope lets several agents write to the same memory. That is only half of
+multi-agent memory: the other half is finding out whether they *agree*.
+
+`phoenix memory consensus` groups the records of a shared scope by subject, works out
+which statements several agents made and which they did not, and reports the
+divergences. A subject only one agent wrote about is not a consensus and is not
+reported.
+
+A divergence is also a *conflict*, so `phoenix memory consensus` can write it into the
+same conflict table the single-agent detector uses, and the operator resolves it the
+same way: one record survives and the other is refuted. The machinery is not
+duplicated for the multi-agent case, because the question — "can these both be
+true?" — is the same question.
 
 ---
 
@@ -521,6 +554,8 @@ memory health for scope workspace
 | `GET /api/memory/consolidation/proposals` | The plans waiting for a decision |
 | `POST /api/memory/consolidation/proposals/{id}` | Apply or refuse a plan |
 | `POST /api/memory/dream` | Discover the relations the memory already implies |
+| `GET /api/memory/consensus` | What the agents in a shared scope agree on, and where they differ |
+| `POST /api/memory/consensus` | Record the multi-agent divergences as conflicts |
 | `POST /api/memory/summarize` | Compress a thread into a summary |
 | `POST /api/memory/benchmark` | Measure the retrieval quality and cost |
 | `POST /api/memory/backup` | Write a checksummed backup of a scope |
@@ -543,6 +578,7 @@ phoenix memory plan                      # what consolidation would do; nothing 
 phoenix memory proposals                 # the plans waiting for a decision
 phoenix memory decide <proposal-id>      # apply or reject one
 phoenix memory dream                     # discover the relations the memory implies
+phoenix memory consensus                 # what the agents agree on, and where they differ
 phoenix memory decay                      # how much of each record has faded
 phoenix memory health                    # what it captured, what it forgot, what is broken
 phoenix memory reinforce <record-id>
@@ -575,16 +611,20 @@ worked) and `memory_preference` (read or record how the user wants to be treated
 
 These are the honest gaps. None of them is hidden behind a working-looking API.
 
-- **Conflict detection is a heuristic.** It compares significant words and looks for a
-  negation. It finds the obvious contradictions and misses the subtle ones. A model
-  based detector is the obvious next step.
-- **The summary is extractive.** The default summarizer picks sentences; it does not
-  write prose. The `Summarizer` seam accepts a model-backed one, but none is wired.
-- **Multi-agent memory is a scope, not a protocol.** `shared` is a type and a scope;
-  there is no replication, conflict resolution or consensus between agents yet.
-- **The graph is mined, but only by overlap.** The dreaming pass links two records when
-  their significant words overlap by at least half. It finds the obvious neighbours and
-  misses the ones that share a subject but not a wording.
+- **Conflict detection is a heuristic first.** The word-overlap detector finds the
+  candidates; a model confirms them when `[memory] model_conflict_detection` is on,
+  and the heuristic verdict stands when it is off. The model detector is not
+  exercised against a live provider in the test suite.
+- **The default summary is extractive.** The default summarizer picks sentences; it
+  does not write prose. A model-backed summarizer exists behind
+  `[memory] model_summarization` and the `Summarizer` seam, but it is off by default
+  and untested against a live provider.
+- **The graph is mined, but only by overlap.** The dreaming pass links two records
+  when their significant words overlap by at least half. It finds the obvious
+  neighbours and misses the ones that share a subject but not a wording.
+- **The consensus is lexical.** Two agents are taken to agree when their statements
+  overlap enough, and to diverge when they do not. A model-backed comparison would
+  catch "the service is down" against "the service is degraded".
 - **The benchmark is synthetic.** It measures the pipeline, not the operator's data.
   A benchmark over a real corpus is the next step.
 - **The embedding providers are untested against live services.** The OpenAI-compatible,
@@ -593,3 +633,6 @@ These are the honest gaps. None of them is hidden behind a working-looking API.
 - **Consolidation is proposed, not negotiated.** The operator applies or refuses a
   plan, but the system does not yet propose one on its own initiative and wait for a
   decision.
+- **Multi-agent memory is a scope and a consensus report.** There is no replication
+  between machines and no protocol for the agents to negotiate with: the consensus
+  finds the divergence and hands it to the operator.
