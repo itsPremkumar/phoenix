@@ -112,16 +112,22 @@ pub fn redact_json(value: &serde_json::Value, redactor: &Redactor) -> serde_json
             let mut out = serde_json::Map::with_capacity(map.len());
             for (name, item) in map {
                 if is_sensitive_header(name) {
-                    out.insert(name.clone(), serde_json::Value::String(REDACTED.to_string()));
+                    out.insert(
+                        name.clone(),
+                        serde_json::Value::String(REDACTED.to_string()),
+                    );
                     continue;
                 }
                 out.insert(name.clone(), redact_json(item, redactor));
             }
             serde_json::Value::Object(out)
         }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.iter().map(|item| redact_json(item, redactor)).collect())
-        }
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| redact_json(item, redactor))
+                .collect(),
+        ),
         serde_json::Value::String(text) => serde_json::Value::String(redactor.redact(text)),
         other => other.clone(),
     }
@@ -134,7 +140,10 @@ mod tests {
     #[test]
     fn credential_shaped_headers_are_replaced_wholesale() {
         let headers = vec![
-            ("Authorization".to_string(), "Bearer sk-secret-value".to_string()),
+            (
+                "Authorization".to_string(),
+                "Bearer sk-secret-value".to_string(),
+            ),
             ("x-api-key".to_string(), "another-secret".to_string()),
             ("Content-Type".to_string(), "application/json".to_string()),
         ];
@@ -194,10 +203,16 @@ mod tests {
             "x-session-id",
             "my-client-secret",
         ] {
-            assert!(is_sensitive_header(name), "{name} was not treated as sensitive");
+            assert!(
+                is_sensitive_header(name),
+                "{name} was not treated as sensitive"
+            );
         }
         for name in ["content-type", "accept", "user-agent", "x-request-id"] {
-            assert!(!is_sensitive_header(name), "{name} was treated as sensitive");
+            assert!(
+                !is_sensitive_header(name),
+                "{name} was treated as sensitive"
+            );
         }
     }
 }

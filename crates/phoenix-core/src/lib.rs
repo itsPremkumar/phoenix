@@ -32,8 +32,8 @@ pub use ids::{
 pub use message::{ContentPart, Message, Role, ToolCall};
 pub use redact::redact;
 pub use model::{
-    Capabilities, CapabilitySource, CapabilityState, FinishReason, ModelDescriptor, Pricing,
-    ProviderKind, Usage,
+    Capabilities, CapabilitySource, CapabilityState, FallbackMode, FinishReason, ModelDescriptor,
+    Pricing, ProviderKind, Usage,
 };
 pub use state::{GoalState, RunState, TaskState};
 pub use tool::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSource, ToolSpec};

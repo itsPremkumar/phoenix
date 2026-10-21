@@ -2116,7 +2116,9 @@ fn message_json(row: MessageRow) -> Value {
 
 fn phoenix_error(error: PhoenixError) -> Response {
     let status = match error {
-        PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
+        PhoenixError::Invalid(_) | PhoenixError::UnsupportedCapability { .. } => {
+            StatusCode::BAD_REQUEST
+        }
         PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
         PhoenixError::PermissionDenied(_) | PhoenixError::ApprovalRequired { .. } => {
             StatusCode::FORBIDDEN

@@ -2,16 +2,23 @@
 //! circuit breaker, a capability registry, and a resilient router.
 
 pub mod adapters;
+pub mod capabilities;
 pub mod capture;
 pub mod circuit;
 pub mod images;
 pub mod mixture;
 pub mod provider;
 pub mod registry;
+pub mod retry;
 pub mod router;
+pub mod structured;
 pub mod types;
 
 pub use adapters::{AdapterConfig, ProviderAdapter};
+pub use capabilities::{
+    enforce as enforce_capabilities, inspect as inspect_capabilities, CapabilityIssue,
+    CapabilityIssueKind, CapabilityNeed, CapabilityReport,
+};
 pub use capture::{
     build_capture, build_event, coverage_report, CaptureEvent, CaptureSink, CoverageEntry,
     CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink, NoopCaptureSink,
@@ -22,7 +29,12 @@ pub use images::{GeneratedImage, ImageRequest, ImageResponse};
 pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
-pub use router::ModelRouter;
+pub use retry::RetryPolicy;
+pub use router::{ModelRouter, RouterAttempt, RouterTrace};
+pub use structured::{
+    extract_json_text, json_schema_format, parse_structured, parse_structured_response,
+    with_json_schema,
+};
 pub use types::{
     ChatChunk, ChatRequest, ChatResponse, ChatStream, ReasoningEffort, ResponseFormat, ToolChoice,
     UpstreamModel,

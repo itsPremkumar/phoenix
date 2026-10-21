@@ -1945,6 +1945,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "phoenix-core",
+ "rand",
  "regex",
  "serde",
  "serde_json",
@@ -2035,10 +2036,13 @@ dependencies = [
 name = "phoenix-unified-exec"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "portable-pty",
  "rand",
  "tempfile",
  "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

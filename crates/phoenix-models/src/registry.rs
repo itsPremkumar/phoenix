@@ -204,6 +204,11 @@ impl ModelRegistry {
                 pricing,
                 tags: m.tags.clone(),
                 fallbacks: m.fallbacks.clone(),
+                fallback_mode: m.fallback_mode.unwrap_or(if m.fallbacks.is_empty() {
+                    phoenix_core::FallbackMode::Disabled
+                } else {
+                    phoenix_core::FallbackMode::Configured
+                }),
             };
             models.insert(descriptor.id.clone(), descriptor);
             for alias in &m.aliases {
