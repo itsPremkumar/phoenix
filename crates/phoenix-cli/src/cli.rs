@@ -361,6 +361,27 @@ pub enum HarnessSubcommand {
         #[arg(long)]
         library: Option<String>,
     },
+    /// Check the run before any money is spent.
+    Check {
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
     /// Run the whole loop with no model and no network.
     ///
     /// The demo exercises the real wiring against a simulated rollout. It costs nothing.

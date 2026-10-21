@@ -141,14 +141,14 @@ impl BenchPrompts {
     }
 }
 
-/// How the editable tree reaches the agent: which delivery channel the always-on text uses.
-pub const INSTALL_MODES: &[&str] = &[
-    "workspace_agents_md",
-    "home_dir_jinja",
-    "workspace_config",
-    "codex_root",
-    "phoenix_native",
-];
+/// The delivery channels the always-on text can use.
+///
+/// The upstream method defines four more (`workspace_agents_md`, `home_dir_jinja`,
+/// `workspace_config`, `codex_root`) for the OpenCode and Codex substrates. They are not
+/// implemented here, and they are not offered as a token either: a mode a caller can name
+/// but no substrate honours would quietly change what the agent receives. The upstream
+/// surfaces are carried as *prompt* data; the delivery channels are Phoenix's.
+pub const INSTALL_MODES: &[&str] = &["phoenix_native"];
 
 /// Static description of one (benchmark, substrate) cell. A value, not a code path.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,7 +158,7 @@ pub struct BenchSpec {
     /// Where the runs live.
     pub runs_root: PathBuf,
     /// The delivery channel for the always-on text.
-    pub install_mode: String,
+    pub install_mode: InstallMode,
     /// The benchmark-shaped prompt profile.
     pub prompts: BenchPrompts,
     /// The channels, keyed by role (`proposer`, `selector`).
@@ -182,12 +182,6 @@ pub struct BenchSpec {
 impl BenchSpec {
     /// Validate the specification.
     pub fn validate(&self) -> Result<()> {
-        if !INSTALL_MODES.contains(&self.install_mode.as_str()) {
-            return Err(HarnessError::Config(format!(
-                "unknown install_mode {:?}; expected one of {INSTALL_MODES:?}",
-                self.install_mode
-            )));
-        }
         if self.proposer_deliverables != "contents" && self.proposer_deliverables != "names" {
             return Err(HarnessError::Config(format!(
                 "BenchSpec.proposer_deliverables must be 'contents' or 'names', got {:?}",
@@ -287,6 +281,43 @@ impl Score {
     }
 }
 
+/// How the editable tree reaches the agent.
+///
+/// Only the modes that are actually implemented are accepted: a mode that a caller names but
+/// no substrate honours would silently change what the agent receives, which is exactly the
+/// kind of quiet difference this method exists to remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallMode {
+    /// The tree is staged as Phoenix-native files: the always-on text becomes the system
+    /// prompt, the skills land in the project's skill directory, and the hooks are installed
+    /// into the tool registry's policy.
+    PhoenixNative,
+}
+
+impl InstallMode {
+    /// The on-disk token.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            InstallMode::PhoenixNative => "phoenix_native",
+        }
+    }
+
+    /// Parse an on-disk token.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "phoenix_native" => Some(InstallMode::PhoenixNative),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for InstallMode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// A materialised harness ready for a launcher.
 #[derive(Debug, Clone)]
 pub struct Install {
@@ -303,6 +334,8 @@ pub struct Install {
     /// The hook configurations carried by this install.
     pub hooks: Vec<phoenix_hooks::HookConfig>,
     /// Anything the substrate needs and the tree does not carry.
+    ///
+    /// A `file:<rel>` key names an integration file that rides along with the staged tree.
     pub extras: BTreeMap<String, String>,
 }
 
@@ -357,6 +390,9 @@ pub trait Substrate: Send + Sync {
 }
 
 /// Implement these and the whole method works. Nothing here is method logic.
+///
+/// Every hook has a default that is correct for a benchmark whose deliverable is a single
+/// text artefact, so a small adapter only overrides what it actually has.
 #[async_trait]
 pub trait BenchmarkAdapter: Send + Sync {
     /// The static description of this cell.
@@ -373,6 +409,15 @@ pub trait BenchmarkAdapter: Send + Sync {
 
     /// The task as the agent received it, with the criteria and the expected output stripped.
     fn task_prompt(&self, task_id: &str) -> String;
+
+    /// The prompt profile for one task.
+    ///
+    /// A benchmark whose tasks differ in shape -- a spreadsheet against a memo -- overrides
+    /// this. The default is the benchmark's own profile.
+    fn prompts_for(&self, task_id: &str) -> BenchPrompts {
+        let _ = task_id;
+        self.spec().prompts.clone()
+    }
 
     /// The source material the work was done against, when there is one.
     fn task_files(&self, task_id: &str) -> Option<PathBuf> {
@@ -391,6 +436,27 @@ pub trait BenchmarkAdapter: Send + Sync {
         timeout: Option<u64>,
     ) -> Result<PathBuf>;
 
+    /// Run several rollouts of the same task, natively batched when the substrate can.
+    ///
+    /// The default runs them one by one. A substrate that can batch -- because its launcher
+    /// takes a list of run ids -- overrides this and saves a process per rollout.
+    async fn execute_many(
+        &self,
+        task_id: &str,
+        harness_dir: Option<&Path>,
+        run_ids: &[String],
+        timeout: Option<u64>,
+    ) -> Result<Vec<PathBuf>> {
+        let mut out = Vec::with_capacity(run_ids.len());
+        for run_id in run_ids {
+            out.push(
+                self.execute(task_id, harness_dir, run_id, timeout)
+                    .await?,
+            );
+        }
+        Ok(out)
+    }
+
     /// Whether the rollout produced the artefact the task asked for.
     fn delivered(&self, run_dir: &Path) -> bool;
 
@@ -399,6 +465,48 @@ pub trait BenchmarkAdapter: Send + Sync {
 
     /// The artefact as text, extracted from agent-authored bytes only.
     fn deliverable_text(&self, run_dir: &Path) -> String;
+
+    /// The artefacts of one run, as `file name -> extracted text`.
+    ///
+    /// The default is the single text artefact. A benchmark whose deliverable is a set of
+    /// files overrides this, and the evidence tree then carries one entry per file.
+    fn deliverable_files(&self, run_dir: &Path) -> BTreeMap<String, String> {
+        let text = self.deliverable_text(run_dir);
+        if text.trim().is_empty() {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([("deliverable".to_string(), text)])
+        }
+    }
+
+    /// The names of the files one run produced, without their contents.
+    ///
+    /// Only consulted when the benchmark sets `proposer_deliverables = "names"`, where the
+    /// contents are deliberately withheld from the proposer.
+    fn deliverable_listing(&self, run_dir: &Path) -> Vec<String> {
+        self.deliverable_files(run_dir).keys().cloned().collect()
+    }
+
+    /// The binary originals of the artefacts, for the rendered evidence the chooser sees.
+    fn deliverable_assets(&self, run_dir: &Path) -> Vec<PathBuf> {
+        let _ = run_dir;
+        Vec::new()
+    }
+
+    /// The images inside the artefact set, for the rendered evidence the chooser sees.
+    fn deliverable_images(&self, run_dir: &Path) -> Vec<PathBuf> {
+        let _ = run_dir;
+        Vec::new()
+    }
+
+    /// Whether the artefacts a run produced are still the ones that were scored.
+    ///
+    /// The resume path checks this before it reuses a cached selection: a run whose artefacts
+    /// have changed since it was selected is not the run that was selected.
+    fn artifacts_intact(&self, run_dir: &Path) -> bool {
+        let _ = run_dir;
+        true
+    }
 
     /// The directory holding the unmodified tree this benchmark starts from.
     fn base_harness(&self) -> PathBuf;
@@ -422,11 +530,16 @@ pub trait BenchmarkAdapter: Send + Sync {
     fn reference_domain_order(&self) -> Option<Vec<String>> {
         None
     }
+
+    /// Health checks before money is spent.
+    fn preflight(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
-/// Resolve the prompt profile for a task, preferring a task-specific one.
-pub fn resolve_prompts(adapter: &dyn BenchmarkAdapter, _task_id: &str) -> BenchPrompts {
-    adapter.spec().prompts.clone()
+/// Resolve the prompt profile for a task.
+pub fn resolve_prompts(adapter: &dyn BenchmarkAdapter, task_id: &str) -> BenchPrompts {
+    adapter.prompts_for(task_id)
 }
 
 #[cfg(test)]
@@ -457,7 +570,7 @@ mod tests {
         let spec = BenchSpec {
             name: "demo".to_string(),
             runs_root: PathBuf::from("runs"),
-            install_mode: "phoenix_native".to_string(),
+            install_mode: InstallMode::PhoenixNative,
             prompts: BenchPrompts::default(),
             channels: BTreeMap::from([
                 (

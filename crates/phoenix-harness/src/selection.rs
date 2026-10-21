@@ -227,27 +227,67 @@ fn render_pool(
     (pool, artifacts)
 }
 
+/// The wording of the rendered-evidence note, when a benchmark supplies assets.
+const DEFAULT_ASSETS_NOTE: &str = "     Rendered evidence for this candidate is in `{anon}/`: \
+                                   {names}. OPEN THESE -- they show what the artifact actually \
+                                   does when run, which its source alone does not tell you.\n";
+
+/// The wording of the rendered-evidence line, when a benchmark supplies assets.
+const DEFAULT_ASSETS_LINE: &str = "    context/candidates/<id>/     RENDERED EVIDENCE for that \
+                                   candidate ({shown}) -- what the\n                                artifact \
+                                   actually DOES when run. Source alone does not show this.\n";
+
 /// Write one anonymised, untrimmed file per candidate.
+///
+/// The assets -- the rendered evidence a benchmark supplies alongside the artefact -- are
+/// copied into the candidate's own directory, so the chooser can open what the artefact
+/// actually *does* rather than only what it says.
 fn write_candidates(
     selection: &Selection,
     artifacts: &BTreeMap<String, String>,
     pool: &BTreeMap<String, RunView>,
     candidate_dir: &Path,
-) -> Result<()> {
+    adapter: &dyn BenchmarkAdapter,
+) -> Result<std::collections::BTreeSet<String>> {
     std::fs::create_dir_all(candidate_dir)?;
+    let mut asset_names: std::collections::BTreeSet<String> = Default::default();
     for (anon, label) in &selection.id_map {
         let Some(text) = artifacts.get(label) else { continue };
+        let mut note = String::new();
+        if let Some(view) = pool.get(label) {
+            let assets: Vec<PathBuf> = adapter
+                .deliverable_assets(&view.run_dir)
+                .into_iter()
+                .filter(|path| path.is_file())
+                .collect();
+            if !assets.is_empty() {
+                let dir = candidate_dir.join(anon);
+                std::fs::create_dir_all(&dir)?;
+                let mut names: Vec<String> = Vec::new();
+                for asset in &assets {
+                    let name = asset
+                        .file_name()
+                        .map(|value| value.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "asset".to_string());
+                    let _ = std::fs::copy(asset, dir.join(&name));
+                    names.push(name.clone());
+                    asset_names.insert(name);
+                }
+                note = DEFAULT_ASSETS_NOTE
+                    .replace("{anon}", anon)
+                    .replace("{names}", &names.join(", "));
+            }
+        }
         let header = format!(
             "<!-- candidate {anon}: {} chars, {} lines. COMPLETE -- nothing trimmed. Navigate with \
              grep/offsets; evaluating a candidate means opening the part that determines whether it \
-             works.\n-->\n",
+             works.\n{note}-->\n",
             text.chars().count(),
             text.lines().count()
         );
         std::fs::write(candidate_dir.join(format!("{anon}.md")), format!("{header}{text}"))?;
     }
-    let _ = pool;
-    Ok(())
+    Ok(asset_names)
 }
 
 /// Parse the `choice` block out of a reply.
@@ -338,8 +378,11 @@ fn fallback(
 /// Write the selection record.
 fn persist(selection: &Selection, root: &Path, run_dir: &str) {
     let mut record = selection.to_record();
-    if let Some(map) = record.get_mut("chosen_run_dir") {
-        *map = serde_json::Value::String(run_dir.to_string());
+    if let Some(map) = record.as_object_mut() {
+        map.insert(
+            "chosen_run_dir".to_string(),
+            serde_json::Value::String(run_dir.to_string()),
+        );
     }
     if let Err(error) = std::fs::write(
         root.join("selection.json"),
@@ -394,22 +437,42 @@ pub async fn run_selection(
     context::copy_source(adapter.as_ref(), task_id, &root)?;
 
     let candidate_dir = root.join("candidates");
-    write_candidates(&selection, &artifacts, &pool, &candidate_dir)?;
+    let asset_names = write_candidates(&selection, &artifacts, &pool, &candidate_dir, adapter.as_ref())?;
 
     let ids: Vec<String> = selection.id_map.keys().cloned().collect();
     let ids_list = ids.join(", ");
+    let assets_line = if asset_names.is_empty() {
+        String::new()
+    } else {
+        let shown: Vec<&String> = asset_names.iter().take(4).collect();
+        DEFAULT_ASSETS_LINE.replace("{shown}", &shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))
+    };
+    let assets_evidence = if asset_names.is_empty() {
+        String::new()
+    } else {
+        let shown: Vec<&String> = asset_names.iter().take(4).collect();
+        format!(
+            "context/candidates/<id>/        rendered evidence per candidate: {}\n",
+            shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+        )
+    };
     let mission = format!(
         "{}\n\n# YOUR EVIDENCE\n\nIt is on disk. Read it -- do not answer from this message \
          alone.\n\ncontext/task.md                 the instructions\ncontext/source/                 task \
          source materials, when supplied\ncontext/candidates/<id>.md      one file per \
-         candidate: {ids_list}\n\nOpen every candidate before choosing. Choose exactly one of: \
-         {ids_list}.",
+         candidate: {ids_list}\n{assets_evidence}\nOpen every candidate before choosing{}. Choose \
+         exactly one of: {ids_list}.",
         prompts::select(
             &prompts_for_task,
             pool.len(),
             pool_kind,
-            "",
-        )
+            &assets_line,
+        ),
+        if asset_names.is_empty() {
+            String::new()
+        } else {
+            ", INCLUDING the rendered evidence in its directory".to_string()
+        }
     );
 
     context::assert_no_grader_verdicts(&root)?;

@@ -316,21 +316,52 @@ pub async fn run_task(
     std::fs::create_dir_all(&work)?;
     let summary_path = work.join("summary.json");
 
+    // A task that already completed for every requested mode is not run again: a sweep is
+    // expensive, and an interrupted sweep must be restartable without paying for the part
+    // that already finished.
+    if summary_path.is_file() {
+        if let Some(cached) = resume(
+            &summary_path,
+            task_id,
+            k,
+            adapter.as_ref(),
+            runs_root,
+            modes,
+            seed,
+            tag,
+            libraries,
+        )? {
+            return Ok(cached);
+        }
+    }
+
     let surface = adapter.substrate().surface().clone();
     let base_tree = tree::read_tree(&surface, adapter.base_harness(), None);
 
     let labels: Vec<String> = (1..=k).map(|index| format!("base{index}")).collect();
+    let run_ids: Vec<String> = labels
+        .iter()
+        .map(|label| base_namespace.run_id(task_id, label))
+        .collect();
     let mut base: Vec<RunView> = Vec::new();
-    for label in &labels {
-        let run_id = base_namespace.run_id(task_id, label);
-        let view = match adapter.execute(task_id, None, &run_id, None).await {
-            Ok(run_dir) => {
+    // The base rollouts are batched when the substrate can batch them.
+    let rolled: Vec<PathBuf> = match adapter
+        .execute_many(task_id, None, &run_ids, None)
+        .await
+    {
+        Ok(dirs) => dirs,
+        Err(_) => Vec::new(),
+    };
+    for (index, label) in labels.iter().enumerate() {
+        let run_id = run_ids[index].clone();
+        let view = match rolled.get(index) {
+            Some(run_dir) => {
                 let exists = run_dir.exists();
                 RunView {
                     label: label.clone(),
                     run_id,
                     ok: exists,
-                    delivered: exists && adapter.delivered(&run_dir),
+                    delivered: exists && adapter.delivered(run_dir),
                     cost_usd: 0.0,
                     wall_s: 0.0,
                     error: if exists {
@@ -338,15 +369,34 @@ pub async fn run_task(
                     } else {
                         "the adapter returned a missing run directory".to_string()
                     },
-                    run_dir,
+                    run_dir: run_dir.clone(),
                 }
             }
-            Err(error) => RunView::dead(
-                label.clone(),
-                run_id,
-                work.join("missing"),
-                error.to_string(),
-            ),
+            None => match adapter.execute(task_id, None, &run_id, None).await {
+                Ok(run_dir) => {
+                    let exists = run_dir.exists();
+                    RunView {
+                        label: label.clone(),
+                        run_id,
+                        ok: exists,
+                        delivered: exists && adapter.delivered(&run_dir),
+                        cost_usd: 0.0,
+                        wall_s: 0.0,
+                        error: if exists {
+                            String::new()
+                        } else {
+                            "the adapter returned a missing run directory".to_string()
+                        },
+                        run_dir,
+                    }
+                }
+                Err(error) => RunView::dead(
+                    label.clone(),
+                    run_id,
+                    work.join("missing"),
+                    error.to_string(),
+                ),
+            },
         };
         base.push(view);
     }
@@ -481,24 +531,33 @@ pub async fn run_task(
         }
 
         let mut record = selection.to_record();
-        if let Some(map) = record.get_mut("chosen_run_dir") {
-            *map = serde_json::Value::String(
-                candidates
-                    .get(&selection.chosen_label)
-                    .map(|view| view.run_dir.to_string_lossy().to_string())
-                    .unwrap_or_default(),
+        if let Some(map) = record.as_object_mut() {
+            map.insert(
+                "chosen_run_dir".to_string(),
+                serde_json::Value::String(
+                    candidates
+                        .get(&selection.chosen_label)
+                        .map(|view| view.run_dir.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ),
             );
         }
         let base_diff = tree::diff_summary(&surface, &base_tree, &chosen_tree);
-        if let Some(map) = record.get_mut("chosen_tree_is_base") {
-            *map = serde_json::Value::Bool(base_diff.is_empty());
+        if let Some(map) = record.as_object_mut() {
+            map.insert(
+                "chosen_tree_is_base".to_string(),
+                serde_json::Value::Bool(base_diff.is_empty()),
+            );
         }
         if !selection.chosen_label.is_empty() {
             let fingerprint = harness_fingerprint(
                 &work_dir.join("harnesses").join(&selection.chosen_label),
             );
-            if let Some(map) = record.get_mut("harness_fingerprint") {
-                *map = serde_json::Value::String(fingerprint);
+            if let Some(map) = record.as_object_mut() {
+                map.insert(
+                    "harness_fingerprint".to_string(),
+                    serde_json::Value::String(fingerprint),
+                );
             }
         }
         result.selections.insert(mode.to_string(), record);
@@ -623,6 +682,195 @@ fn write_summary(path: &Path, result: &TaskResult) {
         let _ = std::fs::write(&temporary, body);
         let _ = std::fs::rename(&temporary, path);
     }
+}
+
+/// Fill a result from a cached summary that covers every requested mode.
+///
+/// `None` means the cached summary cannot be reused and the task must run again. The
+/// checks are the ones that matter: the run directory must still exist, the deliverable must
+/// still be there, the artefacts must not have changed, the adopted harness must still be
+/// on disk, and its fingerprint must still match. A selection that cannot be verified is
+/// not reused -- it is re-made.
+#[allow(clippy::too_many_arguments)]
+fn resume(
+    summary_path: &Path,
+    task_id: &str,
+    k: usize,
+    adapter: &dyn BenchmarkAdapter,
+    runs_root: &Path,
+    modes: &[&str],
+    seed: Option<i64>,
+    tag: &str,
+    libraries: &mut BTreeMap<String, Library>,
+) -> Result<Option<TaskResult>> {
+    let Ok(body) = std::fs::read_to_string(summary_path) else {
+        return Ok(None);
+    };
+    let Ok(cached) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Ok(None);
+    };
+    if cached.get("status").and_then(serde_json::Value::as_str) != Some("ok") {
+        return Ok(None);
+    }
+    let cached_modes = cached
+        .get("modes")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let cached_selections = cached
+        .get("selections")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    for mode in modes {
+        let mode_ok = cached_modes
+            .get(*mode)
+            .and_then(|value| value.get("ok"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let selection = cached_selections.get(*mode);
+        let selection_ok = selection
+            .and_then(|record| record.get("ok"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let label = selection
+            .and_then(|record| record.get("chosen_label"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if !(mode_ok && selection_ok && !label.is_empty()) {
+            return Ok(None);
+        }
+
+        let namespace = Namespace {
+            benchmark: adapter.spec().name.clone(),
+            substrate: adapter.substrate().name().to_string(),
+            mode: mode.to_string(),
+            k,
+            seed,
+            tag: tag.to_string(),
+        };
+        let task_dir = namespace.task_dir(runs_root, task_id);
+        let harness_dir = task_dir.join("harnesses").join(label);
+        let run_dir = selection
+            .and_then(|record| record.get("chosen_run_dir"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let run_dir = Path::new(run_dir);
+
+        if run_dir.as_os_str().is_empty() || !run_dir.is_dir() {
+            return Ok(None);
+        }
+        if !adapter.artifacts_intact(run_dir) {
+            return Ok(None);
+        }
+        let artefact = if adapter.spec().state_deliverable {
+            adapter.trajectory(run_dir, adapter.spec().obs_trunc)
+        } else {
+            adapter.deliverable_text(run_dir)
+        };
+        if artefact.trim().is_empty() || artefact.starts_with("(no trajectory") {
+            return Ok(None);
+        }
+        if !tree::is_tree(adapter.substrate().surface(), &harness_dir) {
+            return Ok(None);
+        }
+        let expected = selection
+            .and_then(|record| record.get("harness_fingerprint"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if !expected.is_empty() && harness_fingerprint(&harness_dir) != expected {
+            return Ok(None);
+        }
+    }
+
+    // The cached task is reusable. Restore it, and replay it into the libraries so the next
+    // task in this domain still sees it.
+    let mut result = TaskResult {
+        task_id: task_id.to_string(),
+        domain: adapter.domain_of(task_id),
+        k,
+        seed,
+        status: "skipped".to_string(),
+        base: cached
+            .get("base")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        modes: cached_modes
+            .into_iter()
+            .map(|(name, value)| (name, value))
+            .collect(),
+        selections: cached_selections
+            .into_iter()
+            .map(|(name, value)| (name, value))
+            .collect(),
+        errors: cached
+            .get("errors")
+            .and_then(serde_json::Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|value| value.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    result.status = "skipped".to_string();
+
+    for mode in modes {
+        let Some(selection) = result.selections.get(*mode) else {
+            continue;
+        };
+        let label = selection
+            .get("chosen_label")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let Some(library) = libraries.get_mut(*mode) else {
+            continue;
+        };
+        let experience = selection
+            .get("experience")
+            .cloned()
+            .map(|value| {
+                serde_json::from_value::<crate::library::Experience>(value)
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        if !crate::library::has_experience(&experience) {
+            continue;
+        }
+        let namespace = Namespace {
+            benchmark: adapter.spec().name.clone(),
+            substrate: adapter.substrate().name().to_string(),
+            mode: mode.to_string(),
+            k,
+            seed,
+            tag: tag.to_string(),
+        };
+        let harness_dir = namespace
+            .task_dir(runs_root, task_id)
+            .join("harnesses")
+            .join(label);
+        let tree = tree::read_tree(adapter.substrate().surface(), &harness_dir, None);
+        if tree.is_empty() {
+            continue;
+        }
+        library.add(
+            task_id,
+            &tree,
+            selection
+                .get("why")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+            label,
+            selection
+                .get("chosen_run_id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+            &experience,
+        )?;
+    }
+    Ok(Some(result))
 }
 
 /// Run every task in one domain, in stream order, threading the library forward.

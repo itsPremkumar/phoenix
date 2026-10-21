@@ -299,13 +299,7 @@ fn write_rollout(
     let deliverable_dir = dest.join("deliverables").join(&rollout.label);
     if names_only {
         std::fs::create_dir_all(&deliverable_dir)?;
-        let names = adapter
-            .deliverable_text(&rollout.run_dir)
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let names = adapter.deliverable_listing(&rollout.run_dir);
         std::fs::write(
             deliverable_dir.join("INDEX.md"),
             listing_markdown(&rollout.label, &names),
@@ -314,7 +308,52 @@ fn write_rollout(
     }
 
     let text = adapter.deliverable_text(&rollout.run_dir);
+    let files = adapter.deliverable_files(&rollout.run_dir);
     std::fs::create_dir_all(dest.join("deliverables"))?;
+
+    if files.len() > 1 {
+        // A multi-artefact deliverable gets one entry per file, plus an index, so the
+        // proposer reads the artefacts rather than a concatenation of them.
+        let dir = dest.join("deliverables").join(&rollout.label);
+        std::fs::create_dir_all(&dir)?;
+        let mut index = vec![
+            format!("# {} produced {} file(s)\n", rollout.label, files.len()),
+            String::new(),
+        ];
+        for (name, body) in &files {
+            let safe = name.replace('/', "__");
+            let file_name = if safe.ends_with(".txt") {
+                safe.clone()
+            } else {
+                format!("{safe}.txt")
+            };
+            let _ = std::fs::write(dir.join(&file_name), body);
+            index.push(format!("- `{name}` ({} chars extracted)", body.chars().count()));
+        }
+        for image in adapter.deliverable_images(&rollout.run_dir).iter().take(8) {
+            let target = dir.join("images").join(
+                image
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "image".to_string()),
+            );
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(image, &target);
+        }
+        index.push(String::new());
+        index.push(
+            "Each `.txt` is the artefact converted to text by the SAME reader the work is \
+             assessed through, so reason about correctness from these -- an artefact that does \
+             not survive that conversion is treated as unreadable however good it looks. \
+             `images/` holds any images from the same set."
+                .to_string(),
+        );
+        let _ = std::fs::write(dir.join("INDEX.md"), index.join("\n"));
+        return Ok(failure);
+    }
+
     let body = if text.trim().is_empty() {
         "(no deliverable produced)".to_string()
     } else {

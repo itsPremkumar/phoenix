@@ -78,13 +78,32 @@ not a result. `phoenix_harness::report::render` says so in its output.
 | `core/ledger.py` | `crates/phoenix-harness/src/ledger.rs` | `R = 4k`, `P = 3k`, the duplicate-label check. |
 | `core/library.py` | `crates/phoenix-harness/src/library.rs` | The per-domain experience library and its `INDEX.md`. |
 | `core/recursion.py` | `crates/phoenix-harness/src/recursion.rs` | `run_parallel` and `run_sequential`, the stage retry, the tree acceptance. |
-| `core/selection.py` | `crates/phoenix-harness/src/selection.rs` | The blind selection, the deterministic id shuffle, the reflection. |
+| `core/selection.py` | `crates/phoenix-harness/src/selection.rs` | The blind selection, the deterministic id shuffle, the reflection, the rendered evidence. |
 | `core/judge.py` | `crates/phoenix-harness/src/judge.rs` | Measurement after the selection committed. A judge failure is `None`, never a zero. |
-| `core/report.py`, `core/schedule.py` | `crates/phoenix-harness/src/report.rs` | The namespace, the seeded stream order, the drivers, the summary. |
+| `core/report.py`, `core/schedule.py` | `crates/phoenix-harness/src/report.rs` | The namespace, the seeded stream order, the drivers, the summary, the resume. |
 | `core/proposer.py` | `crates/phoenix-harness/src/proposer.rs` | The improving session, the audit trail, the content-addressed cache. |
 | `substrate/` | `crates/phoenix-harness/src/substrate.rs` | The Phoenix substrate. The OpenCode and Codex surfaces are carried as data. |
+| `preflight.py`, `cli/check.py` | `crates/phoenix-cli/src/harness.rs` | `phoenix harness check` -- the readiness probe, before any model call. |
 | — | `crates/phoenix-harness/src/benchmark.rs` | The file-based benchmark: tasks from JSON, a base harness from a directory. |
 | — | `crates/phoenix-harness/src/service.rs` | The service the CLI and the API share. |
+
+### The adapter seam, in full
+
+The upstream's `BenchmarkAdapter` has thirteen hooks. All of them are here, each with a
+default that is correct for a benchmark whose deliverable is a single text artefact, so a
+small adapter only overrides what it actually has:
+
+| hook | what it is |
+|---|---|
+| `spec`, `substrate`, `tasks`, `domain_of`, `task_prompt`, `base_harness` | the cell's shape |
+| `prompts_for` | a task-specific prompt profile, for a benchmark whose tasks differ in shape |
+| `task_files` | the source material the work is done against |
+| `execute`, `execute_many` | one rollout, or several natively batched |
+| `delivered`, `trajectory`, `deliverable_text` | what a rollout produced |
+| `deliverable_files`, `deliverable_listing` | the artefacts as a set, and their names alone |
+| `deliverable_assets`, `deliverable_images` | the rendered evidence the chooser opens |
+| `artifacts_intact` | whether a run's artefacts are still the ones that were scored |
+| `validate_tree`, `score`, `reference_domain_order`, `preflight` | the benchmark's own rules |
 
 ---
 
@@ -166,15 +185,25 @@ Both messages say: *find the read path that produced it*, rather than widening t
 ### The command line
 
 ```text
+phoenix harness check    --tasks harness/tasks.json --base harness/base
 phoenix harness run      --task <id> --k 2 --modes agg,seq
 phoenix harness sweep    --k 2 --modes agg
 phoenix harness report
 phoenix harness library  --domain legal --mode agg
 phoenix harness validate --base harness/base
 phoenix harness config
+phoenix harness demo
 ```
 
 A run needs a **task file**, a **base harness directory** and a model.
+
+`phoenix harness check` is the readiness probe: it reads the task file, validates the base
+harness against the surface, checks the model access **without calling it**, and reports what
+is missing. It is the command to run before a real run, because everything it reports would
+otherwise fail *after* a model call.
+
+`phoenix harness demo` runs the whole loop against a simulated rollout: no model, no
+network, nothing spent. It is how the wiring is checked.
 
 The task file is a JSON list of tasks, or an object with a `tasks` key:
 
@@ -255,26 +284,45 @@ run is refused before it can spend anything.
 
 | Reference | Status | Why |
 |---|---|---|
-| The JobBench, LAB and WorkBuddy benchmark adapters | not ported | They are third-party benchmark runners under their own licences. The **seam** they plug into is ported in full, and `crates/phoenix-harness/src/benchmark.rs` is a working adapter of that seam. |
+| The JobBench, LAB and WorkBuddy benchmark adapters | not ported | They are third-party benchmark runners under their own licences. The **seam** they plug into is ported in full -- all thirteen adapter hooks, with defaults -- and `crates/phoenix-harness/src/benchmark.rs` is a working adapter of that seam. |
 | The `claude_cli` and `opencode` proposer channels | not ported | Phoenix has its own model layer. The `PhoenixProposer` drives the same model router the agent runtime uses, and the `Substrate` trait is open to another channel. |
-| The reference's `runmark.py` trial markers | ported in part | The harness fingerprint is ported (`report::harness_fingerprint`). The reference's on-disk completion markers are not, because Phoenix's runs are recorded in SQLite instead. |
-| The reference's `demo.py` | superseded | The end-to-end test in `crates/phoenix-harness/tests/end_to_end.rs` exercises the whole loop deterministically, with no model and no network. |
+| The OpenCode and Codex **substrates** | not ported | Their *surfaces* are carried -- the prompt blocks, the tree rules, the hooks schema -- because the published method is defined against them. Their *launchers* are not: the delivery channel is Phoenix's. The `InstallMode` enum offers only `phoenix_native`, rather than a token a caller could name that no substrate honours. |
+| The reference's `runmark.py` trial markers | ported in part | The harness fingerprint is ported (`report::harness_fingerprint`), and the resume path checks it before reusing a cached selection. The reference's on-disk completion markers are not, because Phoenix's runs are recorded in SQLite instead. |
+| The reference's `demo.py` | ported | `phoenix harness demo` runs the whole loop against a simulated rollout. The end-to-end test in `crates/phoenix-harness/tests/end_to_end.rs` exercises the same loop deterministically. |
+
+---
+
+## 9a. Resume
+
+A task that already completed for every requested mode is **not** run again. The cached
+`summary.json` is read, and the selection is reused only when it can still be verified:
+
+- the run directory still exists and still holds its deliverable;
+- the artefacts are intact (`artifacts_intact`);
+- the adopted harness is still on disk;
+- the harness fingerprint still matches the one recorded at selection time.
+
+A selection that cannot be verified is **not** reused -- it is re-made. The library is
+replayed from the cached selection, so the next task in the domain still sees the lesson.
+
+This matters because a sweep is expensive: an interrupted sweep is restartable, and the part
+that already finished is not paid for twice.
 
 ---
 
 ## 10. Evidence
 
-The port is covered by 58 tests, all passing:
+The port is covered by 63 tests, all passing:
 
-- 53 unit tests inside the crate, covering the tree rules, the prompt packs, the ledger
+- 56 unit tests inside the crate, covering the tree rules, the prompt packs, the ledger
   identity, the evidence layout, the leak tripwires, the id shuffle, the library, the surface
   specifications and the settings.
-- 5 end-to-end tests in `crates/phoenix-harness/tests/end_to_end.rs`, which run the whole
+- 7 end-to-end tests in `crates/phoenix-harness/tests/end_to_end.rs`, which run the whole
   method against a deterministic adapter: the base rollouts, the candidates, the compositions,
-  the blind selection, the reflection and the library write. The adapter's scoring is
-  **harness-dependent** on purpose — a harness that carries the `doc_review` skill produces a
-  complete deliverable and one that does not produces a partial one — so the test checks that
-  the loop actually rewards a better harness rather than merely running.
+  the blind selection, the reflection, the library write, and the resume. The adapter's
+  scoring is **harness-dependent** on purpose — a harness that carries the `doc_review`
+  skill produces a complete deliverable and one that does not produces a partial one — so
+  the test checks that the loop actually rewards a better harness rather than merely running.
 
 Run them with:
 

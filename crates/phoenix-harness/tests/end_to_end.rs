@@ -111,7 +111,7 @@ impl DemoAdapter {
         let spec = BenchSpec {
             name: "demo".to_string(),
             runs_root: runs_root.clone(),
-            install_mode: "phoenix_native".to_string(),
+            install_mode: phoenix_harness::spec::InstallMode::PhoenixNative,
             prompts: BenchPrompts {
                 work: "Review the document and report what is missing.".to_string(),
                 domain_word: "legal".to_string(),
@@ -474,6 +474,99 @@ async fn a_base_rollout_is_scored_lower_than_an_adapted_one() {
     assert_eq!(base_score.n_passed, Some(1));
     assert_eq!(adapted_score.n_passed, Some(2));
     assert!(adapted_score.frac().unwrap() > base_score.frac().unwrap());
+}
+
+#[tokio::test]
+async fn a_completed_task_is_resumed_rather_than_run_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(
+        &phoenix_surface(),
+        &base_tree(),
+        &base_dir,
+        true,
+    )
+    .unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let choice = anon_for(&["agg1", "agg2"], "agg1", "legal/task-1", 2, "agg");
+    let service = HarnessService::new(
+        adapter.clone(),
+        proposer(&choice),
+        HarnessRunSettings {
+            k: 2,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            ..Default::default()
+        },
+    );
+
+    // The first run does the work.
+    let first = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(first.status, "ok", "errors: {:?}", first.errors);
+
+    // The second run finds the cached summary and does not repeat the work.
+    let second = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(second.status, "skipped", "errors: {:?}", second.errors);
+    assert_eq!(second.selections.get("agg").unwrap()["chosen_label"], "agg1");
+    assert_eq!(second.modes.get("agg").unwrap()["ok"], true);
+
+    // The library is restored from the cached selection, so the next task in this domain
+    // still sees the first task's lesson.
+    let mut library = Library::new(
+        dir.path().join("library").join("agg"),
+        "legal",
+        phoenix_surface(),
+    );
+    assert_eq!(library.entries(), vec!["legal__task-1".to_string()]);
+}
+
+#[tokio::test]
+async fn a_task_is_run_again_when_its_adopted_harness_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(
+        &phoenix_surface(),
+        &base_tree(),
+        &base_dir,
+        true,
+    )
+    .unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let choice = anon_for(&["agg1", "agg2"], "agg1", "legal/task-1", 2, "agg");
+    let service = HarnessService::new(
+        adapter.clone(),
+        proposer(&choice),
+        HarnessRunSettings {
+            k: 2,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            ..Default::default()
+        },
+    );
+
+    let first = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(first.status, "ok");
+
+    // The adopted harness is edited behind the run's back. The cached selection can no
+    // longer be verified, so the task must run again rather than reuse it.
+    let adopted = runs_root
+        .join("demo-phoenix-agg2")
+        .join("legal__task-1")
+        .join("harnesses")
+        .join("agg1")
+        .join("systemprompt.md");
+    std::fs::write(&adopted, "You are Phoenix. Something else.").unwrap();
+
+    let second = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(second.status, "ok", "the task must run again: {:?}", second.errors);
 }
 
 #[tokio::test]

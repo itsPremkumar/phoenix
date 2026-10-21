@@ -207,6 +207,135 @@ fn surface_system_prompt(surface: &SurfaceSpec) -> String {
     )
 }
 
+/// Check the run before any money is spent.
+///
+/// The check is exactly the set of things that would otherwise fail *after* a model call:
+/// the task file, the base harness, the model access and the substrate's own readiness.
+/// It never exercises the model.
+pub async fn check(overrides: Overrides) -> Result<()> {
+    let config = load_config()?;
+    let settings = resolve_settings(&config, &overrides);
+    let paths = paths(&config, &overrides)?;
+    let mut errors: Vec<String> = Vec::new();
+
+    if !paths.tasks.is_file() {
+        errors.push(format!(
+            "there is no task file at {}; write one with a list of tasks, or pass --tasks",
+            paths.tasks.display()
+        ));
+    }
+    if !paths.base.is_dir() {
+        errors.push(format!(
+            "there is no base harness directory at {}; create it with at least a systemprompt.md, \
+             or pass --base",
+            paths.base.display()
+        ));
+    }
+
+    let mut report = serde_json::Map::new();
+    report.insert(
+        "tasks_file".to_string(),
+        serde_json::Value::String(paths.tasks.display().to_string()),
+    );
+    report.insert(
+        "base_harness_dir".to_string(),
+        serde_json::Value::String(paths.base.display().to_string()),
+    );
+    report.insert(
+        "k".to_string(),
+        serde_json::Value::from(settings.k),
+    );
+    report.insert(
+        "modes".to_string(),
+        serde_json::Value::from(settings.modes.clone()),
+    );
+
+    if let Ok(tasks) = FileTaskSet::load(&paths.tasks) {
+        report.insert(
+            "n_tasks".to_string(),
+            serde_json::Value::from(tasks.tasks.len()),
+        );
+        let mut domains: std::collections::BTreeSet<String> = Default::default();
+        for task in &tasks.tasks {
+            domains.insert(task.domain.clone());
+        }
+        report.insert(
+            "domains".to_string(),
+            serde_json::Value::from(domains.into_iter().collect::<Vec<_>>()),
+        );
+        if tasks.tasks.is_empty() {
+            errors.push("the task file holds no tasks".to_string());
+        }
+    }
+
+    if paths.base.is_dir() {
+        let surface = phoenix_harness::phoenix_surface();
+        let tree = phoenix_harness::tree::read_tree(&surface, &paths.base, None);
+        if tree.is_empty() {
+            errors.push(format!(
+                "the harness at {} carries nothing on the editable surface; it needs at least a \
+                 systemprompt.md",
+                paths.base.display()
+            ));
+        } else {
+            match phoenix_harness::tree::validate(&surface, &tree, true, None, &[]) {
+                Ok(census) => {
+                    report.insert(
+                        "harness".to_string(),
+                        serde_json::json!({
+                            "always_on_chars": census.always_on_chars,
+                            "files": census.n_files,
+                            "skills": census.skills,
+                            "sub_agents": census.sub_agents,
+                            "scripts": census.scripts,
+                            "hooks": census.hooks,
+                        }),
+                    );
+                }
+                Err(error) => errors.push(format!("the base harness is not valid: {error}")),
+            }
+        }
+    }
+
+    // The model access is checked without calling it.
+    match phoenix_models::build_router(&config, None, None) {
+        Ok(router) => {
+            if router.default_model().is_none() {
+                errors.push(
+                    "no default model is configured; set `default_model` in phoenix.toml".to_string(),
+                );
+            } else {
+                report.insert(
+                    "default_model".to_string(),
+                    serde_json::Value::String(router.default_model().unwrap_or_default().to_string()),
+                );
+            }
+        }
+        Err(error) => errors.push(format!("could not build the provider router: {error}")),
+    }
+
+    if errors.is_empty() {
+        report.insert("ready".to_string(), serde_json::Value::Bool(true));
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!(
+            "\nReady. The model was not exercised: the first real run is the first model call."
+        );
+        Ok(())
+    } else {
+        report.insert("ready".to_string(), serde_json::Value::Bool(false));
+        report.insert(
+            "errors".to_string(),
+            serde_json::Value::from(errors.clone()),
+        );
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        for error in &errors {
+            eprintln!("FAIL: {error}");
+        }
+        eprintln!("Setup incomplete: {} issue(s).", errors.len());
+        std::process::exit(1);
+    }
+}
+
 /// Run one task.
 pub async fn run(
     task: Option<String>,

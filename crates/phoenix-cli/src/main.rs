@@ -449,6 +449,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                     .await
                 }
+                cli::HarnessSubcommand::Check {
+                    tasks,
+                    base,
+                    k,
+                    modes,
+                    runs,
+                    library,
+                } => {
+                    harness::check(harness::Overrides {
+                        k,
+                        modes,
+                        runs,
+                        library,
+                        tasks,
+                        base,
+                        ..Default::default()
+                    })
+                    .await
+                }
                 cli::HarnessSubcommand::Demo {
                     task,
                     k,

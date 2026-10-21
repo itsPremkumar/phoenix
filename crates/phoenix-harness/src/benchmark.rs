@@ -148,7 +148,7 @@ impl FileTaskAdapter {
         let spec = BenchSpec {
             name: name.to_string(),
             runs_root: PathBuf::from("runs/harness"),
-            install_mode: "phoenix_native".to_string(),
+            install_mode: crate::spec::InstallMode::PhoenixNative,
             prompts,
             channels,
             domain_word,
@@ -261,6 +261,48 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         std::fs::read_to_string(run_dir.join("deliverable.md")).unwrap_or_default()
     }
 
+    fn deliverable_files(&self, run_dir: &Path) -> BTreeMap<String, String> {
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        let deliverable = self.deliverable_text(run_dir);
+        if !deliverable.trim().is_empty() {
+            files.insert("deliverable.md".to_string(), deliverable);
+        }
+        // The rollout's own workspace files are artefacts too, and a benchmark that judges
+        // the *set* of files rather than one body needs to see them.
+        if let Ok(listing) = std::fs::read_to_string(run_dir.join("files.json")) {
+            if let Ok(paths) = serde_json::from_str::<Vec<String>>(&listing) {
+                for path in paths {
+                    let Ok(body) = std::fs::read_to_string(&path) else { continue };
+                    let name = Path::new(&path)
+                        .file_name()
+                        .map(|value| value.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "file".to_string());
+                    files.entry(name).or_insert(body);
+                }
+            }
+        }
+        files
+    }
+
+    fn deliverable_listing(&self, run_dir: &Path) -> Vec<String> {
+        self.deliverable_files(run_dir).keys().cloned().collect()
+    }
+
+    fn deliverable_assets(&self, run_dir: &Path) -> Vec<PathBuf> {
+        let mut assets: Vec<PathBuf> = Vec::new();
+        if let Ok(listing) = std::fs::read_to_string(run_dir.join("files.json")) {
+            if let Ok(paths) = serde_json::from_str::<Vec<String>>(&listing) {
+                for path in paths {
+                    let candidate = PathBuf::from(&path);
+                    if candidate.is_file() {
+                        assets.push(candidate);
+                    }
+                }
+            }
+        }
+        assets
+    }
+
     fn base_harness(&self) -> PathBuf {
         self.base_dir.clone()
     }
@@ -269,6 +311,21 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         let rubric = self.rubric.as_ref()?;
         let deliverable = self.deliverable_text(run_dir);
         rubric.score(task_id, &deliverable)
+    }
+
+    fn preflight(&self) -> Result<()> {
+        if !self.base_dir.is_dir() {
+            return Err(HarnessError::Adapter(format!(
+                "the base harness directory {} does not exist",
+                self.base_dir.display()
+            )));
+        }
+        if self.tasks.tasks.is_empty() {
+            return Err(HarnessError::Adapter(
+                "the task file holds no tasks".to_string(),
+            ));
+        }
+        Ok(())
     }
 }
 

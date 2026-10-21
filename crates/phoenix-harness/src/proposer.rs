@@ -474,7 +474,7 @@ impl OfflineProposer {
 impl Proposer for OfflineProposer {
     async fn call(
         &self,
-        mission: &str,
+        _mission: &str,
         context_dir: Option<&Path>,
         label: &str,
         options: CallOptions,
