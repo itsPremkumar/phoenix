@@ -14,9 +14,9 @@ use std::sync::Arc;
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_harness::benchmark::{FileTaskAdapter, FileTaskSet, FragmentRubric};
-use phoenix_harness::proposer::{PhoenixProposer, Proposer};
+use phoenix_harness::proposer::{ClaudeCliProposer, OpenCodeProposer, PhoenixProposer, Proposer};
 use phoenix_harness::spec::BenchPrompts;
-use phoenix_harness::substrate::PhoenixSubstrate;
+use phoenix_harness::substrate::{CodexSubstrate, OpenCodeSubstrate, PhoenixSubstrate};
 use phoenix_harness::{HarnessRunSettings, HarnessService, SurfaceSpec, Substrate};
 
 /// The configuration the CLI uses.
@@ -85,6 +85,10 @@ pub struct Overrides {
     pub rubric: Option<String>,
     /// The model that proposes the edits.
     pub model: Option<String>,
+    /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+    pub substrate: Option<String>,
+    /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+    pub channel: Option<String>,
 }
 
 /// The paths the run needs.
@@ -145,12 +149,46 @@ async fn service(
         .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?;
     let workspace = settings.runs_root.join("workspace");
     std::fs::create_dir_all(&workspace)?;
-    let substrate = Arc::new(PhoenixSubstrate::new(
-        config.clone(),
-        Arc::new(store),
-        models.clone(),
-        workspace,
-    ));
+
+    // The solver substrate. Phoenix is the default; OpenCode and Codex are the frameworks
+    // the published method was defined against.
+    let substrate_name = overrides
+        .substrate
+        .clone()
+        .unwrap_or_else(|| config.harness.substrate.clone());
+    let substrate: Arc<dyn Substrate> = match substrate_name.as_str() {
+        "phoenix" => Arc::new(PhoenixSubstrate::new(
+            config.clone(),
+            Arc::new(store),
+            models.clone(),
+            workspace,
+        )),
+        "oc" | "opencode" => {
+            let mut substrate = OpenCodeSubstrate::new(
+                PathBuf::from(&config.harness.opencode_dir),
+                PathBuf::from(&config.harness.bun_path),
+                workspace,
+            );
+            if let Some(model) = &overrides.model {
+                substrate = substrate.with_model(model.clone());
+            }
+            Arc::new(substrate)
+        }
+        "cx" | "codex" => {
+            let mut substrate = CodexSubstrate::new(
+                PathBuf::from(&config.harness.codex_path),
+                PathBuf::from(&config.harness.codex_home),
+                workspace,
+            );
+            if let Some(model) = &overrides.model {
+                substrate = substrate.with_model(model.clone());
+            }
+            Arc::new(substrate)
+        }
+        other => bail!(
+            "unknown substrate {other:?}; expected phoenix | oc (OpenCode) | cx (Codex)"
+        ),
+    };
     substrate
         .preflight()
         .await
@@ -164,7 +202,7 @@ async fn service(
     };
     let adapter = Arc::new(
         FileTaskAdapter::new(
-            "phoenix",
+            &substrate_name,
             tasks,
             paths.base.clone(),
             substrate,
@@ -174,21 +212,60 @@ async fn service(
         .map_err(|error| anyhow::anyhow!("{error}"))?,
     );
 
+    // The improving-session channel. Phoenix drives the same model router the agent
+    // runtime uses; the other two are the upstream's channels.
     let audit_dir = settings.runs_root.join("audit");
     std::fs::create_dir_all(&audit_dir)?;
-    let mut proposer = PhoenixProposer::new(
-        models,
-        overrides.model.clone(),
-        settings.runs_root.join("sessions"),
-        Some(audit_dir),
-    )
-    .with_max_steps(config.harness.max_steps)
-    .with_timeout_secs(config.harness.session_timeout_secs)
-    .with_system_prompt(surface_system_prompt(&adapter.surface()));
-    if let Some(model) = &overrides.model {
-        proposer = proposer.with_model(model.clone());
-    }
-    let proposer: Arc<dyn Proposer> = Arc::new(proposer);
+    let channel = overrides
+        .channel
+        .clone()
+        .unwrap_or_else(|| config.harness.channel.clone());
+    let proposer: Arc<dyn Proposer> = match channel.as_str() {
+        "phoenix" => {
+            let mut proposer = PhoenixProposer::new(
+                models,
+                overrides.model.clone(),
+                settings.runs_root.join("sessions"),
+                Some(audit_dir),
+            )
+            .with_max_steps(config.harness.max_steps)
+            .with_timeout_secs(config.harness.session_timeout_secs)
+            .with_system_prompt(surface_system_prompt(&adapter.surface()));
+            if let Some(model) = &overrides.model {
+                proposer = proposer.with_model(model.clone());
+            }
+            Arc::new(proposer)
+        }
+        "claude_cli" => {
+            let mut proposer = ClaudeCliProposer::new(
+                PathBuf::from(&config.harness.claude_path),
+                Some(audit_dir),
+            );
+            if let Some(model) = &overrides.model {
+                proposer = proposer.with_model(model.clone());
+            }
+            Arc::new(proposer)
+        }
+        "opencode" => {
+            let model = overrides
+                .model
+                .clone()
+                .or_else(|| config.default_model.clone())
+                .unwrap_or_default();
+            if model.is_empty() {
+                bail!("the opencode channel needs a model: set `default_model` or pass --model");
+            }
+            Arc::new(OpenCodeProposer::new(
+                PathBuf::from(&config.harness.opencode_dir),
+                PathBuf::from(&config.harness.bun_path),
+                model,
+                Some(audit_dir),
+            ))
+        }
+        other => bail!(
+            "unknown channel {other:?}; expected phoenix | claude_cli | opencode"
+        ),
+    };
 
     Ok((
         HarnessService::new(adapter, proposer, settings),
@@ -312,6 +389,98 @@ pub async fn check(overrides: Overrides) -> Result<()> {
             }
         }
         Err(error) => errors.push(format!("could not build the provider router: {error}")),
+    }
+
+    // The substrate runtime is checked without running it.
+    let substrate_name = overrides
+        .substrate
+        .clone()
+        .unwrap_or_else(|| config.harness.substrate.clone());
+    report.insert(
+        "substrate".to_string(),
+        serde_json::Value::String(substrate_name.clone()),
+    );
+    let workspace = settings.runs_root.join("workspace");
+    let _ = std::fs::create_dir_all(&workspace);
+    let substrate: Arc<dyn Substrate> = match substrate_name.as_str() {
+        "phoenix" => Arc::new(PhoenixSubstrate::new(
+            config.clone(),
+            Arc::new(
+                crate::exec::open_store(&config, false)
+                    .map_err(|error| anyhow::anyhow!("{error}"))?
+                    .0,
+            ),
+            phoenix_models::build_router(&config, None, None)
+                .map_err(|error| anyhow::anyhow!("{error}"))?,
+            workspace,
+        )),
+        "oc" | "opencode" => Arc::new(OpenCodeSubstrate::new(
+            PathBuf::from(&config.harness.opencode_dir),
+            PathBuf::from(&config.harness.bun_path),
+            workspace,
+        )),
+        "cx" | "codex" => Arc::new(CodexSubstrate::new(
+            PathBuf::from(&config.harness.codex_path),
+            PathBuf::from(&config.harness.codex_home),
+            workspace,
+        )),
+        other => {
+            errors.push(format!(
+                "unknown substrate {other:?}; expected phoenix | oc (OpenCode) | cx (Codex)"
+            ));
+            Arc::new(OpenCodeSubstrate::new(
+                PathBuf::from(&config.harness.opencode_dir),
+                PathBuf::from(&config.harness.bun_path),
+                workspace,
+            ))
+        }
+    };
+    if let Err(error) = substrate.preflight().await {
+        errors.push(format!("the {substrate_name} substrate is not ready: {error}"));
+    }
+
+    // The improving channel is reported, and its runtime is checked when it is not Phoenix.
+    let channel = overrides
+        .channel
+        .clone()
+        .unwrap_or_else(|| config.harness.channel.clone());
+    report.insert(
+        "channel".to_string(),
+        serde_json::Value::String(channel.clone()),
+    );
+    match channel.as_str() {
+        "phoenix" => {}
+        "claude_cli" => {
+            let path = PathBuf::from(&config.harness.claude_path);
+            if !path.is_file() {
+                errors.push(format!(
+                    "the claude CLI is not at {}; install it or point `harness.claude_path` at it",
+                    path.display()
+                ));
+            }
+        }
+        "opencode" => {
+            let entry = PathBuf::from(&config.harness.opencode_dir)
+                .join("packages")
+                .join("opencode")
+                .join("src")
+                .join("index.ts");
+            if !entry.is_file() {
+                errors.push(format!(
+                    "the OpenCode checkout is missing at {} (no packages/opencode/src/index.ts)",
+                    config.harness.opencode_dir
+                ));
+            }
+            if !PathBuf::from(&config.harness.bun_path).is_file() {
+                errors.push(format!(
+                    "bun is not at {}; install bun on PATH or point `harness.bun_path` at it",
+                    config.harness.bun_path
+                ));
+            }
+        }
+        other => errors.push(format!(
+            "unknown channel {other:?}; expected phoenix | claude_cli | opencode"
+        )),
     }
 
     if errors.is_empty() {
@@ -462,6 +631,71 @@ pub fn validate(overrides: &Overrides) -> Result<()> {
             std::process::exit(1);
         }
     }
+}
+
+/// List the tasks of a benchmark, with their domains.
+///
+/// The three upstream benchmarks keep their task lists in separate dataset repositories, so
+/// the datasets have to be present. The discovery -- how a task id and its domain are
+/// derived -- is Phoenix's, and is the part that is worth having.
+pub fn tasks(
+    benchmark: String,
+    subset: Option<String>,
+    dataset_root: Option<String>,
+    split: String,
+    split_file: Option<String>,
+) -> Result<()> {
+    let config = load_config()?;
+    let root = dataset_root
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("vendor/datasets"));
+    let roots = phoenix_harness::benchmarks::DatasetRoots {
+        jobbench: root.join("job-bench-eval").join("dataset").join("main"),
+        lab: root.join("harvey-labs").join("tasks"),
+        workbuddy: root.join("workbuddy-bench"),
+    };
+    let discovered = phoenix_harness::benchmarks::discover(&benchmark, subset.as_deref(), &roots)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let selected = phoenix_harness::benchmarks::select(
+        &discovered,
+        &split,
+        split_file.as_ref().map(Path::new),
+        &benchmark,
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))?;
+
+    let mut out: Vec<serde_json::Value> = selected
+        .iter()
+        .map(|task_id| {
+            serde_json::json!({
+                "task_id": task_id,
+                "domain": discovered.get(task_id).cloned().unwrap_or_default(),
+            })
+        })
+        .collect();
+    out.sort_by(|left, right| {
+        left.get("task_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .cmp(
+                right
+                    .get("task_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default(),
+            )
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "benchmark": benchmark,
+            "subset": subset,
+            "split": split,
+            "n_discovered": discovered.len(),
+            "n_selected": out.len(),
+            "tasks": out,
+        }))?
+    );
+    Ok(())
 }
 
 /// Show the configured settings.

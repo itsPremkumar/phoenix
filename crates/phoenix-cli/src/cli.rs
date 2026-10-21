@@ -330,6 +330,12 @@ pub enum HarnessSubcommand {
         /// The task id. The first task of the stream is used when omitted.
         #[arg(long)]
         task: Option<String>,
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -369,6 +375,12 @@ pub enum HarnessSubcommand {
         /// The base harness directory.
         #[arg(long)]
         base: Option<String>,
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -410,6 +422,12 @@ pub enum HarnessSubcommand {
     },
     /// Run the harnessing loop over the whole task stream.
     Sweep {
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -482,6 +500,24 @@ pub enum HarnessSubcommand {
         /// The task file.
         #[arg(long)]
         tasks: Option<String>,
+    },
+    /// List the tasks of a benchmark, with their domains.
+    Tasks {
+        /// The benchmark: `jb`, `lab` or `wb`.
+        #[arg(long, default_value = "jb")]
+        benchmark: String,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
+        /// The split: `all`, `train` or `test`.
+        #[arg(long, default_value = "all")]
+        split: String,
+        /// The split file, for a train/test split.
+        #[arg(long)]
+        split_file: Option<String>,
     },
     /// Show the configured harnessing settings.
     Config {

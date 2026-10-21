@@ -357,6 +357,23 @@ base_harness_dir = "harness/base"
 # id, a domain, a prompt, and optionally the source material the work is done against.
 tasks_file = "harness/tasks.json"
 
+# The solver substrate: "phoenix" runs the Phoenix agent runtime, "oc" runs OpenCode and
+# "cx" runs the Codex CLI. The three carry different surfaces, so the baseline moves with
+# this choice.
+substrate = "phoenix"
+
+# The improving-session channel: "phoenix" drives the same model router the agent runtime
+# uses, "claude_cli" drives the claude binary and "opencode" drives OpenCode.
+channel = "phoenix"
+
+# The runtimes the non-Phoenix substrate and channel need. The preflight reports what is
+# missing before any money is spent.
+opencode_dir = "vendor/opencode"
+bun_path = "bun"
+claude_path = "claude"
+codex_path = "codex"
+codex_home = ".codex"
+
 # The limits on one improving session.
 max_steps = 24
 session_timeout_secs = 3600
