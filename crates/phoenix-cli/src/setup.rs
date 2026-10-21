@@ -296,10 +296,14 @@ pub async fn build_tooling(
     let (sandbox_policy, sandbox_env) = sandbox_policy_with_proxy(config).await?;
     tool_policy.sandbox_policy = sandbox_policy;
     tool_policy.sandbox_env = sandbox_env;
-    // Durable memory backs the `memory_read`/`memory_write` tools.
-    tool_policy.memory = Some(std::sync::Arc::new(phoenix_memory::MemoryService::new(
-        std::sync::Arc::new(store.clone()),
-    )));
+    // Durable memory backs the `memory_read`/`memory_write` tools. The embedder the
+    // configuration names makes the semantic half of hybrid retrieval work; the local
+    // embedder is the fallback when no provider is configured.
+    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        .with_embedder(phoenix_memory::embedder_for(config));
+    tool_policy.memory = Some(std::sync::Arc::new(memory));
     // The store records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;

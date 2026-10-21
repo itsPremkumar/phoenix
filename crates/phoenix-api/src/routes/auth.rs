@@ -21,6 +21,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/auth/setup-status", get(setup_status))
         .route("/api/v1/auth/providers", get(list_providers))
         .route("/api/v1/auth/roles", get(list_roles))
+        .route("/api/v1/auth/users", get(list_users))
+        .route(
+            "/api/v1/auth/users/{user_id}/roles",
+            axum::routing::put(set_roles),
+        )
         .route("/api/v1/auth/initialize", post(initialize))
         .route("/api/v1/auth/register", post(register))
         .route("/api/v1/auth/login/local", post(login))
@@ -350,8 +355,136 @@ pub async fn list_roles(State(state): State<AppState>) -> Response {
     Json(json!({"data": data})).into_response()
 }
 
-fn providers() -> Vec<Value> {
-    vec![json!({
+/// Body of `PUT /api/v1/auth/users/{user_id}/roles`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetRolesRequest {
+    /// The complete set of roles the account should hold.
+    pub roles: Vec<String>,
+}
+
+/// The permission that guards user administration.
+///
+/// The compiled policy grants `users:admin` to the owner role only, so this check is
+/// what keeps an admin from escalating itself into an owner.
+const USER_ADMIN: Permission = Permission::new(Resource::Users, Action::Admin);
+
+/// `GET /api/v1/auth/users` — the accounts of this installation.
+///
+/// Only an account that may administer users can read this list. The default policy
+/// grants that to the owner role alone.
+pub async fn list_users(State(state): State<AppState>, principal: Principal) -> Response {
+    if !state.auth.policy().allows(&principal, USER_ADMIN) {
+        return auth_error(phoenix_core::PhoenixError::PermissionDenied(
+            "only an owner may list the accounts of this installation".into(),
+        ));
+    }
+    match state.store.list_users().await {
+        Ok(users) => {
+            let data: Vec<Value> = users
+                .iter()
+                .map(|user| {
+                    json!({
+                        "id": user.id.to_string(),
+                        "email": user.email,
+                        "display_name": user.display_name,
+                        "roles": user.roles,
+                        "status": user.status,
+                        "created_at": user.created_at,
+                    })
+                })
+                .collect();
+            Json(json!({"data": data})).into_response()
+        }
+        Err(error) => auth_error(error),
+    }
+}
+
+/// `PUT /api/v1/auth/users/{user_id}/roles` — replace an account's roles.
+///
+/// The rules are deliberately strict, because a role grant is the one operation that
+/// can hand an account the keys to everything else:
+///
+/// - only an owner may call it (the compiled policy gives `users:admin` to nobody else);
+/// - the account may not change its own roles, so nobody can escalate themselves;
+/// - every role name must be a known role, so a typo is an error and not a silent
+///   no-op;
+/// - the last owner may not lose the owner role, so the installation can never be
+///   locked out of its own administration.
+pub async fn set_roles(
+    State(state): State<AppState>,
+    principal: Principal,
+    axum::extract::Path(raw_id): axum::extract::Path<String>,
+    Json(body): Json<SetRolesRequest>,
+) -> Response {
+    if !state.auth.policy().allows(&principal, USER_ADMIN) {
+        return auth_error(phoenix_core::PhoenixError::PermissionDenied(
+            "only an owner may change the roles of an account".into(),
+        ));
+    }
+    let user_id: phoenix_identity::UserId = match raw_id.parse() {
+        Ok(id) => id,
+        Err(_) => {
+            return auth_error(phoenix_core::PhoenixError::Invalid(
+                "invalid user id".into(),
+            ))
+        }
+    };
+    if user_id == principal.id {
+        return auth_error(phoenix_core::PhoenixError::Invalid(
+            "an account may not change its own roles".into(),
+        ));
+    }
+    // An unknown role is a configuration error, not a role that is quietly ignored.
+    let mut roles = Vec::with_capacity(body.roles.len());
+    for name in &body.roles {
+        match name.parse::<Role>() {
+            Ok(role) => {
+                if !roles.contains(&role) {
+                    roles.push(role);
+                }
+            }
+            Err(error) => {
+                return auth_error(phoenix_core::PhoenixError::Invalid(error.to_string()))
+            }
+        }
+    }
+    let Some(target) = state.store.get_user(user_id).await.ok().flatten() else {
+        return auth_error(phoenix_core::PhoenixError::NotFound {
+            entity: "user",
+            id: user_id.to_string(),
+        });
+    };
+    let had_owner = target.roles.iter().any(|role| role == Role::Owner.as_str());
+    let keeps_owner = roles.contains(&Role::Owner);
+    if had_owner && !keeps_owner {
+        // Removing the last owner would leave the installation with nobody who can
+        // administer it, so the change is refused.
+        let owners = match state.store.list_users().await {
+            Ok(users) => users
+                .iter()
+                .filter(|user| user.roles.iter().any(|role| role == Role::Owner.as_str()))
+                .count(),
+            Err(error) => return auth_error(error),
+        };
+        if owners <= 1 {
+            return auth_error(phoenix_core::PhoenixError::Invalid(
+                "the last owner may not lose the owner role".into(),
+            ));
+        }
+    }
+    let names: Vec<String> = roles.iter().map(|role| role.as_str().to_string()).collect();
+    match state.store.set_user_roles(user_id, &names).await {
+        Ok(()) => Json(json!({
+            "id": user_id.to_string(),
+            "roles": names,
+        }))
+        .into_response(),
+        Err(error) => auth_error(error),
+    }
+}
+
+fn providers() -> Vec<Value> {    vec![json!({
         "id": "local",
         "name": "Email and password",
         "enabled": true,

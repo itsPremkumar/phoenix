@@ -1,4 +1,12 @@
-//! Memory service implementation.
+//! The memory service: one record store for every kind of agent memory.
+//!
+//! The service owns the *persistence and retrieval* of memories. It does not own the
+//! policy of when to write them (that belongs to the agent loop) nor the meaning of a
+//! memory (that belongs to the model). What it does own is the contract the
+//! specification asks for: typed records, stable identifiers, provenance, temporal
+//! metadata, relevance signals, deduplication, conflict detection, confidence and
+//! uncertainty, expiration, consolidation, context budgeting, invalidation, isolation
+//! and inspection.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -8,8 +16,14 @@ use phoenix_storage::{MemoryRow, PendingMemoryProposalRow, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
+use crate::policy::{Affect, MemoryState, Provenance, ProvenanceSource, RelationKind};
+use crate::types::MemoryType;
 
-/// Classification of a stored memory. Persisted as a string; unknown values default to `semantic`.
+/// Classification of a stored memory.
+///
+/// This is the original, coarse classification. It is kept because it is part of the
+/// public API and because it still describes the *shape* of a record. The fine-grained
+/// classification is [`MemoryType`], which every record now carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryKind {
@@ -37,16 +51,31 @@ impl MemoryKind {
             _ => MemoryKind::Semantic,
         }
     }
+
+    /// The fine-grained type this kind belongs to.
+    pub fn memory_type(&self) -> MemoryType {
+        match self {
+            MemoryKind::Semantic => MemoryType::Semantic,
+            MemoryKind::Episodic => MemoryType::Episodic,
+            MemoryKind::Procedural => MemoryType::Procedural,
+            MemoryKind::Declarative => MemoryType::Declarative,
+        }
+    }
 }
 
 /// A single memory record as exposed to callers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryItem {
     pub id: String,
+    /// The fine-grained memory type.
+    pub memory_type: MemoryType,
+    /// The coarse kind, kept for compatibility with the original API.
     pub kind: MemoryKind,
     pub scope: String,
     pub workspace: Option<String>,
     pub agent_id: Option<String>,
+    /// A stable key inside the scope. A keyed record is updated in place.
+    pub key: Option<String>,
     pub content: String,
     pub summary: Option<String>,
     pub tags: Vec<String>,
@@ -54,9 +83,38 @@ pub struct MemoryItem {
     pub source_ref: Option<String>,
     pub confidence: f64,
     pub salience: f64,
+    /// How much the record matters, independent of how relevant it is right now.
+    pub importance: f64,
+    /// How unsure the system is about the record, in `[0, 1]`.
+    pub uncertainty: f64,
+    /// The emotional tone of the record.
+    pub affect: Affect,
+    /// The lifecycle state of the record.
+    pub state: MemoryState,
+    /// The chain of sources that produced the record.
+    pub provenance: Provenance,
+    /// When the record started being true.
+    pub valid_from: Option<String>,
+    /// When the record stopped being true.
+    pub valid_to: Option<String>,
+    /// When the system learned the record.
+    pub observed_at: Option<String>,
+    /// The last time the record was retrieved.
+    pub accessed_at: Option<String>,
+    /// How often the record has been retrieved.
+    pub access_count: i64,
+    /// How many times a procedure was followed successfully.
+    pub success_count: i64,
+    /// How many times a procedure was followed unsuccessfully.
+    pub failure_count: i64,
+    /// When the record was last used. This resets its decay.
+    pub last_reinforced_at: Option<String>,
     pub created_at: String,
+    pub updated_at: String,
     pub expires_at: Option<String>,
     pub content_hash: Option<String>,
+    /// Whether a vector is stored for the record.
+    pub embedded: bool,
 }
 
 /// A search result with its relevance signals.
@@ -67,6 +125,7 @@ pub struct SearchHit {
     pub score: f64,
 }
 
+/// A pending proposal for a durable memory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingMemoryProposal {
     pub id: String,
@@ -88,11 +147,10 @@ pub struct MemoryContext {
 }
 
 /// Optional embedder used to rerank keyword candidates semantically.
-#[async_trait::async_trait]
-pub trait Embedder: Send + Sync {
-    /// Returns a single embedding vector for the given text.
-    async fn embed(&self, text: &str) -> Result<Vec<f32>>;
-}
+///
+/// The trait lives in `phoenix-models`, beside the other provider abstractions, and is
+/// re-exported here so the memory crate's callers have one import.
+pub use phoenix_models::embeddings::Embedder;
 
 /// Cosine similarity between two equal-length vectors.
 pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
@@ -125,12 +183,78 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
     }
 }
 
+/// A request to write one memory record.
+///
+/// Every field is optional except the content: the service fills the rest from the
+/// memory type's policy, so a caller that only knows "this is a fact" does not have to
+/// invent a retention window.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryWrite {
+    pub memory_type: Option<MemoryType>,
+    pub scope: Option<String>,
+    pub workspace: Option<String>,
+    pub agent_id: Option<String>,
+    pub key: Option<String>,
+    pub content: String,
+    pub summary: Option<String>,
+    pub tags: Vec<String>,
+    pub source_kind: Option<String>,
+    pub source_ref: Option<String>,
+    pub confidence: Option<f64>,
+    pub salience: Option<f64>,
+    pub importance: Option<f64>,
+    pub uncertainty: Option<f64>,
+    pub provenance: Provenance,
+    pub valid_from: Option<String>,
+    pub valid_to: Option<String>,
+    /// The emotional tone of the record.
+    pub affect: Affect,
+    pub expires_at: Option<String>,
+}
+
+impl MemoryWrite {
+    /// A write of `content` with the given type.
+    pub fn new(memory_type: MemoryType, content: impl Into<String>) -> Self {
+        MemoryWrite {
+            memory_type: Some(memory_type),
+            content: content.into(),
+            ..MemoryWrite::default()
+        }
+    }
+
+    /// A write in one scope.
+    pub fn in_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
+    /// A write with a stable key inside its scope.
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    /// A write with a provenance chain.
+    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = provenance;
+        self
+    }
+
+    /// A write with a summary.
+    pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
+        self.summary = Some(summary.into());
+        self
+    }
+}
+
 /// Persistence and retrieval for agent memory.
 #[derive(Clone)]
 pub struct MemoryService {
     store: Arc<Store>,
     embedder: Option<Arc<dyn Embedder>>,
     retention_days: Option<u64>,
+    /// Whether a record fades when it is not used.
+    decay_enabled: bool,
 }
 
 /// The patterns that are scrubbed from a memory before it is stored.
@@ -170,10 +294,28 @@ impl MemoryService {
             store,
             embedder: None,
             retention_days: None,
+            decay_enabled: true,
         }
     }
 
+    /// Turn the forgetting curve on or off.
+    ///
+    /// With the curve off, every record keeps its full strength and a memory store
+    /// behaves like an append-only log.
+    pub fn with_decay_enabled(mut self, enabled: bool) -> Self {
+        self.decay_enabled = enabled;
+        self
+    }
+
+    /// Whether records fade when they are not used.
+    pub fn decay_enabled(&self) -> bool {
+        self.decay_enabled
+    }
+
     /// Apply the configured lifetime to newly written memory. Zero disables expiry.
+    ///
+    /// This overrides the per-type default retention, so a workspace that wants to keep
+    /// everything for a year can say so once.
     pub fn with_retention_days(mut self, days: u64) -> Self {
         self.retention_days = Some(days.min(36_500));
         self
@@ -188,6 +330,256 @@ impl MemoryService {
     pub fn has_embedder(&self) -> bool {
         self.embedder.is_some()
     }
+
+    /// The store behind the service.
+    pub fn store(&self) -> &Arc<Store> {
+        &self.store
+    }
+
+    /// The embedder behind the service, if one is configured.
+    pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        self.embedder.clone()
+    }
+
+    // ---- the typed write path ----------------------------------------------
+
+    /// Write one typed memory record.
+    ///
+    /// The write is deduplicated: if a live record with the same content hash already
+    /// exists in the same scope and type, that record is returned and its access
+    /// counter is bumped instead of a second copy being stored.
+    pub async fn write(&self, request: MemoryWrite) -> Result<MemoryItem> {
+        let memory_type = request.memory_type.unwrap_or(MemoryType::Note);
+        let scope = request.scope.clone().unwrap_or_else(|| "workspace".into());
+        let row = self.build_row(&request, memory_type, scope.clone())?;
+
+        // Deduplicate on the content hash within the same scope and type.
+        if let Some(existing) = self.find_duplicate(&row).await? {
+            self.store.touch_memory_record(&existing.id).await?;
+            let mut item = row_to_item(existing);
+            item.access_count += 1;
+            item.accessed_at = Some(chrono::Utc::now().to_rfc3339());
+            return Ok(item);
+        }
+
+        // A keyed slot record is updated in place rather than duplicated. Only the
+        // types whose key names a slot qualify: a fact's key names its subject, and
+        // two statements about one subject must stay two records so that a
+        // contradiction between them can be detected.
+        if let Some(key) = &row.memory_key {
+            if memory_type.is_keyed_slot() {
+                if let Some(existing) = self.store.get_memory_record_by_key(&scope, key).await? {
+                    self.store
+                        .update_memory_record(
+                            &existing.id,
+                            &phoenix_storage::MemoryRecordPatch {
+                                content: Some(row.content.clone()),
+                                summary: row.summary.clone(),
+                                confidence: Some(row.confidence),
+                                salience: Some(row.salience),
+                                importance: Some(row.importance),
+                                uncertainty: Some(row.uncertainty),
+                                state: Some(MemoryState::Active.as_str().to_string()),
+                                expires_at: row.expires_at.clone(),
+                                valid_from: row.valid_from.clone(),
+                                valid_to: row.valid_to.clone(),
+                                affect_valence: Some(row.affect_valence),
+                                affect_arousal: Some(row.affect_arousal),
+                            },
+                        )
+                        .await?;
+                    self.store.touch_memory_record(&existing.id).await?;
+                    // The lexical index must follow the content, or the record would
+                    // still be found by its old wording and not by its new one.
+                    self.store
+                        .update_memory_fts(&existing.id, &index_body(&row))
+                        .await?;
+                    if let Ok(Some(updated)) = self.get(&existing.id).await {
+                        return Ok(updated);
+                    }
+                }
+            }
+        }
+
+        let index_body = index_body(&row);
+        self.store.insert_memory_record(&row, &index_body).await?;
+
+        // The vector half of hybrid retrieval is best-effort: a record without an
+        // embedding is still fully retrievable by keyword.
+        let mut row = row;
+        if let Some(embedder) = &self.embedder {
+            if let Ok(vector) = embedder.embed(&row.content).await {
+                if !vector.is_empty() {
+                    let _ = self
+                        .store
+                        .set_memory_record_embedding(&row.id, &vector, "embedder")
+                        .await;
+                    // The returned record must show the vector it actually carries.
+                    row.embedding_dim = Some(vector.len() as i64);
+                    row.embedding_model = Some("embedder".to_string());
+                    row.embedding = Some(phoenix_storage::memory_records::encode_embedding(&vector));
+                }
+            }
+        }
+
+        Ok(row_to_item(row))
+    }
+
+    /// Write a record of a given type with the minimum of ceremony.
+    pub async fn remember(
+        &self,
+        memory_type: MemoryType,
+        scope: &str,
+        content: impl Into<String>,
+    ) -> Result<MemoryItem> {
+        self.write(
+            MemoryWrite::new(memory_type, content).in_scope(scope),
+        )
+        .await
+    }
+
+    fn build_row(
+        &self,
+        request: &MemoryWrite,
+        memory_type: MemoryType,
+        scope: String,
+    ) -> Result<MemoryRow> {
+        let content = request.content.clone();
+        if content.trim().is_empty() || content.len() > 32 * 1024 {
+            return Err(PhoenixError::Invalid(
+                "memory content must be non-empty and at most 32 KiB".into(),
+            ));
+        }
+        if scope.trim().is_empty() || scope.len() > 128 {
+            return Err(PhoenixError::Invalid("memory scope is invalid".into()));
+        }
+        if let Some(summary) = &request.summary {
+            if summary.len() > 4096 {
+                return Err(PhoenixError::Invalid(
+                    "memory summary must be at most 4096 bytes".into(),
+                ));
+            }
+        }
+        if request.tags.len() > 32
+            || request
+                .tags
+                .iter()
+                .any(|tag| tag.trim().is_empty() || tag.len() > 64)
+        {
+            return Err(PhoenixError::Invalid(
+                "memory tags must contain at most 32 non-empty values of 64 bytes each".into(),
+            ));
+        }
+        if let Some(key) = &request.key {
+            if key.trim().is_empty() || key.len() > 128 {
+                return Err(PhoenixError::Invalid("memory key is invalid".into()));
+            }
+        }
+
+        let confidence = unit_interval(request.confidence.unwrap_or(memory_type.default_confidence()));
+        let salience = unit_interval(request.salience.unwrap_or(memory_type.default_salience()));
+        let importance = unit_interval(
+            request
+                .importance
+                .unwrap_or(memory_type.default_importance()),
+        );
+        let uncertainty = unit_interval(request.uncertainty.unwrap_or(1.0 - confidence));
+
+        // An uncertain inference must not become a permanent fact without a source.
+        if memory_type.requires_provenance() && request.provenance.is_empty() {
+            return Err(PhoenixError::Invalid(format!(
+                "a {} memory requires a provenance source",
+                memory_type.as_str()
+            )));
+        }
+
+        let source_kind = request
+            .source_kind
+            .clone()
+            .unwrap_or_else(|| "agent".to_string());
+        if source_kind.trim().is_empty() || source_kind.len() > 64 {
+            return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
+        }
+        let affect = request.affect.clamped();
+
+        let now = chrono::Utc::now();
+        let created_at = now.to_rfc3339();
+        let retention_days = self
+            .retention_days
+            .filter(|days| *days > 0)
+            .unwrap_or_else(|| memory_type.default_retention_days());
+        let expires_at = request
+            .expires_at
+            .clone()
+            .or_else(|| {
+                (retention_days > 0).then(|| (now + chrono::Duration::days(retention_days as i64)).to_rfc3339())
+            });
+
+        Ok(MemoryRow {
+            id: MemoryId::new().to_string(),
+            kind: memory_type.as_str().to_string(),
+            scope,
+            workspace: request
+                .workspace
+                .clone()
+                .or_else(|| Some("main".into())),
+            agent_id: request.agent_id.clone(),
+            content,
+            summary: request.summary.clone(),
+            source_kind: Some(source_kind),
+            source_ref: request.source_ref.clone(),
+            confidence,
+            salience,
+            tags: request.tags.join(","),
+            created_at: created_at.clone(),
+            updated_at: created_at.clone(),
+            expires_at,
+            content_hash: Some(content_hash(&request.content)),
+            superseded_by: None,
+            metadata: None,
+            memory_key: request.key.clone(),
+            provenance: Some(request.provenance.to_json()),
+            state: Some(MemoryState::Active.as_str().to_string()),
+            importance,
+            uncertainty,
+            valid_from: request.valid_from.clone(),
+            valid_to: request.valid_to.clone(),
+            observed_at: Some(created_at),
+            accessed_at: None,
+            access_count: 0,
+            embedding: None,
+            embedding_dim: None,
+            embedding_model: None,
+            affect_valence: affect.valence,
+            affect_arousal: affect.arousal,
+            success_count: 0,
+            failure_count: 0,
+            last_reinforced_at: None,
+        })
+    }
+
+    async fn find_duplicate(&self, row: &MemoryRow) -> Result<Option<MemoryRow>> {
+        let Some(hash) = &row.content_hash else {
+            return Ok(None);
+        };
+        let candidates = self
+            .store
+            .list_memory_records(
+                &phoenix_storage::MemoryRecordFilter {
+                    kind: Some(row.kind.clone()),
+                    scope: Some(row.scope.clone()),
+                    state: Some(MemoryState::Active.as_str().to_string()),
+                    ..phoenix_storage::MemoryRecordFilter::default()
+                },
+                200,
+            )
+            .await?;
+        Ok(candidates
+            .into_iter()
+            .find(|candidate| candidate.content_hash.as_deref() == Some(hash.as_str())))
+    }
+
+    // ---- the original, coarse API ------------------------------------------
 
     /// Store a new memory. Returns the generated id.
     pub async fn add(
@@ -217,42 +609,12 @@ impl MemoryService {
         salience: f64,
         source_kind: &str,
     ) -> Result<String> {
-        let row = self.build_row(
-            kind.into(),
-            scope.into(),
-            content.into(),
-            summary.map(Into::into),
-            tags.iter().map(|tag| (*tag).to_owned()).collect(),
-            confidence,
-            salience,
-            source_kind,
-        )?;
-        let id = row.id.clone();
-        self.store.insert_memory(&row).await?;
-        Ok(id)
-    }
-
-    fn build_row(
-        &self,
-        kind: String,
-        scope: String,
-        content: String,
-        summary: Option<String>,
-        tags: Vec<String>,
-        confidence: f64,
-        salience: f64,
-        source_kind: &str,
-    ) -> Result<MemoryRow> {
-        if content.trim().is_empty() || content.len() > 32 * 1024 {
-            return Err(PhoenixError::Invalid(
-                "memory content must be non-empty and at most 32 KiB".into(),
-            ));
-        }
-        if kind.len() > 32 || scope.trim().is_empty() || scope.len() > 128 {
-            return Err(PhoenixError::Invalid(
-                "memory kind or scope is invalid".into(),
-            ));
-        }
+        let kind = kind.into();
+        let memory_type = MemoryType::parse(&kind).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown memory type `{kind}`"))
+        })?;
+        // The original contract is strict about the score range: a confidence outside
+        // `[0, 1]` is a caller bug, not a value to clamp.
         if !confidence.is_finite()
             || !(0.0..=1.0).contains(&confidence)
             || !salience.is_finite()
@@ -262,54 +624,28 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
-        if summary.as_ref().is_some_and(|value| value.len() > 4096) {
-            return Err(PhoenixError::Invalid(
-                "memory summary must be at most 4096 bytes".into(),
-            ));
-        }
-        if tags.len() > 32
-            || tags
-                .iter()
-                .any(|tag| tag.trim().is_empty() || tag.len() > 64)
-        {
-            return Err(PhoenixError::Invalid(
-                "memory tags must contain at most 32 non-empty values of 64 bytes each".into(),
-            ));
-        }
-        if source_kind.trim().is_empty() || source_kind.len() > 64 {
-            return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
-        }
-        // The content is scrubbed before the record is built: a memory that holds a
+        // The content is scrubbed before the record is written: a memory that holds a
         // credential must not keep it, and the identifier is derived from the scrubbed
         // content, so the same credential cannot be recognised by its digest either.
+        let content: String = content.into();
+        let summary: Option<String> = summary.map(Into::into);
         let content = scrub(&content);
         let summary = summary.map(|value| scrub(&value));
-        let now = chrono::Utc::now();
-        let created_at = now.to_rfc3339();
-        let expires_at = self
-            .retention_days
-            .filter(|days| *days > 0)
-            .map(|days| (now + chrono::Duration::days(days as i64)).to_rfc3339());
-        Ok(MemoryRow {
-            id: MemoryId::new().to_string(),
-            kind,
-            scope,
-            workspace: Some("main".into()),
-            agent_id: None,
-            content: content.clone(),
-            summary,
-            source_kind: Some(source_kind.into()),
-            source_ref: None,
-            confidence,
-            salience,
-            tags: tags.join(","),
-            created_at: created_at.clone(),
-            updated_at: created_at,
-            expires_at,
-            content_hash: Some(content_hash(&content)),
-            superseded_by: None,
-            metadata: None,
-        })
+        let item = self
+            .write(MemoryWrite {
+                memory_type: Some(memory_type),
+                scope: Some(scope.into()),
+                content: content.into(),
+                summary: summary.map(Into::into),
+                tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+                source_kind: Some(source_kind.to_string()),
+                confidence: Some(confidence),
+                salience: Some(salience),
+                provenance: Provenance::single(ProvenanceSource::new(source_kind)),
+                ..MemoryWrite::default()
+            })
+            .await?;
+        Ok(item.id)
     }
 
     pub async fn stage_proposal(
@@ -324,16 +660,21 @@ impl MemoryService {
         reason: String,
     ) -> Result<PendingMemoryProposal> {
         // Validate with the same bounds and schema used when an approved memory is written.
-        self.build_row(
-            kind.clone(),
-            scope.clone(),
-            content.clone(),
-            summary.clone(),
-            tags.clone(),
-            confidence,
-            salience,
-            "background_review",
-        )?;
+        let memory_type = MemoryType::parse(&kind)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
+        let request = MemoryWrite {
+            memory_type: Some(memory_type),
+            scope: Some(scope.clone()),
+            content: content.clone(),
+            summary: summary.clone(),
+            tags: tags.clone(),
+            confidence: Some(confidence),
+            salience: Some(salience),
+            source_kind: Some("background_review".to_string()),
+            provenance: Provenance::single(ProvenanceSource::new("background_review")),
+            ..MemoryWrite::default()
+        };
+        self.build_row(&request, memory_type, scope.clone())?;
         if reason.trim().is_empty() || reason.len() > 1000 {
             return Err(PhoenixError::Invalid(
                 "memory proposal reason must be 1..1000 bytes".into(),
@@ -387,26 +728,27 @@ impl MemoryService {
                 "memory proposal ID does not match its record".into(),
             ));
         }
-        let item = self.build_row(
-            proposal.kind,
-            proposal.scope,
-            proposal.content,
-            proposal.summary,
-            proposal.tags,
-            proposal.confidence,
-            proposal.salience,
-            "background_review",
-        )?;
-        let item_id = item.id.clone();
-        if self
-            .store
-            .approve_pending_memory_proposal(id, &item)
-            .await?
-        {
-            Ok(Some(item_id))
-        } else {
-            Ok(None)
-        }
+        let memory_type = MemoryType::parse(&proposal.kind).ok_or_else(|| {
+            PhoenixError::Invalid(format!("unknown memory type `{}`", proposal.kind))
+        })?;
+        let item = self
+            .write(MemoryWrite {
+                memory_type: Some(memory_type),
+                scope: Some(proposal.scope),
+                content: proposal.content,
+                summary: proposal.summary,
+                tags: proposal.tags,
+                source_kind: Some("background_review".to_string()),
+                confidence: Some(proposal.confidence),
+                salience: Some(proposal.salience),
+                provenance: Provenance::single(ProvenanceSource::new("background_review")),
+                ..MemoryWrite::default()
+            })
+            .await?;
+        // The proposal is dropped only once the record exists, so a crash between the
+        // two leaves the proposal pending rather than losing the memory.
+        self.store.reject_pending_memory_proposal(id).await?;
+        Ok(Some(item.id))
     }
 
     pub async fn reject_proposal(&self, id: &str) -> Result<bool> {
@@ -491,7 +833,7 @@ impl MemoryService {
 
     /// Remove a memory by id.
     pub async fn forget(&self, id: &str) -> Result<()> {
-        self.store.delete_memory(id).await?;
+        self.store.delete_memory_record(id).await?;
         Ok(())
     }
 
@@ -586,11 +928,362 @@ impl MemoryService {
     /// Consolidate duplicate memories by content hash, keeping the most salient copy.
     /// Returns the number of duplicates merged.
     pub async fn consolidate(&self) -> Result<usize> {
-        // Without a direct delete, consolidation is a best-effort no-op here; the runtime
-        // prune task performs physical deduplication. We surface 0 to indicate "nothing merged".
-        let _ = self.store.search_memory("", None, 1).await?;
-        Ok(0)
+        self.store.prune_duplicate_memories().await
     }
+
+    // ---- the knowledge graph ------------------------------------------------
+
+    /// Link two records.
+    ///
+    /// The edge is the mechanism that lets a recall walk from a fact to the episodes
+    /// that support it, or from a record to the record that supersedes it.
+    pub async fn link(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        relation: RelationKind,
+        weight: f64,
+    ) -> Result<String> {
+        self.link_with_validity(from_id, to_id, relation, weight, None, None)
+            .await
+    }
+
+    /// Link two records, with an interval during which the edge holds.
+    ///
+    /// A temporal edge is how the system answers "what did the agent believe then":
+    /// the edge is history, and a recall about the present must not follow it.
+    pub async fn link_with_validity(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        relation: RelationKind,
+        weight: f64,
+        valid_from: Option<&str>,
+        valid_to: Option<&str>,
+    ) -> Result<String> {
+        if from_id == to_id {
+            return Err(PhoenixError::Invalid(
+                "a memory record cannot be linked to itself".into(),
+            ));
+        }
+        if let (Some(from), Some(to)) = (valid_from, valid_to) {
+            if from > to {
+                return Err(PhoenixError::Invalid(
+                    "a relation's validity interval ends before it begins".into(),
+                ));
+            }
+        }
+        let id = MemoryId::new().to_string();
+        self.store
+            .insert_memory_relation(&phoenix_storage::MemoryRelationRow {
+                id: id.clone(),
+                from_id: from_id.to_string(),
+                to_id: to_id.to_string(),
+                relation: relation.as_str().to_string(),
+                weight: weight.clamp(0.0, 1.0),
+                metadata: "{}".to_string(),
+                valid_from: valid_from.map(str::to_string),
+                valid_to: valid_to.map(str::to_string),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await?;
+        Ok(id)
+    }
+
+    /// The edges leaving a record.
+    pub async fn links(&self, from_id: &str) -> Result<Vec<MemoryRelation>> {
+        Ok(self
+            .store
+            .list_memory_relations(from_id)
+            .await?
+            .into_iter()
+            .map(MemoryRelation::from_row)
+            .collect())
+    }
+
+    /// The edges that held at a given instant.
+    pub async fn links_at(&self, from_id: &str, valid_at: &str) -> Result<Vec<MemoryRelation>> {
+        Ok(self
+            .store
+            .list_memory_relations_at(from_id, Some(valid_at))
+            .await?
+            .into_iter()
+            .map(MemoryRelation::from_row)
+            .collect())
+    }
+
+    /// The records reachable from a record by following the graph.
+    ///
+    /// The walk is bounded in both breadth and depth: a memory system that can follow
+    /// an unbounded graph is a memory system that can hang.
+    pub async fn related(&self, from_id: &str, depth: usize) -> Result<Vec<MemoryItem>> {
+        self.related_at(from_id, depth, None).await
+    }
+
+    /// The records reachable from a record at a given instant.
+    pub async fn related_at(
+        &self,
+        from_id: &str,
+        depth: usize,
+        valid_at: Option<&str>,
+    ) -> Result<Vec<MemoryItem>> {
+        let depth = depth.clamp(1, 3);
+        let mut seen: HashSet<String> = HashSet::new();
+        seen.insert(from_id.to_string());
+        let mut frontier = vec![from_id.to_string()];
+        let mut found: Vec<MemoryItem> = Vec::new();
+        for _ in 0..depth {
+            let mut next = Vec::new();
+            for id in &frontier {
+                for edge in self
+                    .store
+                    .list_memory_relations_at(id, valid_at)
+                    .await?
+                {
+                    let relation = RelationKind::parse(&edge.relation);
+                    let follow = relation
+                        .map(|kind| kind.is_traversable())
+                        .unwrap_or(false);
+                    if !follow || !seen.insert(edge.to_id.clone()) {
+                        continue;
+                    }
+                    if let Some(item) = self.get(&edge.to_id).await? {
+                        found.push(item);
+                    }
+                    next.push(edge.to_id.clone());
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            frontier = next;
+        }
+        Ok(found)
+    }
+
+    // ---- compressed context -------------------------------------------------
+
+    /// Store a summary that stands in for a range of turns.
+    pub async fn summarize(&self, request: MemorySummaryWrite) -> Result<MemorySummary> {
+        if request.content.trim().is_empty() || request.content.len() > 64 * 1024 {
+            return Err(PhoenixError::Invalid(
+                "a memory summary must be non-empty and at most 64 KiB".into(),
+            ));
+        }
+        let id = MemoryId::new().to_string();
+        let summary = MemorySummary {
+            id: id.clone(),
+            scope: request.scope,
+            thread_id: request.thread_id,
+            kind: request.kind,
+            content: request.content,
+            covers_from: request.covers_from,
+            covers_to: request.covers_to,
+            message_count: request.message_count as i64,
+            source_ids: request.source_ids,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        self.store
+            .insert_memory_summary(&phoenix_storage::MemorySummaryRow {
+                id: summary.id.clone(),
+                scope: summary.scope.clone(),
+                thread_id: summary.thread_id.clone(),
+                kind: summary.kind.clone(),
+                content: summary.content.clone(),
+                covers_from: summary.covers_from.clone(),
+                covers_to: summary.covers_to.clone(),
+                message_count: summary.message_count,
+                source_ids: serde_json::to_string(&summary.source_ids)
+                    .unwrap_or_else(|_| "[]".into()),
+                created_at: summary.created_at.clone(),
+            })
+            .await?;
+        Ok(summary)
+    }
+
+    /// The summaries of a scope.
+    pub async fn summaries(
+        &self,
+        scope: &str,
+        thread_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MemorySummary>> {
+        Ok(self
+            .store
+            .list_memory_summaries(scope, thread_id, limit.clamp(1, 200))
+            .await?
+            .into_iter()
+            .map(MemorySummary::from_row)
+            .collect())
+    }
+
+    // ---- inspection ---------------------------------------------------------
+
+    /// The live record counts per memory type in a scope.
+    pub async fn overview(&self, scope: &str) -> Result<Vec<(MemoryType, usize)>> {
+        let counts = self.store.count_memory_records_by_kind(scope).await?;
+        Ok(counts
+            .into_iter()
+            .map(|(kind, count)| {
+                (
+                    MemoryType::parse(&kind).unwrap_or(MemoryType::Note),
+                    count,
+                )
+            })
+            .collect())
+    }
+
+    /// The live records of one type in a scope.
+    pub async fn list_typed(
+        &self,
+        memory_type: MemoryType,
+        scope: &str,
+        limit: usize,
+    ) -> Result<Vec<MemoryItem>> {
+        let rows = self
+            .store
+            .list_memory_records(
+                &phoenix_storage::MemoryRecordFilter {
+                    kind: Some(memory_type.as_str().to_string()),
+                    scope: Some(scope.to_string()),
+                    state: Some(MemoryState::Active.as_str().to_string()),
+                    ..phoenix_storage::MemoryRecordFilter::default()
+                },
+                limit.clamp(1, 500),
+            )
+            .await?;
+        Ok(rows.into_iter().map(row_to_item).collect())
+    }
+
+    /// Withdraw a record. The record is marked, not erased, so its provenance and the
+    /// fact that it existed both survive.
+    pub async fn invalidate(&self, id: &str, state: MemoryState) -> Result<bool> {
+        self.store
+            .update_memory_record(id, &phoenix_storage::MemoryRecordPatch::with_state(state.as_str()))
+            .await
+    }
+
+    /// Record that a memory was used.
+    ///
+    /// Reinforcement is what keeps a memory alive: it raises the record's importance,
+    /// counts the use and resets the decay clock. A memory that is never used is
+    /// allowed to fade.
+    pub async fn reinforce(&self, id: &str) -> Result<bool> {
+        self.store.reinforce_memory_record(id).await
+    }
+
+    /// Record the outcome of following a procedure.
+    ///
+    /// A procedure that keeps failing loses confidence and one that keeps working
+    /// gains it. The counters are the evidence for both, and the outcome is what
+    /// makes a procedure a *learned* procedure rather than a note about one.
+    pub async fn record_procedure_outcome(&self, id: &str, success: bool) -> Result<bool> {
+        self.store.record_procedure_outcome(id, success).await
+    }
+
+    /// Set the emotional tone of a memory.
+    pub async fn set_affect(&self, id: &str, affect: Affect) -> Result<bool> {
+        let affect = affect.clamped();
+        self.store
+            .update_memory_record(
+                id,
+                &phoenix_storage::MemoryRecordPatch {
+                    affect_valence: Some(affect.valence),
+                    affect_arousal: Some(affect.arousal),
+                    ..phoenix_storage::MemoryRecordPatch::default()
+                },
+            )
+            .await
+    }
+}
+
+/// One edge of the memory knowledge graph.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryRelation {
+    pub id: String,
+    pub from_id: String,
+    pub to_id: String,
+    pub relation: String,
+    pub weight: f64,
+    /// When the edge started holding.
+    pub valid_from: Option<String>,
+    /// When the edge stopped holding.
+    pub valid_to: Option<String>,
+    pub created_at: String,
+}
+
+impl MemoryRelation {
+    fn from_row(row: phoenix_storage::MemoryRelationRow) -> Self {
+        MemoryRelation {
+            id: row.id,
+            from_id: row.from_id,
+            to_id: row.to_id,
+            relation: row.relation,
+            weight: row.weight,
+            valid_from: row.valid_from,
+            valid_to: row.valid_to,
+            created_at: row.created_at,
+        }
+    }
+}
+
+/// A request to store one compressed-context summary.
+#[derive(Debug, Clone, Default)]
+pub struct MemorySummaryWrite {
+    pub scope: String,
+    pub thread_id: Option<String>,
+    /// What the summary stands in for: `conversation`, `task`, `project` or `episode`.
+    pub kind: String,
+    pub content: String,
+    /// The start of the range the summary covers.
+    pub covers_from: Option<String>,
+    /// The end of the range the summary covers.
+    pub covers_to: Option<String>,
+    /// How many turns the summary stands in for.
+    pub message_count: usize,
+    /// The records the summary was distilled from.
+    pub source_ids: Vec<String>,
+}
+
+/// One compressed-context summary.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemorySummary {    pub id: String,
+    pub scope: String,
+    pub thread_id: Option<String>,
+    pub kind: String,
+    pub content: String,
+    pub covers_from: Option<String>,
+    pub covers_to: Option<String>,
+    pub message_count: i64,
+    pub source_ids: Vec<String>,
+    pub created_at: String,
+}
+
+impl MemorySummary {
+    fn from_row(row: phoenix_storage::MemorySummaryRow) -> Self {
+        MemorySummary {
+            id: row.id,
+            scope: row.scope,
+            thread_id: row.thread_id,
+            kind: row.kind,
+            content: row.content,
+            covers_from: row.covers_from,
+            covers_to: row.covers_to,
+            message_count: row.message_count,
+            source_ids: serde_json::from_str(&row.source_ids).unwrap_or_default(),
+            created_at: row.created_at,
+        }
+    }
+}
+
+/// The text a record is indexed under for lexical retrieval.
+fn index_body(row: &MemoryRow) -> String {
+    format!(
+        "{} {} {}",
+        row.content,
+        row.summary.as_deref().unwrap_or_default(),
+        row.tags
+    )
 }
 
 fn query_terms(query: &str) -> Vec<String> {
@@ -636,7 +1329,16 @@ fn unit_interval(value: f64) -> f64 {
     }
 }
 
-fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+/// Clamp a signed score into `[-1, 1]`.
+fn unit_signed(value: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+pub fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     if value.len() <= max_bytes {
         return value;
     }
@@ -647,30 +1349,61 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
-fn row_to_item(r: MemoryRow) -> MemoryItem {
+/// Read a stored row into the public record type.
+pub fn row_to_item(row: MemoryRow) -> MemoryItem {
+    let memory_type = MemoryType::parse(&row.kind).unwrap_or(MemoryType::Note);
+    let state = row
+        .state
+        .as_deref()
+        .and_then(MemoryState::parse)
+        .unwrap_or(MemoryState::Active);
     MemoryItem {
-        id: r.id,
-        kind: MemoryKind::parse(&r.kind),
-        scope: r.scope,
-        workspace: r.workspace,
-        agent_id: r.agent_id,
-        content: r.content,
-        summary: r.summary,
-        tags: if r.tags.is_empty() {
+        kind: MemoryKind::parse(&row.kind),
+        memory_type,
+        id: row.id,
+        scope: row.scope,
+        workspace: row.workspace,
+        agent_id: row.agent_id,
+        key: row.memory_key,
+        content: row.content,
+        summary: row.summary,
+        tags: if row.tags.is_empty() {
             Vec::new()
         } else {
-            r.tags
+            row.tags
                 .split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect()
         },
-        source_kind: r.source_kind,
-        source_ref: r.source_ref,
-        confidence: unit_interval(r.confidence),
-        salience: unit_interval(r.salience),
-        created_at: r.created_at,
-        expires_at: r.expires_at,
-        content_hash: r.content_hash,
+        source_kind: row.source_kind,
+        source_ref: row.source_ref,
+        confidence: unit_interval(row.confidence),
+        salience: unit_interval(row.salience),
+        importance: unit_interval(row.importance),
+        uncertainty: unit_interval(row.uncertainty),
+        affect: Affect {
+            valence: unit_signed(row.affect_valence),
+            arousal: unit_interval(row.affect_arousal),
+        },
+        state,
+        provenance: row
+            .provenance
+            .as_deref()
+            .map(Provenance::from_json)
+            .unwrap_or_default(),
+        valid_from: row.valid_from,
+        valid_to: row.valid_to,
+        observed_at: row.observed_at,
+        accessed_at: row.accessed_at,
+        access_count: row.access_count,
+        success_count: row.success_count,
+        failure_count: row.failure_count,
+        last_reinforced_at: row.last_reinforced_at,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        expires_at: row.expires_at,
+        content_hash: row.content_hash,
+        embedded: row.embedding.is_some(),
     }
 }
