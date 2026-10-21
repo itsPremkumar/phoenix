@@ -18,17 +18,22 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 /// The effective trust class of a caller.
+///
+/// The declaration order **is** the trust order, from least to most trusted, so the
+/// derived `Ord` is the comparison and cannot drift from the prose. A `System` caller
+/// is at least as trusted as a `FirstParty` one, which is at least as trusted as the
+/// operator's, which is at least as trusted as anyone else's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectiveTrustClass {
-    /// Phoenix itself. The host, running its own code.
-    System,
-    /// A capability shipped with Phoenix.
-    FirstParty,
-    /// The operator.
-    User,
     /// Anyone else.
     External,
+    /// The operator.
+    User,
+    /// A capability shipped with Phoenix.
+    FirstParty,
+    /// Phoenix itself. The host, running its own code.
+    System,
 }
 
 impl EffectiveTrustClass {
@@ -229,11 +234,16 @@ mod tests {
 
     #[test]
     fn the_trust_chain_orders_the_classes() {
+        // The declaration order is the trust order, so the derived comparison is the
+        // relationship and cannot drift from the prose.
         assert!(EffectiveTrustClass::System.satisfies(EffectiveTrustClass::FirstParty));
         assert!(EffectiveTrustClass::System.satisfies(EffectiveTrustClass::External));
         assert!(EffectiveTrustClass::FirstParty.satisfies(EffectiveTrustClass::User));
         assert!(!EffectiveTrustClass::External.satisfies(EffectiveTrustClass::User));
         assert!(!EffectiveTrustClass::User.satisfies(EffectiveTrustClass::FirstParty));
+        assert!(EffectiveTrustClass::External < EffectiveTrustClass::User);
+        assert!(EffectiveTrustClass::User < EffectiveTrustClass::FirstParty);
+        assert!(EffectiveTrustClass::FirstParty < EffectiveTrustClass::System);
     }
 
     #[test]
