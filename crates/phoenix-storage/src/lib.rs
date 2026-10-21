@@ -1,3 +1,4 @@
+pub mod affective;
 pub mod artifacts;
 pub mod audit;
 pub mod audit_recorder;
