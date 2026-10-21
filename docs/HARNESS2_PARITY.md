@@ -236,9 +236,13 @@ improving session runs (`phoenix`, `claude_cli`, `opencode`). Both default to `p
 both are validated at load time.
 
 `phoenix harness check` is the readiness probe: it reads the task file, validates the base
-harness against the surface, checks the model access **without calling it**, and reports what
-is missing. It is the command to run before a real run, because everything it reports would
-otherwise fail *after* a model call.
+harness against the surface, checks the model access **without calling it**, and checks the
+substrate and channel runtimes. It is the command to run before a real run, because
+everything it reports would otherwise fail *after* a model call.
+
+A broken `phoenix.toml` is **reported**, not silently defaulted: a harnessing run spends
+real money, and a typo that quietly fell back to the defaults would run against the wrong
+base harness, in the wrong directory, with the wrong model.
 
 `phoenix harness demo` runs the whole loop against a simulated rollout: no model, no
 network, nothing spent. It is how the wiring is checked.
@@ -292,7 +296,16 @@ The **harness tree itself is not in the database.** A harness is a tree of files
 wrong shape for it. The database holds the record of *which* tree was adopted and *why*, and
 the tree lives under the run directory, where a reader can open it.
 
-The repository is `crates/phoenix-storage/src/harness.rs`.
+The repository is `crates/phoenix-storage/src/harness.rs`, and the run record is written by
+`HarnessService::persist` after every task -- so the API's `/api/harness/*` routes serve the
+runs the CLI actually made, not an empty table. The chain is verified end to end: a CLI run
+writes the rows, and `GET /api/harness/runs`, `.../selections` and `/api/harness/lessons`
+serve them.
+
+The **harness tree itself is not in the database.** A harness is a tree of files; a row is the
+wrong shape for it. The database holds the record of *which* tree was adopted and *why*, and
+the tree lives under the run directory, where a reader can open it. The lesson row carries
+the adopted tree as JSON, so a reader who has only the database still sees what was adopted.
 
 ---
 

@@ -20,8 +20,17 @@ use phoenix_harness::substrate::{CodexSubstrate, OpenCodeSubstrate, PhoenixSubst
 use phoenix_harness::{HarnessRunSettings, HarnessService, SurfaceSpec, Substrate};
 
 /// The configuration the CLI uses.
+///
+/// A broken configuration is **reported**, not silently defaulted: a harnessing run spends
+/// real money, and a typo in `phoenix.toml` that quietly fell back to the defaults would run
+/// against the wrong base harness, in the wrong directory, with the wrong model.
 fn load_config() -> Result<Config> {
-    Ok(Config::load().unwrap_or_default())
+    Config::load().map_err(|error| {
+        anyhow::anyhow!(
+            "the configuration could not be loaded: {error}. Fix phoenix.toml, or point \
+             PHOENIX_CONFIG at the file to use."
+        )
+    })
 }
 
 /// The harness settings, with the command-line overrides applied.
@@ -145,6 +154,7 @@ async fn service(
     };
 
     let (store, _) = crate::exec::open_store(config, false)?;
+    let store = Arc::new(store);
     let models = phoenix_models::build_router(config, None, None)
         .map_err(|error| anyhow::anyhow!("could not build the provider router: {error}"))?;
     let workspace = settings.runs_root.join("workspace");
@@ -159,7 +169,7 @@ async fn service(
     let substrate: Arc<dyn Substrate> = match substrate_name.as_str() {
         "phoenix" => Arc::new(PhoenixSubstrate::new(
             config.clone(),
-            Arc::new(store),
+            store.clone(),
             models.clone(),
             workspace,
         )),
@@ -268,7 +278,7 @@ async fn service(
     };
 
     Ok((
-        HarnessService::new(adapter, proposer, settings),
+        HarnessService::new(adapter, proposer, settings).with_store(store),
         paths.base,
     ))
 }
@@ -840,7 +850,8 @@ pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
         FileTaskAdapter::new("demo", tasks, paths.base.clone(), substrate, prompts, None)
             .map_err(|error| anyhow::anyhow!("{error}"))?,
     );
-    let service = HarnessService::new(adapter, proposer, settings);
+    let (store, _) = crate::exec::open_store(&config, false)?;
+    let service = HarnessService::new(adapter, proposer, settings).with_store(Arc::new(store));
     let result = service
         .run_task(&task_id)
         .await
