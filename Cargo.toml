@@ -4,6 +4,7 @@ members = [
     "crates/phoenix-core",
     "crates/phoenix-config",
     "crates/phoenix-evolution",
+    "crates/phoenix-skill-evolution",
     "crates/phoenix-identity",
     "crates/phoenix-security",
     "crates/phoenix-storage",
@@ -17,12 +18,17 @@ members = [
     "crates/phoenix-sandbox",
     "crates/phoenix-tools",
     "crates/phoenix-skills",
+    "crates/phoenix-learning",
     "crates/phoenix-plugins",
     "crates/phoenix-mcp",
     "crates/phoenix-hooks",
     "crates/phoenix-python",
     "crates/phoenix-a2a",
     "crates/phoenix-runtime",
+    "crates/phoenix-scheduler",
+    "crates/phoenix-environments",
+    "crates/phoenix-evals",
+    "crates/phoenix-gateway",
     "crates/phoenix-agent",
     "crates/phoenix-checkpoint",
     "crates/phoenix-orchestrator",
@@ -46,6 +52,7 @@ authors = ["Phoenix Contributors"]
 phoenix-core = { path = "crates/phoenix-core" }
 phoenix-config = { path = "crates/phoenix-config" }
 phoenix-evolution = { path = "crates/phoenix-evolution" }
+phoenix-skill-evolution = { path = "crates/phoenix-skill-evolution" }
 phoenix-identity = { path = "crates/phoenix-identity" }
 phoenix-security = { path = "crates/phoenix-security" }
 phoenix-storage = { path = "crates/phoenix-storage" }
@@ -59,6 +66,11 @@ phoenix-unified-exec = { path = "crates/phoenix-unified-exec" }
 phoenix-sandbox = { path = "crates/phoenix-sandbox" }
 phoenix-tools = { path = "crates/phoenix-tools" }
 phoenix-skills = { path = "crates/phoenix-skills" }
+phoenix-learning = { path = "crates/phoenix-learning" }
+phoenix-scheduler = { path = "crates/phoenix-scheduler" }
+phoenix-environments = { path = "crates/phoenix-environments" }
+phoenix-evals = { path = "crates/phoenix-evals" }
+phoenix-gateway = { path = "crates/phoenix-gateway" }
 phoenix-plugins = { path = "crates/phoenix-plugins" }
 phoenix-mcp = { path = "crates/phoenix-mcp" }
 phoenix-hooks = { path = "crates/phoenix-hooks" }

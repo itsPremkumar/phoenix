@@ -1,0 +1,1206 @@
+//! The typed agent-memory routes.
+//!
+//! These routes expose the whole memory system over HTTP: the taxonomy, the typed
+//! records, hybrid recall, the knowledge graph, the preferences and their privacy
+//! controls, the summaries, the detected conflicts and the consolidation pipeline.
+//!
+//! Everything a caller can read here is untrusted data. Nothing in this surface can
+//! authorize an action, and a retrieved record is never a truth-confidence score.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use phoenix_memory::{
+    Consent, ContextAssembler, HybridRetriever, MemoryType, PreferenceService, Provenance,
+    ProvenanceSource, RelationKind, RetrievalOptions, Sensitivity,
+};
+
+use crate::AppState;
+
+/// The typed agent-memory routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/memory/types", get(types))
+        .route("/api/memory/overview", get(overview))
+        .route(
+            "/api/memory/records",
+            get(list_records).post(create_record),
+        )
+        .route(
+            "/api/memory/records/{record_id}",
+            get(get_record).delete(forget_record),
+        )
+        .route(
+            "/api/memory/records/{record_id}/invalidate",
+            post(invalidate_record),
+        )
+        .route("/api/memory/recall", post(recall))
+        .route(
+            "/api/memory/preferences",
+            get(list_preferences).post(set_preference),
+        )
+        .route(
+            "/api/memory/preferences/{preference_id}",
+            axum::routing::delete(delete_preference),
+        )
+        .route("/api/memory/relations/{record_id}", get(relations))
+        .route("/api/memory/relations", post(create_relation))
+        .route("/api/memory/summaries", get(summaries))
+        .route("/api/memory/conflicts", get(conflicts))
+        .route(
+            "/api/memory/conflicts/{conflict_id}/resolve",
+            post(resolve_conflict),
+        )
+        .route("/api/memory/consolidate", post(consolidate))
+        .route("/api/memory/benchmark", post(benchmark))
+        .route("/api/memory/backup", post(backup))
+        .route("/api/memory/restore", post(restore))
+        .route(
+            "/api/memory/records/{record_id}/reinforce",
+            post(reinforce_record),
+        )
+        .route(
+            "/api/memory/records/{record_id}/outcome",
+            post(record_outcome),
+        )
+        .route("/api/memory/summarize", post(summarize))
+        .route("/api/memory/decay", get(decay))
+        .route("/api/memory/health", get(health))
+        .route("/api/memory/consolidation/proposals", get(proposals).post(plan))
+        .route(
+            "/api/memory/consolidation/proposals/{proposal_id}",
+            post(apply_proposal),
+        )
+        .route("/api/memory/dream", post(dream))
+        .route("/api/memory/consensus", get(consensus).post(record_divergences))
+}
+
+/// The query of `GET /api/memory/records`.
+#[derive(Debug, Default, Deserialize)]
+pub struct RecordQuery {
+    pub scope: Option<String>,
+    #[serde(rename = "type")]
+    pub memory_type: Option<String>,
+    pub limit: Option<usize>,
+}
+
+/// The body of `POST /api/memory/records`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRecord {
+    pub content: String,
+    #[serde(rename = "type")]
+    pub memory_type: Option<String>,
+    pub scope: Option<String>,
+    pub key: Option<String>,
+    /// The agent that wrote the record. The shared scope uses it to tell the agents
+    /// apart when it reports where they disagree.
+    pub agent_id: Option<String>,
+    pub summary: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub source: Option<String>,
+    pub confidence: Option<f64>,
+    pub salience: Option<f64>,
+    pub importance: Option<f64>,
+    pub valid_from: Option<String>,
+    pub valid_to: Option<String>,
+}
+
+/// The body of `POST /api/memory/recall`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallRequest {
+    pub query: String,
+    pub scope: Option<String>,
+    #[serde(rename = "type")]
+    pub memory_type: Option<String>,
+    pub limit: Option<usize>,
+    pub context_budget_bytes: Option<usize>,
+}
+
+/// The body of `POST /api/memory/preferences`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetPreference {
+    pub key: String,
+    pub value: String,
+    pub subject: Option<String>,
+    pub scope: Option<String>,
+    pub sensitivity: Option<String>,
+    pub consent: Option<String>,
+    pub category: Option<String>,
+}
+
+/// The body of `POST /api/memory/conflicts/{id}/resolve`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveConflict {
+    /// The record that survives.
+    pub keep: String,
+    /// The record that is refuted.
+    pub refute: String,
+    pub resolution: Option<String>,
+}
+
+/// The body of `POST /api/memory/consolidate`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsolidateRequest {
+    pub scope: Option<String>,
+}
+
+/// The body of `POST /api/memory/benchmark`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BenchmarkRequest {
+    #[serde(default = "default_benchmark_records")]
+    pub records: usize,
+    #[serde(default = "default_benchmark_topics")]
+    pub topics: usize,
+    #[serde(default = "default_benchmark_queries")]
+    pub queries: usize,
+    #[serde(default = "default_benchmark_top_k")]
+    pub top_k: usize,
+    #[serde(default = "default_true")]
+    pub cleanup: bool,
+    #[serde(default)]
+    pub verbose: bool,
+}
+
+fn default_benchmark_records() -> usize {
+    200
+}
+fn default_benchmark_topics() -> usize {
+    20
+}
+fn default_benchmark_queries() -> usize {
+    40
+}
+fn default_benchmark_top_k() -> usize {
+    10
+}
+fn default_true() -> bool {
+    true
+}
+
+/// The body of `POST /api/memory/restore`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreRequest {
+    /// The backup document, as JSON.
+    pub backup: Value,
+}
+
+/// The body of `POST /api/memory/records/{id}/outcome`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutcomeRequest {
+    /// Whether the procedure worked.
+    pub success: bool,
+}
+
+/// The body of `POST /api/memory/summarize`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarizeRequest {
+    /// The thread to summarize.
+    pub thread_id: String,
+    pub scope: Option<String>,
+    #[serde(default = "default_summarize_turns")]
+    pub turns: usize,
+}
+
+fn default_summarize_turns() -> usize {
+    40
+}
+
+/// The body of `POST /api/memory/records/{id}/invalidate`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InvalidateRecord {
+    /// `superseded`, `refuted`, `expired` or `deleted`.
+    pub state: String,
+}
+
+/// The taxonomy: every memory type Phoenix supports.
+async fn types(State(_state): State<AppState>) -> Response {
+    let types: Vec<Value> = MemoryType::ALL
+        .iter()
+        .map(|memory_type| {
+            json!({
+                "type": memory_type.as_str(),
+                "retention_days": memory_type.default_retention_days(),
+                "default_confidence": memory_type.default_confidence(),
+                "default_salience": memory_type.default_salience(),
+                "default_importance": memory_type.default_importance(),
+                "transient": memory_type.is_transient(),
+                "durable": memory_type.is_durable(),
+                "private": memory_type.is_private(),
+                "requires_provenance": memory_type.requires_provenance(),
+                "cognitive_tier": memory_type.cognitive_tier().map(|tier| tier.as_str()),
+            })
+        })
+        .collect();
+    Json(json!({"data": types})).into_response()
+}
+
+/// The live record counts per memory type.
+async fn overview(State(state): State<AppState>) -> Response {
+    let scope = state.config.memory.scope_name();
+    match state.memory.overview(&scope).await {
+        Ok(counts) => {
+            let data: Vec<Value> = counts
+                .into_iter()
+                .map(|(memory_type, count)| {
+                    json!({"type": memory_type.as_str(), "count": count})
+                })
+                .collect();
+            Json(json!({"data": data, "scope": scope})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The typed records of a scope.
+async fn list_records(
+    State(state): State<AppState>,
+    Query(query): Query<RecordQuery>,
+) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let types = match &query.memory_type {
+        Some(name) => match MemoryType::parse(name) {
+            Some(memory_type) => vec![memory_type],
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("`{name}` is not a known memory type"),
+                )
+            }
+        },
+        None => Vec::new(),
+    };
+    let mut items = Vec::new();
+    for memory_type in &types {
+        match state.memory.list_typed(*memory_type, &scope, limit).await {
+            Ok(records) => items.extend(records),
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            }
+        }
+    }
+    if types.is_empty() {
+        // No type filter: list every live record in the scope.
+        let filter = phoenix_storage::MemoryRecordFilter {
+            scope: Some(scope.clone()),
+            state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
+            ..phoenix_storage::MemoryRecordFilter::default()
+        };
+        match state.store.list_memory_records(&filter, limit).await {
+            Ok(rows) => {
+                for row in rows {
+                    items.push(phoenix_memory::row_to_item(row));
+                }
+            }
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            }
+        }
+    }
+    let data: Vec<Value> = items
+        .into_iter()
+        .take(limit)
+        .map(|item| serde_json::to_value(&item).unwrap_or(Value::Null))
+        .collect();
+    Json(json!({"data": data, "scope": scope})).into_response()
+}
+
+/// Write one typed record.
+async fn create_record(
+    State(state): State<AppState>,
+    Json(body): Json<CreateRecord>,
+) -> Response {
+    let memory_type = match &body.memory_type {
+        Some(name) => match MemoryType::parse(name) {
+            Some(memory_type) => memory_type,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("`{name}` is not a known memory type"),
+                )
+            }
+        },
+        None => MemoryType::Note,
+    };
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let provenance = match &body.source {
+        Some(source) => Provenance::single(ProvenanceSource::new("operator_api").with_reference(source.clone())),
+        None => Provenance::default(),
+    };
+    let request = phoenix_memory::MemoryWrite {
+        memory_type: Some(memory_type),
+        scope: Some(scope),
+        key: body.key.clone(),
+        agent_id: body.agent_id.clone(),
+        content: body.content.clone(),
+        summary: body.summary.clone(),
+        tags: body.tags.clone().unwrap_or_default(),
+        source_kind: Some("operator_api".to_string()),
+        confidence: body.confidence,
+        salience: body.salience,
+        importance: body.importance,
+        provenance,
+        valid_from: body.valid_from.clone(),
+        valid_to: body.valid_to.clone(),
+        ..phoenix_memory::MemoryWrite::default()
+    };
+    match state.memory.write(request).await {
+        Ok(item) => (
+            StatusCode::CREATED,
+            Json(json!({"data": item})),
+        )
+            .into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Read one record.
+async fn get_record(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
+    if record_id.trim().is_empty() || record_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    }
+    match state.memory.get(&record_id).await {
+        Ok(Some(item)) => Json(json!({"data": item})).into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Withdraw one record.
+async fn forget_record(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
+    if record_id.trim().is_empty() || record_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    }
+    match state.memory.get(&record_id).await {
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Ok(Some(_)) => match state.memory.forget(&record_id).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        },
+    }
+}
+
+/// Mark one record as superseded, refuted, expired or deleted.
+async fn invalidate_record(
+    State(state): State<AppState>,
+    Path(record_id): Path<String>,
+    Json(body): Json<InvalidateRecord>,
+) -> Response {
+    let target = match phoenix_memory::MemoryState::parse(&body.state) {
+        Some(target) => target,
+        None => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "`state` must be one of active, superseded, refuted, expired or deleted",
+            )
+        }
+    };
+    match state.memory.invalidate(&record_id, target).await {
+        Ok(true) => Json(json!({"invalidated": record_id, "state": body.state})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Hybrid recall: the lexical index and the vector index, fused.
+async fn recall(State(state): State<AppState>, Json(body): Json<RecallRequest>) -> Response {
+    if body.query.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "`query` must be a non-empty string");
+    }
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let types = match &body.memory_type {
+        Some(name) => match MemoryType::parse(name) {
+            Some(memory_type) => vec![memory_type],
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("`{name}` is not a known memory type"),
+                )
+            }
+        },
+        None => Vec::new(),
+    };
+    let limit = body.limit.unwrap_or(8).clamp(1, 50);
+    let retriever = HybridRetriever::new(state.memory.clone());
+    let mut options = RetrievalOptions {
+        limit,
+        types,
+        ..RetrievalOptions::default()
+    };
+    if !state.config.memory.hybrid_search {
+        options.vector_weight = 0.0;
+    }
+    let hits = match retriever.retrieve(&body.query, Some(&scope), &options).await {
+        Ok(hits) => hits,
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            return api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let assembler = ContextAssembler::new(state.memory.clone());
+    let budget = body
+        .context_budget_bytes
+        .unwrap_or(state.config.memory.context_budget_bytes)
+        .clamp(512, 65_536);
+    let context = assembler.assemble_from(hits.clone(), budget);
+    let data: Vec<Value> = hits
+        .iter()
+        .map(|hit| {
+            json!({
+                "id": hit.item.id,
+                "type": hit.item.memory_type.as_str(),
+                "scope": hit.item.scope,
+                "content": hit.item.content,
+                "summary": hit.item.summary,
+                "confidence": hit.item.confidence,
+                "relevance": hit.score,
+                "lexical_rank": hit.lexical_rank,
+                "vector_rank": hit.vector_rank,
+                "state": hit.item.state.as_str(),
+                "created_at": hit.item.created_at,
+            })
+        })
+        .collect();
+    Json(json!({
+        "data": data,
+        "scope": scope,
+        "context": context.text,
+        "memory_ids": context.memory_ids,
+    }))
+    .into_response()
+}
+
+/// The preferences of a scope.
+async fn list_preferences(
+    State(state): State<AppState>,
+    Query(query): Query<RecordQuery>,
+) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let preferences = PreferenceService::new(state.memory.clone());
+    match preferences.list(&scope).await {
+        Ok(preferences) => {
+            let data: Vec<Value> = preferences
+                .iter()
+                .map(preference_json)
+                .collect();
+            Json(json!({"data": data, "scope": scope})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The JSON shape of one preference, including the two derived privacy answers.
+fn preference_json(preference: &phoenix_memory::MemoryPreference) -> Value {
+    json!({
+        "id": preference.id,
+        "scope": preference.scope,
+        "subject": preference.subject,
+        "key": preference.key,
+        "value": preference.value,
+        "category": preference.category,
+        "sensitivity": preference.sensitivity.as_str(),
+        "consent": preference.consent.as_str(),
+        "is_applicable": preference.is_applicable(),
+        "is_shareable": preference.is_shareable(),
+        "confidence": preference.confidence,
+        "created_at": preference.created_at,
+        "updated_at": preference.updated_at,
+    })
+}
+
+/// Record one preference.
+async fn set_preference(
+    State(state): State<AppState>,
+    Json(body): Json<SetPreference>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let subject = body.subject.clone().unwrap_or_else(|| "user".to_string());
+    let sensitivity = match &body.sensitivity {
+        Some(name) => match Sensitivity::parse(name) {
+            Some(sensitivity) => sensitivity,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("`{name}` is not a known sensitivity"),
+                )
+            }
+        },
+        None => Sensitivity::Normal,
+    };
+    let consent = match &body.consent {
+        Some(name) => match Consent::parse(name) {
+            Some(consent) => consent,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("`{name}` is not a known consent state"),
+                )
+            }
+        },
+        None => Consent::Granted,
+    };
+    let preferences = PreferenceService::new(state.memory.clone());
+    match preferences
+        .set(
+            &scope,
+            &subject,
+            &body.key,
+            &body.value,
+            sensitivity,
+            consent,
+        )
+        .await
+    {
+        Ok(preference) => (
+            StatusCode::CREATED,
+            Json(json!({"data": preference_json(&preference)})),
+        )
+            .into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Withdraw one preference.
+async fn delete_preference(
+    State(state): State<AppState>,
+    Path(preference_id): Path<String>,
+) -> Response {
+    if preference_id.trim().is_empty() || preference_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid preference ID");
+    }
+    let preferences = PreferenceService::new(state.memory.clone());
+    match preferences.remove(&preference_id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "preference not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The body of `POST /api/memory/relations`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRelation {
+    pub from_id: String,
+    pub to_id: String,
+    /// `derived_from`, `supports`, `contradicts`, `supersedes`, `relates_to`, `part_of`
+    /// or `causes`.
+    pub relation: String,
+    pub weight: Option<f64>,
+}
+
+/// The knowledge-graph edges of a record.
+async fn relations(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
+    if record_id.trim().is_empty() || record_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    }
+    match state.memory.links(&record_id).await {
+        Ok(links) => {
+            let data: Vec<Value> = links
+                .iter()
+                .map(|link| {
+                    json!({
+                        "id": link.id,
+                        "from_id": link.from_id,
+                        "to_id": link.to_id,
+                        "relation": link.relation,
+                        "weight": link.weight,
+                        "created_at": link.created_at,
+                    })
+                })
+                .collect();
+            Json(json!({"data": data})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Link two records in the memory knowledge graph.
+async fn create_relation(
+    State(state): State<AppState>,
+    Json(body): Json<CreateRelation>,
+) -> Response {
+    let relation = match RelationKind::parse(&body.relation) {
+        Some(relation) => relation,
+        None => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                &format!("`{}` is not a known relation", body.relation),
+            )
+        }
+    };
+    match state
+        .memory
+        .link(
+            &body.from_id,
+            &body.to_id,
+            relation,
+            body.weight.unwrap_or(1.0),
+        )
+        .await
+    {
+        Ok(id) => (StatusCode::CREATED, Json(json!({"id": id}))).into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The compressed-context summaries of a scope.
+async fn summaries(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    match state.memory.summaries(&scope, None, 100).await {
+        Ok(summaries) => {
+            let data: Vec<Value> = summaries
+                .iter()
+                .map(|summary| {
+                    json!({
+                        "id": summary.id,
+                        "scope": summary.scope,
+                        "thread_id": summary.thread_id,
+                        "kind": summary.kind,
+                        "content": summary.content,
+                        "covers_from": summary.covers_from,
+                        "covers_to": summary.covers_to,
+                        "message_count": summary.message_count,
+                        "source_ids": summary.source_ids,
+                        "created_at": summary.created_at,
+                    })
+                })
+                .collect();
+            Json(json!({"data": data})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The detected contradictions.
+async fn conflicts(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    match state
+        .store
+        .list_memory_conflicts(&scope, Some("open"), 100)
+        .await
+    {
+        Ok(conflicts) => {
+            let data: Vec<Value> = conflicts
+                .iter()
+                .map(|conflict| {
+                    json!({
+                        "id": conflict.id,
+                        "scope": conflict.scope,
+                        "subject": conflict.subject,
+                        "predicate": conflict.predicate,
+                        "record_a": conflict.record_a,
+                        "record_b": conflict.record_b,
+                        "detail": serde_json::from_str::<Value>(&conflict.detail).unwrap_or(Value::Null),
+                        "status": conflict.status,
+                        "created_at": conflict.created_at,
+                    })
+                })
+                .collect();
+            Json(json!({"data": data})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Resolve a contradiction: one record survives, the other is refuted.
+async fn resolve_conflict(
+    State(state): State<AppState>,
+    Path(conflict_id): Path<String>,
+    Json(body): Json<ResolveConflict>,
+) -> Response {
+    if body.keep.trim().is_empty() || body.refute.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "`keep` and `refute` are required");
+    }
+    let consolidation = consolidation_service(&state);
+    let resolution = body
+        .resolution
+        .clone()
+        .unwrap_or_else(|| "resolved by the operator".to_string());
+    match consolidation
+        .resolve_conflict(&conflict_id, &body.keep, &body.refute, &resolution)
+        .await
+    {
+        Ok(true) => Json(json!({"resolved": conflict_id})).into_response(),
+        Ok(false) => api_error(StatusCode::CONFLICT, "the conflict is not open"),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Run one consolidation pass.
+async fn consolidate(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = consolidation_service(&state);
+    match consolidation.consolidate(&scope).await {
+        Ok(report) => Json(json!({
+            "scope": scope,
+            "expired": report.expired,
+            "deduplicated": report.deduplicated,
+            "promoted": report.promoted.len(),
+            "conflicts": report.conflicts.len(),
+            "trimmed": report.trimmed,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The consolidation service, with a model conflict detector when one is configured.
+fn consolidation_service(state: &AppState) -> phoenix_memory::ConsolidationService {
+    let service = phoenix_memory::ConsolidationService::new(state.memory.clone()).with_policy(
+        phoenix_memory::ConsolidationPolicy {
+            max_items_per_type: state.config.memory.max_items_per_type,
+            ..phoenix_memory::ConsolidationPolicy::default()
+        },
+    );
+    if !state.config.memory.model_conflict_detection {
+        return service;
+    }
+    match model_detector(state) {
+        Some(detector) => service.with_detector(detector),
+        None => service,
+    }
+}
+
+/// The model that confirms a conflict candidate.
+fn model_detector(state: &AppState) -> Option<std::sync::Arc<phoenix_memory::ModelConflictDetector>> {
+    let model = state.config.default_model.clone()?;
+    Some(std::sync::Arc::new(
+        phoenix_memory::ModelConflictDetector::new(
+            std::sync::Arc::new(state.models.clone()),
+            model,
+        ),
+    ))
+}
+
+/// The summary service, with a model summarizer when one is configured.
+///
+/// The extractive summarizer is the fallback: it needs no model, is deterministic and
+/// always available, so a summary is never blocked on a provider.
+fn summary_service(state: &AppState) -> phoenix_memory::SummaryService {
+    let service = phoenix_memory::SummaryService::new(state.memory.clone());
+    if !state.config.memory.model_summarization {
+        return service;
+    }
+    let Some(model) = state.config.default_model.clone() else {
+        return service;
+    };
+    service.with_summarizer(std::sync::Arc::new(phoenix_memory::ModelSummarizer::new(
+        std::sync::Arc::new(state.models.clone()),
+        model,
+    )))
+}
+
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error": message}))).into_response()
+}
+
+/// Record that a memory was used, which resets its decay.
+async fn reinforce_record(
+    State(state): State<AppState>,
+    Path(record_id): Path<String>,
+) -> Response {
+    if record_id.trim().is_empty() || record_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    }
+    match state.memory.reinforce(&record_id).await {
+        Ok(true) => Json(json!({"reinforced": record_id})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Record the outcome of following a procedure.
+async fn record_outcome(
+    State(state): State<AppState>,
+    Path(record_id): Path<String>,
+    Json(body): Json<OutcomeRequest>,
+) -> Response {
+    if record_id.trim().is_empty() || record_id.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
+    }
+    match state.memory.record_procedure_outcome(&record_id, body.success).await {
+        Ok(true) => Json(json!({"recorded": record_id, "success": body.success})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Measure the retrieval quality, latency and storage cost of the memory store.
+async fn benchmark(State(state): State<AppState>, Json(body): Json<BenchmarkRequest>) -> Response {
+    let options = phoenix_memory::BenchmarkOptions {
+        records: body.records,
+        topics: body.topics,
+        queries: body.queries,
+        top_k: body.top_k,
+        scope: "benchmark".to_string(),
+        cleanup: body.cleanup,
+    };
+    match phoenix_memory::run_benchmark(&state.memory, &options).await {
+        Ok(report) => {
+            let mut payload = serde_json::to_value(&report).unwrap_or(Value::Null);
+            if !body.verbose {
+                if let Some(object) = payload.as_object_mut() {
+                    object.remove("cases");
+                }
+            }
+            Json(json!({"data": payload})).into_response()
+        }
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Write a checksummed backup of a scope.
+async fn backup(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    match phoenix_memory::backup::export(&state.memory, &scope).await {
+        Ok(document) => Json(json!({"data": document})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Restore a scope from a checksummed backup.
+async fn restore(
+    State(state): State<AppState>,
+    Json(body): Json<RestoreRequest>,
+) -> Response {
+    let raw = match serde_json::to_string(&body.backup) {
+        Ok(raw) => raw,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    let document = match phoenix_memory::backup::parse_backup(&raw) {
+        Ok(document) => document,
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            return api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    match phoenix_memory::backup::import(&state.memory, &document).await {
+        Ok(report) => Json(json!({"data": report})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Compress a thread's turns into a summary memory.
+async fn summarize(
+    State(state): State<AppState>,
+    Json(body): Json<SummarizeRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let thread_id: phoenix_core::ThreadId = match body.thread_id.parse() {
+        Ok(thread_id) => thread_id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let messages = match state
+        .store
+        .list_messages(thread_id, body.turns.clamp(1, 500))
+        .await
+    {
+        Ok(messages) => messages,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let turns: Vec<phoenix_memory::Turn> = messages
+        .iter()
+        .map(|message| phoenix_memory::Turn {
+            role: message.role.clone(),
+            text: message.parts.clone(),
+            message_id: Some(message.id.clone()),
+        })
+        .collect();
+    if turns.is_empty() {
+        return api_error(StatusCode::NOT_FOUND, "the thread has no messages to summarize");
+    }
+    let summaries = summary_service(&state);
+    match summaries.summarize(&scope, Some(&body.thread_id), &turns).await {
+        Ok(summary) => Json(json!({"data": summary})).into_response(),
+        Err(phoenix_core::PhoenixError::Invalid(message)) => {
+            api_error(StatusCode::BAD_REQUEST, &message)
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The body of `POST /api/memory/consolidation/proposals/{id}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyProposalRequest {
+    /// `apply` carries the plan out; `reject` refuses it.
+    #[serde(default = "default_apply_action")]
+    pub action: String,
+    /// Why the operator accepted or refused it.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn default_apply_action() -> String {
+    "apply".to_string()
+}
+
+/// The proposed consolidations of a scope.
+async fn proposals(
+    State(state): State<AppState>,
+    Query(query): Query<RecordQuery>,
+) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match consolidation.proposals(&scope, Some("pending")).await {
+        Ok(proposals) => {
+            let data: Vec<Value> = proposals
+                .iter()
+                .map(|proposal| serde_json::to_value(proposal).unwrap_or(Value::Null))
+                .collect();
+            Json(json!({"data": data, "scope": scope})).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Plan a consolidation pass without applying it.
+///
+/// The plan is the honest part: the operator reads what the pass *would* do before
+/// anything is removed or rewritten.
+async fn plan(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = consolidation_service(&state);
+    match consolidation.plan(&scope).await {
+        Ok(proposal) => (
+            StatusCode::CREATED,
+            Json(json!({"data": proposal})),
+        )
+            .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Apply or refuse a proposed consolidation.
+async fn apply_proposal(
+    State(state): State<AppState>,
+    Path(proposal_id): Path<String>,
+    Json(body): Json<ApplyProposalRequest>,
+) -> Response {
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match body.action.as_str() {
+        "apply" => match consolidation.apply(&proposal_id, body.note.as_deref()).await {
+            Ok(report) => Json(json!({"data": report})).into_response(),
+            Err(phoenix_core::PhoenixError::NotFound { .. }) => {
+                api_error(StatusCode::NOT_FOUND, "the consolidation proposal was not found")
+            }
+            Err(phoenix_core::PhoenixError::Invalid(message)) => {
+                api_error(StatusCode::BAD_REQUEST, &message)
+            }
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        },
+        "reject" => match consolidation.reject(&proposal_id, body.note.as_deref()).await {
+            Ok(true) => Json(json!({"rejected": proposal_id})).into_response(),
+            Ok(false) => api_error(StatusCode::CONFLICT, "the proposal is not pending"),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        },
+        other => api_error(
+            StatusCode::BAD_REQUEST,
+            &format!("`{other}` is not a known action; use apply or reject"),
+        ),
+    }
+}
+
+/// The dreaming pass: discover the relations the memory already implies.
+///
+/// Dreaming never removes or rewrites a record. It only links, so it can run
+/// unattended without the operator having to read anything first.
+async fn dream(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let consolidation = phoenix_memory::ConsolidationService::new(state.memory.clone());
+    match consolidation.dream(&scope).await {
+        Ok(report) => Json(json!({"data": report, "scope": scope})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// What the agents in a shared scope agree on, and where they differ.
+///
+/// A subject only one agent wrote about is not a consensus and is not reported.
+async fn consensus(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::ConsensusService::new(state.memory.clone());
+    match service.report(&scope).await {
+        Ok(reports) => {
+            let data: Vec<Value> = reports
+                .iter()
+                .map(|report| serde_json::to_value(report).unwrap_or(Value::Null))
+                .collect();
+            let divergences = reports.iter().filter(|report| report.has_divergence()).count();
+            Json(json!({
+                "data": data,
+                "scope": scope,
+                "agents": reports.len(),
+                "divergences": divergences,
+            }))
+            .into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// Record the multi-agent divergences as conflicts, so the operator resolves them the
+/// same way they resolve a single agent's contradiction.
+async fn record_divergences(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let service = phoenix_memory::ConsensusService::new(state.memory.clone());
+    match service.record_divergences(&scope).await {
+        Ok(recorded) => Json(json!({"recorded": recorded, "scope": scope})).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The health of the memory subsystem in one scope.
+///
+/// The report names the problems it finds: a record that cannot be found by keyword, a
+/// contradiction nobody has settled, a store that has stopped capturing.
+async fn health(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    match phoenix_memory::report(&state.memory, &scope).await {
+        Ok(report) => {
+            let status = if report.healthy {
+                StatusCode::OK
+            } else {
+                // The report is still a success: the caller asked a question and got an
+                // answer. The `healthy` field says what the answer was.
+                StatusCode::OK
+            };
+            (status, Json(json!({"data": report}))).into_response()
+        }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// How much of each memory's salience has faded.
+async fn decay(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let filter = phoenix_storage::MemoryRecordFilter {
+        scope: Some(scope.clone()),
+        state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
+        ..phoenix_storage::MemoryRecordFilter::default()
+    };
+    let rows = match state.store.list_memory_records(&filter, 500).await {
+        Ok(rows) => rows,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let data: Vec<Value> = rows
+        .into_iter()
+        .map(phoenix_memory::row_to_item)
+        .map(|item| {
+            let factor = phoenix_memory::decay_factor(
+                &item,
+                phoenix_memory::daily_decay_rate(item.memory_type),
+            );
+            json!({
+                "id": item.id,
+                "type": item.memory_type.as_str(),
+                "salience": item.salience,
+                "decayed_salience": phoenix_memory::decayed_salience(&item),
+                "importance": item.importance,
+                "decayed_importance": phoenix_memory::decayed_importance(&item),
+                "decay_factor": factor,
+                "access_count": item.access_count,
+                "last_reinforced_at": item.last_reinforced_at,
+                "affect": {"valence": item.affect.valence, "arousal": item.affect.arousal},
+            })
+        })
+        .collect();
+    Json(json!({"data": data, "scope": scope})).into_response()
+}

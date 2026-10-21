@@ -14,6 +14,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 pub mod acceptance;
+pub mod arena;
 pub mod collaboration;
 pub mod flow;
 pub mod guardian;

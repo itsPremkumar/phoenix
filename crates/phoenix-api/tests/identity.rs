@@ -379,6 +379,422 @@ async fn ownership_is_enforced_between_users() {
 }
 
 #[tokio::test]
+async fn a_run_and_its_approvals_belong_to_the_thread_owner() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email": "owner@example.com", "password": PASSWORD}),
+        ))
+        .await
+        .unwrap();
+
+    // A second account, created directly in the store.
+    let stranger_id = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            stranger_id,
+            "stranger@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["owner".to_string()],
+        )
+        .await
+        .unwrap();
+
+    let owner_cookie = login(&app, "owner@example.com").await;
+    let owner_id = store
+        .get_user_by_email("owner@example.com")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // The owner creates a thread and a run against it.
+    let thread = app
+        .clone()
+        .oneshot(
+            Request::post("/api/threads")
+                .header(header::COOKIE, owner_cookie.clone())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title": "owned thread"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let thread_id = body_json(thread).await["id"].as_str().unwrap().to_string();
+
+    let run_id = phoenix_core::RunId::new();
+    let thread_uuid = thread_id.parse::<phoenix_core::ThreadId>().unwrap();
+    store
+        .create_run(run_id, thread_uuid, "do the thing")
+        .await
+        .unwrap();
+
+    // The run inherits the thread's owner.
+    let owner = store
+        .resource_owner(phoenix_storage::OwnedResource::Runs, &run_id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(owner.as_deref(), Some(owner_id.to_string().as_str()));
+
+    // A second account cannot read the run.
+    let stranger_cookie = login(&app, "stranger@example.com").await;
+    let read = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/runs/{run_id}"))
+                .header(header::COOKIE, stranger_cookie.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::FORBIDDEN);
+
+    // Nor can it cancel it.
+    let cancel = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/api/runs/{run_id}/cancel"))
+                .header(header::COOKIE, stranger_cookie.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancel.status(), StatusCode::FORBIDDEN);
+
+    // Nor can it see the run in the listing.
+    let listed = app
+        .clone()
+        .oneshot(
+            Request::get("/api/runs")
+                .header(header::COOKIE, stranger_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = body_json(listed).await;
+    let ids: Vec<&str> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|run| run["id"].as_str())
+        .collect();
+    assert!(!ids.contains(&run_id.to_string().as_str()), "{ids:?}");
+
+    // The owner can read it.
+    let read = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/runs/{run_id}"))
+                .header(header::COOKIE, owner_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_usage_of_another_accounts_run_is_not_reachable() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email": "owner@example.com", "password": PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    let stranger_id = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            stranger_id,
+            "stranger@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["owner".to_string()],
+        )
+        .await
+        .unwrap();
+
+    let owner_cookie = login(&app, "owner@example.com").await;
+    let thread = app
+        .clone()
+        .oneshot(
+            Request::post("/api/threads")
+                .header(header::COOKIE, owner_cookie.clone())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"title": "owned thread"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let thread_id = body_json(thread).await["id"].as_str().unwrap().to_string();
+    let run_id = phoenix_core::RunId::new();
+    store
+        .create_run(
+            run_id,
+            thread_id.parse::<phoenix_core::ThreadId>().unwrap(),
+            "do the thing",
+        )
+        .await
+        .unwrap();
+    store
+        .insert_usage(&phoenix_storage::UsageRecord {
+            id: "usage_1".into(),
+            ts: chrono::Utc::now().to_rfc3339(),
+            provider: "mock".into(),
+            model: "mock-model".into(),
+            run_id: Some(run_id.to_string()),
+            input_tokens: 10,
+            output_tokens: 5,
+            cached: None,
+            reasoning: None,
+            cost_micros: 1,
+            latency_ms: 1,
+            ok: true,
+            error_kind: None,
+        })
+        .await
+        .unwrap();
+
+    // The stranger cannot ask for that run's usage.
+    let stranger_cookie = login(&app, "stranger@example.com").await;
+    let usage = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/usage?run_id={run_id}"))
+                .header(header::COOKIE, stranger_cookie.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(usage.status(), StatusCode::FORBIDDEN);
+
+    // And the unfiltered listing does not include it either.
+    let usage = app
+        .clone()
+        .oneshot(
+            Request::get("/api/usage")
+                .header(header::COOKIE, stranger_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(usage.status(), StatusCode::OK);
+    let body = body_json(usage).await;
+    assert!(body["data"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_owner_can_grant_and_revoke_roles() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email": "owner@example.com", "password": PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    let stranger_id = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            stranger_id,
+            "stranger@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["viewer".to_string()],
+        )
+        .await
+        .unwrap();
+
+    let owner_cookie = login(&app, "owner@example.com").await;
+
+    // The owner lists the accounts.
+    let listed = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/auth/users")
+                .header(header::COOKIE, owner_cookie.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = body_json(listed).await;
+    assert_eq!(body["data"].as_array().unwrap().len(), 2);
+
+    // And promotes the stranger.
+    let promoted = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/api/v1/auth/users/{stranger_id}/roles"))
+                .header(header::COOKIE, owner_cookie.clone())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"roles": ["operator"]}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(promoted.status(), StatusCode::OK);
+    let roles = store
+        .get_user(stranger_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .roles;
+    assert_eq!(roles, vec!["operator".to_string()]);
+}
+
+#[tokio::test]
+async fn a_non_owner_cannot_administer_accounts() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email": "owner@example.com", "password": PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    // An admin may run everything except user administration.
+    let admin_id = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            admin_id,
+            "admin@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["admin".to_string()],
+        )
+        .await
+        .unwrap();
+    let target_id = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            target_id,
+            "target@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["viewer".to_string()],
+        )
+        .await
+        .unwrap();
+
+    let admin_cookie = login(&app, "admin@example.com").await;
+
+    // The admin cannot list the accounts.
+    let listed = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/auth/users")
+                .header(header::COOKIE, admin_cookie.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::FORBIDDEN);
+
+    // Nor promote somebody to owner.
+    let promoted = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/api/v1/auth/users/{target_id}/roles"))
+                .header(header::COOKIE, admin_cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"roles": ["owner"]}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(promoted.status(), StatusCode::FORBIDDEN);
+    let roles = store.get_user(target_id).await.unwrap().unwrap().roles;
+    assert_eq!(roles, vec!["viewer".to_string()]);
+}
+
+#[tokio::test]
+async fn the_last_owner_may_not_be_demoted() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email": "owner@example.com", "password": PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    let owner_id = store
+        .get_user_by_email("owner@example.com")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let owner_cookie = login(&app, "owner@example.com").await;
+
+    // The owner may not strip its own owner role through the roles endpoint.
+    let demoted = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/api/v1/auth/users/{owner_id}/roles"))
+                .header(header::COOKIE, owner_cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"roles": ["viewer"]}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(demoted.status(), StatusCode::BAD_REQUEST);
+    let roles = store.get_user(owner_id).await.unwrap().unwrap().roles;
+    assert!(roles.contains(&"owner".to_string()));
+}
+
+#[tokio::test]
+async fn an_unknown_role_is_refused_rather_than_ignored() {
+    let (app, store, _dir) = app_with_auth().await;
+    app.clone()
+        .oneshot(post(
+            "/api/v1/auth/initialize",
+            json!({"email": "owner@example.com", "password": PASSWORD}),
+        ))
+        .await
+        .unwrap();
+    let target_id = phoenix_identity::UserId::new();
+    store
+        .create_user(
+            target_id,
+            "target@example.com",
+            None,
+            &phoenix_identity::hash_password(PASSWORD).unwrap(),
+            &["viewer".to_string()],
+        )
+        .await
+        .unwrap();
+    let owner_cookie = login(&app, "owner@example.com").await;
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::put(format!("/api/v1/auth/users/{target_id}/roles"))
+                .header(header::COOKIE, owner_cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"roles": ["wizard"]}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let roles = store.get_user(target_id).await.unwrap().unwrap().roles;
+    assert_eq!(roles, vec!["viewer".to_string()]);
+}
+
+#[tokio::test]
 async fn ownership_guard_does_not_change_error_codes_for_unknown_resources() {
     let (app, _store, _dir) = app_with_auth().await;
     app.clone()

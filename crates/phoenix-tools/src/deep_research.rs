@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use phoenix_research::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
-    ResearchError, ResearchLimits, ResearchRequest, ResearchPass, Searcher, Source,
+    ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source,
 };
 use serde_json::{json, Value};
 
@@ -194,13 +194,19 @@ fn write_artifact(
         Some(thread) if !thread.trim().is_empty() => root.join(thread),
         _ => root.to_path_buf(),
     };
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| ResearchError::Invalid(format!("cannot create the output directory: {error}")))?;
+    std::fs::create_dir_all(&directory).map_err(|error| {
+        ResearchError::Invalid(format!("cannot create the output directory: {error}"))
+    })?;
     let final_path = directory.join(format!("research-{}.md", &digest[..digest.len().min(16)]));
-    let part_path = directory.join(format!(".research-{}.part", &digest[..digest.len().min(16)]));
-    std::fs::write(&part_path, markdown)
-        .map_err(|error| ResearchError::Invalid(format!("cannot write the research report: {error}")))?;
-    std::fs::rename(&part_path, &final_path)
-        .map_err(|error| ResearchError::Invalid(format!("cannot publish the research report: {error}")))?;
+    let part_path = directory.join(format!(
+        ".research-{}.part",
+        &digest[..digest.len().min(16)]
+    ));
+    std::fs::write(&part_path, markdown).map_err(|error| {
+        ResearchError::Invalid(format!("cannot write the research report: {error}"))
+    })?;
+    std::fs::rename(&part_path, &final_path).map_err(|error| {
+        ResearchError::Invalid(format!("cannot publish the research report: {error}"))
+    })?;
     Ok(Some(final_path))
 }

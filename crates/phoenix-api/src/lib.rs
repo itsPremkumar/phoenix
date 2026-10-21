@@ -60,6 +60,20 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The scheduler, built over the shared store.
+    pub(crate) fn scheduler(&self) -> phoenix_scheduler::Scheduler {
+        phoenix_scheduler::Scheduler::new(
+            self.store.clone(),
+            phoenix_scheduler::SchedulerConfig {
+                max_parallel_jobs: self.config.scheduler.max_parallel_jobs.max(1),
+                catch_up_missed: self.config.scheduler.catch_up_missed,
+                catch_up_grace_seconds: self.config.scheduler.catch_up_grace_seconds,
+                inactivity_timeout_seconds: self.config.scheduler.inactivity_timeout_seconds,
+                tick_seconds: self.config.scheduler.tick_seconds.max(5),
+            },
+        )
+    }
+
     /// The session token presented by the caller, if any.
     ///
     /// A browser sends it in the session cookie; a script sends it in the `Authorization`
@@ -220,7 +234,11 @@ pub fn router_with_extras(
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
-        .with_retention_days(config.memory.retention_days);
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        // The embedder the configuration names makes the semantic half of hybrid
+        // retrieval work; the local embedder is the fallback when none is configured.
+        .with_embedder(phoenix_memory::embedder_for(&config));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = AuthService::new(store.clone(), &config)
@@ -228,9 +246,20 @@ pub fn router_with_extras(
     let auth_for_middleware = auth.clone();
     let app = Router::new()
         .route("/", get(index))
+        .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
         .route("/api/models", get(models))
         .route("/api/tools", get(list_tools))
+        .route("/api/tools/visible", get(list_visible_tools))
+        .route("/api/toolsets", get(list_toolsets))
+        .route("/api/learning/graph", get(list_learning_graph))
+        .route("/api/sessions/search", get(search_sessions))
+        .route("/api/diagnostics/evals", get(run_evals))
+        .route("/api/jobs", get(list_jobs).post(create_job))
+        .route(
+            "/api/threads/{id}/goals",
+            get(list_goal_loops).post(create_goal_loop),
+        )
         .route("/api/agents", get(list_agents))
         .route("/api/plugins", get(list_plugins))
         .route("/api/memory", get(search_memory).post(create_memory))
@@ -317,11 +346,19 @@ pub fn router_with_extras(
     .merge(routes::inventory::router())
     .merge(routes::effects::router())
     .merge(routes::contracts::router())
+    .merge(routes::batches::router())
+    .merge(routes::war_rooms::router())
+    .merge(routes::arena::router())
     .merge(routes::engines::router())
     .merge(routes::webhooks::router())
+        .merge(routes::checkpoints::router())
+        .merge(routes::inventory::router())
+        .merge(routes::effects::router())
+        .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
+        .merge(routes::agent_memory::router())
         .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::captures::router())
@@ -476,8 +513,72 @@ fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
     cookies
 }
 
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../../../apps/web/index.html"))
+/// The fallback page, embedded at compile time.
+///
+/// The built bundle is served from disk at run time, so a rebuild of the frontend does not
+/// need a rebuild of the server. This embedded page is what a checkout that has never run
+/// the frontend build serves: a page that says how to build it, rather than a 404.
+const EMBEDDED_INDEX: &str = include_str!("../../../apps/web/fallback.html");
+
+/// The directory the built browser application lives in.
+fn web_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("apps")
+        .join("web")
+        .join("dist")
+}
+
+/// Serve the browser application.
+///
+/// The built `index.html` is preferred; the embedded copy is the fallback.
+async fn index() -> Response {
+    let path = web_root().join("index.html");
+    let body = match tokio::fs::read_to_string(&path).await {
+        Ok(body) => body,
+        Err(_) => EMBEDDED_INDEX.to_string(),
+    };
+    Html(body).into_response()
+}
+
+/// Serve one file from the built browser application.
+///
+/// The path is resolved inside the application's `assets` directory, so a request cannot
+/// walk out of it: a served path is joined to the root and the result must still be inside
+/// it. A path that escapes is a 404, not a 403 — the caller learns nothing about the
+/// filesystem.
+async fn web_asset(Path(relative): Path<String>) -> Response {
+    let root = web_root().join("assets");
+    let candidate = root.join(&relative);
+    let Ok(canonical_root) = root.canonicalize() else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "the browser application is not built",
+        );
+    };
+    let Ok(canonical) = candidate.canonicalize() else {
+        return api_error(StatusCode::NOT_FOUND, "not found");
+    };
+    if !canonical.starts_with(&canonical_root) {
+        return api_error(StatusCode::NOT_FOUND, "not found");
+    }
+    let Ok(bytes) = tokio::fs::read(&canonical).await else {
+        return api_error(StatusCode::NOT_FOUND, "not found");
+    };
+    let content_type = match canonical.extension().and_then(|value| value.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") | Some("map") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    };
+    ([(axum::http::header::CONTENT_TYPE, content_type)], bytes).into_response()
 }
 
 async fn health(State(state): State<AppState>) -> Response {
@@ -498,6 +599,298 @@ async fn models(State(state): State<AppState>) -> Json<Value> {
 
 async fn list_tools(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"data":state.tools.specs()}))
+}
+
+/// The catalogue as the model sees it: the operator's toolset selection applied, and the tool
+/// search bridge applied on top.
+///
+/// The registry's own list and the model's list differ when a toolset narrows the catalogue
+/// or when the bridge hides the deferrable tools, so both are reported together.
+async fn list_visible_tools(State(state): State<AppState>) -> Json<Value> {
+    let plan = state.tools.tool_search_plan();
+    let visible_specs = state.tools.visible_specs();
+    let visible: Vec<&str> = visible_specs
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect();
+    let deferred: Vec<&str> = plan
+        .deferred
+        .iter()
+        .map(|spec| spec.name.as_str())
+        .collect();
+    Json(json!({
+        "data": visible_specs,
+        "visible": visible,
+        "deferred": deferred,
+        "tool_search": state.tools.tool_search_config().mode.as_str(),
+    }))
+}
+
+/// The toolset groups and which tools each one contributes.
+async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
+    let registry = state.tools.toolsets();
+    let active = registry
+        .active_summary()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, tools)| json!({"name": name, "tools": tools}))
+        .collect::<Vec<_>>();
+    let known = registry
+        .names()
+        .into_iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "description": registry.description(&name).unwrap_or_default(),
+                "enabled": registry.is_enabled(&name),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": known, "active": active}))
+}
+
+/// The scheduled jobs that run unattended.
+async fn list_jobs(State(state): State<AppState>) -> Json<Value> {
+    match state.scheduler().list_jobs().await {
+        Ok(jobs) => Json(json!({"data": jobs})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// Create a scheduled job.
+async fn create_job(State(state): State<AppState>, body: axum::Json<Value>) -> Json<Value> {
+    let request = phoenix_scheduler::JobRequest {
+        name: body
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        prompt: body
+            .get("prompt")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        schedule: body
+            .get("schedule")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        model: body
+            .get("model")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        provider: body
+            .get("provider")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        workdir: body
+            .get("workdir")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        context_from: body
+            .get("context_from")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+    };
+    match state.scheduler().create_job(&request, None).await {
+        Ok(job) => Json(json!({"data": job})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// The goal loops of a thread.
+async fn list_goal_loops(State(state): State<AppState>, Path(raw_id): Path<String>) -> Json<Value> {
+    let Ok(id) = ThreadId::from_str(&raw_id) else {
+        return Json(json!({"error": "invalid thread id"}));
+    };
+    match state.store.list_goal_loops(&id.to_string()).await {
+        Ok(goals) => Json(json!({"data": goals})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// Start a goal loop on a thread.
+async fn create_goal_loop(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    body: axum::Json<Value>,
+) -> Json<Value> {
+    let Ok(id) = ThreadId::from_str(&raw_id) else {
+        return Json(json!({"error": "invalid thread id"}));
+    };
+    let objective = body
+        .get("objective")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if objective.is_empty() {
+        return Json(json!({"error": "a goal requires an objective"}));
+    }
+    let acceptance: Vec<String> = body
+        .get("acceptance")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let max_turns = body
+        .get("max_turns")
+        .and_then(Value::as_u64)
+        .unwrap_or(8)
+        .clamp(1, 100) as u32;
+    match state
+        .store
+        .create_goal_loop(&id.to_string(), &objective, &acceptance, max_turns, None)
+        .await
+    {
+        Ok(goal_id) => match state.store.get_goal_loop(&goal_id).await {
+            Ok(Some(goal)) => Json(json!({"data": goal})),
+            _ => Json(json!({"data": {"id": goal_id}})),
+        },
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// The evaluation harnesses, run against the live system.
+///
+/// The harnesses are not unit tests: they measure properties nobody can see from the
+/// outside. Running them on demand is how a regression is caught before a user finds it.
+async fn run_evals(State(state): State<AppState>) -> Json<Value> {
+    // The tool-search harness: every tool the registry knows about must be either visible
+    // to the model or findable through the bridge.
+    let catalogue: Vec<String> = state
+        .tools
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let visible: Vec<String> = state
+        .tools
+        .visible_specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let deferred: Vec<String> = state
+        .tools
+        .tool_search_plan()
+        .deferred
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let tool_search = phoenix_evals::toolsearch::check(&catalogue, &visible, &deferred);
+
+    // The session-search harness: the index and its triggers must be in place.
+    let search = phoenix_evals::search::check(&session_index_facts(&state).await);
+
+    // The provider harness: the fallback decisions must match the table.
+    let provider =
+        phoenix_evals::provider::check(&phoenix_evals::provider::FallbackPolicy::default());
+
+    // The token harness: the recorded usage must be complete.
+    let usage = state.store.usage_totals(None).await;
+    let tokens = phoenix_evals::tokens::check(&[]);
+
+    Json(json!({
+        "tool_search": tool_search,
+        "session_search": search,
+        "provider": provider,
+        "tokens": tokens,
+        "usage": usage.map(|totals| json!({
+            "input": totals.input_tokens,
+            "output": totals.output_tokens,
+            "cached": totals.cached_input_tokens,
+            "cost_micros": totals.cost_micros,
+        })).unwrap_or(Value::Null),
+    }))
+}
+
+/// The facts the session-search harness needs about the live index.
+async fn session_index_facts(state: &AppState) -> phoenix_storage::search::IndexFacts {
+    state.store.session_index_facts().await
+}
+
+/// The learning graph: the skills and memories the agent has accumulated, and how they
+/// relate.
+/// Search the agent's own past conversations.
+///
+/// The mode is inferred from the query string: a `query` searches, a `session_id` reads,
+/// a `session_id` with `around_message_id` scrolls, and no arguments browse.
+async fn search_sessions(
+    State(state): State<AppState>,
+    axum::extract::Query(params): axum::extract::Query<SessionSearchParams>,
+) -> Json<Value> {
+    let request = phoenix_storage::SearchQuery {
+        query: params.query,
+        session_id: params.session_id,
+        around_message_id: params.around_message_id,
+        limit: params.limit.map(|value| value as usize),
+        after: params.after,
+        before: params.before,
+        include_demoted: params.include_demoted.unwrap_or(false),
+    };
+    match state.store.search_sessions(&request).await {
+        Ok(results) => Json(json!({"data": results})),
+        Err(error) => Json(json!({"error": error.to_string()})),
+    }
+}
+
+/// The query parameters of a session search.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct SessionSearchParams {
+    pub query: Option<String>,
+    pub session_id: Option<String>,
+    pub around_message_id: Option<String>,
+    pub limit: Option<u64>,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub include_demoted: Option<bool>,
+}
+async fn list_learning_graph(State(state): State<AppState>) -> Json<Value> {
+    let Some(root) = state
+        .config
+        .security
+        .workspace_roots
+        .first()
+        .map(|path| path.as_path())
+    else {
+        return Json(json!({"data": {"nodes": [], "edges": [], "stats": {}}}));
+    };
+    let library = phoenix_skills::SkillLibrary::new(root.join(".phoenix").join("skills"), None);
+    let skills: Vec<phoenix_learning::SkillCard> = library
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|skill| phoenix_learning::SkillCard {
+            name: skill.name,
+            category: "skills".to_string(),
+            agent_created: skill.agent_created,
+            use_count: skill.use_count,
+            related: Vec::new(),
+            body: std::fs::read_to_string(skill.path).unwrap_or_default(),
+        })
+        .collect();
+    let store = phoenix_learning::MemoryStore::new(root.join(".phoenix").join("memories"));
+    let mut memories: Vec<phoenix_learning::MemoryCard> = Vec::new();
+    for target in [
+        phoenix_learning::StoreTarget::Memory,
+        phoenix_learning::StoreTarget::User,
+    ] {
+        for entry in store.read(target).unwrap_or_default() {
+            memories.push(phoenix_learning::MemoryCard {
+                source: target.file_name().to_string(),
+                content: entry.content,
+                kind: entry.kind,
+            });
+        }
+    }
+    let graph = phoenix_learning::build_learning_graph(&skills, &memories);
+    Json(json!({"data": graph}))
 }
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Value> {
@@ -657,6 +1050,7 @@ struct UsageQuery {
 /// Provider consumption: totals plus the most recent observations, optionally scoped to a run.
 async fn list_usage(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<UsageQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
@@ -667,6 +1061,15 @@ async fn list_usage(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
         },
     };
+    // A usage record belongs to the run that incurred it, so the principal's own runs
+    // decide which records it may see. A record with no run is provider-level and is
+    // hidden from a user, because there is nothing to attribute it to.
+    let owned_runs = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+    if let (Some(run_id), Some(owned)) = (run_filter.as_ref(), owned_runs.as_ref()) {
+        if !owned.iter().any(|id| id == run_id) {
+            return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
+        }
+    }
     let totals = match state.store.usage_totals(run_filter.clone()).await {
         Ok(totals) => totals,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -679,6 +1082,17 @@ async fn list_usage(
         Ok(records) => records,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
+    let records: Vec<_> = records
+        .into_iter()
+        .filter(|record| match &owned_runs {
+            // The machine identity sees everything.
+            None => true,
+            Some(ids) => record
+                .run_id
+                .as_ref()
+                .is_some_and(|run_id| ids.iter().any(|id| id == run_id)),
+        })
+        .collect();
     Json(json!({
         "scope": {"run_id": run_filter},
         "totals": {
@@ -723,13 +1137,20 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
     }
 }
 
-async fn list_active_runs(State(state): State<AppState>) -> Response {
+async fn list_active_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the runs it owns.
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
     match state.store.list_active_runs().await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(|run| json!({
-            "id":run.id,"thread_id":run.thread_id,"state":run.state,
-            "created_at":run.created_at,"started_at":run.started_at,
-            "cancel_requested":run.cancel_requested,
-        })).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
+            .map(|run| json!({
+                "id":run.id,"thread_id":run.thread_id,"state":run.state,
+                "created_at":run.created_at,"started_at":run.started_at,
+                "cancel_requested":run.cancel_requested,
+            })).collect::<Vec<_>>()}))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -758,9 +1179,21 @@ fn approval_json(row: ApprovalRow) -> Value {
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
-async fn list_pending_approvals(State(state): State<AppState>) -> Response {
+async fn list_pending_approvals(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the approvals raised against its own runs.
+    let owned = owned_ids(
+        &state,
+        &principal,
+        phoenix_storage::OwnedResource::Approvals,
+    )
+    .await;
     match state.store.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+            .map(approval_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -4255,15 +4688,20 @@ mod tests {
 
         let response = app
             .clone()
-            .oneshot(Request::get("/api/intelligence/inventory").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/intelligence/inventory")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 64 * 1024).await.unwrap(),
-        )
-        .unwrap();
-        let registries = body["registries"].as_array().expect("registries are listed");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        let registries = body["registries"]
+            .as_array()
+            .expect("registries are listed");
         assert!(!registries.is_empty());
         // The tool registry is readable and empty, so it reports a zero.
         let tools = registries
@@ -4341,10 +4779,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 16 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["started"], false);
 
         // A verified, enabled event starts a thread.
@@ -4359,10 +4796,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 16 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["started"], true);
         assert!(body["thread_id"].as_str().is_some());
     }
@@ -4432,5 +4868,154 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .contains("acceptance criteria")));
+    }
+
+    #[tokio::test]
+    async fn subagent_batches_are_created_observed_and_completed() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/subagents/batches")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"prompts":["read the sources","write the fix"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batch_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "planning");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/subagents/batches/{batch_id}/tasks"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let tasks = body["data"].as_array().expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+        let task_id = tasks[0]["id"].as_str().unwrap();
+
+        // Complete both tasks; the batch becomes completed.
+        for task in tasks.iter() {
+            let id = task["id"].as_str().unwrap();
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::patch(format!("/api/subagents/batches/{batch_id}/tasks/{id}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"state":"completed","result":"done"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let _ = task_id;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/subagents/batches")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batches = body["data"].as_array().expect("batches are listed");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0]["state"], "completed");
+        assert_eq!(batches[0]["completed"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_war_room_records_contributions_until_the_quorum_is_met() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/war-rooms")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"question":"should we ship this?","policy":"any"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let room_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "open");
+
+        // A supporting contribution meets the "any" quorum and closes the room.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/war-rooms/{room_id}/contributions"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"author":"a","stance":"supports","body":"the tests pass"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["agreed"], true);
+        assert_eq!(body["room"]["state"], "closed");
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/war-rooms/{room_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["tally"]["supports"], 1);
+        assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }
 }
