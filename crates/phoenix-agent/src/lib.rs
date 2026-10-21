@@ -29,6 +29,7 @@ use tokio_util::sync::CancellationToken;
 mod approvals;
 mod interim;
 pub mod compaction;
+pub mod context_archive;
 pub mod context_files;
 pub mod micro;
 pub mod middleware;
@@ -3015,6 +3016,25 @@ impl AgentRunner {
         let mut compaction_summary: Option<String> = None;
         let threshold = self.config.agent.compaction_threshold;
         let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
+        // The context window archive. The lineage is the model's own record of the windows
+        // that came before, and it is loaded before anything is compacted: it is what a
+        // long-running task reads to find out what it has already done.
+        let archive_settings = self.config.agent.context_archive.clone();
+        let mut lineage = if archive_settings.enabled {
+            self.load_context_lineage(thread_id, archive_settings.lineage_windows)
+                .await
+        } else {
+            Vec::new()
+        };
+        // The full window, as it was before micro-compaction pruned any of it. The archive
+        // is only worth anything if it holds the *whole* window, tool output included, so
+        // the copy is taken before the pruning and only when a compaction is likely: the
+        // window can be several megabytes and most turns never need it.
+        let full_window = if threshold > 0 && history.len() > threshold {
+            Some(history.clone())
+        } else {
+            None
+        };
         // Micro-compaction runs before the full-compaction check. It prunes only the oldest
         // tool results, needs no model call, and leaves the message count unchanged, so a
         // thread that is below the compaction threshold still sheds its cheapest bulk.
@@ -3050,6 +3070,28 @@ impl AgentRunner {
                 )
                 .await;
                 compaction_summary = Some(summary.clone());
+                // Archive the window before it is replaced by the summary. This is the
+                // whole point of the archive: the summary is the account of the window,
+                // and the window itself is the evidence.
+                if archive_settings.enabled {
+                    if let Some(window) = full_window.as_deref() {
+                        if let Some(digest) = self
+                            .archive_context_window(
+                                thread_id,
+                                run_id,
+                                window,
+                                &summary,
+                                &archive_settings,
+                            )
+                            .await
+                        {
+                            lineage.push(digest);
+                            // The new window's summary is the lineage's last entry, so the
+                            // separate summary block would say the same thing twice.
+                            compaction_summary = None;
+                        }
+                    }
+                }
                 let mut compacted = vec![Message::system(format!(
                     "Summary of {older_count} earlier messages in this conversation:\n{summary}",
                     older_count = older_count
@@ -3323,6 +3365,21 @@ impl AgentRunner {
                 system_text.push_str(&format!(
                     "Earlier conversation was compacted. Summary:\n{summary}"
                 ));
+            }
+            // The lineage. This is the model's own record of the windows it has already
+            // been through, and it is what lets a task that spans ten windows know what it
+            // has done. It rides the end of the system message, after the cached prefix.
+            if !lineage.is_empty() {
+                let rendered = context_archive::render_lineage(
+                    &lineage,
+                    archive_settings.lineage_windows,
+                );
+                if !rendered.is_empty() {
+                    system_text.push_str("\n\n");
+                    system_text.push_str(context_archive::LINEAGE_HEADER);
+                    system_text.push_str("\n\n");
+                    system_text.push_str(&rendered);
+                }
             }
             if !ide_context.is_empty() {
                 system_text.push_str("\n\n");
@@ -4424,6 +4481,155 @@ impl AgentRunner {
         }
     }
 
+    /// Load the lineage of a thread's archived context windows.
+    ///
+    /// The lineage is the model's own record of the windows it has been through. It is
+    /// loaded at the start of every turn, so a task that spans ten windows knows about
+    /// the first one even though the model can no longer hold it.
+    async fn load_context_lineage(
+        &self,
+        thread_id: ThreadId,
+        max_windows: usize,
+    ) -> Vec<context_archive::WindowDigest> {
+        if max_windows == 0 {
+            return Vec::new();
+        }
+        let thread_id = thread_id.to_string();
+        let windows = match self.store.list_context_windows(&thread_id, max_windows).await {
+            Ok(windows) => windows,
+            Err(error) => {
+                tracing::warn!(%error, "could not read the context window archive");
+                return Vec::new();
+            }
+        };
+        // The store returns the newest windows first; the lineage reads oldest first,
+        // because the order is the information.
+        let mut digests = windows
+            .iter()
+            .map(context_archive::digest_from_row)
+            .collect::<Vec<_>>();
+        digests.reverse();
+        digests
+    }
+
+    /// Archive the context window and return its digest.
+    ///
+    /// The window is written whole: every message the model was holding, verbatim. A
+    /// window is a checkpoint rather than a turn — one is archived when the conversation
+    /// has moved on by `window_span` messages since the last one — because a window per
+    /// turn would make the sequence say nothing.
+    ///
+    /// `None` means no window was archived: the conversation has not moved on far enough,
+    /// or the archive could not be written. A failed archive must not fail the turn: the
+    /// model can still work without the archive, and the loss is reported in the run log.
+    async fn archive_context_window(
+        &self,
+        thread_id: ThreadId,
+        run_id: RunId,
+        window: &[Message],
+        summary: &str,
+        settings: &phoenix_config::ContextArchiveConfig,
+    ) -> Option<context_archive::WindowDigest> {
+        if window.is_empty() {
+            return None;
+        }
+        let thread_id_str = thread_id.to_string();
+        let thread_messages = self
+            .store
+            .count_thread_messages(&thread_id_str)
+            .await
+            .unwrap_or(window.len() as i64);
+        let last = self
+            .store
+            .list_context_windows(&thread_id_str, 1)
+            .await
+            .ok()
+            .and_then(|windows| windows.into_iter().next());
+        // The conversation has to have moved on. The window itself saturates — the agent
+        // reads a bounded slice of the thread back — so the thread's own count is the
+        // counter that says whether anything has happened since the last window.
+        if let Some(last) = &last {
+            let span = settings.window_span.max(1) as i64;
+            if thread_messages < last.thread_message_count + span {
+                return None;
+            }
+        }
+        let captured = context_archive::capture(window, phoenix_storage::WindowReason::Compaction);
+        let seq = self
+            .store
+            .next_context_window_seq(&thread_id_str)
+            .await
+            .unwrap_or_else(|_| last.as_ref().map(|w| w.seq + 1).unwrap_or(1));
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let digest = context_archive::digest(&captured, seq, summary, &created_at);
+        let window_id = format!("ctxwin_{}", uuid::Uuid::now_v7().simple());
+        let row = phoenix_storage::ContextWindowRow {
+            id: window_id.clone(),
+            thread_id: thread_id_str.clone(),
+            run_id: Some(run_id.to_string()),
+            seq,
+            reason: captured.reason.as_str().to_string(),
+            message_count: captured.messages.len() as i64,
+            thread_message_count: thread_messages,
+            bytes: captured.bytes as i64,
+            tokens: captured.tokens as i64,
+            prompt: captured.prompt.clone(),
+            summary: summary.to_string(),
+            first_message_id: captured
+                .messages
+                .first()
+                .map(|message| message.message_id.clone())
+                .unwrap_or_default(),
+            last_message_id: captured
+                .messages
+                .last()
+                .map(|message| message.message_id.clone())
+                .unwrap_or_default(),
+            created_at: created_at.clone(),
+        };
+        let messages = captured
+            .messages
+            .iter()
+            .map(|message| phoenix_storage::ContextWindowMessageRow {
+                id: format!("{window_id}_m{}", message.position),
+                window_id: window_id.clone(),
+                window_seq: seq,
+                thread_id: thread_id_str.clone(),
+                position: message.position,
+                message_id: message.message_id.clone(),
+                role: message.role.clone(),
+                name: message.name.clone(),
+                content: message.content.clone(),
+                bytes: message.bytes,
+                created_at: message.created_at.clone(),
+            })
+            .collect::<Vec<_>>();
+        match self.store.insert_context_window(&row, &messages).await {
+            Ok(()) => {
+                // The archive is bounded: the oldest windows are the ones a continuing
+                // task needs least.
+                let keep = settings.max_windows.max(1);
+                if let Err(error) = self.store.prune_context_windows(&thread_id_str, keep).await {
+                    tracing::warn!(%error, "could not prune the context window archive");
+                }
+                let _ = append_context_archive_event(
+                    &self.store,
+                    run_id,
+                    seq,
+                    captured.messages.len(),
+                    captured.bytes,
+                )
+                .await;
+                Some(digest)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not archive the context window");
+                let _ = append_context_archive_event(&self.store, run_id, seq, 0, 0).await;
+                None
+            }
+        }
+    }
+
     /// Build the stable prefix of the system prompt.
     ///
     /// This is the part that does not change during a conversation: the operator's own
@@ -4884,6 +5090,34 @@ async fn append_compaction_event(
                 "summary": summary,
                 "replaced_messages": replaced,
                 "model_written": model_written,
+            })
+            .to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+        .map(|_| ())
+}
+
+/// Record a context window archive: the window that was saved, and how big it was.
+async fn append_context_archive_event(
+    store: &Store,
+    run_id: RunId,
+    seq: i64,
+    messages: usize,
+    bytes: usize,
+) -> Result<()> {
+    store
+        .append_event(&EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: "context_window_archived".into(),
+            severity: Severity::Info.as_str().into(),
+            message: format!("Archived context window {seq} ({messages} message(s))"),
+            payload: json!({
+                "window_seq": seq,
+                "messages": messages,
+                "bytes": bytes,
             })
             .to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),

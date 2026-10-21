@@ -204,6 +204,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0047_harness",
         include_str!("../../../migrations/0047_harness.sql"),
     ),
+    (
+        "0048_context_windows",
+        include_str!("../../../migrations/0048_context_windows.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
