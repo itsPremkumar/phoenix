@@ -796,4 +796,12 @@ mod tests {
             assert!(is_tool(&spec.name), "{} has no dispatch", spec.name);
         }
     }
+
+    #[test]
+    fn the_group_is_advertised_only_with_a_workspace() {
+        // The whole group belongs to the workspace toolkit, so a registry without a
+        // workspace has no utilities at all.
+        assert!(specs(false).is_empty());
+        assert_eq!(specs(true).len(), ALL_TOOLS.len());
+    }
 }

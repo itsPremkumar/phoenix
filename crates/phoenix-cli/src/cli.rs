@@ -1267,6 +1267,64 @@ mod tests {
     }
 
     #[test]
+    fn kanban_parses_its_board_verbs() {
+        let cli = Cli::try_parse_from(["phoenix", "kanban", "list", "--goal", "goal-1", "--json"])
+            .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::List(list) = args.command else {
+            panic!("expected kanban list");
+        };
+        assert_eq!(list.goal.as_deref(), Some("goal-1"));
+        assert!(list.json);
+
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "kanban",
+            "add",
+            "Write the report",
+            "--goal-title",
+            "Docs",
+            "--priority",
+            "3",
+        ])
+        .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Add(add) = args.command else {
+            panic!("expected kanban add");
+        };
+        assert_eq!(add.title, "Write the report");
+        assert_eq!(add.goal_title.as_deref(), Some("Docs"));
+        assert_eq!(add.priority, 3);
+        assert_eq!(add.state, "pending");
+
+        let cli = Cli::try_parse_from(["phoenix", "kanban", "move", "task-1", "ready"]).unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Move(moved) = args.command else {
+            panic!("expected kanban move");
+        };
+        assert_eq!(moved.task, "task-1");
+        assert_eq!(moved.state, "ready");
+
+        let cli =
+            Cli::try_parse_from(["phoenix", "kanban", "assign", "task-1", "--owner", "bot-a"])
+                .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Assign(assign) = args.command else {
+            panic!("expected kanban assign");
+        };
+        assert_eq!(assign.owner.as_deref(), Some("bot-a"));
+        assert!(!assign.clear);
+    }
+
+    #[test]
     fn exec_accepts_the_codex_compatibility_flags() {
         let cli = Cli::try_parse_from([
             "phoenix",

@@ -548,4 +548,22 @@ mod tests {
         assert!(builtin_handler("not_a_tool").is_none());
         assert!(builtin_handler("fs_read").is_some());
     }
+
+    #[test]
+    fn every_advertised_workspace_tool_has_a_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = crate::ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+        let advertised: Vec<String> = registry
+            .specs()
+            .iter()
+            .map(|spec| spec.name.clone())
+            .collect();
+        assert!(!advertised.is_empty());
+        for name in &advertised {
+            assert!(
+                builtin_handler(name).is_some(),
+                "the advertised tool `{name}` has no handler"
+            );
+        }
+    }
 }

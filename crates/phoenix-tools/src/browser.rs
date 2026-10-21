@@ -679,23 +679,73 @@ fn http_request(port: u16, method: &str, path: &str, timeout: Duration) -> Resul
     stream
         .write_all(request.as_bytes())
         .map_err(|error| format!("cannot write the browser request: {error}"))?;
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .map_err(|error| format!("cannot read the browser response: {error}"))?;
-    let text = String::from_utf8_lossy(&response);
-    let status = text.lines().next().unwrap_or_default();
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    // The headers end at the first blank line. The body is then read by its declared
+    // length: the browser does not close the connection after answering, so waiting for
+    // the end of the stream would always time out.
+    let header_end = loop {
+        if let Some(index) = find_header_end(&buffer) {
+            break index;
+        }
+        let read = stream
+            .read(&mut chunk)
+            .map_err(|error| format!("cannot read the browser response: {error}"))?;
+        if read == 0 {
+            return Err("the browser closed the connection before answering".into());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > 256 * 1024 {
+            return Err("the browser sent an oversized response header".into());
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..header_end]).to_string();
+    let status = head.lines().next().unwrap_or_default();
     if !(status.contains(" 200 ") || status.contains(" 201 ")) {
         return Err(format!("the browser answered {status}"));
     }
-    let body = text
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or_default();
-    if body.trim().is_empty() {
+    let mut body = buffer[header_end + 4..].to_vec();
+    let declared = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.trim().eq_ignore_ascii_case("content-length") {
+            value.trim().parse::<usize>().ok()
+        } else {
+            None
+        }
+    });
+    match declared {
+        Some(length) => {
+            while body.len() < length {
+                let read = stream
+                    .read(&mut chunk)
+                    .map_err(|error| format!("cannot read the browser response: {error}"))?;
+                if read == 0 {
+                    return Err("the browser closed the connection mid-body".into());
+                }
+                body.extend_from_slice(&chunk[..read]);
+            }
+            body.truncate(length);
+        }
+        None => loop {
+            let read = stream
+                .read(&mut chunk)
+                .map_err(|error| format!("cannot read the browser response: {error}"))?;
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..read]);
+        },
+    }
+    let text = String::from_utf8_lossy(&body).to_string();
+    if text.trim().is_empty() {
         return Err("the browser returned an empty target response".into());
     }
-    Ok(body.to_string())
+    Ok(text)
+}
+
+/// The index of the blank line that ends the response headers.
+fn find_header_end(buffer: &[u8]) -> Option<usize> {
+    buffer.windows(4).position(|window| window == b"\r\n\r\n")
 }
 
 /// Find a Chrome-family executable.
