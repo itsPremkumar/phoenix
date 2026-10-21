@@ -165,20 +165,28 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0034_subagent_batches.sql"),
     ),
     (
-        "0035_typed_agent_memory",
-        include_str!("../../../migrations/0035_typed_agent_memory.sql"),
+        "0034_subagent_batches",
+        include_str!("../../../migrations/0034_subagent_batches.sql"),
     ),
     (
-        "0036_memory_evolution",
-        include_str!("../../../migrations/0036_memory_evolution.sql"),
+        "0035_war_rooms",
+        include_str!("../../../migrations/0035_war_rooms.sql"),
     ),
     (
-        "0037_owner_scope_runs",
-        include_str!("../../../migrations/0037_owner_scope_runs.sql"),
+        "0040_typed_agent_memory",
+        include_str!("../../../migrations/0040_typed_agent_memory.sql"),
     ),
     (
-        "0038_consolidation_proposals",
-        include_str!("../../../migrations/0038_consolidation_proposals.sql"),
+        "0041_memory_evolution",
+        include_str!("../../../migrations/0041_memory_evolution.sql"),
+    ),
+    (
+        "0042_owner_scope_runs",
+        include_str!("../../../migrations/0042_owner_scope_runs.sql"),
+    ),
+    (
+        "0043_consolidation_proposals",
+        include_str!("../../../migrations/0043_consolidation_proposals.sql"),
     ),
 ];
 

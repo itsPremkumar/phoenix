@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use phoenix_core::{GoalId, RunId};
+use phoenix_core::GoalId;
 use std::str::FromStr;
 use serde::Deserialize;
 use serde_json::{json, Value};

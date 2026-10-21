@@ -85,7 +85,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Scheduled tasks | PARTIAL | `ThreadScheduledTaskRow` and the cron surface exist; the pre-flight wake gate, incident tracking and auto-pause do not. |
 | Side effects | IMPLEMENTED | See the effect journal above: the pending effects of a recovered run are marked unknown and wait for a human verdict. |
 | System monitor | IMPLEMENTED | `GET /api/system/vitals`, `/capabilities`, `/history`, `/alerts`, `/processes`, `/network/interfaces`. |
-| War rooms | NOT_STARTED | No staged group deliberation with a quorum policy. |
+| War rooms | IMPLEMENTED | POST /api/war-rooms opens a staged group deliberation with a quorum policy (ny, majority, supermajority, ll); contributions are recorded in rounds and the room closes when the quorum is met. The tally is read from what was recorded. |
 | Teams | PARTIAL | Groups and swarms cover most of it; a team operations surface is not ported. |
 | Companies | NOT_STARTED | No multi-tenant company OS. |
 | Skills workshop | PARTIAL | The skill library, `skill_manage`, proposals and the curator exist; the static scan and the admin approve gate for the workshop are not. |
@@ -197,7 +197,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Self-tuning | NOT_STARTED | The skill curator archives stale skills on a schedule; nothing tunes the runtime itself. |
 | Self-repair verification | NOT_STARTED | No repair loop. |
 | Arena tournaments | NOT_STARTED | No bracket or judge. |
-| War Room | NOT_STARTED | See War rooms. |
+| War Room | IMPLEMENTED | See War rooms: the deliberation, its rounds and its quorum policy are durable, and the agreement is measured from the recorded contributions. |
 | External Alpha | NOT_STARTED | See Peer network. |
 | Dashboard | PARTIAL | The console surface (`/api/console/*`) reports stats, runs, usage and insights. |
 | Vitals & reliability view | IMPLEMENTED | `/api/system/vitals` and `/api/ops/reliability`. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 78 |
+| IMPLEMENTED | 80 |
 | PARTIAL | 106 |
-| NOT_STARTED | 109 |
+| NOT_STARTED | 107 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
