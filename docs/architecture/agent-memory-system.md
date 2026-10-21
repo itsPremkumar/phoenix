@@ -582,10 +582,14 @@ These are the honest gaps. None of them is hidden behind a working-looking API.
   write prose. The `Summarizer` seam accepts a model-backed one, but none is wired.
 - **Multi-agent memory is a scope, not a protocol.** `shared` is a type and a scope;
   there is no replication, conflict resolution or consensus between agents yet.
-- **The knowledge graph is written but not mined.** Edges are created by consolidation
-  and by the API; there is no automatic edge discovery from content.
+- **The graph is mined, but only by overlap.** The dreaming pass links two records when
+  their significant words overlap by at least half. It finds the obvious neighbours and
+  misses the ones that share a subject but not a wording.
 - **The benchmark is synthetic.** It measures the pipeline, not the operator's data.
   A benchmark over a real corpus is the next step.
 - **The embedding providers are untested against live services.** The OpenAI-compatible,
   Ollama and Gemini adapters are implemented and bounded, but the suite does not call a
   live endpoint.
+- **Consolidation is proposed, not negotiated.** The operator applies or refuses a
+  plan, but the system does not yet propose one on its own initiative and wait for a
+  decision.
