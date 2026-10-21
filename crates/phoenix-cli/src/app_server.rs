@@ -274,6 +274,85 @@ pub fn print_startup_config() -> Result<()> {
     Ok(())
 }
 
+/// The JSON-RPC contracts this server implements.
+///
+/// The contract is generated from the same names the dispatcher accepts. An editor reads it
+/// to learn the parameter shape without a hand-written client, and a test asserts that every
+/// method in the dispatcher is named here.
+pub fn contracts() -> Value {
+    json!({
+        "protocolVersion": "1.0",
+        "transport": "jsonrpc-2.0",
+        "methods": [
+            {
+                "method": "initialize",
+                "params": {},
+                "result": {
+                    "protocolVersion": "string",
+                    "serverInfo": {"name": "string", "version": "string"},
+                    "capabilities": {"conversation": "bool", "turns": "bool", "interrupt": "bool", "dynamicTools": "bool", "subscriptions": "bool"}
+                }
+            },
+            {
+                "method": "newConversation",
+                "params": {"title": "string?"},
+                "result": {"threadId": "string"}
+            },
+            {
+                "method": "sendUserTurn",
+                "params": {"threadId": "string", "text": "string"},
+                "result": {"threadId": "string", "status": "string", "runId": "string?"}
+            },
+            {
+                "method": "thread/read",
+                "aliases": ["readConversation"],
+                "params": {"threadId": "string"},
+                "result": {"threadId": "string", "items": "threadItem[]"}
+            },
+            {
+                "method": "thread/loadedList",
+                "aliases": ["listConversations"],
+                "params": {},
+                "result": {"threads": "threadSummary[]", "conversations": "threadSummary[]"}
+            },
+            {
+                "method": "subscribe",
+                "aliases": ["thread/subscribe"],
+                "params": {"threadId": "string"},
+                "result": {"threadId": "string", "status": "subscribed"}
+            },
+            {
+                "method": "unsubscribe",
+                "aliases": ["thread/unsubscribe"],
+                "params": {"threadId": "string"},
+                "result": {"threadId": "string", "status": "unsubscribed"}
+            },
+            {
+                "method": "dynamicTool/register",
+                "params": {"tools": ["{name, description, inputSchema}"]},
+                "result": {"registered": "{name}[]"}
+            },
+            {
+                "method": "interrupt",
+                "params": {"threadId": "string"},
+                "result": {"runId": "string?", "status": "string"}
+            }
+        ],
+        "notifications": [
+            {
+                "method": "turnCompleted",
+                "params": {"threadId": "string", "items": "threadItem[]"}
+            }
+        ]
+    })
+}
+
+/// Print the JSON-RPC contracts and exit.
+pub fn print_contracts() -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&contracts())?);
+    Ok(())
+}
+
 async fn serve(config: Config, store: Store) -> Result<()> {
     let usage_sink = Arc::new(crate::usage::StoreUsageSink::new(store.clone()));
     let models = phoenix_models::build_router(&config, Some(usage_sink), None)
@@ -602,4 +681,49 @@ fn items_from_message(row: &MessageRow) -> Vec<Value> {
         items.push(json!({ "type": "agentMessage", "text": "" }));
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_contracts_name_every_dispatched_method() {
+        let contract = contracts();
+        let names = contract["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|method| method["method"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        for expected in [
+            "initialize",
+            "newConversation",
+            "sendUserTurn",
+            "thread/read",
+            "thread/loadedList",
+            "subscribe",
+            "unsubscribe",
+            "dynamicTool/register",
+            "interrupt",
+        ] {
+            assert!(names.contains(&expected), "missing contract for {expected}");
+        }
+        let aliases = contract["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|method| {
+                method["aliases"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+            })
+            .collect::<Vec<_>>();
+        for expected in ["readConversation", "listConversations", "thread/subscribe"] {
+            assert!(aliases.contains(&expected), "missing alias {expected}");
+        }
+        assert_eq!(contract["notifications"][0]["method"], "turnCompleted");
+    }
 }

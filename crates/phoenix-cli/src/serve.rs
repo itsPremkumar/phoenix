@@ -5,6 +5,7 @@ use std::time::Duration;
 use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
 use phoenix_config::Config;
+use phoenix_storage::Store;
 
 use crate::setup;
 use crate::usage;
@@ -68,6 +69,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
+    spawn_memory_maintenance(&config, &store, cancellation.clone());
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
     let automations = build_automation_service(&config, store.clone(), models.clone(), tools.clone());
@@ -252,6 +254,58 @@ fn spawn_automation_scheduler(
             }
         }
     }))
+}
+
+/// Spawn the memory maintenance pass.
+///
+/// The pass expires the records that outlived their window, merges the duplicates, distils the
+/// strong episodes into facts, promotes the reinforced short-term records and detects the
+/// contradictions. It is opt-in: consolidation is a write, and a write the operator did not ask
+/// for is a write the operator did not want.
+fn spawn_memory_maintenance(
+    config: &Config,
+    store: &Store,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    if !config.memory.consolidation_enabled {
+        return;
+    }
+    let interval = Duration::from_secs(
+        config.memory.consolidation_interval_hours.clamp(1, 24 * 365) * 3600,
+    );
+    let scope = config.memory.scope_name();
+    let max_items_per_type = config.memory.max_items_per_type;
+    let store = store.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = ticker.tick() => {
+                    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                        .with_retention_days(0);
+                    let consolidation = phoenix_memory::ConsolidationService::new(memory)
+                        .with_policy(phoenix_memory::ConsolidationPolicy {
+                            max_items_per_type,
+                            ..phoenix_memory::ConsolidationPolicy::default()
+                        });
+                    match consolidation.consolidate(&scope).await {
+                        Ok(report) => tracing::info!(
+                            scope=%scope,
+                            expired=report.expired,
+                            deduplicated=report.deduplicated,
+                            promoted=report.promoted.len(),
+                            conflicts=report.conflicts.len(),
+                            trimmed=report.trimmed,
+                            "memory maintenance pass finished"
+                        ),
+                        Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {

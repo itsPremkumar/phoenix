@@ -2,9 +2,13 @@
 //! circuit breaker, a capability registry, and a resilient router.
 
 pub mod adapters;
+pub mod auxiliary;
 pub mod capture;
 pub mod circuit;
+pub mod credentials;
+pub mod embeddings;
 pub mod images;
+pub mod metadata;
 pub mod mixture;
 pub mod provider;
 pub mod registry;
@@ -19,9 +23,19 @@ pub use capture::{
     CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink, NoopCaptureSink,
     TeeCaptureSink,
 };
+pub use auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 pub use circuit::CircuitBreaker;
-pub use images::{GeneratedImage, ImageRequest, ImageResponse};
+pub use credentials::{Credential, CredentialPool};
+pub use images::{GeneratedImage, ImageRequest, ImageResponse, ImageSource};
+pub use embeddings::{
+    build_embedder, Embedder, EmbedderConfig, GeminiEmbedder, OllamaEmbedder,
+    OpenAiCompatibleEmbedder,
+};
+pub use metadata::{estimate_chars, estimate_tokens, Lookup, ModelMetadata};
 pub use mixture::{Mixture, MixtureEngine, Perspective};
+pub use phoenix_config::{
+    AuthType, ProfileWireApi, ProviderProfile, ProviderProfileRegistry, BUILTIN_PROFILES,
+};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use router::ModelRouter;
