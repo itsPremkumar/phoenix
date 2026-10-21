@@ -108,21 +108,35 @@ export function createThreadResponse(body: unknown): Record<string, unknown> {
  *
  * The search route requires a query string, and the UI's paging walk sends
  * only a limit and an offset. An absent query is an empty query, which the
- * runtime treats as "everything", and the paging itself is applied by the
- * relay because the runtime's search does not page.
+ * runtime treats as "everything".
+ *
+ * The runtime's search does not page, so the relay asks for the largest page
+ * it can serve and applies the offset itself (see `searchThreadsResponse`).
  */
 export function searchThreadsRequest(body: unknown): Record<string, unknown> {
   const source = record(body);
-  const limit = num(source.limit);
   return {
     q: str(source.q),
-    limit: limit === null ? 200 : Math.max(1, Math.min(200, Math.floor(limit))),
+    limit: 200,
   };
 }
 
-/** The searched conversations, as the UI's client reads them. */
-export function searchThreadsResponse(body: unknown): Record<string, unknown> {
-  return { threads: rows(body, "data", "threads").map(toThreadRow) };
+/**
+ * The searched conversations, as the UI's client reads them.
+ *
+ * The UI walks the list in pages and stops when a page comes back short. A
+ * runtime that ignores the offset would hand back the same first page every
+ * time, and the walk would stop on its own guard against an endless loop.
+ * So the offset is applied here, against the page the runtime did return.
+ */
+export function searchThreadsResponse(body: unknown, context?: { body?: unknown }): Record<string, unknown> {
+  const request = record(context?.body);
+  const offset = num(request.offset) ?? 0;
+  const limit = num(request.limit) ?? 200;
+  const all = rows(body, "data", "threads").map(toThreadRow);
+  const start = Math.max(0, Math.floor(offset));
+  const size = Math.max(0, Math.floor(limit));
+  return { threads: all.slice(start, start + size) };
 }
 
 /* ── Messages ───────────────────────────────────────────────────────────── */
@@ -281,6 +295,10 @@ export function agentList(body: unknown): Record<string, unknown> {
  * payload when the payload carries one, and left absent when it does not —
  * an automation that sends no text has no prompt, and saying otherwise
  * would be a fabrication.
+ *
+ * The status is the job's own: whether it is enabled, whether the scheduler
+ * disabled it, and how its last run went. A job that has never run has no
+ * status to report, and says "unknown" rather than claiming one.
  */
 export function toScheduledTask(row: unknown): Record<string, unknown> {
   const source = record(row);
@@ -288,6 +306,13 @@ export function toScheduledTask(row: unknown): Record<string, unknown> {
   const schedule = record(source.schedule);
   const state = record(source.state);
   const prompt = str(payload.message) || str(payload.text);
+  const status =
+    source.enabled === false
+      ? "disabled"
+      : state.auto_disabled
+        ? "auto-disabled"
+        : str(state.last_status) || "unknown";
+  const nextRun = str(state.next_run_at) || str(source.next_run_at);
   return {
     id: str(source.id),
     title: str(source.name),
@@ -295,9 +320,8 @@ export function toScheduledTask(row: unknown): Record<string, unknown> {
     schedule_type: str(schedule.kind) || "cron",
     schedule_spec: schedule,
     timezone: "UTC",
-    status: source.enabled === false ? "disabled" : str(state.status) || str(source.state) || "unknown",
-    ...(str(source.next_run_at) ? { next_run_at: source.next_run_at } : {}),
-    ...(str(state.next_run_at) ? { next_run_at: state.next_run_at } : {}),
+    status,
+    ...(nextRun ? { next_run_at: nextRun } : {}),
   };
 }
 
@@ -311,4 +335,32 @@ export function scheduledTask(body: unknown): Record<string, unknown> {
   const source = record(body);
   const data = record(source.data);
   return toScheduledTask(Object.keys(data).length ? data : source);
+}
+
+/**
+ * The body the runtime's automation creation reads.
+ *
+ * The contract's draft names a title, a prompt, a schedule kind and a
+ * timezone; the runtime names a job, a schedule and a payload. The prompt
+ * becomes the payload of an agent message, and the schedule becomes the
+ * runtime's own schedule document.
+ */
+export function createScheduledTaskRequest(body: unknown): Record<string, unknown> {
+  const source = record(body);
+  const spec = record(source.schedule_spec);
+  const prompt = str(source.prompt);
+  const cron = str(spec.cron);
+  const every = typeof spec.every_seconds === "number" ? spec.every_seconds : null;
+  const schedule =
+    source.schedule_type === "every" && every !== null
+      ? { kind: "every", every_seconds: every }
+      : cron
+        ? { kind: "cron", expr: cron }
+        : { kind: "cron", expr: "0 7 * * *" };
+  return {
+    name: str(source.title) || "Scheduled task",
+    schedule,
+    payload: prompt ? { kind: "agent_message", message: prompt } : { kind: "system_event", text: prompt },
+    session_target: "isolated",
+  };
 }

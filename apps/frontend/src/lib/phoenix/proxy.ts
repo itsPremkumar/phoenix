@@ -125,7 +125,11 @@ export async function relay(request: Request, path: string): Promise<Response> {
   // The backend adds the `/api` prefix itself, so the path it is given is
   // the path below it.
   const target = rule ? phoenixPath(rule, matched?.params ?? {}) : path;
-  const forwardedBody = rule?.request ? rule.request(body, context) : body;
+  // A body the relay could not parse is forwarded verbatim, so a request
+  // transform — which reads a parsed body — is not applied to it. Applying it
+  // would replace the body with a shape the caller never sent.
+  const forwardedBody =
+    rawBody === undefined && rule?.request ? rule.request(body, context) : body;
 
   const response = await backend.send(target, {
     method: context.method,

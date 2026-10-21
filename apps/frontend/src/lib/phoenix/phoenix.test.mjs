@@ -155,6 +155,30 @@ test("a tool result is filed against its call, not shown as an answer", () => {
   assert.equal(row.content.content, "");
 });
 
+test("the searched conversations are paged by the relay, because the runtime does not page", () => {
+  const request = transform.searchThreadsRequest({ limit: 200, offset: 0 });
+  assert.equal(request.q, "");
+  assert.equal(request.limit, 200);
+
+  const body = {
+    data: Array.from({ length: 5 }, (_, index) => ({ id: `thread-${index}`, title: `T${index}` })),
+  };
+  const first = transform.searchThreadsResponse(body, { body: { limit: 2, offset: 0 } });
+  assert.equal(first.threads.length, 2);
+  assert.equal(first.threads[0].thread_id, "thread-0");
+
+  const second = transform.searchThreadsResponse(body, { body: { limit: 2, offset: 2 } });
+  assert.equal(second.threads.length, 2);
+  assert.equal(second.threads[0].thread_id, "thread-2");
+
+  // A walk past the end comes back short, which is how the client knows the
+  // list is complete.
+  const past = transform.searchThreadsResponse(body, { body: { limit: 2, offset: 4 } });
+  assert.equal(past.threads.length, 1);
+  const beyond = transform.searchThreadsResponse(body, { body: { limit: 2, offset: 99 } });
+  assert.equal(beyond.threads.length, 0);
+});
+
 test("the model catalog is published under the name the picker reads", () => {
   const catalog = transform.modelCatalog({
     data: [
@@ -189,6 +213,7 @@ test("an automation reads as a scheduled task", () => {
         enabled: true,
         schedule: { kind: "cron", expr: "0 7 * * *" },
         payload: { kind: "agent_message", message: "Summarize" },
+        state: { next_run_at: "2026-01-02T07:00:00Z", last_status: "completed" },
       },
     ],
   });
@@ -196,6 +221,29 @@ test("an automation reads as a scheduled task", () => {
   assert.equal(list.tasks[0].title, "Nightly digest");
   assert.equal(list.tasks[0].prompt, "Summarize");
   assert.equal(list.tasks[0].schedule_type, "cron");
+  assert.equal(list.tasks[0].status, "completed");
+  assert.equal(list.tasks[0].next_run_at, "2026-01-02T07:00:00Z");
+});
+
+test("a disabled automation says so, and one that never ran does not claim a status", () => {
+  const disabled = transform.toScheduledTask({ id: "a", name: "n", enabled: false, state: {} });
+  assert.equal(disabled.status, "disabled");
+  const never = transform.toScheduledTask({ id: "a", name: "n", enabled: true, state: {} });
+  assert.equal(never.status, "unknown");
+  assert.equal("next_run_at" in never, false);
+});
+
+test("a scheduled-task draft becomes the runtime's automation body", () => {
+  const body = transform.createScheduledTaskRequest({
+    title: "Nightly digest",
+    prompt: "Summarize the day",
+    schedule_type: "cron",
+    schedule_spec: { cron: "0 7 * * *" },
+    timezone: "UTC",
+  });
+  assert.equal(body.name, "Nightly digest");
+  assert.deepEqual(body.schedule, { kind: "cron", expr: "0 7 * * *" });
+  assert.deepEqual(body.payload, { kind: "agent_message", message: "Summarize the day" });
 });
 
 /* ── The prompt the chat admission carries ──────────────────────────────── */
@@ -522,6 +570,21 @@ test("the `/api` prefix is added once, never twice", async () => {
   }
 });
 
+test("a body that is not JSON is forwarded verbatim", async () => {
+  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+  try {
+    const request = new Request("http://localhost:3000/api/threads/thread-1/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: "raw-bytes",
+    });
+    await relay(request, "/threads/thread-1/uploads");
+    assert.equal(stub.calls[0].init.body, "raw-bytes");
+  } finally {
+    stub.restore();
+  }
+});
+
 test("a rule that renames the path forwards the runtime's own path", async () => {
   const stub = stubFetch(
     async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
@@ -529,6 +592,57 @@ test("a rule that renames the path forwards the runtime's own path", async () =>
   try {
     await relay(relayRequest("/scheduled-tasks"), "/scheduled-tasks");
     assert.match(stub.calls[0].url, /\/api\/automations$/);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("a re-joined run replays the answer the run produced", async () => {
+  const stub = stubFetch(async (url) => {
+    if (url.includes("/api/runs/run-1")) {
+      return new Response(JSON.stringify({ id: "run-1", thread_id: "thread-1", state: "completed" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (url.includes("/api/threads/thread-1/messages")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }], run_id: "run-1" },
+            { id: "m2", role: "assistant", parts: [{ type: "text", text: "the answer" }], run_id: "run-1" },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response("", { status: 404 });
+  });
+  try {
+    const response = await relay(
+      relayRequest("/threads/thread-1/runs/run-1/join"),
+      "/threads/thread-1/runs/run-1/join",
+    );
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+    const text = await response.text();
+    assert.match(text, /event: metadata/);
+    assert.match(text, /"run_id":"run-1"/);
+    assert.match(text, /the answer/);
+    assert.match(text, /event: end/);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("a re-joined run that does not exist is reported as missing", async () => {
+  const stub = stubFetch(async () => new Response("", { status: 404 }));
+  try {
+    const response = await relay(
+      relayRequest("/threads/thread-1/runs/run-9/join"),
+      "/threads/thread-1/runs/run-9/join",
+    );
+    assert.equal(response.status, 404);
   } finally {
     stub.restore();
   }

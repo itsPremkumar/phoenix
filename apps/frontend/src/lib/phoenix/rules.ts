@@ -20,10 +20,13 @@
 
 import {
   agentList,
+  createScheduledTaskRequest,
   createThreadRequest,
   createThreadResponse,
   messageList,
   modelCatalog,
+  partsText,
+  record,
   rows,
   scheduledTask,
   scheduledTaskList,
@@ -186,6 +189,13 @@ export const RULES: RouteRule[] = [
     response: scheduledTaskList,
   },
   {
+    alpha: "/scheduled-tasks",
+    methods: ["POST"],
+    phoenix: "/automations",
+    request: createScheduledTaskRequest,
+    response: scheduledTask,
+  },
+  {
     alpha: "/scheduled-tasks/{id}",
     methods: ["GET"],
     phoenix: "/automations/{id}",
@@ -195,6 +205,28 @@ export const RULES: RouteRule[] = [
     alpha: "/scheduled-tasks/{id}",
     methods: ["DELETE"],
     phoenix: "/automations/{id}",
+  },
+  {
+    alpha: "/scheduled-tasks/{id}/runs",
+    methods: ["GET"],
+    phoenix: "/automations/{id}/runs",
+  },
+  {
+    // The contract pauses a job; the runtime disables it. Both stop the job
+    // from firing, and both can be undone.
+    alpha: "/scheduled-tasks/{id}/pause",
+    methods: ["POST"],
+    phoenix: "/automations/{id}/disable",
+  },
+  {
+    alpha: "/scheduled-tasks/{id}/resume",
+    methods: ["POST"],
+    phoenix: "/automations/{id}/enable",
+  },
+  {
+    alpha: "/scheduled-tasks/{id}/trigger",
+    methods: ["POST"],
+    phoenix: "/automations/{id}/run",
   },
 
   /* ── Models, tools and roles ────────────────────────────────────────── */
@@ -341,33 +373,41 @@ function readTotal(body: unknown): number {
 }
 
 /**
- * Rejoin a run that is already finished.
+ * Rejoin a run.
  *
  * The UI re-joins a run when its connection dropped mid-answer, and it
  * expects an event stream. The runtime answers a re-join with the run's
  * recorded state, so the relay turns that state into the frames the UI's
- * reducer reads: the run's identity, the answer it produced, and the end of
- * the stream.
+ * reducer reads: the run's identity, the answer the run produced, and the
+ * end of the stream.
+ *
+ * The answer is not on the run record — it is the run's message in the
+ * conversation, so that is where it is read from. A run that has not
+ * finished yet is waited for, because a re-join that returned an empty
+ * answer would read as "the agent said nothing".
  */
 async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Response> {
-  const run = await backend.send(`/runs/${encodeURIComponent(context.params.run)}`, { method: "GET" });
-  if (!run.ok) return run;
-  const body = await run.json();
-  const state = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const runId = typeof state.id === "string" ? state.id : context.params.run;
-  const output = typeof state.output === "string" ? state.output : "";
+  const runId = context.params.run;
+  const run = await waitForRun(runId, backend);
+  if (!run) {
+    return jsonResponse({ detail: `run ${runId} was not found` }, 404);
+  }
+  const state = run.state && typeof run.state === "object" ? (run.state as Record<string, unknown>) : {};
+  const threadId = typeof state.thread_id === "string" ? state.thread_id : context.params.id;
+  const answer = await answerOfRun(threadId, runId, backend);
+
   const frames: string[] = [];
   let eventId = 0;
   const push = (event: string, data: unknown) => {
     eventId += 1;
     frames.push(`id: ${eventId}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
-  push("metadata", { run_id: runId, thread_id: context.params.id });
-  if (output) {
+  push("metadata", { run_id: runId, thread_id: threadId });
+  if (answer) {
     push("messages/partial", {
       id: `phx-stream-${runId}`,
       type: "ai",
-      content: output,
+      content: answer,
       additional_kwargs: {},
     });
   }
@@ -380,6 +420,52 @@ async function runJoin(context: RelayContext, backend: RelayBackend): Promise<Re
       "X-Accel-Buffering": "no",
     },
   });
+}
+
+/** How long a re-join waits for a run that is still going, and how often it looks. */
+const REJOIN_POLL_ATTEMPTS = 20;
+const REJOIN_POLL_INTERVAL_MS = 500;
+
+/** Read a run, waiting for it to finish when it has not. */
+async function waitForRun(
+  runId: string,
+  backend: RelayBackend,
+): Promise<Record<string, unknown> | null> {
+  let last: Record<string, unknown> | null = null;
+  for (let attempt = 0; attempt < REJOIN_POLL_ATTEMPTS; attempt += 1) {
+    const response = await backend.send(`/runs/${encodeURIComponent(runId)}`, { method: "GET" });
+    if (response.status === 404) return null;
+    if (!response.ok) return last;
+    const body = await response.json();
+    const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    last = record;
+    const state = typeof record.state === "string" ? record.state : "";
+    if (["completed", "failed", "cancelled"].includes(state)) return record;
+    await new Promise((resolve) => setTimeout(resolve, REJOIN_POLL_INTERVAL_MS));
+  }
+  return last;
+}
+
+/** The answer a run produced, read from the conversation it belongs to. */
+async function answerOfRun(
+  threadId: string,
+  runId: string,
+  backend: RelayBackend,
+): Promise<string> {
+  const response = await backend.send(
+    `/threads/${encodeURIComponent(threadId)}/messages`,
+    { method: "GET" },
+  );
+  if (!response.ok) return "";
+  const body = await response.json();
+  const rows = Array.isArray(body) ? body : (record(body).data as unknown[]) ?? [];
+  let text = "";
+  for (const row of rows) {
+    const message = record(row);
+    if (typeof message.run_id !== "string" || message.run_id !== runId) continue;
+    text = partsText(message.parts);
+  }
+  return text;
 }
 
 /**

@@ -69,7 +69,7 @@ whose body is empty — the runtime's own routing miss — into the `501` above.
 
 ## The bridges
 
-Ten routes differ enough between the two contracts to need a rule. The
+Fifteen routes differ enough between the two contracts to need a rule. The
 remaining connected routes are forwarded unchanged.
 
 | The UI's route | The runtime's route | Why |
@@ -83,7 +83,13 @@ remaining connected routes are forwarded unchanged.
 | `POST /threads/{id}/runs/stream` | `POST /api/threads/{id}/runs/stream` | the UI sends a graph input; the runtime reads a prompt. The answer crosses in a different streaming protocol |
 | `GET /threads/{id}/runs/{run}/join` | `GET /api/runs/{run}` | the UI re-joins a run and expects an event stream; the runtime answers with the run's recorded state |
 | `GET /scheduled-tasks` | `GET /api/automations` | the runtime's automations are the UI's scheduled tasks |
+| `POST /scheduled-tasks` | `POST /api/automations` | the UI's draft names a title, a prompt and a schedule kind; the runtime names a job, a schedule and a payload |
 | `GET /scheduled-tasks/{id}` | `GET /api/automations/{id}` | the same, for one job |
+| `DELETE /scheduled-tasks/{id}` | `DELETE /api/automations/{id}` | the same |
+| `GET /scheduled-tasks/{id}/runs` | `GET /api/automations/{id}/runs` | the same |
+| `POST /scheduled-tasks/{id}/pause` | `POST /api/automations/{id}/disable` | the UI pauses a job; the runtime disables it |
+| `POST /scheduled-tasks/{id}/resume` | `POST /api/automations/{id}/enable` | and enables it again |
+| `POST /scheduled-tasks/{id}/trigger` | `POST /api/automations/{id}/run` | the UI triggers a job; the runtime runs it now |
 | `GET /models` | `GET /api/models` | the UI's picker reads `models`; the runtime answers `data` |
 | `GET /tools` | `GET /api/tools` | the UI's tool list reads `tools`; the runtime answers `data` |
 | `GET /agents` | `GET /api/agents` | the UI's role picker reads `agents`; the runtime answers `data` |
@@ -143,8 +149,8 @@ difference. At the time of writing:
 | | Count |
 | --- | --- |
 | forwarded unchanged | 167 |
-| bridged by a rule | 10 |
-| not served by the runtime | 162 |
+| bridged by a rule | 15 |
+| not served by the runtime | 158 |
 
 Run it with:
 
@@ -154,12 +160,20 @@ node scripts/phoenix-coverage.mjs
 node scripts/phoenix-coverage.mjs --json
 ```
 
-The 162 unavailable routes are the Alpha subsystems the runtime does not
+The 158 unavailable routes are the Alpha subsystems the runtime does not
 implement: APEX sessions, the enterprise council and treasury, the harness
 lab, the completion scopes, the company and channel surfaces, the multimodal
 gateway, the slash-command registry, and the peer network. The relay answers
 each of them with `501` and the reason, and the UI renders them as
 unavailable.
+
+### A note on the two counts
+
+"Forwarded unchanged" is a claim about the *path*, not about the payload.
+Most of the runtime's routes answer with `{"data": [...]}` — the envelope the
+UI's clients already read — so they need no rule. A route that needs a
+different envelope, a different identifier or a different streaming protocol
+is in the table above, and there is no third case.
 
 ## Running it
 
