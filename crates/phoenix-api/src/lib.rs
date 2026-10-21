@@ -2542,7 +2542,16 @@ fn thread_json(row: phoenix_storage::ThreadRow) -> Value {
 
 fn message_json(row: MessageRow) -> Value {
     let parts: Value = serde_json::from_str(&row.parts).unwrap_or(Value::Null);
-    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"created_at":row.created_at,"run_id":row.run_id})
+    // The tool calls a message carries are part of the message. They are
+    // journaled next to the content, and a reader of the transcript needs
+    // them to show which call produced a result; publishing them here makes
+    // the stored turn readable without a second query.
+    let tool_calls: Value = row
+        .tool_calls
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"created_at":row.created_at,"run_id":row.run_id})
 }
 
 fn phoenix_error(error: PhoenixError) -> Response {

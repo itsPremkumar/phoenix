@@ -1,0 +1,232 @@
+# The operator UI on the Phoenix runtime
+
+This document describes how the Alpha operator UI — the Next.js application in
+[`apps/frontend/`](../apps/frontend/) — is connected to the Phoenix runtime
+in [`crates/`](../crates/), what is connected, what is bridged, and what is
+deliberately not connected.
+
+## What is in this tree
+
+```
+apps/
+  frontend/    the operator UI, a Next.js 15 App Router application
+  backend/     a reference copy of the Alpha gateway's route declarations
+  scripts/     the brand asset generator the UI's own test pins
+crates/        the Phoenix runtime: the API, the agent, the storage
+scripts/
+  dev-web.ps1  starts the runtime and the UI together
+```
+
+The UI was copied whole from the Alpha project. Nothing in `apps/frontend/src`
+was rewritten to accommodate Phoenix: the clients still address the gateway
+below `/api`, the shapes they read are the shapes they always read, and the
+test suite still pins the same contracts. What changed is the thing behind
+`/api`.
+
+## The shape of the wiring
+
+The browser never addresses the runtime. Every `/api/*` request the browser
+makes lands on the route handler in
+[`apps/frontend/src/app/api/[...path]/route.ts`](../apps/frontend/src/app/api/[...path]/route.ts),
+which relays it to the runtime and translates the contracts that differ.
+
+```
+browser ──/api/threads──▶ Next.js route handler ──/api/threads──▶ phoenix serve
+                              (the relay)                              (Rust)
+```
+
+The relay is the only component that knows the runtime exists. The runtime's
+address comes from `PHOENIX_API_URL` (default `http://127.0.0.1:8181`) and is
+read on the server, so it never reaches the client bundle and cannot be
+pointed elsewhere from the browser.
+
+Three modules make up the relay:
+
+| Module | Owns |
+| --- | --- |
+| [`rules.ts`](../apps/frontend/src/lib/phoenix/rules.ts) | which routes are connected, and the differences between the two contracts |
+| [`transform.ts`](../apps/frontend/src/lib/phoenix/transform.ts) | the payload shape bridges |
+| [`sse.ts`](../apps/frontend/src/lib/phoenix/sse.ts) | the streaming bridge |
+| [`proxy.ts`](../apps/frontend/src/lib/phoenix/proxy.ts) | forwarding, authentication, and the failure contract |
+
+## The failure contract
+
+A route the runtime does not have answers `501` with a reason:
+
+```json
+{ "detail": "This surface is not implemented by the Phoenix runtime. ..." }
+```
+
+This matters because the UI is a client of *measured* state. A surface that
+answered `200` with an empty body would render as "there is nothing here",
+which is a claim the runtime never made. The UI's clients surface a failed
+read as a failure with the server's reason, so an unimplemented surface reads
+as unavailable, not as empty.
+
+A resource the runtime *does* have but that does not exist keeps its own
+answer: `404` with the runtime's `detail`. The relay only converts a `404`
+whose body is empty — the runtime's own routing miss — into the `501` above.
+
+## The bridges
+
+Ten routes differ enough between the two contracts to need a rule. The
+remaining connected routes are forwarded unchanged.
+
+| The UI's route | The runtime's route | Why |
+| --- | --- | --- |
+| `GET /threads` | `GET /api/threads` | the runtime names a conversation `id`; the UI's client reads `thread_id` |
+| `POST /threads` | `POST /api/threads` | the UI sends `metadata.title`; the runtime reads a flat `title` |
+| `POST /threads/search` | `POST /api/threads/search` | the UI pages with a limit and an offset; the runtime's search requires a query and does not page |
+| `GET /threads/{id}/messages` | `GET /api/threads/{id}/messages` | the runtime stores content parts and tool calls; the UI reads a sequence-numbered row |
+| `GET /threads/{id}/messages/page` | `GET /api/threads/{id}/messages/page` | the UI walks the history backwards; the runtime pages forwards |
+| `POST /threads/{id}/messages` | `POST /api/threads/{id}/messages` | the runtime reads a flat `content` |
+| `POST /threads/{id}/runs/stream` | `POST /api/threads/{id}/runs/stream` | the UI sends a graph input; the runtime reads a prompt. The answer crosses in a different streaming protocol |
+| `GET /threads/{id}/runs/{run}/join` | `GET /api/runs/{run}` | the UI re-joins a run and expects an event stream; the runtime answers with the run's recorded state |
+| `GET /scheduled-tasks` | `GET /api/automations` | the runtime's automations are the UI's scheduled tasks |
+| `GET /scheduled-tasks/{id}` | `GET /api/automations/{id}` | the same, for one job |
+| `GET /models` | `GET /api/models` | the UI's picker reads `models`; the runtime answers `data` |
+| `GET /tools` | `GET /api/tools` | the UI's tool list reads `tools`; the runtime answers `data` |
+| `GET /agents` | `GET /api/agents` | the UI's role picker reads `agents`; the runtime answers `data` |
+| `GET /features` | `GET /api/features` | the runtime reports named features; the UI asks about four named switches |
+
+### The streaming bridge
+
+The two streaming protocols disagree in shape, not in meaning.
+
+The runtime emits unnamed frames whose payload carries a `type`
+discriminator:
+
+```
+data: {"type":"started","run_id":"run_1"}
+data: {"type":"text_delta","run_id":"run_1","text":"Hello"}
+data: {"type":"tool_call_started","run_id":"run_1","call_id":"call_1","tool":"fs_read","arguments":{...}}
+data: {"type":"tool_call_completed","run_id":"run_1","call_id":"call_1","status":"completed","output":"..."}
+data: {"type":"completed","run_id":"run_1","message_id":"msg_1"}
+```
+
+The UI's reducer reads named frames, and its `messages/partial` frames are
+snapshots rather than increments. The bridge therefore:
+
+- opens the stream with a `metadata` frame carrying the run's identity,
+  because the reducer files every frame that arrives before one as pending;
+- accumulates the text deltas and sends the running total, because a
+  snapshot frame replaces the previous text rather than adding to it;
+- files a completed call as a tool result against the call it answers;
+- closes with an `end` frame, because a stream that never ends is a dropped
+  connection as far as the reducer is concerned;
+- gives every frame a numeric `id`, because the reducer orders the parts of
+  one message by it.
+
+A frame the reducer has no use for is dropped rather than smuggled across
+under a different name.
+
+### The history bridge
+
+The UI's client walks a conversation history backwards: the first page is the
+newest, and each page names the cursor of the page before it. The runtime
+pages forwards, so the relay turns the cursor into an offset and reports the
+cursor of the next, older page. The cursor is the number of messages still
+older than the page just served, so it decreases as the walk continues — which
+is exactly the contract the UI's walker validates.
+
+The rows themselves are translated into the sequence-numbered shape the UI's
+client reads. A tool result is filed against the call it answers and kept out
+of the transcript: a tool output is not an answer, and the UI shows it as a
+tool receipt.
+
+## What is connected
+
+`apps/frontend/scripts/phoenix-coverage.mjs` reads the paths the UI's
+clients actually use and the runtime's own route table, and reports the
+difference. At the time of writing:
+
+| | Count |
+| --- | --- |
+| forwarded unchanged | 167 |
+| bridged by a rule | 10 |
+| not served by the runtime | 162 |
+
+Run it with:
+
+```
+cd apps/frontend
+node scripts/phoenix-coverage.mjs
+node scripts/phoenix-coverage.mjs --json
+```
+
+The 162 unavailable routes are the Alpha subsystems the runtime does not
+implement: APEX sessions, the enterprise council and treasury, the harness
+lab, the completion scopes, the company and channel surfaces, the multimodal
+gateway, the slash-command registry, and the peer network. The relay answers
+each of them with `501` and the reason, and the UI renders them as
+unavailable.
+
+## Running it
+
+```powershell
+# One command: builds the runtime, starts it, waits for it, starts the UI.
+./scripts/dev-web.ps1
+```
+
+Or by hand:
+
+```powershell
+# 1. The runtime.
+cargo run -p phoenix-cli -- serve      # listens on 127.0.0.1:8181
+
+# 2. The UI.
+cd apps/frontend
+pnpm install
+pnpm dev                                # http://127.0.0.1:3000
+```
+
+The UI reads `PHOENIX_API_URL` for the runtime's address; `dev-web.ps1` sets
+it for you. The runtime's own configuration is `phoenix.toml` at the repo
+root, which is git-ignored because it names the credentials and the
+database.
+
+The UI does not need the runtime's machine token unless the runtime asks for
+one: with `[auth] enabled = false` and no `[server] api_token`, the runtime
+accepts the relay's requests. When `[server] api_token` *is* configured, set
+`PHOENIX_API_TOKEN` in the UI's environment and the relay presents it — the
+token never reaches the browser.
+
+## Tests
+
+```
+cd apps/frontend
+pnpm typecheck     # tsc --noEmit, 0 errors
+pnpm test          # node --test src/lib/*.test.mjs
+```
+
+The wiring itself is covered by
+[`apps/frontend/src/lib/phoenix/phoenix.test.mjs`](../apps/frontend/src/lib/phoenix/phoenix.test.mjs):
+the rule table, the shape bridges, the streaming bridge (including a frame
+split across two byte chunks), and the failure contract.
+
+## The Alpha gateway's route declarations
+
+`apps/backend/` holds the thirteen Alpha gateway source files that a
+handful of the UI's test suites read. Those suites are *contract pins*: they
+assert that the route the client calls is the route the server declares, by
+reading the server's own source. A pin that only checked a fixture would
+drift from the server it describes.
+
+Nothing in `apps/backend/` is started, imported or served. See
+[`apps/backend/README.md`](../apps/backend/README.md) for what the pins mean
+now that the runtime is the Rust one.
+
+## Known limits
+
+- **The model picker does not choose the model.** The UI sends the chosen
+  model in the run's configuration; the runtime's admission reads a prompt and
+  uses the configured default model. The picker shows the catalog the runtime
+  reports, and the runtime's default is the one that answers.
+- **A run's reasoning effort, delegation preference and swarm concurrency
+  are not forwarded.** They are read by the runtime's own run boundary, which
+  the relay does not reach.
+- **The UI's own history archive is not the runtime's.** The runtime stores
+  the turn; the browser keeps its uncapped local archive alongside it. The
+  two are reconciled by the UI's existing merge, which recognises a streamed
+  answer and the stored answer as one message because they carry the same run
+  identity.

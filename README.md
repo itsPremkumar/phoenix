@@ -36,6 +36,16 @@ The OpenClaw 2.0 analysis, the gap list and the deliberate omissions are recorde
 
 See [`docs/FEATURE_PARITY_MATRIX.md`](docs/FEATURE_PARITY_MATRIX.md), [`docs/ROOT_PROMPT_ACCEPTANCE.md`](docs/ROOT_PROMPT_ACCEPTANCE.md), [`docs/ALPHA_BACKEND_ANALYSIS.md`](docs/ALPHA_BACKEND_ANALYSIS.md), and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for current status and backend priorities.
 
+## The operator UI
+
+[`apps/frontend/`](apps/frontend/) holds the operator UI: the Next.js App Router application that was written for the Alpha project, connected to this runtime. The browser never addresses the runtime directly. Every `/api/*` request lands on a route handler that relays it to `phoenix serve` and translates the contracts that differ — the conversation identifiers, the message rows, the history paging, the model catalog, the automations, and the streaming protocol. A route the runtime does not serve answers `501` with a reason, so a surface that is not implemented reads as unavailable rather than as empty.
+
+```powershell
+./scripts/dev-web.ps1      # builds the runtime, starts it, starts the UI on :3000
+```
+
+See [`docs/PHOENIX_FRONTEND_INTEGRATION.md`](docs/PHOENIX_FRONTEND_INTEGRATION.md) for the wiring in detail and [`apps/frontend/scripts/phoenix-coverage.mjs`](apps/frontend/scripts/phoenix-coverage.mjs) for the report of what is connected.
+
 ## Run locally on Windows
 
 1. Install Rust using rustup and open PowerShell in the Phoenix directory.

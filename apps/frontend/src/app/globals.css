@@ -1,0 +1,813 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 220 20% 98%;
+    --foreground: 224 71% 4%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 71% 4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 71% 4%;
+    --primary: 221 83% 53%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 220 9% 46%;
+    --muted: 220 14% 96%;
+    --muted-foreground: 220 9% 46%;
+    --accent: 220 14% 94%;
+    --accent-foreground: 220 9% 15%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 221 83% 53%;
+    --radius: 0.75rem;
+    /* Hue-only: the elevation scale multiplies it by its own alpha. Light mode
+       is a near-black slate, dark mode a lighter slate, because a pure black
+       shadow is invisible against a 6%-luminance surface. */
+    --shadow-color: 224 71% 4%;
+
+    /* Surface ladder.
+       Every surface in the app is one of three steps, which is what lets the
+       sidebar, the canvas and the composer separate by luminance instead of each
+       inventing a `bg-card/60`. They already exist as --card (raised),
+       --background (the page) and --secondary (sunken chrome); an earlier draft
+       added --surface-1/2/3 alongside them with byte-identical values, which is
+       two names for one colour and guarantees they drift apart. The names that
+       survived are the ones already in every className in the codebase. */
+
+    /* Elevation.
+       Two shadows each, not one: a tight contact shadow plus a wider ambient
+       one. A single shadow reads as a sticker at low elevation and as a flat
+       cutout at high elevation, because real depth has both. Consumed by
+       the `elev-1/2/3` utilities in `tailwind.config.cjs`. */
+    --shadow-e1:
+      0 1px 2px 0 hsl(var(--shadow-color) / 0.06),
+      0 1px 3px 0 hsl(var(--shadow-color) / 0.05);
+    --shadow-e2:
+      0 1px 2px 0 hsl(var(--shadow-color) / 0.06),
+      0 4px 12px -2px hsl(var(--shadow-color) / 0.1);
+    --shadow-e3:
+      0 2px 4px -1px hsl(var(--shadow-color) / 0.07),
+      0 12px 32px -6px hsl(var(--shadow-color) / 0.16);
+
+    /* Motion.
+       Durations are a log-ish scale, not arbitrary values: instant is for state
+       flips that must not read as animation, fast for hover/press feedback,
+       slow for things that move a large distance or change a layout. */
+    --dur-instant: 0ms;
+    --dur-fast: 120ms;
+    --dur-slow: 220ms;
+
+    /* Standard is decelerate (fast start, gentle stop) because it follows a
+       pointer or a key press. Emphasised is symmetric and is reserved for
+       anything the user did not directly drive, such as a panel entering. */
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-emphasised: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .dark {
+    --background: 224 25% 6%;
+    --foreground: 210 40% 98%;
+    --card: 224 25% 9%;
+    --card-foreground: 210 40% 98%;
+    --popover: 224 25% 9%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 217 91% 60%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 217 19% 16%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217 19% 14%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 217 19% 18%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217 19% 18%;
+    --input: 217 19% 18%;
+    --ring: 224 76% 66%;
+    --shadow-color: 217 30% 84%;
+
+    /* Dark mode inverts which end of the ladder is "raised". --card is still
+       the lighter surface, but it starts near the background's luminance instead
+       of at pure white, so the same three steps keep reading as depth. */
+  }
+
+  html {
+    min-height: 100%;
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    min-height: 100%;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overscroll-behavior: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* ── Native select popup theming ────────────────────────────────────────
+ *
+ * ## Why this block exists
+ *
+ * A native `<select>` renders its closed control from CSS, but the **open popup
+ * list is drawn by the OS**, and it does not inherit the closed control's
+ * background. Measured on the running app in dark mode:
+ *
+ *     select         background-color: rgba(29, 34, 42, 0.6)   <- themed
+ *     option         background-color: rgba(0, 0, 0, 0)        <- transparent
+ *     option         color:            rgb(148, 163, 184)       <- slate-400
+ *     --popover:     224 25% 9%      --foreground: 210 40% 98%
+ *
+ * A *transparent* option background is the whole defect. The popup paints its
+ * own default surface when the option has no background of its own, so the list
+ * came up in the operating system's LIGHT surface while keeping the app's
+ * dark-theme muted text - a light-grey panel of blue-grey rows floating over a
+ * near-black UI. Giving `option` and `optgroup` an explicit opaque background
+ * and foreground is what makes Chrome/Edge honour the app theme, because the
+ * popup then has a colour to draw instead of falling back to its own.
+ *
+ * These use the theme variables rather than literals, so light mode follows
+ * automatically and this block cannot become a second, frozen palette. It is
+ * deliberately global: every native select in the app had the same transparent
+ * popup, and they are all fixed by the same rule.
+ */
+select option,
+select optgroup {
+  background-color: hsl(var(--popover));
+  color: hsl(var(--popover-foreground));
+}
+
+/* A group heading should read as a heading, not as another selectable row. */
+select optgroup {
+  color: hsl(var(--muted-foreground));
+  font-weight: 600;
+}
+
+/* An unreported or failed row is dimmed, never hidden - it still carries the
+ * reason the operator needs. */
+select option:disabled {
+  color: hsl(var(--muted-foreground));
+  opacity: 0.75;
+}
+
+/* ── Interaction affordances ───────────────────────────────────────────────
+ *
+ * ## Why this block exists
+ *
+ * An audit of the running app measured **43 interactive elements whose hit
+ * area was under 24x24px** - almost all of them in the thread sidebar, which
+ * is the most-clicked surface in the product. WCAG 2.2 SC 2.5.8 (Target Size
+ * Minimum, AA) sets that floor at 24x24 CSS px, and the offenders were as small
+ * as 16x16 (a group expander) and 15px tall (the "Manage all projects" link).
+ * Those are real misses on touch and painful for anyone with a tremor.
+ *
+ * The naive fix - adding `p-2` everywhere - is wrong here for two reasons: the
+ * sidebar is a dense operator UI whose 11px type is deliberate, and padding a
+ * button also pads it *visually*, so 39 controls would gain 39 grey hover
+ * boxes and the panel would read as a field of empty chips.
+ *
+ * So the floor is applied as an **invisible hit area** instead. `.hit-target`
+ * draws nothing, and expands the *clickable* region to at least 24x24 by way of
+ * a `::after` pseudo-element that is centred on the control and allowed to
+ * overflow. Layout, visual density, and the accessible name are all unchanged;
+ * only the pointer target grows. Because the pseudo-element is a child of the
+ * button, clicks inside it also dispatch to the button, and it is not
+ * focusable, so it adds nothing to the tab order.
+ *
+ * `position: relative` is required on the host for the absolute pseudo-element
+ * to anchor to the control rather than to the nearest positioned ancestor.
+ */
+@layer components {
+  .hit-target {
+    position: relative;
+  }
+
+  .hit-target::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    width: 100%;
+    height: 100%;
+    /* Only grow; a control already larger than the floor is untouched. */
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: inherit;
+  }
+
+  /* Interactive elements that must *also* carry a visible box when they are the
+     primary action in a dense strip (the composer's icon buttons). Those opt in
+     via `.hit-target-boxed`, which grows the visible padding rather than only
+     the pointer region. */
+  .hit-target-boxed {
+    min-width: 24px;
+    min-height: 24px;
+  }
+
+  /* Apply the floor to the dense regions automatically.
+   *
+   * 39 of the 43 undersized targets were in the thread sidebar, and they are
+   * spread across ~15 sibling elements in two components. Hand-editing each
+   * class string would leave the next one added at 16px by default, so the rule
+   * is scoped to the regions that are dense *by design* instead. The three
+   * dense containers are the sidebar, the workspace header, and the composer
+   * toolbar - all of which already commit to 10-12px type.
+   *
+   * Scoped by attribute rather than by bare `aside`/`header` so a full-width
+   * marketing-style `aside` elsewhere in the app is unaffected.
+   *
+   * **Overlap safety.** Growing a target is only an improvement if the grown
+   * region does not start claiming its neighbours' clicks. These containers
+   * stack their rows with `space-y-1` (4px) or `gap-1.5` (6px), and a 16px
+   * control centred into 24px extends 4px per side, so grown regions meet but
+   * do not cross. `src/lib/hit-targets.test.mjs` re-derives that geometry from
+   * the shipped class strings and fails if a future density change makes two
+   * grown regions intersect.
+   */
+  [data-dense-controls] button,
+  [data-dense-controls] a[href] {
+    position: relative;
+  }
+
+  [data-dense-controls] button::after,
+  [data-dense-controls] a[href]::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    width: 100%;
+    height: 100%;
+    min-width: 24px;
+    min-height: 24px;
+  }
+
+  /* The group's own hover affordance is a full-row highlight, so an invisible
+     overflow there would paint nothing but *would* eat clicks meant for the
+     row below. Rows keep their existing padding and simply clear the floor. */
+  [data-dense-controls] button[data-hit-row]::after {
+    content: none;
+  }
+}
+
+/* Keep keyboard focus obvious even when a component removes its outline. */
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+/* A pointer user should not be shown the keyboard ring, and a keyboard user
+ * should always be shown it. `:focus-visible` already encodes that split, but
+ * several dense controls set `focus:outline-none` with a 1px ring, which on a
+ * 16px target is nearly invisible. This raises the floor for the small,
+ * high-frequency controls without changing the global treatment. */
+:where(
+  header button,
+  aside button,
+  [data-lion-pet-keepout] button
+):focus-visible {
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px hsl(var(--ring) / 0.28);
+}
+
+/* ── Elevation ────────────────────────────────────────────────────────────
+ *
+ * Three card levels instead of the ad-hoc `shadow-sm` / `shadow-2xs` /
+ * `shadow-xl` / `shadow-2xl` mix that was spread across the components, which
+ * meant a dropdown (`shadow-xl`) and a message card (`shadow-sm`) had no
+ * consistent relationship. Level 1 = resting surfaces, 2 = raised (popovers,
+ * the composer, sticky headers), 3 = overlays (modals, command palettes).
+ * Darkening with the theme keeps the shadow from reading as a grey halo on a
+ * near-black surface, where a black shadow is invisible.
+ */
+/* The elevation ladder itself lives in `tailwind.config.cjs` under
+ * `theme.extend.boxShadow`, not here, so that `hover:elev-2` and
+ * `max-md:elev-3` resolve. Only the token values are declared in this file.
+ * See the comment on `boxShadow.elev` in that config for why that split exists.
+ */
+
+::selection {
+  background: hsl(var(--primary) / 0.22);
+  color: hsl(var(--foreground));
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.skip-link {
+  position: fixed;
+  left: 0.75rem;
+  top: 0.75rem;
+  z-index: 100;
+  transform: translateY(-200%);
+  border-radius: 0.75rem;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  padding: 0.625rem 0.875rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  box-shadow: 0 12px 30px hsl(224 71% 4% / 0.25);
+  transition: transform 150ms ease;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* Minimal Markdown typography without requiring an additional plugin. */
+.prose {
+  color: hsl(var(--foreground));
+  overflow-wrap: anywhere;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose > :last-child {
+  margin-bottom: 0;
+}
+
+.prose p,
+.prose ul,
+.prose ol,
+.prose blockquote,
+.prose pre,
+.prose table {
+  margin: 0.75em 0;
+}
+
+.prose h1,
+.prose h2,
+.prose h3,
+.prose h4 {
+  color: hsl(var(--foreground));
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 1.2em 0 0.55em;
+}
+
+.prose h1 {
+  font-size: 1.35em;
+}
+.prose h2 {
+  font-size: 1.2em;
+}
+.prose h3 {
+  font-size: 1.08em;
+}
+.prose h4 {
+  font-size: 1em;
+}
+
+.prose ul,
+.prose ol {
+  padding-left: 1.35rem;
+}
+
+.prose ul {
+  list-style: disc;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li {
+  margin: 0.25em 0;
+}
+.prose li::marker {
+  color: hsl(var(--muted-foreground));
+}
+
+.prose a {
+  color: hsl(var(--primary));
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: hsl(var(--primary) / 0.4);
+  text-underline-offset: 3px;
+}
+
+.prose a:hover {
+  text-decoration-color: hsl(var(--primary));
+}
+
+.prose strong {
+  color: hsl(var(--foreground));
+  font-weight: 700;
+}
+
+.prose blockquote {
+  border-left: 3px solid hsl(var(--primary) / 0.55);
+  color: hsl(var(--muted-foreground));
+  padding: 0.15rem 0 0.15rem 0.9rem;
+}
+
+.prose code {
+  border-radius: 0.35rem;
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+  padding: 0.12rem 0.3rem;
+  font-size: 0.9em;
+}
+
+.prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.75rem;
+  background: hsl(var(--background));
+  padding: 0.85rem 1rem;
+  line-height: 1.55;
+}
+
+.prose pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.82em;
+}
+
+.prose table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.prose th,
+.prose td {
+  border: 1px solid hsl(var(--border));
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+}
+
+.prose th {
+  background: hsl(var(--muted));
+  font-weight: 700;
+}
+
+.prose hr {
+  border: 0;
+  border-top: 1px solid hsl(var(--border));
+  margin: 1.25rem 0;
+}
+
+/* The appearance preference is applied to the root and affects these shared
+   layout primitives without changing their component APIs. */
+html[data-density="compact"] .workspace-section {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+html[data-density="compact"] .message-row {
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+}
+
+html[data-density="compact"] .composer-shell {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(
+    a,
+    button,
+    input,
+    textarea,
+    select,
+    summary,
+    [tabindex]
+  ):focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/* ── Assistant response typography ────────────────────────────────────────
+ *
+ * The agent's reply is the main thing a person reads in this app, and it was
+ * rendering with no typographic styling at all.
+ *
+ * The cause is not an oversight in the class list but a missing dependency:
+ * `@tailwindcss/typography` is neither installed nor registered in
+ * `tailwind.config.cjs` (which lists only `tailwindcss-animate`). Every
+ * `prose`, `prose-sm` and `dark:prose-invert` class in the tree was therefore a
+ * dead class that generated no CSS, so headings, lists, block quotes, tables and
+ * code blocks all fell back to the browser default - which is why a long answer
+ * read as one undifferentiated wall.
+ *
+ * This block styles the reply with plain CSS instead of adding a dependency.
+ * It is deliberately scoped to `.response-prose` so it cannot leak into the
+ * sidebar, the settings panes, or the many other places this app renders
+ * user-authored or server-authored text.
+ *
+ * The measure is capped at 68ch. `max-w-none` on this element previously
+ * cancelled the browser's own line-length expectations, and inside a full-width
+ * transcript the eye lost the return on long lines.
+ */
+@layer components {
+  .response-prose {
+    /* Rendered markdown has its own palette, but it must be *derived* from the
+       theme rather than written out per selector. Every value below used to be
+       a raw dark-surface slate (`rgb(226 232 240)` body, `rgb(248 250 252)`
+       headings, `rgb(125 211 252)` links) applied in both themes, so under the
+       default light theme — `:root --background: 220 20% 98%`, which is what
+       the transcript sits on — an assistant reply rendered at roughly 1.2:1.
+       The product's core output was effectively invisible. These custom
+       properties are re-declared under `.dark` where the two themes genuinely
+       differ (code chrome), so a token can never fall back to the other
+       theme's surface. */
+    --prose-fg: hsl(var(--foreground));
+    --prose-heading: hsl(var(--foreground));
+    --prose-strong: hsl(var(--foreground));
+    --prose-muted: hsl(var(--muted-foreground));
+    --prose-link: hsl(var(--primary));
+    --prose-border: hsl(var(--border));
+    --prose-code-bg: hsl(var(--muted));
+    --prose-code-border: hsl(var(--border));
+    --prose-pre-bg: hsl(var(--secondary));
+    --prose-pre-border: hsl(var(--border));
+    --prose-th-bg: hsl(var(--muted));
+    --prose-th-fg: hsl(var(--foreground));
+
+    max-width: 68ch;
+    color: var(--prose-fg);
+    font-size: 0.875rem;
+    line-height: 1.7;
+    overflow-wrap: break-word;
+  }
+
+  /* The dark theme keeps the deeper code/table chrome it always had; only the
+     surface-dependent values are redeclared, never the text colours. */
+  .dark .response-prose {
+    --prose-code-bg: rgb(30 41 59);
+    --prose-code-border: rgb(51 65 85);
+    --prose-pre-bg: rgb(15 23 42);
+    --prose-pre-border: rgb(51 65 85);
+    --prose-th-bg: rgb(30 41 59);
+  }
+
+  .response-prose > :first-child {
+    margin-top: 0;
+  }
+  .response-prose > :last-child {
+    margin-bottom: 0;
+  }
+
+  .response-prose p {
+    margin: 0.5rem 0;
+  }
+
+  /* Hierarchy is deliberate: size, weight and tracking all move together, so a
+     heading reads as a heading rather than as slightly larger body text. */
+  .response-prose h1,
+  .response-prose h2,
+  .response-prose h3,
+  .response-prose h4 {
+    color: var(--prose-heading);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 1.5rem 0 0.5rem;
+    line-height: 1.3;
+  }
+  .response-prose h1 {
+    font-size: 1.25rem;
+  }
+  .response-prose h2 {
+    font-size: 1.125rem;
+  }
+  .response-prose h3 {
+    font-size: 1rem;
+  }
+  .response-prose h4 {
+    font-size: 0.9375rem;
+  }
+
+  .response-prose ul,
+  .response-prose ol {
+    margin: 0.5rem 0;
+    padding-left: 1.25rem;
+  }
+  .response-prose ul {
+    list-style: disc;
+  }
+  .response-prose ol {
+    list-style: decimal;
+  }
+  .response-prose li {
+    margin: 0.25rem 0;
+  }
+  .response-prose li > ul,
+  .response-prose li > ol {
+    margin: 0.25rem 0;
+  }
+  .response-prose li::marker {
+    color: var(--prose-muted);
+  }
+
+  .response-prose strong {
+    color: var(--prose-strong);
+    font-weight: 600;
+  }
+
+  .response-prose a {
+    color: var(--prose-link);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .response-prose blockquote {
+    margin: 0.75rem 0;
+    padding: 0.25rem 0 0.25rem 0.875rem;
+    border-left: 2px solid var(--prose-border);
+    color: var(--prose-muted);
+  }
+
+  .response-prose code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.8125em;
+    background: var(--prose-code-bg);
+    border: 1px solid var(--prose-code-border);
+    border-radius: 0.25rem;
+    padding: 0.1em 0.3em;
+  }
+
+  .response-prose pre {
+    margin: 0.75rem 0;
+    padding: 0.75rem 0.875rem;
+    background: var(--prose-pre-bg);
+    border: 1px solid var(--prose-pre-border);
+    border-radius: 0.5rem;
+    overflow-x: auto;
+    font-size: 0.8125rem;
+    line-height: 1.6;
+  }
+  /* A code span inside a code block must not repeat the block's own chrome. */
+  .response-prose pre code {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font-size: inherit;
+  }
+
+  .response-prose table {
+    margin: 0.75rem 0;
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+    display: block;
+    overflow-x: auto;
+  }
+  .response-prose th,
+  .response-prose td {
+    border: 1px solid var(--prose-border);
+    padding: 0.375rem 0.625rem;
+    text-align: left;
+  }
+  .response-prose th {
+    background: var(--prose-th-bg);
+    color: var(--prose-th-fg);
+    font-weight: 600;
+  }
+
+  .response-prose hr {
+    margin: 1.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--prose-border);
+  }
+
+  .response-prose img {
+    max-width: 100%;
+    border-radius: 0.5rem;
+  }
+}
+
+/* ------------------------------------------------------------------
+ * Agent Response UI (ARX) — the chat's agentic surfaces.
+ * Scoped by data attribute so nothing here can leak into the
+ * rest of the app. See `frontend/src/components/agent-ui/`.
+ * ------------------------------------------------------------------ */
+
+/* A soft pulse for in-progress labels (thinking, running tools). */
+@keyframes arx-shimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+.shimmer {
+  animation: arx-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Terminal block: dim the exit-marker line so pure output reads
+   as output, and give stderr-looking lines a red cast. */
+[data-terminal-output] .arx-stderr {
+  color: #f87171;
+}
+[data-terminal-block] pre::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+/* Diff view: line-number gutters are explicit spans, so no
+   hanging-indent hack is needed. */
+
+/* Code block: the language chip and copy row sit above the
+   prose-styled <pre>, so the block keeps its own chrome. */
+[data-code-block] pre {
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Thinking block: a thin amber gradient spine on the left edge
+   while the trace is open, so reasoning reads as its own lane. */
+[data-thinking-block] {
+  position: relative;
+}
+[data-thinking-block]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgb(245 158 11 / 0.55),
+    transparent
+  );
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+[data-thinking-block][open]::before,
+[data-thinking-block] > div[data-open="true"]::before {
+  opacity: 1;
+}
+
+/* Swarm board: the spine and nodes get a faint glow while any
+   agent is still running. */
+[data-swarm-board] .arx-live {
+  box-shadow: 0 0 0 1px rgb(14 165 233 / 0.25);
+}
+
+/* Respect reduced motion: every ARX animation is decorative. */
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+  }
+}
