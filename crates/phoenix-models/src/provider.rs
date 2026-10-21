@@ -27,6 +27,21 @@ pub trait ChatProvider: Send + Sync {
 
     /// Embedding vectors for the given texts, when the provider supports them.
     async fn embeddings(&self, model: &str, texts: &[String]) -> PResult<Vec<Vec<f32>>>;
+
+    /// Generate images, when the provider supports it.
+    ///
+    /// Providers without an image surface return an explicit, non-retryable error rather
+    /// than an empty result.
+    async fn generate_images(
+        &self,
+        request: &crate::images::ImageRequest,
+    ) -> PResult<crate::images::ImageResponse> {
+        let _ = request;
+        Err(PhoenixError::provider(
+            "image",
+            "this provider does not implement image generation".to_string(),
+        ))
+    }
 }
 
 /// A single usage observation, forwarded to whatever persists accounting.

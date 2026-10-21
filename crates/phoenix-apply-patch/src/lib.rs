@@ -279,6 +279,43 @@ pub fn patch_paths(patch: &str) -> Result<Vec<String>, ParseError> {
     Ok(paths)
 }
 
+/// One prepared file change: everything decided, nothing written yet.
+///
+/// The patch is applied in two phases. The *prepare* phase reads the pre-state and
+/// computes what each file would become; the *commit* phase writes. Splitting them
+/// means a patch whose later hunk does not apply — a context that does not match, a
+/// file that cannot be read — never writes the earlier hunks at all.
+#[derive(Debug, Clone, PartialEq)]
+enum Prepared {
+    Add {
+        path: String,
+        content: String,
+        overwritten: Option<String>,
+    },
+    Delete {
+        path: String,
+        content: Option<String>,
+    },
+    Update {
+        path: String,
+        move_to: Option<String>,
+        old_content: String,
+        new_content: String,
+        overwritten_move: Option<String>,
+    },
+}
+
+/// A prepared change and whether its pre-state was fully known.
+///
+/// `inexact` is true when a pre-state could not be read, so the rollback would not
+/// know what to restore. The change is still prepared — it is the *guarantee* that is
+/// lost, not the change itself.
+#[derive(Debug, Clone, PartialEq)]
+struct PreparedChange {
+    change: Prepared,
+    inexact: bool,
+}
+
 /// Apply an already-parsed patch. Callers that must inspect metadata (for example the
 /// optional environment marker) parse first and use this entry point.
 pub fn apply_parsed(
@@ -303,67 +340,119 @@ pub fn apply_parsed(
         ));
     }
 
+    // The prepare phase reads and decides; it never writes.
+    let mut prepared: Vec<PreparedChange> = Vec::with_capacity(parsed.hunks.len());
     for hunk in &parsed.hunks {
-        if let Err(error) = apply_hunk(hunk, fs, &mut applied) {
-            return Err(ApplyPatchFailure::new(error, applied));
+        match prepare_hunk(hunk, fs) {
+            Ok(entry) => {
+                if entry.inexact {
+                    applied.exact = false;
+                }
+                prepared.push(entry);
+            }
+            Err(error) => {
+                return Err(ApplyPatchFailure::new(error, applied));
+            }
+        }
+    }
+
+    // The commit phase writes. If a write fails, the changes already made are undone,
+    // so the patch either lands whole or does not land at all.
+    for (index, entry) in prepared.iter().enumerate() {
+        if let Err(error) = commit_prepared(&entry.change, fs) {
+            let undone = rollback(fs, &prepared[..index]);
+            let mut failure = AppliedPatch::new();
+            if undone.is_err() {
+                // The rollback itself failed, so what is on disk is no longer the
+                // original. The delta records what survived.
+                failure.exact = false;
+                for entry in &prepared[..index] {
+                    if let Some(recorded) = record_prepared(&entry.change) {
+                        failure.changes.push(recorded);
+                    }
+                }
+            }
+            return Err(ApplyPatchFailure::new(error, failure));
+        }
+    }
+
+    for entry in &prepared {
+        match &entry.change {
+            Prepared::Add {
+                path,
+                content,
+                overwritten,
+            } => {
+                applied.changes.push(AppliedChange::Add {
+                    path: path.clone(),
+                    content: content.clone(),
+                    overwritten: overwritten.clone(),
+                });
+                applied.added.push(path.clone());
+            }
+            Prepared::Delete { path, content } => {
+                if let Some(content) = content {
+                    applied.changes.push(AppliedChange::Delete {
+                        path: path.clone(),
+                        content: content.clone(),
+                    });
+                }
+                applied.deleted.push(path.clone());
+            }
+            Prepared::Update {
+                path,
+                move_to,
+                old_content,
+                new_content,
+                overwritten_move,
+            } => {
+                applied.changes.push(AppliedChange::Update {
+                    path: path.clone(),
+                    move_to: move_to.clone(),
+                    old_content: old_content.clone(),
+                    new_content: new_content.clone(),
+                    overwritten_move: overwritten_move.clone(),
+                });
+                applied.modified.push(path.clone());
+            }
         }
     }
     Ok(applied)
 }
 
-fn apply_hunk(
-    hunk: &Hunk,
-    fs: &dyn PatchFs,
-    applied: &mut AppliedPatch,
-) -> Result<(), ApplyPatchError> {
+/// Read the pre-state and compute the change, without writing anything.
+fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPatchError> {
     match hunk {
         Hunk::AddFile { path, contents } => {
-            let overwritten = match fs.read(path) {
-                Ok(Some(text)) => Some(text),
-                Ok(None) => None,
-                Err(_) => {
-                    applied.exact = false;
-                    None
-                }
+            let (overwritten, inexact) = match fs.read(path) {
+                Ok(Some(text)) => (Some(text), false),
+                Ok(None) => (None, false),
+                // The pre-state could not be read, so the rollback would not know what
+                // to restore.
+                Err(_) => (None, true),
             };
-            if let Err(message) = fs.write(path, contents) {
-                applied.exact = false;
-                return Err(ApplyPatchError::Write {
+            Ok(PreparedChange {
+                change: Prepared::Add {
                     path: path.clone(),
-                    message,
-                });
-            }
-            applied.changes.push(AppliedChange::Add {
-                path: path.clone(),
-                content: contents.clone(),
-                overwritten,
-            });
-            applied.added.push(path.clone());
-            Ok(())
+                    content: contents.clone(),
+                    overwritten,
+                },
+                inexact,
+            })
         }
         Hunk::DeleteFile { path } => {
-            let deleted_content = match fs.read(path) {
-                Ok(Some(text)) => Some(text),
-                Ok(None) | Err(_) => {
-                    applied.exact = false;
-                    None
-                }
+            let (content, inexact) = match fs.read(path) {
+                Ok(Some(text)) => (Some(text), false),
+                Ok(None) => (None, false),
+                Err(_) => (None, true),
             };
-            if let Err(message) = fs.remove(path) {
-                applied.exact = false;
-                return Err(ApplyPatchError::Delete {
-                    path: path.clone(),
-                    message,
-                });
-            }
-            if let Some(content) = deleted_content {
-                applied.changes.push(AppliedChange::Delete {
+            Ok(PreparedChange {
+                change: Prepared::Delete {
                     path: path.clone(),
                     content,
-                });
-            }
-            applied.deleted.push(path.clone());
-            Ok(())
+                },
+                inexact,
+            })
         }
         Hunk::UpdateFile {
             path,
@@ -390,68 +479,177 @@ fn apply_hunk(
             source.apply_replacements(&replacements);
             let new_content = source.into_contents();
 
-            match move_path {
-                Some(destination) => {
-                    let overwritten_move = match fs.read(destination) {
-                        Ok(Some(text)) => Some(text),
-                        Ok(None) => None,
-                        Err(_) => {
-                            applied.exact = false;
-                            None
-                        }
-                    };
-                    if let Err(message) = fs.write(destination, &new_content) {
-                        applied.exact = false;
-                        return Err(ApplyPatchError::Write {
-                            path: destination.clone(),
-                            message,
-                        });
-                    }
-                    // Record the destination write first; if removing the source fails the
-                    // delta keeps the destination as an add, mirroring the committed state.
-                    applied.changes.push(AppliedChange::Add {
+            let (overwritten_move, inexact) = match move_path {
+                Some(destination) => match fs.read(destination) {
+                    Ok(Some(text)) => (Some(text), false),
+                    Ok(None) => (None, false),
+                    Err(_) => (None, true),
+                },
+                None => (None, false),
+            };
+            Ok(PreparedChange {
+                change: Prepared::Update {
+                    path: path.clone(),
+                    move_to: move_path.clone(),
+                    old_content: original,
+                    new_content,
+                    overwritten_move,
+                },
+                inexact,
+            })
+        }
+    }
+}
+
+/// Write one prepared change.
+fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatchError> {
+    match change {
+        Prepared::Add { path, content, .. } => fs.write(path, content).map_err(|message| {
+            ApplyPatchError::Write {
+                path: path.clone(),
+                message,
+            }
+        }),
+        Prepared::Delete { path, .. } => fs.remove(path).map_err(|message| {
+            ApplyPatchError::Delete {
+                path: path.clone(),
+                message,
+            }
+        }),
+        Prepared::Update {
+            path,
+            move_to,
+            new_content,
+            overwritten_move,
+            ..
+        } => match move_to {
+            Some(destination) => {
+                fs.write(destination, new_content).map_err(|message| {
+                    ApplyPatchError::Write {
                         path: destination.clone(),
-                        content: new_content.clone(),
-                        overwritten: overwritten_move.clone(),
-                    });
-                    let index = applied.changes.len() - 1;
-                    if let Err(message) = fs.remove(path) {
-                        applied.exact = false;
-                        return Err(ApplyPatchError::RemoveOriginal {
-                            path: path.clone(),
-                            message,
-                        });
+                        message,
                     }
-                    applied.changes[index] = AppliedChange::Update {
+                })?;
+                if let Err(message) = fs.remove(path) {
+                    // The destination write landed but the source removal did not, so
+                    // the move is half-applied. Put the destination back: a move that
+                    // leaves a duplicate behind is worse than one that did not happen.
+                    let _ = undo_destination(fs, destination, overwritten_move);
+                    return Err(ApplyPatchError::RemoveOriginal {
                         path: path.clone(),
-                        move_to: Some(destination.clone()),
-                        old_content: original,
-                        new_content,
-                        overwritten_move,
-                    };
-                    applied.modified.push(path.clone());
-                    Ok(())
-                }
-                None => {
-                    if let Err(message) = fs.write(path, &new_content) {
-                        applied.exact = false;
-                        return Err(ApplyPatchError::Write {
-                            path: path.clone(),
-                            message,
-                        });
-                    }
-                    applied.changes.push(AppliedChange::Update {
-                        path: path.clone(),
-                        move_to: None,
-                        old_content: original,
-                        new_content,
-                        overwritten_move: None,
+                        message,
                     });
-                    applied.modified.push(path.clone());
-                    Ok(())
                 }
+                Ok(())
+            }
+            None => fs.write(path, new_content).map_err(|message| {
+                ApplyPatchError::Write {
+                    path: path.clone(),
+                    message,
+                }
+            }),
+        },
+    }
+}
+
+/// Restore a move destination to the state it was in before the move.
+fn undo_destination(
+    fs: &dyn PatchFs,
+    destination: &str,
+    overwritten_move: &Option<String>,
+) -> Result<(), String> {
+    match overwritten_move {
+        Some(previous) => fs.write(destination, previous),
+        None => {
+            // The destination did not exist before the move.
+            let _ = fs.remove(destination);
+            Ok(())
+        }
+    }
+}
+
+/// Undo the changes that were already committed.
+///
+/// The pre-state of every change was captured during the prepare phase, so this is a
+/// straight restore. The rollback is best-effort: every change is attempted even if an
+/// earlier one could not be undone, so one stuck file does not strand the rest.
+fn rollback(fs: &dyn PatchFs, committed: &[PreparedChange]) -> Result<(), String> {
+    let mut first_error: Option<String> = None;
+    for entry in committed.iter().rev() {
+        if let Err(message) = undo(fs, &entry.change) {
+            if first_error.is_none() {
+                first_error = Some(message);
             }
         }
+    }
+    match first_error {
+        Some(message) => Err(message),
+        None => Ok(()),
+    }
+}
+
+/// Undo one committed change.
+fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
+    match change {
+        Prepared::Add { path, overwritten, .. } => match overwritten {
+            Some(previous) => fs.write(path, previous),
+            None => {
+                // The file did not exist before, so it must not exist now.
+                let _ = fs.remove(path);
+                Ok(())
+            }
+        },
+        Prepared::Delete { path, content, .. } => match content {
+            Some(previous) => fs.write(path, previous),
+            None => Ok(()),
+        },
+        Prepared::Update {
+            path,
+            move_to,
+            old_content,
+            overwritten_move,
+            ..
+        } => {
+            fs.write(path, old_content)?;
+            if let Some(destination) = move_to {
+                undo_destination(fs, destination, overwritten_move)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The delta entry a prepared change would produce, for the failure report.
+fn record_prepared(change: &Prepared) -> Option<AppliedChange> {
+    match change {
+        Prepared::Add {
+            path,
+            content,
+            overwritten,
+        } => Some(AppliedChange::Add {
+            path: path.clone(),
+            content: content.clone(),
+            overwritten: overwritten.clone(),
+        }),
+        Prepared::Delete { path, content } => content.as_ref().map(|content| {
+            AppliedChange::Delete {
+                path: path.clone(),
+                content: content.clone(),
+            }
+        }),
+        Prepared::Update {
+            path,
+            move_to,
+            old_content,
+            new_content,
+            overwritten_move,
+        } => Some(AppliedChange::Update {
+            path: path.clone(),
+            move_to: move_to.clone(),
+            old_content: old_content.clone(),
+            new_content: new_content.clone(),
+            overwritten_move: overwritten_move.clone(),
+        }),
     }
 }
 
@@ -568,6 +766,11 @@ mod tests {
 
         fn contents(&self, path: &str) -> Option<String> {
             self.files.lock().unwrap().get(path).cloned()
+        }
+
+        /// Make every write to `path` fail, so the rollback path can be exercised.
+        fn fail_writes_for(&mut self, path: &str) {
+            self.failing_writes.insert(path.to_string());
         }
     }
 
@@ -750,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_failure_keeps_earlier_changes() {
+    fn a_failed_hunk_leaves_nothing_behind() {
         let fs = MemoryFs::with_files(&[("first.txt", "old\n"), ("second.txt", "content\n")]);
         let patch = concat!(
             "*** Begin Patch\n",
@@ -767,8 +970,32 @@ mod tests {
             failure.error,
             ApplyPatchError::ExpectedLinesNotFound { .. }
         ));
-        assert_eq!(fs.contents("added.txt").as_deref(), Some("ok\n"));
-        assert_eq!(failure.applied.added, vec!["added.txt"]);
+        // The patch is atomic: the hunk that could not be prepared is discovered
+        // before anything is written, so the earlier add never happened.
+        assert!(failure.applied.is_empty());
+        assert!(fs.contents("added.txt").is_none());
+        assert_eq!(fs.contents("second.txt").as_deref(), Some("content\n"));
+    }
+
+    #[test]
+    fn a_failed_write_rolls_back_the_earlier_changes() {
+        let mut fs = MemoryFs::with_files(&[("first.txt", "old\n"), ("second.txt", "content\n")]);
+        // The write of `second.txt` fails; the add of `first.txt` has already landed.
+        fs.fail_writes_for("second.txt");
+        let patch = concat!(
+            "*** Begin Patch\n",
+            "*** Add File: first.txt\n",
+            "+new\n",
+            "*** Update File: second.txt\n",
+            "@@\n",
+            "-content\n",
+            "+replaced\n",
+            "*** End Patch"
+        );
+        let failure = apply_patch(patch, &fs).unwrap_err();
+        assert!(matches!(failure.error, ApplyPatchError::Write { .. }));
+        // The rollback restored the file the add had overwritten.
+        assert_eq!(fs.contents("first.txt").as_deref(), Some("old\n"));
         assert_eq!(fs.contents("second.txt").as_deref(), Some("content\n"));
     }
 
@@ -810,7 +1037,8 @@ mod tests {
         let patch = "*** Begin Patch\n*** Delete File: ghost.txt\n*** End Patch";
         let failure = apply_patch(patch, &fs).unwrap_err();
         assert!(matches!(failure.error, ApplyPatchError::Delete { .. }));
-        assert!(!failure.applied.exact);
+        // Nothing was written, so there is no delta to distrust.
+        assert!(failure.applied.is_empty());
     }
 
     #[test]
@@ -831,7 +1059,7 @@ mod tests {
     }
 
     #[test]
-    fn failing_move_removal_keeps_the_destination_write() {
+    fn a_failed_move_removal_rolls_back_the_destination_write() {
         let mut fs = MemoryFs::with_files(&[("source.txt", "content\n")]);
         fs.failing_removes.insert("source.txt".to_string());
         let patch = concat!(
@@ -848,12 +1076,11 @@ mod tests {
             failure.error,
             ApplyPatchError::RemoveOriginal { .. }
         ));
-        assert_eq!(fs.contents("dest.txt").as_deref(), Some("content\n"));
+        // The move is undone: the source is where it was and the destination does not
+        // exist. Leaving a duplicate behind would be a half-applied move.
         assert_eq!(fs.contents("source.txt").as_deref(), Some("content\n"));
-        assert!(matches!(
-            failure.applied.changes.as_slice(),
-            [AppliedChange::Add { path, .. }] if path == "dest.txt"
-        ));
+        assert!(fs.contents("dest.txt").is_none());
+        assert!(failure.applied.changes.is_empty());
     }
 
     #[test]

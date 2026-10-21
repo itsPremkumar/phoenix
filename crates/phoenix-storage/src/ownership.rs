@@ -25,6 +25,12 @@ pub enum OwnedResource {
     Bots,
     Swarms,
     Memories,
+    /// A run. It inherits the owner of the thread it belongs to.
+    Runs,
+    /// An approval. It inherits the owner of the run it was raised against.
+    Approvals,
+    /// A scheduled automation. It inherits the owner of the account that created it.
+    Automations,
 }
 
 impl OwnedResource {
@@ -37,9 +43,25 @@ impl OwnedResource {
             OwnedResource::Bots => "bots",
             OwnedResource::Swarms => "swarms",
             OwnedResource::Memories => "memory_items",
+            OwnedResource::Runs => "runs",
+            OwnedResource::Approvals => "approvals",
+            OwnedResource::Automations => "automations",
         }
     }
 }
+
+/// Every resource family that carries an owner.
+pub const OWNED_RESOURCES: &[OwnedResource] = &[
+    OwnedResource::Threads,
+    OwnedResource::Goals,
+    OwnedResource::Tasks,
+    OwnedResource::Bots,
+    OwnedResource::Swarms,
+    OwnedResource::Memories,
+    OwnedResource::Runs,
+    OwnedResource::Approvals,
+    OwnedResource::Automations,
+];
 
 /// The result of an ownership check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,20 +154,10 @@ impl Store {
     /// Claim every legacy (pre-identity) row for the given owner.
     ///
     /// Returns the number of rows claimed per resource family.
-    pub async fn claim_legacy_rows(
-        &self,
-        owner: UserId,
-    ) -> Result<Vec<(OwnedResource, usize)>> {
+    pub async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
         let pool = self.pool.clone();
         let owner = owner.to_string();
-        let resources = [
-            OwnedResource::Threads,
-            OwnedResource::Goals,
-            OwnedResource::Tasks,
-            OwnedResource::Bots,
-            OwnedResource::Swarms,
-            OwnedResource::Memories,
-        ];
+        let resources = OWNED_RESOURCES;
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut claimed = Vec::with_capacity(resources.len());
@@ -157,7 +169,7 @@ impl Store {
                     let changed = conn
                         .execute(&sql, params![owner, LEGACY_OWNER])
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                    claimed.push((resource, changed));
+                    claimed.push((*resource, changed));
                 }
                 Ok(claimed)
             })
@@ -169,14 +181,7 @@ impl Store {
     /// Count the rows still awaiting a legacy claim.
     pub async fn count_legacy_rows(&self) -> Result<usize> {
         let pool = self.pool.clone();
-        let resources = [
-            OwnedResource::Threads,
-            OwnedResource::Goals,
-            OwnedResource::Tasks,
-            OwnedResource::Bots,
-            OwnedResource::Swarms,
-            OwnedResource::Memories,
-        ];
+        let resources = OWNED_RESOURCES;
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut total = 0usize;
@@ -191,6 +196,42 @@ impl Store {
                     total += count as usize;
                 }
                 Ok(total)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// List the ids of a resource family owned by the given owner.
+    ///
+    /// Unclaimed (legacy) rows are included, so an installation that has not been claimed yet
+    /// still shows its existing resources to the operator who owns the installation.
+    pub async fn list_owned_ids(
+        &self,
+        resource: OwnedResource,
+        owner: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let pool = self.pool.clone();
+        let table = resource.table();
+        let owner = owner.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let sql = format!(
+                    "SELECT id FROM {table}
+                     WHERE owner_id = ?1 OR owner_id IS NULL OR owner_id = ?2
+                     ORDER BY created_at ASC LIMIT ?3"
+                );
+                let mut stmt = conn
+                    .prepare(&sql)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = stmt
+                    .query_map(params![owner, LEGACY_OWNER, limit as i64], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
             })
         })
         .await

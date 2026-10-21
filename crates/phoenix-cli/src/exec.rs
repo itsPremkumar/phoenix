@@ -30,6 +30,21 @@ use crate::usage::StoreUsageSink;
 /// Run one non-interactive turn. Returns the process exit code.
 pub async fn run(args: ExecArgs) -> Result<i32> {
     reject_unsupported(&args)?;
+    // `--worktree` runs the turn in a dedicated checkout, isolated from the main tree.
+    let mut created_worktree: Option<PathBuf> = None;
+    if let Some(name) = args.worktree.as_deref() {
+        let path = crate::worktree::create_for_run(name)?;
+        created_worktree = Some(path);
+        std::env::set_current_dir(created_worktree.as_ref().expect("worktree path"))?;
+    }
+    let result = run_in_current_dir(&args).await;
+    if let Some(path) = &created_worktree {
+        let _ = std::fs::remove_dir_all(path);
+    }
+    result
+}
+
+async fn run_in_current_dir(args: &ExecArgs) -> Result<i32> {
     if let Some(dir) = &args.cd {
         let canonical = std::fs::canonicalize(dir)
             .with_context(|| format!("--cd `{}` cannot be resolved", dir.display()))?;
@@ -97,6 +112,15 @@ pub async fn run(args: ExecArgs) -> Result<i32> {
             }
         }
     }
+    if let Some(effort) = args.reasoning_effort.as_deref() {
+        let effort = effort.trim().to_ascii_lowercase();
+        if phoenix_models::ReasoningEffort::parse(&effort).is_none() {
+            bail!(
+                "`--reasoning-effort {effort}` is not valid; expected minimal, low, medium or high"
+            );
+        }
+        config.agent.reasoning_effort = Some(effort);
+    }
     apply_security_flags(&mut config, &args);
     let errors = config.validate();
     if !errors.is_empty() {
@@ -152,10 +176,49 @@ async fn dispatch(
 /// Flags that Phoenix parses for CLI compatibility but cannot honor yet must fail loudly instead
 /// of silently changing the requested behavior.
 fn reject_unsupported(args: &ExecArgs) -> Result<()> {
-    if !args.images.is_empty() {
-        bail!("image attachments are not supported yet; remove -i/--image");
-    }
     Ok(())
+}
+
+/// Load the `-i/--image` attachments as inline image parts.
+///
+/// Only image media types are accepted and each file is bounded; a non-image or an oversized
+/// file is an error rather than a silent drop.
+fn load_images(paths: &[PathBuf]) -> Result<Vec<phoenix_core::ContentPart>> {
+    const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+    let mut parts = Vec::new();
+    for path in paths {
+        let bytes = std::fs::read(path)
+            .with_context(|| format!("cannot read the image `{}`", path.display()))?;
+        if bytes.len() > MAX_IMAGE_BYTES {
+            bail!("the image `{}` is larger than 8 MiB", path.display());
+        }
+        let media_type = match path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("gif") => "image/gif",
+            Some("webp") => "image/webp",
+            other => bail!(
+                "`{}` is not a supported image type{}",
+                path.display(),
+                other
+                    .map(|kind| format!(" (`.{kind}`)"))
+                    .unwrap_or_default()
+            ),
+        };
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        parts.push(phoenix_core::ContentPart::Image {
+            media_type: media_type.to_string(),
+            url: None,
+            data_base64: Some(encoded),
+        });
+    }
+    Ok(parts)
 }
 
 /// Map Codex-style sandbox/bypass flags onto Phoenix security settings. Phoenix only ever
@@ -240,6 +303,37 @@ pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Opt
     let store = Store::new(&database)
         .with_context(|| format!("cannot open database `{}`", database.display()))?;
     Ok((store, None))
+}
+
+/// Export the run's usage as OTLP metrics when an endpoint is configured.
+///
+/// The export is best-effort: a failure is logged and the run continues.
+async fn export_metrics(config: &Config, run_id: &str, usage: &UsageTotals) {
+    let endpoint = config.observability.otlp_endpoint.trim();
+    if endpoint.is_empty() {
+        return;
+    }
+    let exporter = phoenix_observability::Exporter::new(endpoint);
+    let records = vec![
+        phoenix_observability::ExportRecord::new(
+            "phoenix.turn.input_tokens",
+            usage.input_tokens as f64,
+        )
+        .with_attribute("run", run_id),
+        phoenix_observability::ExportRecord::new(
+            "phoenix.turn.output_tokens",
+            usage.output_tokens as f64,
+        )
+        .with_attribute("run", run_id),
+        phoenix_observability::ExportRecord::new(
+            "phoenix.turn.cached_input_tokens",
+            usage.cached_input_tokens as f64,
+        )
+        .with_attribute("run", run_id),
+    ];
+    if let Err(error) = exporter.export(&records).await {
+        eprintln!("warning: {error}");
+    }
 }
 
 /// Best-effort removal of an ephemeral database. The agent's spawned stream task may still hold
@@ -542,14 +636,36 @@ async fn execute_turn(
     audit: Vec<String>,
 ) -> Result<i32> {
     let usage_sink = Arc::new(StoreUsageSink::new(store.clone()));
-    let models = phoenix_models::build_router(config, Some(usage_sink), None)
-        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
+    // The provider capture is opt-in and always redacted.
+    let capture = phoenix_models::build_capture(config);
+    let models = match capture.as_ref() {
+        Some((sink, redactor)) => phoenix_models::ModelRouter::build_with_capture(
+            config,
+            Some(usage_sink),
+            None,
+            Some((sink.clone(), redactor.clone())),
+        )
+        .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?,
+        None => phoenix_models::build_router(config, Some(usage_sink), None)
+            .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?,
+    };
     let (tools, _plugin_host, _statuses) =
         setup::build_tooling(config, store.clone(), args.ignore_rules)
             .await
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
-    let agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
+    let reviewer = setup::guardian_approval_reviewer(config, &models);
+    let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
         .with_auto_review(args.approve_for_me);
+    if let Some(reviewer) = reviewer {
+        agent = agent.with_approval_reviewer(reviewer);
+    }
+    // The editor's context is optional and untrusted; a missing or broken file is an
+    // error the operator sees, not a silent omission.
+    if let Some(path) = &args.ide_context {
+        let context =
+            crate::ide_context::read_file(path).map_err(|error| anyhow::anyhow!("{error}"))?;
+        agent = agent.with_ide_context(crate::ide_context::render(&context));
+    }
 
     let prompt = match &output_schema {
         Some(schema) => prompt_with_output_schema(prompt, schema),
@@ -560,7 +676,12 @@ async fn execute_turn(
     output.thread_started(&thread_id.to_string());
     output.turn_started();
 
-    let mut receiver = agent.execute_turn_stream(thread_id, prompt);
+    let attachments = load_images(&args.images)?;
+    let mut receiver = if attachments.is_empty() {
+        agent.execute_turn_stream(thread_id, prompt)
+    } else {
+        agent.execute_turn_stream_with_attachments(thread_id, prompt, attachments)
+    };
     let mut item_id: Option<String> = None;
     let mut streamed = String::new();
     let mut streamed_any = false;
@@ -666,6 +787,7 @@ async fn execute_turn(
             AgentStreamEvent::TurnDiff { unified_diff, .. } => {
                 output.turn_diff(&unified_diff);
             }
+            AgentStreamEvent::ContextFragments { .. } => {}
             AgentStreamEvent::Completed { message_id, run_id } => {
                 // The final assistant message is the source of truth; streamed deltas can span
                 // intermediate tool-call steps and are only a live approximation.
@@ -689,6 +811,7 @@ async fn execute_turn(
                     .await
                     .unwrap_or_default();
                 output.turn_completed(usage);
+                export_metrics(config, &run_id, &usage).await;
                 final_text = Some(text);
             }
             AgentStreamEvent::Error { message, cancelled } => {
@@ -983,6 +1106,27 @@ enum ExecItemDetails {
         error: Option<ExecErrorBody>,
         status: McpToolCallStatus,
     },
+    /// Codex's web-search item: the query and the results the model will read.
+    WebSearch {
+        query: String,
+        results: Vec<WebSearchResult>,
+        status: WebSearchStatus,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct WebSearchResult {
+    title: String,
+    url: String,
+    snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WebSearchStatus {
+    InProgress,
+    Completed,
+    Failed,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1166,6 +1310,50 @@ fn tool_item(
                 status: completion.map_or(PatchApplyStatus::InProgress, |completion| {
                     patch_apply_status(completion.status)
                 }),
+            }
+        }
+        "web_search" => {
+            let query = arguments
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let results = completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("results"))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|item| WebSearchResult {
+                            title: item
+                                .get("title")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            url: item
+                                .get("url")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            snippet: item
+                                .get("snippet")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let status = match completion {
+                None => WebSearchStatus::InProgress,
+                Some(completion) if completion.is_error => WebSearchStatus::Failed,
+                Some(_) => WebSearchStatus::Completed,
+            };
+            ExecItemDetails::WebSearch {
+                query,
+                results,
+                status,
             }
         }
         _ => {
@@ -1442,6 +1630,22 @@ impl ExecOutput {
                     self.dim_line(&format!("tool: {tool} finished"));
                 }
             },
+            ExecItemDetails::WebSearch {
+                query,
+                results,
+                status,
+            } => {
+                let failed = matches!(status, WebSearchStatus::Failed);
+                if !completed {
+                    self.dim_line(&format!("tool: web_search {query}"));
+                    return;
+                }
+                self.dim_line(&format!(
+                    "tool: web_search returned {} result(s){}",
+                    results.len(),
+                    if failed { " [failed]" } else { "" }
+                ));
+            }
         }
     }
 
@@ -1861,6 +2065,8 @@ mod tests {
             ephemeral: false,
             skip_git_repo_check: false,
             model: None,
+            reasoning_effort: None,
+            ide_context: None,
             cd: None,
             add_dirs: Vec::new(),
             profile: None,
@@ -1874,6 +2080,7 @@ mod tests {
             approve_for_me: false,
             images: Vec::new(),
             config_overrides: Vec::new(),
+            worktree: None,
             output_schema: None,
         }
     }
@@ -2012,14 +2219,42 @@ mod tests {
 
     #[test]
     fn unsupported_flags_fail_loudly() {
+        // `--image` and `-c/--config` are implemented now, so nothing is rejected outright.
         let mut args = exec_args(None, false);
         args.images.push(PathBuf::from("shot.png"));
-        assert!(reject_unsupported(&args).is_err());
+        assert!(reject_unsupported(&args).is_ok());
         let mut args = exec_args(None, false);
         args.config_overrides.push("model=x".into());
         assert!(reject_unsupported(&args).is_ok());
         // --output-schema is implemented and must no longer be rejected.
         assert!(reject_unsupported(&exec_args(None, false)).is_ok());
+    }
+
+    #[test]
+    fn image_attachments_are_loaded_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("shot.png");
+        std::fs::write(&image, [0x89, b'P', b'N', b'G']).unwrap();
+        let parts = load_images(&[image.clone()]).unwrap();
+        assert_eq!(parts.len(), 1);
+        match &parts[0] {
+            phoenix_core::ContentPart::Image {
+                media_type,
+                data_base64,
+                ..
+            } => {
+                assert_eq!(media_type, "image/png");
+                assert!(data_base64.is_some());
+            }
+            other => panic!("expected an image part, got {other:?}"),
+        }
+
+        // A non-image file is rejected instead of being dropped.
+        let text = dir.path().join("notes.txt");
+        std::fs::write(&text, "hello").unwrap();
+        assert!(load_images(&[text]).is_err());
+        // A missing file is an error too.
+        assert!(load_images(&[dir.path().join("missing.png")]).is_err());
     }
 
     #[test]

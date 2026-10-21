@@ -1,0 +1,10 @@
+# The worktree keeps its build artifacts small: the shared repository already holds a
+# large target directory, and the debug profile here does not need debuginfo or
+# incremental state to run the test suite.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

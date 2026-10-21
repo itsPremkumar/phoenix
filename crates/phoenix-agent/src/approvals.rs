@@ -27,6 +27,20 @@ pub enum ReviewDecision {
     Denied,
 }
 
+/// A reviewer that may decide an approval request.
+///
+/// The agent consults the reviewer before a call is parked for an operator: a reviewer
+/// that approves lets the call run, a reviewer that denies ends it, and only the calls the
+/// reviewer could not decide reach the operator. A reviewer that fails must deny.
+pub trait ApprovalReviewer: Send + Sync {
+    /// Review one approval request.
+    fn review(
+        &self,
+        call: &ToolCall,
+        reason: &str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ReviewDecision> + Send + '_>>;
+}
+
 /// What one session grant covers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

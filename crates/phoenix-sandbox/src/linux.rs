@@ -78,6 +78,13 @@ pub fn bwrap_args(
         }
     }
 
+    // The syscall filter is the last thing the sandbox applies: a child that cannot make
+    // a forbidden syscall dies instead of escaping the namespace.
+    if policy.seccomp {
+        out.push("--seccomp".to_string());
+        out.push("10".to_string());
+    }
+
     out.push("--".to_string());
     out.push(program.to_string());
     out.extend(args.iter().cloned());
@@ -145,6 +152,22 @@ mod tests {
         let policy = SandboxPolicy::read_only();
         let args = bwrap_args(&policy, "ls", &[]).unwrap();
         assert!(!args.iter().any(|arg| arg == "--bind"));
+    }
+
+    #[test]
+    fn the_syscall_filter_is_applied_unless_it_is_turned_off() {
+        let policy = SandboxPolicy::read_only();
+        let args = bwrap_args(&policy, "ls", &[]).unwrap();
+        let seccomp = args
+            .windows(2)
+            .find(|w| w[0] == "--seccomp")
+            .expect("the syscall filter");
+        assert_eq!(seccomp[1], "10", "the default filter set");
+
+        let mut without = policy.clone();
+        without.seccomp = false;
+        let args = bwrap_args(&without, "ls", &[]).unwrap();
+        assert!(!args.iter().any(|arg| arg == "--seccomp"));
     }
 
     #[test]

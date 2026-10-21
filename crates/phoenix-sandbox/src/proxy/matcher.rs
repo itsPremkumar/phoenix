@@ -18,6 +18,16 @@ pub struct HostMatcher {
     empty: bool,
 }
 
+impl Default for HostMatcher {
+    /// The default matcher is empty, and an empty matcher matches nothing.
+    fn default() -> Self {
+        HostMatcher {
+            regex: None,
+            empty: true,
+        }
+    }
+}
+
 impl HostMatcher {
     /// Compile `patterns`. An empty list matches nothing (default deny).
     pub fn new(patterns: &[String]) -> Result<Self, String> {
@@ -54,6 +64,40 @@ impl HostMatcher {
             return false;
         };
         regex.is_match(&normalize_host(host))
+    }
+}
+
+/// The allow and deny lists of the network policy.
+///
+/// Deny wins over allow. That ordering is the whole point of having a denylist: a
+/// host that is both allowed and denied is denied, and the operator who writes a
+/// `forbidden` network rule must never have it overridden by a broader allow.
+#[derive(Debug, Clone, Default)]
+pub struct NetworkHosts {
+    allow: HostMatcher,
+    deny: HostMatcher,
+}
+
+impl NetworkHosts {
+    /// Compile the two lists.
+    pub fn new(allowed: &[String], denied: &[String]) -> Result<Self, String> {
+        Ok(NetworkHosts {
+            allow: HostMatcher::new(allowed)?,
+            deny: HostMatcher::new(denied)?,
+        })
+    }
+
+    /// Whether `host` may be reached.
+    pub fn allows(&self, host: &str) -> bool {
+        if self.deny.allows(host) {
+            return false;
+        }
+        self.allow.allows(host)
+    }
+
+    /// Whether the deny list is empty.
+    pub fn has_no_denials(&self) -> bool {
+        self.deny.is_empty()
     }
 }
 
@@ -164,5 +208,36 @@ mod tests {
         let matcher = matcher(&["[::1]"]);
         assert!(matcher.allows("[::1]:8080"));
         assert!(matcher.allows("::1"));
+    }
+
+    #[test]
+    fn a_denial_wins_over_an_allowance() {
+        let hosts = NetworkHosts::new(
+            &["example.com".to_string(), "api.example.com".to_string()],
+            &["api.example.com".to_string()],
+        )
+        .unwrap();
+        assert!(hosts.allows("example.com"));
+        // The host is on both lists, and the denial wins.
+        assert!(!hosts.allows("api.example.com"));
+        assert!(!hosts.allows("other.example.com"));
+        assert!(!hosts.has_no_denials());
+    }
+
+    #[test]
+    fn an_empty_allowlist_denies_everything() {
+        let hosts = NetworkHosts::new(&[], &[]).unwrap();
+        assert!(!hosts.allows("example.com"));
+        assert!(hosts.has_no_denials());
+    }
+
+    #[test]
+    fn a_denial_also_covers_a_private_destination() {
+        let hosts = NetworkHosts::new(
+            &["127.0.0.1".to_string()],
+            &["127.0.0.1".to_string()],
+        )
+        .unwrap();
+        assert!(!hosts.allows("127.0.0.1"));
     }
 }

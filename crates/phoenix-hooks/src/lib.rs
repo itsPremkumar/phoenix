@@ -16,6 +16,10 @@ pub enum HookEvent {
     PreToolUse,
     PostToolUse,
     PostTurn,
+    /// Observation-only: runs before a model request is sent.
+    PreModelRequest,
+    /// Observation-only: runs after a model request completed.
+    PostModelRequest,
 }
 
 impl HookEvent {
@@ -24,7 +28,17 @@ impl HookEvent {
             HookEvent::PreToolUse => "pre_tool_use",
             HookEvent::PostToolUse => "post_tool_use",
             HookEvent::PostTurn => "post_turn",
+            HookEvent::PreModelRequest => "pre_model_request",
+            HookEvent::PostModelRequest => "post_model_request",
         }
+    }
+
+    /// Whether the event may block the action it observes.
+    ///
+    /// The model-request events are observation-only: their output is logged, never
+    /// interpreted as control flow.
+    pub fn is_blocking(self) -> bool {
+        matches!(self, HookEvent::PreToolUse)
     }
 }
 

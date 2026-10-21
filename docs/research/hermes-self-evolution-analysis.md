@@ -1,62 +1,277 @@
-# Hermes Agent Self-Evolution research
+# Hermes Agent Self-Evolution — research and analysis
 
-Audit performed 2026-10-19 against the public repository at [NousResearch/hermes-agent-self-evolution](https://github.com/NousResearch/hermes-agent-self-evolution), fetched at commit `0a929e3aa20e15cf04dc7c28492a7d41a5139125`. The shallow checkout contained 30 tracked files across `evolution/`, `tests/`, `datasets/`, `reports/`, plus `README.md`, `PLAN.md`, `pyproject.toml`, and `generate_report.py`.
+**Reference:** <https://github.com/NousResearch/hermes-agent-self-evolution>
+**Licence:** MIT, © 2026 Nous Research
+**Reviewed:** the whole tree at the time of writing — `evolution/core`, `evolution/skills`,
+`evolution/tools`, `evolution/code`, `evolution/monitor`, `evolution/prompts`, `tests/`,
+`datasets/`, `PLAN.md`, `README.md`, `pyproject.toml`.
 
-## Current Hermes Agent learning loop (latest upstream snapshot)
+This document records what the reference project *actually* does, separates that from what it
+only *plans* to do, and explains what was ported into Phoenix and what was not.
 
-The full [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) repository was cloned at commit `6e9b3e3b8852f12bf965f888213470574b72803e` on 2026-10-19. Current documented self-improvement is broader than the standalone optimizer above: an in-session `skill_manage` tool writes procedural skills from reusable workflows and corrections; post-turn background review may persist durable memories or improve a skill; the curator tracks use and patch activity, protects pinned skills, transitions stale agent-created skills, and archives them recoverably. Current docs also describe a write-approval option that stages skill changes. The curator's LLM consolidation and full background review remain substantially more complex than a filesystem manager.
+---
 
-Phoenix now ports the bounded core that fits its existing Rust runtime: an agent-visible `skill_manage` tool creates valid SKILL.md files, performs hash-checked updates, records skill use, pins skills, archives/restores them, and runs an explicit stale-skill curation pass. It only manages Phoenix-owned user and workspace skill directories. Existing `phoenix evolve` remains a separate measured optimizer with explicit approval and promotion; the library manager does not silently promote evolutionary candidates. The curator is opt-in per invocation (`skill_manage` action `curate` or `phoenix skills curate`) rather than a background scheduler. Phoenix has not yet ported Hermes's post-turn review, staged write-approval queue, LLM-driven consolidation, usage provenance classification across bundled/hub skills, snapshots/ledger rollback, or idle scheduler.
+## 1. What the reference project is
 
-## Implemented behavior versus roadmap
+Hermes Agent Self-Evolution is a Python research prototype that improves an AI agent's
+**skill files** by proposing rewrites, measuring them against an evaluation set, and keeping
+the rewrite only when it measurably wins.
 
-The README marks only Phase 1, **skill files**, as implemented. Tool-description evolution, system-prompt evolution, tool-code evolution, and the continuous monitor are explicitly planned. `evolution/tools`, `evolution/prompts`, `evolution/code`, and `evolution/monitor` contain only package initializers in the audited revision; these are not implemented optimizers.
+Its stated inspiration is DSPy's `GEPA` (Genetic-Pareto), a reflective prompt optimiser.
+The reference drives GEPA through DSPy's programmatic API; the optimisable parameter is the
+*text of a skill file*.
 
-The skill path reads a Hermes `SKILL.md`, accepts a golden dataset, synthetic cases generated through DSPy, or examples imported from Claude Code/Copilot/Hermes session formats, wraps the skill body in a DSPy `SkillModule`, and runs `dspy.GEPA` with a heuristic keyword-overlap metric. It falls back to `dspy.MIPROv2` when GEPA setup/compile raises. It then validates content size/structure, compares baseline and candidate on holdout examples, and saves artifacts/metrics. The repository README describes a PR/human-review workflow and plan discusses tests, benchmarks, caching and semantics, but the audited `evolve_skill.py` does not itself implement a Phoenix-style approval store, promotion transaction, background scheduler, reproducible registry, or rollback service. Its `ConstraintValidator.run_test_suite` runs a Python pytest command; it does not establish all the broader benchmark gates described in `PLAN.md`.
+It is **not** a general agent self-modification framework, and it is **not** a runtime. It is
+an offline optimisation script that reads skill files, writes new ones and emits a report.
 
-The source tree includes `dataset_builder.py`, `external_importers.py`, `fitness.py`, `constraints.py`, `config.py`, `skill_module.py`, `evolve_skill.py`, and four test modules (including a large importer test file). Dataset examples have train/validation/holdout splits. Fitness includes correctness, procedure-following, conciseness, and feedback; the optimizer metric is a cheap text-overlap heuristic, while an LLM judge exists separately. GEPA uses a reflective/evolutionary optimizer, but the project plan's additional candidate registry, PR builder, benchmark gate, monitoring, and deployment controls are not present as complete implementation modules in this revision.
+## 2. Implemented versus planned
 
-The included six-page Phase 1 validation PDF is dated March 9, 2026. It reports an `arxiv` skill experiment using BootstrapFewShot with three training examples and two holdout examples, reporting average score 0.391 to 0.472 (+20.7%) and one example +39.5%. It also claims a 2,550+ test suite. These are historical report claims, not independently reproduced measurements; the current checked-out `evolve_skill.py` attempts GEPA first and falls back to MIPROv2, and the checked-in self-evolution repository contains only four test modules. The report and current source describe different optimizer paths, so its score should not be taken as evidence that the current GEPA path was verified.
+This distinction matters, because most of the reference's public surface is a plan.
 
-## Architecture mapping to Phoenix
+| Phase | Scope | Status upstream | Status in Phoenix |
+| --- | --- | --- | --- |
+| 1 | Skill files (`SKILL.md`) | **Implemented** | **Implemented** (`skill` target) |
+| 2 | Tool descriptions | Planned | **Implemented** (`tool_description` target) |
+| 3 | System prompt | Planned | **Implemented** (`prompt` target) |
+| 4 | Tool *code* (via "Darwinian Evolver") | Planned, external CLI, AGPL v3 | **Not implemented**, and deliberately so — see §7 |
+| 5 | Continuous / scheduled loop | Planned | **Implemented** (`evolution_scheduler`, bounded by budgets) |
 
-| Hermes concept | Phoenix implementation | Status / difference |
-|---|---|---|
-| Skill target (`SKILL.md`) | `phoenix-skills` discovery plus `phoenix-evolution` path validation | Implemented for skills only; tool/prompt/code targets remain planned. |
-| DSPy SkillModule + GEPA | Bounded LLM reflection and candidate loop using `phoenix-models::ModelRouter` | Rust-native approximation. It is not DSPy or GEPA source and does not claim algorithmic equivalence. |
-| Synthetic/golden/session examples | Explicit JSONL dataset with fixed train/validation/holdout labels | Golden/manual datasets supported; automatic synthetic generation and private-history mining are intentionally absent. |
-| Fitness | LLM rubric judge; correctness/procedure/conciseness weighted 0.5/0.3/0.2 | Judge results are stochastic and are an estimate, not deterministic proof. |
-| Candidate selection | Pareto frontier over train quality and token consumption; holdout regression gate | Selection is measured on a fixed dataset; no confidence interval/significance test yet. |
-| Constraints | Byte cap, bounded growth, required frontmatter, immutable name/description, safe path checks | No code execution or full suite per text candidate. |
-| Output / human review | SQLite records, `phoenix evolve approve`, then separate `promote` | No automatic promotion and no network PR creation. |
-| Rollback | Pre-promotion contents retained in SQLite and `.phoenix/evolution/backups/` | Explicit rollback command with current-content hash check. |
-| Session traces / session DB | None in the optimizer | Phoenix user history is never read by this feature. User-curated datasets are required. |
-| Scheduler / UI / APIs | Foreground CLI run with Ctrl-C cancellation | Background scheduling, pause/resume, UI status events, and API routes remain gaps. |
+The upstream repository's own `PLAN.md` describes phases 2–5 as future work. The upstream
+`datasets/` directory contains only a `.gitkeep`: **no real evaluation dataset ships with
+the reference**, and the `reports/` directory holds a single PDF.
 
-| Full Hermes self-improvement capability | Phoenix implementation |
-|---|---|
-| `skill_manage` create and edit | `skill_manage` create and SHA-256-guarded full-file update; project and user roots only. |
-| Skill use telemetry | `SkillLibrary::record_use` stores count and last-use timestamp in `.phoenix-skill-library.json`. |
-| Curator pin/archive/restore | Supported; pinned skills cannot be archived and archives remain recoverable. |
-| Staleness curation | `curate` archives eligible stale skills. Review with `phoenix skills list` first; only explicitly agent-managed/adopted skills qualify. |
-| Background post-turn memory/skill review | Not ported. |
-| Staged write approval, per-mutation ledger and whole-library snapshots | Not ported. |
-| LLM consolidation and near-duplicate merging | Not ported. |
+Everything below describes the phase-1 implementation, which is the only phase that runs.
 
-## Phoenix integration findings
+## 3. The upstream algorithm
 
-Phoenix uses Rust 2021 and declares Rust 1.82. Skill discovery and `SKILL.md` parsing live in `crates/phoenix-skills`; model requests go through `phoenix-models::ModelRouter`; the CLI is `crates/phoenix-cli`; SQLite is the configured Phoenix database. The optimizer calls the same model router for candidate generation and task/judge calls. Evaluation currently treats a skill as system instructions for a model response; it does **not** run the full tool-enabled AgentRunner loop. This is a deliberate first integration limit and must be closed before claiming execution-level Phoenix benchmark parity.
+### 3.1 Configuration — `evolution/core/config.py`
 
-## Dependency and licensing decisions
+`EvolutionConfig` is a frozen dataclass. Its defaults are the reference's budget:
 
-The reference repository declares MIT. Its required Python dependencies include DSPy, OpenAI, PyYAML, Click, and Rich; test extras are pytest/pytest-asyncio. Darwinian Evolver is an optional AGPL-3.0 external CLI and its planned code-evolution phase is not included here. Phoenix does not copy Hermes source or retain Python as a runtime dependency. The new crate uses existing Phoenix Rust crates and workspace dependencies; the project license is MIT. Reference URLs and ideas are attributed here; the implementation is independently expressed in Rust.
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `iterations` | 10 | Optimisation rounds |
+| `population_size` | 5 | Candidates per round |
+| `max_skill_size` | 15 000 | Hard cap on a skill file |
+| `max_tool_desc_size` | 500 | Cap on a tool description |
+| `max_param_desc_size` | 200 | Cap on a parameter description |
+| `max_prompt_growth` | 0.2 | Largest relative growth allowed |
+| `eval_dataset_size` | 20 | Examples in the evaluation set |
+| splits | 0.5 / 0.25 / 0.25 | train / val / holdout |
+| `run_pytest` | `True` | Run the target repo's test suite as a gate |
+| `run_tblite` | `False` | Run the optional regression benchmark |
+| `tblite_regression_threshold` | 0.02 | Allowed regression for the optional benchmark |
+| models | `gpt-4.1` / `gpt-4.1-mini` | Optimiser / evaluator |
 
-## Migration plan and current gaps
+### 3.2 Constraints — `evolution/core/constraints.py`
 
-1. **Skill optimization (implemented):** add a Rust skill candidate workflow, fixed JSONL inputs, scoring, hard bounds, version records, explicit approval, promotion backup, and rollback.
-2. **Execution integration (remaining):** run candidate skills through an isolated Phoenix agent/tool loop and capture structured traces, tool outcomes, retries, and task completion. Current evaluation is model-response-only.
-3. **Dataset and evaluation quality (remaining):** add synthetic dataset generation, deterministic task-specific scorers, robust LLM judging, confidence estimates, repeated trials, validation-set tuning, and export formats.
-4. **Operations (remaining):** move long runs into Phoenix's task scheduler with status, pause/resume, multi-worker isolation, spending controls per model price, and UI/API surfaces.
-5. **Other target classes (planned):** tool descriptions and system-prompt sections require their own constrained schemas and evaluation harness. Code evolution is out of scope; never execute model-generated Rust in-process.
+`ConstraintValidator` rejects a candidate when it:
 
-See [architecture](../architecture/self-evolution.md), [migration status](../implementation/self-evolution-migration.md), and [benchmark guide](../testing/self-evolution-benchmarks.md).
+- exceeds the size cap;
+- grows more than `max_prompt_growth` relative to the baseline;
+- is empty;
+- has malformed skill frontmatter;
+- breaks the target repository's test suite (`run_pytest`).
+
+A failure is fatal: the candidate is discarded, never repaired.
+
+### 3.3 Fitness — `evolution/core/fitness.py`
+
+`FitnessScore` is three dimensions plus a penalty:
+
+- `correctness` (weight 0.5)
+- `procedure_following` (weight 0.3)
+- `conciseness` (weight 0.2)
+- a `length_penalty` that ramps from 0 at 90 % of the size cap to 0.3 at the cap;
+- `composite = max(0, raw − penalty)`.
+
+Two judges exist:
+
+- `LLMJudge` — a DSPy signature asking a model for the three dimensions and a textual
+  critique.
+- `skill_fitness_metric` — a fast, deterministic **keyword-overlap** proxy used while the
+  optimiser is searching.
+
+### 3.4 The skill module — `evolution/skills/skill_module.py`
+
+`SkillModule` exposes the skill text as a DSPy optimisable parameter and uses
+`ChainOfThought` to answer a task while following the skill. `load_skill` parses the YAML
+frontmatter and the body separately; `reassemble_skill` writes the body back while
+**preserving the original frontmatter**.
+
+### 3.5 The orchestration — `evolution/skills/evolve_skill.py`
+
+`evolve()` runs ten steps:
+
+1. Locate the skill and the dataset; `sys.exit(1)` if either is missing.
+2. Split the dataset into train / val / holdout.
+3. Measure the baseline on the holdout set.
+4. Ask GEPA (falling back to MIPROv2) for a candidate population, seeded with the failure
+   traces.
+5. Evaluate every candidate on the holdout set.
+6. Keep the best candidate that beats the baseline.
+7. Reject regressions and invalid candidates.
+8. Save `evolved_skill.md`, `baseline_skill.md` and `metrics.json` under
+   `output/<skill>/<timestamp>/`.
+9. Emit an improvement report.
+10. **Never deploy.** A failed variant is written to `evolved_FAILED.md` and the run stops.
+
+Upstream's guardrails: the full pytest suite must pass, skill ≤ 15 KB, tool description
+≤ 500 characters, no mid-conversation changes, semantic preservation, and **PR-only — never
+a direct commit**.
+
+## 4. Dependencies and licensing
+
+| Dependency | Licence | Use in Phoenix |
+| --- | --- | --- |
+| DSPy | MIT | **Not used.** The reflective loop is reimplemented directly against Phoenix's provider layer. |
+| GEPA | MIT | **Not used as a library.** Its *ideas* (population, reflection, Pareto selection) are reimplemented; see §6. |
+| "Darwinian Evolver" | **AGPL v3** | **Not used.** It is an external CLI, and AGPL is incompatible with Phoenix's distribution. |
+| `pytest` | MIT | **Not applicable.** Phoenix has no Python test suite to gate on. |
+
+Phoenix's own licence is MIT, and every dependency added for this work
+(`serde`, `serde_json`, `thiserror`, `tokio`, `tracing`, `uuid`, `sha2`, `chrono`, `base64`,
+`async-trait`) is MIT or Apache-2.0. **No new third-party dependency was introduced by the
+evolution subsystem** — it reuses `phoenix-models`, `phoenix-skills`, `phoenix-storage`,
+`phoenix-core` and `phoenix-config`, which the workspace already depended on.
+
+## 5. Mapping onto Phoenix
+
+The reference is a Python script that talks to DSPy and a filesystem. Phoenix is a Rust
+workspace with its own agent runtime, provider abstraction, storage layer and configuration.
+The port therefore keeps the *algorithm* and replaces every piece of *plumbing*.
+
+| Reference concept | Phoenix implementation |
+| --- | --- |
+| `EvolutionConfig` (dataclass) | `phoenix_evolution::config::EvolutionConfig`, fed from `phoenix_config::EvolutionSettings` (`[evolution]` in `phoenix.toml`) |
+| `ConstraintValidator` | `phoenix_evolution::constraints::ConstraintValidator` — size, growth, non-empty, skill structure, security policy, capability-grant policy |
+| `FitnessScore` | `phoenix_evolution::fitness::FitnessScore` — same weights, same length-penalty ramp, same composite |
+| `LLMJudge` (DSPy) | `phoenix_evolution::fitness::LlmJudge` — the same three dimensions through `phoenix_models::ModelRouter` |
+| `skill_fitness_metric` | `phoenix_evolution::fitness::HeuristicJudge` — deterministic keyword overlap, used for the fast search loop and for reproducible benchmarks |
+| `SkillModule` / `load_skill` / `reassemble_skill` | `phoenix_evolution::skill::{SkillDocument, find_skill, validate_skill_name}` |
+| `SkillDatasetBuilder` | `phoenix_evolution::dataset::SyntheticDatasetBuilder` plus `GoldenDataset` and `DatasetSource::SessionHistory` |
+| DSPy/GEPA optimiser call | `phoenix_evolution::generator::CandidateGenerator` (provider) and `phoenix_evolution::reflection::ReflectionEngine` |
+| `evolve()` ten-step loop | `phoenix_evolution::engine::EvolutionEngine::run` |
+| `output/<skill>/<timestamp>/metrics.json` | `phoenix_storage::evolution` tables, plus the exportable report at `GET /api/evolution/{id}/report` |
+| PR-only deployment | `phoenix_evolution::promotion::PromotionGate` + `EvolutionService::promote` (explicit approval, versioned, reversible) |
+| — (not upstream) | `phoenix_evolution::scheduler::EvolutionScheduler` — concurrency, target locking, cancellation |
+| — (not upstream) | `phoenix_evolution::registry::CandidateRegistry` — immutable, restart-survivable history |
+| — (not upstream) | `phoenix_evolution::service::EvolutionService` — the operations the HTTP API and the CLI share |
+
+## 6. GEPA: what was reproduced, and what was not
+
+**Reproduced.**
+
+- A **candidate population** per iteration (`population_size`).
+- **Version tracking**: every candidate is a numbered version with its parent recorded.
+- **Execution feedback**: the traces of every attempt are captured and stored.
+- **Reflection-guided generation**: the generator prompt carries the *failure evidence*, not
+  just the current text, so a candidate is proposed in response to a diagnosed weakness. A
+  reflection that cites no evidence is treated as ungrounded.
+- **Iterative refinement**: the loop runs for `iterations` rounds, bounded by time and
+  budget.
+- **Evaluation-based selection**: the best *valid* candidate that beats the baseline wins;
+  ties go to the earlier candidate, so a run is reproducible.
+- **Pareto selection**: `phoenix_evolution::candidate::pareto_front` implements the
+  non-dominated front over the three fitness dimensions, so a run can expose a candidate
+  that is strong on one objective and weak on another instead of hiding it behind a single
+  composite.
+- **Budgets and stopping criteria**: iterations, per-iteration and whole-run timeouts,
+  retries, token and cost ceilings, and the concurrency limit.
+- **Experiment history**: every experiment, candidate, evaluation, example, trace and
+  decision is persisted and replayable.
+
+**Not reproduced, and why.**
+
+- **GEPA's own algorithm.** Phoenix does not depend on GEPA. The upstream reference calls
+  DSPy's `GEPA` optimiser; Phoenix issues its own prompts to `phoenix_models::ModelRouter`
+  and drives the loop itself. The *behaviour* is GEPA-shaped; the *implementation* is not
+  GEPA's. **No claim of algorithmic equivalence is made**, and no differential test against
+  upstream GEPA exists.
+- **GEPA's Pareto-aware candidate merging.** Phoenix computes the Pareto front for
+  *reporting and selection* but does not merge candidates along the front the way GEPA's
+  `CandidateSelector` does.
+- **MIPROv2 fallback.** The upstream loop falls back to DSPy's MIPROv2 optimiser when GEPA
+  is unavailable. Phoenix has one generator path, so there is nothing to fall back to.
+- **DSPy's tracing, caching and persistence.** Not applicable.
+- **The upstream pytest gate.** Phoenix has no Python test suite in the target repository.
+  The equivalent gate is the constraint validator plus the regression check against the
+  holdout set, both of which are implemented.
+
+## 7. Why phase 4 (tool code evolution) is not ported
+
+The upstream plan proposes letting an external tool ("Darwinian Evolver") rewrite tool
+*implementation code*. Phoenix does not do this, for three independent reasons:
+
+1. **Licence.** Darwinian Evolver is AGPL v3. Linking or invoking it from an MIT
+   distribution is a licensing problem the operator has to solve, not the port.
+2. **Safety.** Phoenix must never execute generated code in the main process. The upstream
+   design runs the generated code in the target repository's test suite, which is a
+   different trust boundary from Phoenix's own process.
+3. **Scope.** Phoenix already has a code-editing surface (`phoenix-apply-patch`) with its own
+   review and approval flow. A second, self-modifying code path would compete with it.
+
+Phoenix's tool-description target optimises the *text* a model sees when it chooses a tool.
+That is the part of phase 2 and 3 that can be done safely, and it is implemented.
+
+## 8. Evaluation datasets
+
+The reference supports three sources, and so does Phoenix, with one deliberate difference.
+
+| Source | Upstream | Phoenix | Note |
+| --- | --- | --- | --- |
+| Synthetic | LLM-generated from the skill | `DatasetSource::Synthetic` | Provider-generated when a model is configured; a deterministic fallback otherwise. |
+| Golden | Curated set | `DatasetSource::Golden` | A JSON array of `{task_input, expected_behavior}`. |
+| Session history | Mined from transcripts | `DatasetSource::SessionHistory` | **Off by default.** Phoenix refuses to use it unless `allow_session_history = true` is set explicitly. |
+
+The difference is deliberate. Upstream mines transcripts freely; Phoenix treats private
+conversation history as sensitive data and requires an explicit authorization before it is
+used for optimization.
+
+**A property of the synthetic source that is easy to miss.** A synthetic dataset is derived
+*from the artifact under test*, so it mirrors the artifact's own wording. It therefore
+detects a candidate that *drops* content (a regression) very well, but it cannot demonstrate
+an improvement: the baseline already matches it best. To demonstrate an improvement, use a
+**golden** dataset, whose requirements are written independently of the artifact, or a
+provider-generated dataset. This is covered by the tests in
+`crates/phoenix-evolution/tests/end_to_end.rs`.
+
+## 9. Upstream guardrails and where they live in Phoenix
+
+| Upstream guardrail | Phoenix implementation | Test |
+| --- | --- | --- |
+| Skill ≤ 15 KB | `max_skill_size` | `constraints::tests::an_oversized_skill_is_rejected` |
+| Tool description ≤ 500 chars | `max_tool_desc_size` | `constraints::tests::an_oversized_skill_is_rejected` |
+| Growth ≤ 20 % | `max_growth` | `constraints::tests::a_skill_that_grows_too_much_is_rejected` |
+| Valid frontmatter | `check_skill_structure` | `constraints::tests::a_skill_without_frontmatter_is_rejected` |
+| Test suite must pass | Holdout regression check | `end_to_end::a_candidate_that_does_not_improve_is_not_promoted` |
+| Semantic preservation | The candidate is scored on the *same* dataset as the baseline | `end_to_end::a_synthetic_dataset_detects_a_candidate_that_drops_content` |
+| PR only, never a direct commit | Explicit approval, versioned promotion, reversible | `end_to_end::a_candidate_must_be_approved_before_it_can_be_promoted` |
+| Never deploy a failed variant | A failed candidate is stored as `rejected` and is never promotable | `end_to_end::a_rejected_candidate_is_never_approved` |
+| — (not upstream) | No generated code is ever executed | By construction: candidates are text, and the crate has no process-execution path |
+| — (not upstream) | A candidate may not weaken the policy | `constraints::tests::a_skill_that_weakens_the_policy_is_rejected` |
+| — (not upstream) | A candidate may not grant itself a capability | `constraints::tests::a_skill_that_grants_itself_a_capability_is_rejected` |
+
+## 10. Known differences a reader should not mistake for bugs
+
+1. **The evaluator scores a *static* artifact when no provider is configured.** With a
+   provider, the evaluation actually runs the artifact against each example and judges the
+   answer. Without one, the artifact itself is scored against the rubric. The latter keeps
+   the pipeline exercisable and reproducible offline; it is a proxy, not a task success rate.
+2. **The length penalty is measured in characters, not bytes.** The upstream limit is in
+   characters as well, but the comparison is now against Phoenix's own configured limits.
+3. **The holdout split is used for the baseline and the candidates alike.** Upstream also
+   evaluates on the holdout; Phoenix makes the same choice so the comparison is like for
+   like.
+4. **No `pytest` gate.** See §6.
+5. **No PR creation.** Phoenix's promotion writes a version into its own store. Opening a
+   pull request remains the operator's action, or can be wired to their forge.
+
+## 11. Summary
+
+The reference is a focused, well-guarded script that proves one idea: an agent's own
+instructions can be improved by a reflective loop, and the improvement must be *measured*.
+Phoenix now owns that loop natively, in Rust, with Phoenix's provider layer, Phoenix's
+storage, Phoenix's configuration and Phoenix's approval model — and it extends it with the
+parts upstream only planned: tool descriptions, system prompts, a bounded scheduler, and a
+versioned, reversible promotion path.

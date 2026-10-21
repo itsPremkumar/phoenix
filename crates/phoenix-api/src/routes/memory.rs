@@ -1,0 +1,851 @@
+//! The memory routes: the cognitive tiers, recall, consolidation and the local store.
+//!
+//! The flat local store (`memory_items`) and the cognitive tiers are two views of the same
+//! system. A recall searches the tiers and the local store; a consolidation moves episodes
+//! into facts and journals what it moved.
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use phoenix_storage::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, WorkingRow};
+
+use crate::AppState;
+
+/// The memory routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/memory/status", get(status))
+        .route("/api/memory/config", get(config))
+        .route("/api/memory/export", get(export))
+        .route("/api/memory/import", post(import))
+        .route("/api/memory/reload", post(reload))
+        .route("/api/memory/facts", get(facts))
+        .route(
+            "/api/memory/facts/{fact_id}",
+            axum::routing::patch(update_fact).delete(delete_fact),
+        )
+        .route("/api/memory/prospective", get(prospective))
+        .route(
+            "/api/memory/prospective/{item_id}/cancel",
+            post(cancel_prospective),
+        )
+        .route(
+            "/api/memory/prospective/{item_id}/complete",
+            post(complete_prospective),
+        )
+        .route("/api/memory/cognitive/overview", get(overview))
+        .route(
+            "/api/memory/cognitive/episodic",
+            get(list_episodic).post(create_episodic),
+        )
+        .route(
+            "/api/memory/cognitive/episodic/{trace_id}",
+            delete(delete_episodic),
+        )
+        .route(
+            "/api/memory/cognitive/semantic",
+            get(list_semantic).post(create_semantic),
+        )
+        .route(
+            "/api/memory/cognitive/semantic/{node_id}",
+            delete(delete_semantic),
+        )
+        .route(
+            "/api/memory/cognitive/procedural",
+            get(list_procedural).post(create_procedural),
+        )
+        .route(
+            "/api/memory/cognitive/procedural/{skill_id}",
+            delete(delete_procedural),
+        )
+        .route(
+            "/api/memory/cognitive/working",
+            get(list_working).post(set_working).delete(clear_working),
+        )
+        .route("/api/memory/cognitive/consolidate", post(consolidate))
+        .route("/api/memory/cognitive/recall", post(recall))
+        .route("/api/memory/cognitive/reconcile", post(reconcile))
+}
+
+/// Body of `POST /api/memory/cognitive/episodic`.
+#[derive(Debug, Deserialize)]
+pub struct CreateEpisodic {
+    pub content: String,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub strength: Option<f64>,
+    #[serde(default)]
+    pub trace: Option<Value>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+/// Body of `POST /api/memory/cognitive/semantic`.
+#[derive(Debug, Deserialize)]
+pub struct CreateSemantic {
+    pub content: String,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub predicate: Option<String>,
+    #[serde(default)]
+    pub object: Option<String>,
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+/// Body of `POST /api/memory/cognitive/procedural`.
+#[derive(Debug, Deserialize)]
+pub struct CreateProcedural {
+    pub skill_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub steps: Vec<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+/// Body of `POST /api/memory/cognitive/working`.
+#[derive(Debug, Deserialize)]
+pub struct SetWorking {
+    pub task_id: String,
+    pub key: String,
+    pub value: String,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+/// Body of `POST /api/memory/cognitive/consolidate`.
+#[derive(Debug, Deserialize)]
+pub struct Consolidate {
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub threshold: Option<f64>,
+}
+
+/// Body of `POST /api/memory/cognitive/recall`.
+#[derive(Debug, Deserialize)]
+pub struct Recall {
+    pub query: String,
+    #[serde(default)]
+    pub tiers: Vec<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+/// Body of `POST /api/memory/import`.
+#[derive(Debug, Deserialize)]
+pub struct Import {
+    /// The flat memory items to import.
+    #[serde(default)]
+    pub items: Vec<Value>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+/// Query for the tier listings.
+#[derive(Debug, Deserialize)]
+pub struct ScopeQuery {
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+fn scope_of(query: &ScopeQuery) -> String {
+    query
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string())
+}
+
+async fn status(State(state): State<AppState>) -> Response {
+    let scope = "workspace";
+    let overview = state
+        .store
+        .cognitive_overview(scope)
+        .await
+        .unwrap_or_default();
+    let local = state
+        .memory
+        .list(scope, 1)
+        .await
+        .map(|items| items.len())
+        .unwrap_or(0);
+    Json(json!({
+        "scope": scope,
+        "retrieval_enabled": state.config.memory.retrieval_enabled,
+        "retrieval_limit": state.config.memory.retrieval_limit,
+        "retention_days": state.config.memory.retention_days,
+        "local_items": local,
+        "tiers": overview.into_iter().map(|(tier, count)| json!({"tier": tier, "count": count}))
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn config(State(state): State<AppState>) -> Response {
+    Json(json!({
+        "retrieval_enabled": state.config.memory.retrieval_enabled,
+        "retrieval_limit": state.config.memory.retrieval_limit,
+        "context_budget_bytes": state.config.memory.context_budget_bytes,
+        "retention_days": state.config.memory.retention_days,
+        "tiers": ["episodic", "semantic", "procedural", "working", "prospective"],
+    }))
+    .into_response()
+}
+
+async fn export(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let episodes = state
+        .store
+        .list_episodic(&scope, 1000)
+        .await
+        .unwrap_or_default();
+    let semantics = state
+        .store
+        .list_semantic(&scope, 1000)
+        .await
+        .unwrap_or_default();
+    let procedures = state
+        .store
+        .list_procedural(&scope)
+        .await
+        .unwrap_or_default();
+    let working = state.store.list_working(&scope).await.unwrap_or_default();
+    let prospective = state
+        .store
+        .list_prospective(&scope)
+        .await
+        .unwrap_or_default();
+    let local = state.memory.list(&scope, 1000).await.unwrap_or_default();
+    Json(json!({
+        "scope": scope,
+        "episodic": episodes.iter().map(episodic_json).collect::<Vec<_>>(),
+        "semantic": semantics.iter().map(semantic_json).collect::<Vec<_>>(),
+        "procedural": procedures.iter().map(procedural_json).collect::<Vec<_>>(),
+        "working": working.iter().map(working_json).collect::<Vec<_>>(),
+        "prospective": prospective.iter().map(prospective_json).collect::<Vec<_>>(),
+        "local": local,
+    }))
+    .into_response()
+}
+
+async fn import(State(state): State<AppState>, Json(body): Json<Import>) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let mut imported = 0usize;
+    for item in &body.items {
+        let content = item
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if content.trim().is_empty() {
+            continue;
+        }
+        let kind = item
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("semantic");
+        let _id = phoenix_core::MemoryId::new();
+        let added = state
+            .memory
+            .add(
+                kind,
+                &scope,
+                content.to_string(),
+                None::<String>,
+                &[],
+                0.5,
+                0.5,
+            )
+            .await;
+        if added.is_ok() {
+            imported += 1;
+        }
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"imported": imported, "scope": scope})),
+    )
+        .into_response()
+}
+
+async fn reload(State(state): State<AppState>) -> Response {
+    let pruned = state.store.prune_expired_memories().await.unwrap_or(0);
+    Json(json!({"reloaded": true, "pruned": pruned})).into_response()
+}
+
+async fn facts(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let semantics = state
+        .store
+        .list_semantic(&scope, 1000)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": semantics.iter().map(semantic_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn update_fact(
+    State(state): State<AppState>,
+    Path(fact_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let new_state = body.get("state").and_then(Value::as_str).unwrap_or("");
+    if !matches!(new_state, "asserted" | "supported" | "refuted") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the state must be asserted, supported or refuted",
+        );
+    }
+    let confidence = body.get("confidence").and_then(Value::as_f64);
+    match state
+        .store
+        .update_semantic(&fact_id, new_state, confidence)
+        .await
+    {
+        Ok(true) => Json(json!({"id": fact_id, "state": new_state})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn delete_fact(State(state): State<AppState>, Path(fact_id): Path<String>) -> Response {
+    match state.store.delete_semantic(&fact_id).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn prospective(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let items = state
+        .store
+        .list_prospective(&scope)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": items.iter().map(prospective_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn cancel_prospective(
+    State(state): State<AppState>,
+    Path(item_id): Path<String>,
+) -> Response {
+    resolve_prospective(&state, &item_id, "cancelled").await
+}
+
+async fn complete_prospective(
+    State(state): State<AppState>,
+    Path(item_id): Path<String>,
+) -> Response {
+    resolve_prospective(&state, &item_id, "completed").await
+}
+
+async fn resolve_prospective(state: &AppState, item_id: &str, new_state: &str) -> Response {
+    match state.store.resolve_prospective(item_id, new_state).await {
+        Ok(true) => Json(json!({"id": item_id, "state": new_state})).into_response(),
+        Ok(false) => api_error(StatusCode::CONFLICT, "the intention is already resolved"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn overview(State(state): State<AppState>) -> Response {
+    let scope = "workspace";
+    let overview = state
+        .store
+        .cognitive_overview(scope)
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "scope": scope,
+        "tiers": overview
+            .into_iter()
+            .map(|(tier, count)| json!({"tier": tier, "count": count}))
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn list_episodic(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    let rows = state
+        .store
+        .list_episodic(&scope, limit)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": rows.iter().map(episodic_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_episodic(
+    State(state): State<AppState>,
+    Json(body): Json<CreateEpisodic>,
+) -> Response {
+    if body.content.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the content must not be empty");
+    }
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let row = EpisodicRow {
+        id: format!("mepi_{}", uuid::Uuid::now_v7().simple()),
+        scope,
+        trace: body
+            .trace
+            .as_ref()
+            .map(|trace| trace.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        content: body.content.clone(),
+        outcome: body.outcome.clone(),
+        strength: body.strength.unwrap_or(0.5).clamp(0.0, 1.0),
+        sources: "[]".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        expires_at: None,
+    };
+    if let Err(error) = state.store.insert_episodic(&row).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(episodic_json(&row))).into_response()
+}
+
+async fn delete_episodic(State(state): State<AppState>, Path(trace_id): Path<String>) -> Response {
+    match state.store.delete_episodic(&trace_id).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "episode not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_semantic(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    let rows = state
+        .store
+        .list_semantic(&scope, limit)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": rows.iter().map(semantic_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_semantic(
+    State(state): State<AppState>,
+    Json(body): Json<CreateSemantic>,
+) -> Response {
+    if body.content.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the content must not be empty");
+    }
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let row = SemanticRow {
+        id: format!("msem_{}", uuid::Uuid::now_v7().simple()),
+        scope,
+        subject: body.subject.clone().unwrap_or_else(|| "fact".into()),
+        predicate: body.predicate.clone(),
+        object: body.object.clone(),
+        content: body.content.clone(),
+        state: "asserted".into(),
+        confidence: body.confidence.unwrap_or(0.5).clamp(0.0, 1.0),
+        sources: "[]".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+    };
+    if let Err(error) = state.store.insert_semantic(&row).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(semantic_json(&row))).into_response()
+}
+
+async fn delete_semantic(State(state): State<AppState>, Path(node_id): Path<String>) -> Response {
+    match state.store.delete_semantic(&node_id).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_procedural(
+    State(state): State<AppState>,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
+    let scope = scope_of(&query);
+    let rows = state
+        .store
+        .list_procedural(&scope)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": rows.iter().map(procedural_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_procedural(
+    State(state): State<AppState>,
+    Json(body): Json<CreateProcedural>,
+) -> Response {
+    if body.skill_id.trim().is_empty() || body.title.trim().is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the skill id and title must not be empty",
+        );
+    }
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let row = ProceduralRow {
+        id: format!("mpro_{}", uuid::Uuid::now_v7().simple()),
+        scope,
+        skill_id: body.skill_id.clone(),
+        title: body.title.clone(),
+        steps: serde_json::to_string(&body.steps).unwrap_or_else(|_| "[]".into()),
+        success_count: 0,
+        failure_count: 0,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+    };
+    if let Err(error) = state.store.insert_procedural(&row).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(procedural_json(&row))).into_response()
+}
+
+async fn delete_procedural(
+    State(state): State<AppState>,
+    Path(skill_id): Path<String>,
+) -> Response {
+    let scope = "workspace";
+    let rows = state.store.list_procedural(scope).await.unwrap_or_default();
+    let Some(row) = rows.into_iter().find(|row| row.skill_id == skill_id) else {
+        return api_error(StatusCode::NOT_FOUND, "procedure not found");
+    };
+    match state.store.delete_procedural(&row.id).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "procedure not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_working(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let rows = state.store.list_working(&scope).await.unwrap_or_default();
+    Json(json!({"data": rows.iter().map(working_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn set_working(State(state): State<AppState>, Json(body): Json<SetWorking>) -> Response {
+    if body.key.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the key must not be empty");
+    }
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let id = format!("mwrk_{}", uuid::Uuid::now_v7().simple());
+    if let Err(error) = state
+        .store
+        .set_working(
+            &id,
+            &scope,
+            &body.task_id,
+            &body.key,
+            &body.value,
+            body.expires_at.as_deref(),
+        )
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let rows = state.store.list_working(&scope).await.unwrap_or_default();
+    let row = rows
+        .into_iter()
+        .find(|row| row.task_id == body.task_id && row.key == body.key)
+        .unwrap_or(WorkingRow {
+            id,
+            scope: scope.clone(),
+            task_id: body.task_id.clone(),
+            key: body.key.clone(),
+            value: body.value.clone(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            expires_at: body.expires_at.clone(),
+        });
+    (StatusCode::CREATED, Json(working_json(&row))).into_response()
+}
+
+async fn clear_working(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+    let scope = scope_of(&query);
+    let cleared = state.store.clear_working(&scope).await.unwrap_or(0);
+    Json(json!({"cleared": cleared, "scope": scope})).into_response()
+}
+
+async fn consolidate(State(state): State<AppState>, Json(body): Json<Consolidate>) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let threshold = body.threshold.unwrap_or(0.6).clamp(0.0, 1.0);
+    match state.store.consolidate(&scope, threshold).await {
+        Ok((moved, created)) => Json(json!({
+            "scope": scope,
+            "moved": moved,
+            "facts": created,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn recall(State(state): State<AppState>, Json(body): Json<Recall>) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or_else(|| "workspace".to_string());
+    let limit = body.limit.unwrap_or(20).clamp(1, 200);
+    let needle = body.query.trim().to_lowercase();
+    let requested: Vec<String> = if body.tiers.is_empty() {
+        vec![
+            "episodic".to_string(),
+            "semantic".to_string(),
+            "procedural".to_string(),
+            "working".to_string(),
+            "prospective".to_string(),
+        ]
+    } else {
+        body.tiers.clone()
+    };
+
+    let mut hits: Vec<Value> = Vec::new();
+    let mut identifiers: Vec<String> = Vec::new();
+    if needle.is_empty() {
+        return Json(json!({"hits": [], "tiers": requested})).into_response();
+    }
+    for tier in &requested {
+        match tier.as_str() {
+            "episodic" => {
+                for row in state
+                    .store
+                    .list_episodic(&scope, 500)
+                    .await
+                    .unwrap_or_default()
+                {
+                    if row.content.to_lowercase().contains(&needle) {
+                        identifiers.push(row.id.clone());
+                        hits.push(episodic_json(&row));
+                    }
+                }
+            }
+            "semantic" => {
+                for row in state
+                    .store
+                    .list_semantic(&scope, 500)
+                    .await
+                    .unwrap_or_default()
+                {
+                    if row.content.to_lowercase().contains(&needle) {
+                        identifiers.push(row.id.clone());
+                        hits.push(semantic_json(&row));
+                    }
+                }
+            }
+            "procedural" => {
+                for row in state
+                    .store
+                    .list_procedural(&scope)
+                    .await
+                    .unwrap_or_default()
+                {
+                    if row.title.to_lowercase().contains(&needle) {
+                        identifiers.push(row.id.clone());
+                        hits.push(procedural_json(&row));
+                    }
+                }
+            }
+            "working" => {
+                for row in state.store.list_working(&scope).await.unwrap_or_default() {
+                    if row.value.to_lowercase().contains(&needle) {
+                        identifiers.push(row.id.clone());
+                        hits.push(working_json(&row));
+                    }
+                }
+            }
+            "prospective" => {
+                for row in state
+                    .store
+                    .list_prospective(&scope)
+                    .await
+                    .unwrap_or_default()
+                {
+                    if row.intent.to_lowercase().contains(&needle) {
+                        identifiers.push(row.id.clone());
+                        hits.push(prospective_json(&row));
+                    }
+                }
+            }
+            _ => {}
+        }
+        if hits.len() >= limit {
+            break;
+        }
+    }
+    hits.truncate(limit);
+    let _ = state
+        .store
+        .journal_recall(&scope, &body.query, &requested, &identifiers)
+        .await;
+    Json(json!({"hits": hits, "tiers": requested, "count": identifiers.len()})).into_response()
+}
+
+async fn reconcile(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let scope = body
+        .get("scope")
+        .and_then(Value::as_str)
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or("workspace")
+        .to_string();
+    // Reconciliation drops working memory that has expired and cancels intentions whose due
+    // time has passed.
+    let working = state.store.list_working(&scope).await.unwrap_or_default();
+    let now = chrono::Utc::now().to_rfc3339();
+    let expired = working
+        .iter()
+        .filter(|row| {
+            row.expires_at
+                .as_deref()
+                .is_some_and(|at| at <= now.as_str())
+        })
+        .count();
+    let cleared = state.store.clear_working(&scope).await.unwrap_or(0);
+    let prospective = state
+        .store
+        .list_prospective(&scope)
+        .await
+        .unwrap_or_default();
+    let mut cancelled = 0usize;
+    for item in prospective {
+        if item.state != "pending" {
+            continue;
+        }
+        if item
+            .due_at
+            .as_deref()
+            .is_some_and(|due| due <= now.as_str())
+        {
+            if state
+                .store
+                .resolve_prospective(&item.id, "cancelled")
+                .await
+                .unwrap_or(false)
+            {
+                cancelled += 1;
+            }
+        }
+    }
+    Json(json!({
+        "scope": scope,
+        "expired_working": expired,
+        "cleared_working": cleared,
+        "cancelled_intentions": cancelled,
+    }))
+    .into_response()
+}
+
+fn episodic_json(row: &EpisodicRow) -> Value {
+    json!({
+        "id": row.id,
+        "scope": row.scope,
+        "tier": "episodic",
+        "content": row.content,
+        "outcome": row.outcome,
+        "strength": row.strength,
+        "trace": serde_json::from_str::<Value>(&row.trace).unwrap_or(Value::Null),
+        "sources": serde_json::from_str::<Value>(&row.sources).unwrap_or(json!([])),
+        "created_at": row.created_at,
+        "expires_at": row.expires_at,
+    })
+}
+
+fn semantic_json(row: &SemanticRow) -> Value {
+    json!({
+        "id": row.id,
+        "scope": row.scope,
+        "tier": "semantic",
+        "subject": row.subject,
+        "predicate": row.predicate,
+        "object": row.object,
+        "content": row.content,
+        "state": row.state,
+        "confidence": row.confidence,
+        "sources": serde_json::from_str::<Value>(&row.sources).unwrap_or(json!([])),
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    })
+}
+
+fn procedural_json(row: &ProceduralRow) -> Value {
+    json!({
+        "id": row.id,
+        "scope": row.scope,
+        "tier": "procedural",
+        "skill_id": row.skill_id,
+        "title": row.title,
+        "steps": serde_json::from_str::<Value>(&row.steps).unwrap_or(json!([])),
+        "success_count": row.success_count,
+        "failure_count": row.failure_count,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    })
+}
+
+fn working_json(row: &WorkingRow) -> Value {
+    json!({
+        "id": row.id,
+        "scope": row.scope,
+        "tier": "working",
+        "task_id": row.task_id,
+        "key": row.key,
+        "value": row.value,
+        "created_at": row.created_at,
+        "expires_at": row.expires_at,
+    })
+}
+
+fn prospective_json(row: &ProspectiveRow) -> Value {
+    json!({
+        "id": row.id,
+        "scope": row.scope,
+        "tier": "prospective",
+        "intent": row.intent,
+        "state": row.state,
+        "trigger": serde_json::from_str::<Value>(&row.trigger).unwrap_or(Value::Null),
+        "due_at": row.due_at,
+        "created_at": row.created_at,
+        "completed_at": row.completed_at,
+    })
+}
+
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error": message}))).into_response()
+}

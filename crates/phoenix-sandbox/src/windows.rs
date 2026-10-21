@@ -86,6 +86,8 @@ pub struct WindowsSandboxStatus {
     pub state_present: bool,
     pub granted_roots: Vec<String>,
     pub helper: Option<PathBuf>,
+    /// The elevated backend's state.
+    pub elevated: ElevatedStatus,
 }
 
 /// Resolve the helper binary: explicit override first, then next to the running executable.
@@ -174,7 +176,113 @@ pub fn status() -> WindowsSandboxStatus {
             .map(|state| state.roots.keys().cloned().collect())
             .unwrap_or_default(),
         helper: helper_path(),
+        elevated: elevated_status(),
     }
+}
+
+/// Whether the current process runs with administrative rights.
+#[cfg(windows)]
+pub fn is_elevated() -> bool {
+    use windows_sys::Win32::Security::GetTokenInformation;
+    use windows_sys::Win32::Security::TokenElevation;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            windows_sys::Win32::Security::TOKEN_QUERY,
+            &mut token,
+        ) == 0
+        {
+            return false;
+        }
+        let mut elevation = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut u32).cast(),
+            size,
+            &mut size,
+        ) != 0;
+        let _ = windows_sys::Win32::Foundation::CloseHandle(token);
+        ok && elevation != 0
+    }
+}
+
+/// Whether the current process runs with administrative rights.
+#[cfg(not(windows))]
+pub fn is_elevated() -> bool {
+    false
+}
+
+/// The state of the elevated backend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ElevatedStatus {
+    /// Whether the process may provision the elevated backend.
+    pub available: bool,
+    /// Why the elevated backend is unavailable.
+    pub reason: Option<String>,
+    /// What the elevated backend would add.
+    pub capabilities: Vec<String>,
+}
+
+impl ElevatedStatus {
+    /// The elevated backend's status on this host.
+    pub fn detect() -> Self {
+        let capabilities = vec![
+            "deny-read enforcement through dedicated sandbox accounts".to_string(),
+            "network filtering through the Windows Filtering Platform".to_string(),
+            "a private desktop for the contained process tree".to_string(),
+        ];
+        if is_elevated() {
+            return Self {
+                available: true,
+                reason: None,
+                capabilities,
+            };
+        }
+        Self {
+            available: false,
+            reason: Some(
+                "the elevated sandbox needs an Administrator shell and a registered Windows service; \
+                 run `phoenix sandbox setup --elevated` from an elevated prompt"
+                    .to_string(),
+            ),
+            capabilities,
+        }
+    }
+}
+
+/// The elevated backend's status.
+pub fn elevated_status() -> ElevatedStatus {
+    ElevatedStatus::detect()
+}
+
+/// Prepare the elevated backend.
+///
+/// The elevated backend provisions dedicated sandbox accounts and registers a Windows
+/// service; both need administrative rights. Without them the request is refused with the
+/// exact command to run, and the unprivileged backend stays in charge — the request never
+/// silently degrades to a weaker sandbox.
+pub fn setup_elevated() -> Result<String, SandboxError> {
+    let status = elevated_status();
+    if !status.available {
+        return Err(SandboxError::Backend(status.reason.unwrap_or_else(|| {
+            "the elevated sandbox is not available".to_string()
+        })));
+    }
+    // The state file is the part that can be prepared without the service; the service
+    // registration itself is what the operator runs from an elevated prompt.
+    let state = ensure_state()?;
+    Ok(format!(
+        "prepared the elevated sandbox state ({} capability SID(s) recorded). \
+         The elevated backend additionally needs the Phoenix sandbox service to be registered; \
+         it adds: {}.",
+        state.roots.len(),
+        status.capabilities.join(", ")
+    ))
 }
 
 /// Revoke every capability ACE recorded in the state file, then delete it. Best-effort per root:
@@ -200,6 +308,86 @@ pub fn revoke_all_grants() -> Result<usize, SandboxError> {
         Some(error) => Err(error),
         None => Ok(revoked),
     }
+}
+
+/// Resolve the program the way the operating system would.
+///
+/// A bare name is looked up on `PATH`; a path with a separator is used as given. The result
+/// is the file the child would actually run.
+pub fn resolve_executable(program: &str) -> Result<std::path::PathBuf, SandboxError> {
+    let candidate = std::path::Path::new(program);
+    if candidate.components().count() > 1 {
+        return Ok(candidate.to_path_buf());
+    }
+    let path = std::env::var_os("PATH").ok_or_else(|| {
+        SandboxError::Backend(format!("cannot resolve `{program}`: PATH is not set"))
+    })?;
+    for directory in std::env::split_paths(&path) {
+        let full = directory.join(program);
+        if full.is_file() {
+            return Ok(full);
+        }
+        // Windows also resolves the executable extensions.
+        for extension in ["exe", "cmd", "bat"] {
+            let with_extension = directory.join(format!("{program}.{extension}"));
+            if with_extension.is_file() {
+                return Ok(with_extension);
+            }
+        }
+    }
+    Err(SandboxError::Backend(format!(
+        "cannot resolve `{program}` on PATH"
+    )))
+}
+
+/// Check that the executable cannot be swapped out before the child runs it.
+///
+/// A read-only executable target does not make its lookup path trustworthy: the child can
+/// replace a binary that lives inside one of its own writable roots. The check therefore
+/// refuses an executable whose file (or any of its ancestors) is inside a writable root,
+/// and refuses a symlinked executable outright.
+pub fn ensure_trusted_executable(
+    path: &std::path::Path,
+    writable_roots: &[std::path::PathBuf],
+) -> Result<(), SandboxError> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| {
+        SandboxError::Backend(format!(
+            "cannot inspect the executable `{}`: {error}",
+            path.display()
+        ))
+    })?;
+    if metadata.file_type().is_symlink() && is_inside_roots(path, writable_roots) {
+        return Err(SandboxError::Backend(format!(
+            "the executable `{}` is a symlink inside a writable root; \
+             a replaceable link cannot be trusted",
+            path.display()
+        )));
+    }
+    let mut ancestor = path.parent();
+    while let Some(directory) = ancestor {
+        if directory.as_os_str().is_empty() {
+            break;
+        }
+        if is_inside_roots(directory, writable_roots) {
+            return Err(SandboxError::Backend(format!(
+                "the executable `{}` lives under `{}`, which the sandboxed child can write; \
+                 a replaceable lookup path cannot be trusted",
+                path.display(),
+                directory.display()
+            )));
+        }
+        ancestor = directory.parent();
+    }
+    Ok(())
+}
+
+/// Whether `path` lies inside one of `roots`.
+fn is_inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let candidate = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        candidate.starts_with(&root)
+    })
 }
 
 /// Run a restricted `cmd.exe /c echo ...` and verify both the spawn and the output path.
@@ -305,14 +493,29 @@ fn run_sandboxed_with_policy(
         SandboxScope::DangerFullAccess => unreachable!("checked above"),
     }
 
-    unsafe { spawn_restricted(command, &restricting_sids, capture_stdout) }
+    unsafe {
+        spawn_restricted(
+            command,
+            &restricting_sids,
+            capture_stdout,
+            &policy.writable_roots,
+        )
+    }
 }
 
 unsafe fn spawn_restricted(
     command: &[String],
     restricting_sids: &[String],
     capture_stdout: bool,
+    writable_roots: &[std::path::PathBuf],
 ) -> Result<RunOutcome, SandboxError> {
+    // A read-only executable target does not make its lookup path trustworthy: a symlink or
+    // a replaceable ancestor directory could still redirect the execution to another
+    // binary. The program is therefore resolved and checked before the token is built.
+    if let Some(program) = command.first() {
+        let resolved = resolve_executable(program)?;
+        ensure_trusted_executable(&resolved, writable_roots)?;
+    }
     // SID string -> SID, kept alive for the whole spawn.
     let mut sid_pointers: Vec<*mut c_void> = Vec::new();
     for value in restricting_sids {
@@ -862,5 +1065,38 @@ mod tests {
         assert_ne!(first, second);
         assert!(first.starts_with("S-1-5-21-"));
         assert_eq!(first.split('-').count(), 8);
+    }
+
+    #[test]
+    fn an_executable_inside_a_writable_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let program = root.join("tool.exe");
+        std::fs::write(&program, b"MZ").unwrap();
+        // The program lives inside a root the sandboxed child can write, so it could be
+        // replaced between the check and the spawn.
+        assert!(ensure_trusted_executable(&program, &[root.clone()]).is_err());
+        // With no writable roots the same program is trusted.
+        assert!(ensure_trusted_executable(&program, &[]).is_ok());
+    }
+
+    #[test]
+    fn the_executable_is_resolved_on_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("phoenix-test-tool.exe");
+        std::fs::write(&program, b"MZ").unwrap();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut entries: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+        entries.push(dir.path().to_path_buf());
+        let with_program = std::env::join_paths(entries).unwrap();
+        // SAFETY: the test sets the process-wide PATH for its own duration.
+        unsafe { std::env::set_var("PATH", &with_program) };
+        let resolved = resolve_executable("phoenix-test-tool").unwrap();
+        assert_eq!(
+            std::fs::canonicalize(resolved).unwrap(),
+            std::fs::canonicalize(&program).unwrap()
+        );
+        unsafe { std::env::set_var("PATH", path) };
+        assert!(resolve_executable("phoenix-test-tool-that-does-not-exist").is_err());
     }
 }

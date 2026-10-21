@@ -13,6 +13,7 @@ use phoenix_core::{PhoenixError, ProviderKind, Result as PResult, Usage};
 use phoenix_observability::Metrics;
 
 use crate::adapters::ProviderAdapter;
+use crate::auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 use crate::circuit::CircuitBreaker;
 use crate::provider::{ChatProvider, UsageRecord, UsageSink};
 use crate::registry::{adapter_configs, ModelRegistry};
@@ -32,6 +33,84 @@ pub struct ModelRouter {
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
     default_model: Option<String>,
+    /// The chain an auxiliary request walks.
+    auxiliary: AuxiliaryRouter,
+}
+
+impl ModelRouter {
+    /// The auxiliary router.
+    pub fn auxiliary(&self) -> &AuxiliaryRouter {
+        &self.auxiliary
+    }
+
+    /// Ask an auxiliary model, walking the chain in order.
+    ///
+    /// A side task — compaction, the approval reviewer, the goal judge — is not the
+    /// conversation. It gets its own route, so a cheap model can answer it, and a route
+    /// that fails does not fail the turn: the chain simply moves on. The main model is
+    /// the last resort, so a side task is answered even when nothing cheaper works.
+    pub async fn complete_auxiliary(
+        &self,
+        request: &crate::types::ChatRequest,
+        primary_model: Option<&str>,
+    ) -> PResult<crate::types::ChatResponse> {
+        let mut failed: Vec<String> = Vec::new();
+        for route in self.auxiliary.chain_without(primary_model, &failed) {
+            // The model this hop asks. A named provider route names its own model; the
+            // `main` pseudo-route asks for the model the caller wanted.
+            let asked_model = if route.model.is_empty() {
+                request.model.clone()
+            } else {
+                route.model.clone()
+            };
+            let adapter = match self.providers.get(&route.provider) {
+                Some(entry) => entry.adapter.clone(),
+                None if route.provider == "main" || route.provider == "fallback" => {
+                    // The pseudo-provider means "the provider that serves this model".
+                    match self.provider_for(&asked_model) {
+                        Some(adapter) => adapter,
+                        None => {
+                            failed.push(route.provider.clone());
+                            continue;
+                        }
+                    }
+                }
+                None => {
+                    // A route whose provider is not configured is skipped, not failed: the
+                    // operator's route may name a provider they have not set up yet.
+                    failed.push(route.provider.clone());
+                    continue;
+                }
+            };
+            let mut attempt = request.clone();
+            attempt.model = asked_model;
+            match adapter.complete(&attempt).await {
+                Ok(response) => return Ok(response),
+                Err(error) => {
+                    tracing::warn!(%error, provider = %route.provider, "an auxiliary route failed");
+                    failed.push(route.provider.clone());
+                }
+            }
+        }
+        Err(PhoenixError::provider(
+            "auxiliary",
+            "no auxiliary route answered".to_string(),
+        ))
+    }
+
+    /// The provider that serves a model.
+    ///
+    /// The model is looked up in the registry, so the provider that answers a model is the
+    /// one the operator configured for it.
+    fn provider_for(&self, model: &str) -> Option<Arc<dyn ChatProvider>> {
+        if model.is_empty() {
+            return None;
+        }
+        let provider_id = self.registry.providers_for(model)?;
+        self.providers
+            .get(&provider_id)
+            .map(|entry| entry.adapter.clone())
+    }
 }
 
 impl ModelRouter {
@@ -41,10 +120,36 @@ impl ModelRouter {
         usage_sink: Option<Arc<dyn UsageSink>>,
         metrics: Option<Arc<Metrics>>,
     ) -> PResult<Self> {
+        Self::build_with_capture(config, usage_sink, metrics, None)
+    }
+
+    /// Build a router that also records the provider traffic.
+    ///
+    /// The capture sink is optional and the redactor is built from the configured
+    /// credentials, so a capture never holds a credential even when the provider put one in
+    /// a header, a URL or a body.
+    pub fn build_with_capture(
+        config: &phoenix_config::Config,
+        usage_sink: Option<Arc<dyn UsageSink>>,
+        metrics: Option<Arc<Metrics>>,
+        capture: Option<(
+            Arc<dyn crate::capture::CaptureSink>,
+            phoenix_security::redact::Redactor,
+        )>,
+    ) -> PResult<Self> {
+        // The provider profiles are resolved first: a provider that names a profile takes
+        // its base URL and wire protocol from it.
+        let resolved = config
+            .resolve_providers()
+            .map_err(|error| PhoenixError::Config(error))?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
-        for cfg in adapter_configs(&config.providers) {
-            let adapter = Arc::new(ProviderAdapter::new(cfg.clone())?);
+        for cfg in adapter_configs(&resolved) {
+            let mut adapter = ProviderAdapter::new(cfg.clone())?;
+            if let Some((sink, redactor)) = capture.as_ref() {
+                adapter = adapter.with_capture(sink.clone(), redactor.clone());
+            }
+            let adapter = Arc::new(adapter);
             let id = cfg.id.clone();
             providers.insert(
                 id.clone(),
@@ -55,7 +160,7 @@ impl ModelRouter {
             );
             breakers.insert(id, CircuitBreaker::new(3, Duration::from_secs(30)));
         }
-        let registry = Arc::new(ModelRegistry::build(&config.models, &config.providers));
+        let registry = Arc::new(ModelRegistry::build(&config.models, &resolved));
         Ok(Self {
             providers: Arc::new(providers),
             registry,
@@ -63,6 +168,20 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: config.default_model.clone(),
+            auxiliary: AuxiliaryRouter::new(AuxiliaryConfig {
+                routes: config
+                    .auxiliary
+                    .routes
+                    .iter()
+                    .map(|route| AuxiliaryRoute {
+                        provider: route.provider.clone(),
+                        model: route.model.clone(),
+                        base_url: route.base_url.clone(),
+                    })
+                    .collect(),
+                free_only: config.auxiliary.free_only,
+                fallback_model: config.auxiliary.fallback_model.clone(),
+            }),
         })
     }
 
@@ -97,6 +216,7 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: None,
+            auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
         }
     }
 
@@ -110,6 +230,50 @@ impl ModelRouter {
 
     pub fn provider_count(&self) -> usize {
         self.providers.len()
+    }
+
+    /// Generate images with the provider that serves `model_id`.
+    ///
+    /// The request goes through the same registry and circuit breaker as a chat completion,
+    /// so an unknown model or an open breaker fails the same way.
+    pub async fn generate_images(
+        &self,
+        model_id: &str,
+        request: &crate::images::ImageRequest,
+    ) -> PResult<crate::images::ImageResponse> {
+        let desc = self
+            .registry
+            .get(model_id)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown model id `{model_id}`")))?
+            .clone();
+        let entry = self.providers.get(&desc.provider).ok_or_else(|| {
+            PhoenixError::Unavailable(format!("provider `{}` is not configured", desc.provider))
+        })?;
+        let breaker = self.breakers.get(&desc.provider);
+        if let Some(b) = breaker {
+            if !b.allow() {
+                return Err(PhoenixError::Unavailable(format!(
+                    "provider `{}` circuit breaker is open",
+                    desc.provider
+                )));
+            }
+        }
+        let mut upstream = request.clone();
+        upstream.model = desc.upstream_model.clone();
+        match entry.adapter.generate_images(&upstream).await {
+            Ok(response) => {
+                if let Some(b) = breaker {
+                    b.record_success();
+                }
+                Ok(response)
+            }
+            Err(error) => {
+                if let Some(b) = breaker {
+                    b.record_failure();
+                }
+                Err(error)
+            }
+        }
     }
 
     /// One non-streaming completion, with retry, backoff, breaker and fallback.

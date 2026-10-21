@@ -55,8 +55,13 @@ pub fn validate_password(password: &str) -> Result<(), PasswordError> {
 /// The salt is generated from a cryptographically secure random source.
 pub fn hash_password(password: &str) -> Result<String, PasswordError> {
     validate_password(password)?;
-    let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_PARALLELISM, None)
-        .map_err(|error| PasswordError::Hashing(error.to_string()))?;
+    let params = Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_ITERATIONS,
+        ARGON2_PARALLELISM,
+        None,
+    )
+    .map_err(|error| PasswordError::Hashing(error.to_string()))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let salt = generate_salt();
     argon2
@@ -74,14 +79,17 @@ pub fn verify_password(stored_hash: &str, password: &str) -> bool {
         Ok(parsed) => parsed,
         Err(_) => return false,
     };
-    let params = match Params::new(ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_PARALLELISM, None) {
+    let params = match Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_ITERATIONS,
+        ARGON2_PARALLELISM,
+        None,
+    ) {
         Ok(params) => params,
         Err(_) => return false,
     };
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    argon2
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok()
+    argon2.verify_password(password.as_bytes(), &parsed).is_ok()
 }
 
 fn generate_salt() -> SaltString {

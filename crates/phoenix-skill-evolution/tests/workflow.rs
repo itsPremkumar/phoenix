@@ -1,4 +1,4 @@
-use phoenix_evolution::{
+use phoenix_skill_evolution::{
     approve_candidate, promote_candidate, rollback_promotion, validate_skill_candidate,
     EvolutionRegistry, MetricScore, SkillConstraints,
 };

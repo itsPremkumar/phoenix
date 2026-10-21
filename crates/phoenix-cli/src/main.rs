@@ -3,25 +3,49 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod acp;
 mod app_server;
+mod app_server_client;
 mod apply;
+mod artifacts;
+mod audit;
+mod auth;
+mod automations;
+mod automation_runtime;
+mod backup;
+mod board;
+mod captures;
+mod checkpoint;
 mod cli;
+mod commands;
 mod doctor;
+mod effects;
 mod evolution;
 mod exec;
 mod execpolicy;
+mod failures;
+mod features;
+mod ide_context;
+mod insights;
+mod jobs;
+mod learn;
 mod login;
 mod mcp;
 mod memory;
 mod models;
+mod onboard;
+mod plugins;
+mod queue;
 mod sandbox;
 mod serve;
+mod secrets;
 mod setup;
 mod skills;
 mod threads;
 mod trace;
 mod tui;
 mod usage;
+mod watch;
 mod worktree;
 
 use clap::{CommandFactory, Parser};
@@ -49,7 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        Some(cli::Command::Doctor(args)) => match doctor::run(&args) {
+        Some(cli::Command::Doctor(args)) => match doctor::run(&args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
@@ -76,11 +100,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        Some(cli::Command::Features) => {
-            print_features();
+        Some(cli::Command::Features(args)) => {
+            features::run(args.json)?;
             Ok(())
         }
         Some(cli::Command::Sandbox(args)) => match sandbox::run(&args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Auth(args)) => match auth::run(&args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
@@ -103,13 +135,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Models(args)) => {
-            let json = matches!(
-                args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
-                    json: true
-                }))
-            );
-            match models::list(json) {
+            let (json, providers) = match &args.command {
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json })) => (*json, false),
+                Some(cli::ModelsSubcommand::Providers(cli::ModelsListArgs { json })) => {
+                    (*json, true)
+                }
+                None => (false, false),
+            };
+            let outcome = if providers {
+                models::providers(json)
+            } else {
+                models::list(json)
+            };
+            match outcome {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     eprintln!("error: {error}");
@@ -117,7 +155,98 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::AppServer) => match app_server::run() {
+        Some(cli::Command::AppServer(args)) => {
+            if args.print_startup_config {
+                match app_server::print_startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else if args.contracts {
+                match app_server::print_contracts() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else if args.client {
+                match app_server::client() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else if let Some(socket) = args.daemon.as_deref() {
+                match app_server::serve_daemon(socket).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match app_server::run() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+        Some(cli::Command::Queue(args)) => {
+            match queue::run(&args.thread_id, args.message, args.list).await {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Watch(args)) => {
+            let paths = if args.paths.is_empty() {
+                vec![std::path::PathBuf::from(".")]
+            } else {
+                args.paths.clone()
+            };
+            let interval = std::time::Duration::from_millis(args.interval_ms.clamp(100, 60_000));
+            match watch::run(&paths, interval) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Board(args)) => {
+            let result = match args.command {
+                cli::BoardSubcommand::List(a) => {
+                    board::list(a.thread.as_deref(), a.task.as_deref(), a.json).await
+                }
+                cli::BoardSubcommand::Post(a) => {
+                    board::post(
+                        a.thread.as_deref(),
+                        a.task.as_deref(),
+                        &a.topic,
+                        a.from.as_deref(),
+                        &a.content,
+                    )
+                    .await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Plugins(args)) => match plugins::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
@@ -127,6 +256,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
+                cli::McpSubcommand::Refresh(a) => mcp::refresh(a.json).await,
+                cli::McpSubcommand::Resources(a) => mcp::resources(&a.server, a.json).await,
+                cli::McpSubcommand::Serve => mcp::serve().await,
                 cli::McpSubcommand::Call(a) => {
                     mcp::call(&a.server, &a.tool, a.arguments.as_deref().unwrap_or("")).await
                 }
@@ -139,6 +271,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Checkpoint(args)) => {
+            let result = match args.command {
+                cli::CheckpointSubcommand::Create { id, message } => {
+                    checkpoint::create(&checkpoint::current_root()?, &id, &message)
+                }
+                cli::CheckpointSubcommand::List { json } => {
+                    checkpoint::list(&checkpoint::current_root()?, json)
+                }
+                cli::CheckpointSubcommand::Diff { id } => {
+                    checkpoint::diff(&checkpoint::current_root()?, &id)
+                }
+                cli::CheckpointSubcommand::Restore { id } => {
+                    checkpoint::restore(&checkpoint::current_root()?, &id)
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Failures(args)) => match failures::taxonomy(args.json) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Effects(args)) => {
+            let result = match args.command {
+                cli::EffectsSubcommand::List { json } => effects::list(json).await,
+                cli::EffectsSubcommand::Reconcile { id, verdict, note } => {
+                    effects::reconcile(&id, &verdict, note.as_deref()).await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Artifacts(args)) => match artifacts::run(&args.path, args.json).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Trace(args)) => match trace::run(&args.thread_id, args.json).await {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -155,6 +339,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })) {
                     cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
                     cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
+                    cli::ThreadsSubcommand::Archive(a) => {
+                        threads::archive(&a.thread_id, false).await
+                    }
+                    cli::ThreadsSubcommand::Unarchive(a) => {
+                        threads::archive(&a.thread_id, true).await
+                    }
+                    cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
                 };
             match result {
                 Ok(()) => Ok(()),
@@ -178,13 +369,70 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::Evolve(args)) => match evolution::run(args).await {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+        Some(cli::Command::Evolution(args)) => {
+            let result = match args.command {
+                cli::EvolutionSubcommand::List { json } => evolution::list(json).await,
+                cli::EvolutionSubcommand::Show { experiment_id } => {
+                    evolution::show(&experiment_id).await
+                }
+                cli::EvolutionSubcommand::Candidates { experiment_id } => {
+                    evolution::candidates(&experiment_id).await
+                }
+                cli::EvolutionSubcommand::Start {
+                    kind,
+                    name,
+                    dataset_source,
+                    dataset,
+                    iterations,
+                    population_size,
+                    baseline,
+                } => {
+                    evolution::start(
+                        &kind,
+                        &name,
+                        dataset_source.as_deref(),
+                        dataset.as_deref(),
+                        iterations,
+                        population_size,
+                        baseline.as_deref(),
+                    )
+                    .await
+                }
+                cli::EvolutionSubcommand::Approve {
+                    experiment_id,
+                    candidate_id,
+                    reason,
+                } => {
+                    evolution::approve(&experiment_id, candidate_id.as_deref(), reason.as_deref())
+                        .await
+                }
+                cli::EvolutionSubcommand::Promote {
+                    experiment_id,
+                    candidate_id,
+                    reason,
+                } => {
+                    evolution::promote(&experiment_id, candidate_id.as_deref(), reason.as_deref())
+                        .await
+                }
+                cli::EvolutionSubcommand::Rollback {
+                    experiment_id,
+                    version,
+                    reason,
+                } => evolution::rollback(&experiment_id, version, reason.as_deref()).await,
+                cli::EvolutionSubcommand::Report { experiment_id } => {
+                    evolution::report(&experiment_id).await
+                }
+                cli::EvolutionSubcommand::Config => evolution::config().await,
+                cli::EvolutionSubcommand::Targets => evolution::targets().await,
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
             }
-        },
+        }
         Some(cli::Command::Skills(args)) => match skills::run(args) {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -199,6 +447,97 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Learn(args)) => match learn::run(args) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Jobs(args)) => match jobs::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Insights(args)) => match insights::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Secrets(args)) => match secrets::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Audit(args)) => match audit::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Captures(args)) => match captures::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Onboard(args)) => match onboard::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Acp {
+            print_startup_config,
+        }) => {
+            if print_startup_config {
+                match acp::startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match acp::serve().await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         Some(cli::Command::Tui) => match tui::run() {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -213,101 +552,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn print_completion(args: &cli::CompletionArgs) {
     let mut command = cli::Cli::command();
     clap_complete::generate(args.shell, &mut command, "phoenix", &mut std::io::stdout());
-}
-
-/// Implemented capability flags. Statuses intentionally mirror `docs/FEATURE_PARITY_MATRIX.md`;
-/// nothing here is a parity claim.
-fn print_features() {
-    const FEATURES: &[(&str, &str, &str)] = &[
-        (
-            "serve",
-            "implemented",
-            "loopback HTTP API and browser workspace",
-        ),
-        (
-            "exec",
-            "in_progress",
-            "non-interactive turn: JSONL events incl. tool items, resume/fork/review, output-schema",
-        ),
-        (
-            "apply",
-            "implemented",
-            "apply a task's persisted turn diff with git apply --3way",
-        ),
-        (
-            "doctor",
-            "implemented",
-            "schema-versioned local diagnostics with --json",
-        ),
-        (
-            "completion",
-            "implemented",
-            "clap-generated bash/zsh/fish/powershell scripts",
-        ),
-        (
-            "providers",
-            "in_progress",
-            "OpenAI-compatible, Anthropic, Ollama; Gemini streaming pending",
-        ),
-        (
-            "tasks",
-            "in_progress",
-            "persisted goal/task DAG, leases, worker, review queue",
-        ),
-        (
-            "workforce",
-            "in_progress",
-            "bots, swarms, message plane, fleet kill switch",
-        ),
-        (
-            "tools",
-            "in_progress",
-            "jailed filesystem tools incl. apply_patch; shell gated behind explicit opt-ins; managed exec_command/write_stdin sessions (pipes or TTY)",
-        ),
-        (
-            "execpolicy",
-            "implemented",
-            "layered .rules per-command decisions for shell_exec/exec_command; hidden execpolicy check CLI",
-        ),
-        (
-            "approvals",
-            "implemented",
-            "session-scoped grants, model auto-review (--approve-for-me), escalation requests, request_permissions, multi-call batches",
-        ),
-        (
-            "interrupts",
-            "implemented",
-            "Ctrl-C cancels the active run; aborted tool outputs, declined command items, interrupted-turn markers",
-        ),
-        (
-            "memory",
-            "in_progress",
-            "scoped SQLite memory with bounded retrieval",
-        ),
-        (
-            "plugins",
-            "in_progress",
-            "statically linked plugins with grants and teardown",
-        ),
-        (
-            "mcp",
-            "not_started",
-            "protocol crates exist; no interoperable client/server",
-        ),
-        ("skills", "in_progress", "on-demand skill loader; agent-managed skill authoring, usage tracking, pinning, recoverable archive and stale-skill curation"),
-        (
-            "skill_evolution",
-            "in_progress",
-            "bounded Rust skill evaluation; approval-gated promotion and rollback",
-        ),
-        (
-            "sandbox",
-            "in_progress",
-            "OS-enforced process sandbox: restricted token on Windows, bwrap/seatbelt builders, allowlisting proxy; no elevation required",
-        ),
-    ];
-    println!("{:<12} {:<12} NOTE", "FEATURE", "STATUS");
-    for (name, status, note) in FEATURES {
-        println!("{name:<12} {status:<12} {note}");
-    }
 }

@@ -31,7 +31,7 @@ pub enum Command {
     /// Apply a task's persisted turn diff to this repository.
     Apply(ApplyArgs),
     /// List implemented capability flags.
-    Features,
+    Features(FeaturesArgs),
     /// Diagnose the local environment, configuration, database, and workspace roots.
     Doctor(DoctorArgs),
     /// Generate a shell completion script.
@@ -47,92 +47,439 @@ pub enum Command {
     Logout(LogoutArgs),
     /// Inspect the configured model catalog.
     Models(ModelsArgs),
+    /// Inspect the linked plugin catalog.
+    Plugins(PluginsArgs),
     /// Inspect and call Model Context Protocol servers.
     Mcp(McpArgs),
+    /// Read and post inter-agent board messages.
+    Board(BoardArgs),
+    /// Report workspace changes as they happen.
+    Watch(WatchArgs),
+    /// Line up the next instruction for a thread.
+    Queue(QueueArgs),
     /// Run the JSON-RPC app server over stdio.
-    AppServer,
+    AppServer(AppServerArgs),
     /// Replay persisted rollout events for a thread.
     Trace(TraceArgs),
+    /// Read the lineage of a file an agent produced.
+    Artifacts(ArtifactsArgs),
+    /// Read the side-effect journal and reconcile what it cannot explain.
+    Effects(EffectsArgs),
+    /// Show the failure taxonomy: the class of a failure and the rule that produced it.
+    Failures(FailuresArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
-    /// Evaluate, review and promote skill evolution candidates.
-    Evolve(EvolveArgs),
+    /// Take, inspect and restore git shadow checkpoints.
+    Checkpoint(CheckpointArgs),
+    /// Manage Phoenix accounts, sessions and personal access tokens.
+    Auth(AuthArgs),
+    /// Run and inspect self-evolution jobs.
+    Evolution(EvolutionArgs),
     /// Inspect and maintain the self-improving skill library.
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Back up the whole local database.
+    Backup(DatabaseBackupArgs),
+    /// Restore the whole local database from a backup.
+    Restore(DatabaseRestoreArgs),
+    /// Manage scheduled automations.
+    #[command(visible_alias = "cron")]
+    Automations(AutomationsArgs),
+    /// Inspect the recorded provider traffic.
+    Captures(CapturesArgs),
+    /// Read the durable audit stream.
+    Audit(AuditArgs),
+    /// Manage credential plans.
+    Secrets(SecretsArgs),
+    /// Detect the AI access this machine already has and write a working configuration.
+    Onboard(OnboardArgs),
+    /// Inspect the learning loop: the curator, the skill ledger and the learning graph.
+    Learn(LearnArgs),
+    /// Manage the scheduled jobs that run unattended.
+    Jobs(JobsArgs),
+    /// Summarise provider usage: tokens, cost, cache hits, latency and failures.
+    Insights(InsightsArgs),
+    /// Speak the Agent Client Protocol over stdio, for editor integrations.
+    Acp {
+        /// Print the startup configuration and exit.
+        #[arg(long)]
+        print_startup_config: bool,
+    },
     /// Run the lightweight terminal interface.
     Tui,
 }
 
+/// Arguments for `phoenix secrets`.
 #[derive(Debug, Args)]
-pub struct EvolveArgs {
+pub struct SecretsArgs {
     #[command(subcommand)]
-    pub command: EvolveSubcommand,
+    pub command: SecretsSubcommand,
 }
 
+/// The `phoenix secrets` subcommands.
 #[derive(Debug, Subcommand)]
-pub enum EvolveSubcommand {
-    /// Run a bounded optimization against a fixed JSONL evaluation dataset.
-    Run(EvolveRunArgs),
-    /// Explicitly approve a measured candidate for promotion.
-    Approve(EvolveCandidateArgs),
-    /// Install an approved candidate on disk after backup and stale-version checks.
-    Promote(EvolvePromoteArgs),
-    /// Restore the version saved before a promotion.
-    Rollback(EvolvePromoteArgs),
-    /// Inspect a run or candidate record.
-    Status(EvolveCandidateArgs),
+pub enum SecretsSubcommand {
+    /// Check a plan and report what it would change.
+    Validate {
+        /// The plan file.
+        path: PathBuf,
+    },
+    /// Apply a plan.
+    Apply {
+        /// The plan file.
+        path: PathBuf,
+        /// Remove the plaintext from the file the credential came from.
+        #[arg(long)]
+        scrub: bool,
+        /// Check the plan and report what it would change, without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Write a plan that stores one provider key in the local credential store.
+    Plan {
+        /// The provider id.
+        provider: String,
+        /// The environment variable the key comes from.
+        #[arg(long)]
+        from_env: String,
+        /// The plan file to write.
+        #[arg(long, default_value = "phoenix-secrets.plan.json")]
+        output: PathBuf,
+    },
 }
 
+/// Arguments for `phoenix audit`.
 #[derive(Debug, Args)]
-pub struct EvolveRunArgs {
+pub struct AuditArgs {
+    #[command(subcommand)]
+    pub command: AuditSubcommand,
+}
+
+/// The `phoenix audit` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AuditSubcommand {
+    /// List the recorded events, newest first.
+    List {
+        /// The largest number of events to show.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Only the events of this kind: agent_run, tool_action or message.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recorded event.
+    Show {
+        /// The event id.
+        id: String,
+    },
+}
+
+/// Arguments for `phoenix captures`.
+#[derive(Debug, Args)]
+pub struct CapturesArgs {
+    #[command(subcommand)]
+    pub command: CapturesSubcommand,
+}
+
+/// The `phoenix captures` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum CapturesSubcommand {
+    /// List the recorded exchanges.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recorded exchange.
+    Show {
+        /// The capture id.
+        id: String,
+    },
+    /// Report which transport seams are recorded.
+    Coverage,
+    /// Delete every recorded exchange.
+    Clear,
+}
+
+/// Arguments for `phoenix automations`.
+#[derive(Debug, Args)]
+pub struct AutomationsArgs {
+    #[command(subcommand)]
+    pub command: AutomationsSubcommand,
+}
+
+/// The `phoenix automations` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AutomationsSubcommand {
+    /// List the scheduled automations.
+    List {
+        /// Include disabled automations.
+        #[arg(long)]
+        all: bool,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a scheduled automation.
+    Add(AutomationAddArgs),
+    /// Show one automation.
+    Show {
+        /// The automation id.
+        id: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable a disabled automation.
+    Enable {
+        /// The automation id.
+        id: String,
+    },
+    /// Disable an automation without deleting it.
+    Disable {
+        /// The automation id.
+        id: String,
+    },
+    /// Delete an automation and its run history.
+    Remove {
+        /// The automation id.
+        id: String,
+    },
+    /// Run an automation now, regardless of its schedule.
+    Run {
+        /// The automation id.
+        id: String,
+    },
+    /// Show the recorded runs of an automation.
+    Runs {
+        /// The automation id.
+        id: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Arguments for `phoenix automations add`.
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("schedule").required(true).multiple(false))]
+#[command(group = clap::ArgGroup::new("payload").required(true).multiple(false))]
+pub struct AutomationAddArgs {
+    /// The operator-facing name.
     #[arg(long)]
-    pub skill_root: PathBuf,
+    pub name: String,
+    /// A cron expression, evaluated in UTC.
+    #[arg(long, group = "schedule")]
+    pub cron: Option<String>,
+    /// A one-shot timestamp, RFC 3339, or a relative duration such as `20m`.
+    #[arg(long, group = "schedule")]
+    pub at: Option<String>,
+    /// A fixed interval such as `10m`, `1h` or `1d`.
+    #[arg(long, group = "schedule")]
+    pub every: Option<String>,
+    /// The text of a system event.
+    #[arg(long, group = "payload")]
+    pub system_event: Option<String>,
+    /// The prompt of a model-backed turn.
+    #[arg(long, group = "payload")]
+    pub message: Option<String>,
+    /// A command to run, as separate argv entries.
+    #[arg(long, num_args = 1.., group = "payload")]
+    pub command: Vec<String>,
+    /// Where the work happens: `main`, `isolated` or `custom`.
+    #[arg(long, default_value = "isolated")]
+    pub session: String,
+    /// The thread a `main` or `custom` automation is bound to.
     #[arg(long)]
-    pub skill: String,
-    #[arg(long)]
-    pub dataset: PathBuf,
+    pub thread: Option<String>,
+    /// The tools the automation may use.
+    #[arg(long, value_delimiter = ',')]
+    pub tools: Vec<String>,
+    /// The model override for a model-backed turn.
     #[arg(long)]
     pub model: Option<String>,
+    /// Keep a one-shot automation after a successful run.
     #[arg(long)]
-    pub judge_model: Option<String>,
-    #[arg(long, default_value_t = 3)]
-    pub iterations: usize,
-    #[arg(long, default_value_t = 2)]
-    pub candidates_per_iteration: usize,
-    #[arg(long, default_value_t = 20)]
-    pub max_examples: usize,
-    #[arg(long, default_value_t = 80_000)]
-    pub max_tokens: u64,
-    #[arg(long, default_value_t = 5.0)]
-    pub max_cost_usd: f64,
-    #[arg(long, default_value_t = 90)]
-    pub timeout_seconds: u64,
-    #[arg(long, default_value_t = 2)]
-    pub max_concurrency: usize,
-    #[arg(long, default_value_t = 3)]
-    pub repeats: usize,
-    #[arg(long, default_value_t = 0.01)]
-    pub min_holdout_improvement: f64,
-    #[arg(long, default_value_t = 15_000)]
-    pub max_skill_bytes: usize,
-    #[arg(long, default_value_t = 0.20)]
-    pub max_growth_ratio: f64,
+    pub keep_after_run: bool,
 }
 
+/// Arguments for `phoenix onboard`.
 #[derive(Debug, Args)]
-pub struct EvolveCandidateArgs {
-    pub id: String,
+pub struct OnboardArgs {
+    /// Write the configuration even when a configuration already exists.
+    #[arg(long)]
+    pub force: bool,
+    /// Only report what was found; do not write a configuration.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// The configuration file to write.
+    #[arg(long, default_value = "phoenix.toml")]
+    pub output: PathBuf,
+    /// Skip the live verification of the chosen model.
+    #[arg(long)]
+    pub no_verify: bool,
+    /// Walk through the setup one question at a time.
+    #[arg(long)]
+    pub wizard: bool,
 }
 
+/// Arguments for `phoenix evolution`.
 #[derive(Debug, Args)]
-pub struct EvolvePromoteArgs {
-    pub id: String,
+pub struct EvolutionArgs {
+    #[command(subcommand)]
+    pub command: EvolutionSubcommand,
+}
+
+/// The `phoenix evolution` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum EvolutionSubcommand {
+    /// List the evolution experiments.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one experiment.
+    Show {
+        /// The experiment's id.
+        experiment_id: String,
+    },
+    /// Show an experiment's candidates.
+    Candidates {
+        /// The experiment's id.
+        experiment_id: String,
+    },
+    /// Start an evolution run.
+    Start {
+        /// What to optimise: `skill`, `prompt` or `tool_description`.
+        #[arg(long, default_value = "skill")]
+        kind: String,
+        /// The artifact's name, such as a skill's name.
+        #[arg(long)]
+        name: String,
+        /// Where the evaluation examples come from: `synthetic` or `golden`.
+        #[arg(long)]
+        dataset_source: Option<String>,
+        /// A JSON file of golden evaluation examples.
+        #[arg(long)]
+        dataset: Option<String>,
+        /// How many iterations to run.
+        #[arg(long)]
+        iterations: Option<usize>,
+        /// How many candidates to generate per iteration.
+        #[arg(long)]
+        population_size: Option<usize>,
+        /// The current text of a prompt or tool-description target.
+        #[arg(long)]
+        baseline: Option<String>,
+    },
+    /// Approve a candidate.
+    Approve {
+        /// The experiment's id.
+        experiment_id: String,
+        /// The candidate to approve. The best candidate is used when omitted.
+        #[arg(long)]
+        candidate_id: Option<String>,
+        /// A note recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Promote an approved candidate.
+    Promote {
+        /// The experiment's id.
+        experiment_id: String,
+        /// The candidate to promote. The approved candidate is used when omitted.
+        #[arg(long)]
+        candidate_id: Option<String>,
+        /// A note recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Restore a previous version of a target.
+    Rollback {
+        /// The experiment's id.
+        experiment_id: String,
+        /// The version to restore. The previous version is used when omitted.
+        #[arg(long)]
+        version: Option<i64>,
+        /// A note recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Export an experiment's JSON report.
+    Report {
+        /// The experiment's id.
+        experiment_id: String,
+    },
+    /// Show the configured bounds.
+    Config,
+    /// List the artifacts that can be optimised.
+    Targets,
+}
+
+/// Arguments for `phoenix auth`.
+#[derive(Debug, Args)]
+pub struct AuthArgs {
+    #[command(subcommand)]
+    pub command: AuthSubcommand,
+    /// Account email. Read from the terminal when omitted.
+    #[arg(long, global = true)]
+    pub email: Option<String>,
+    /// Account password. Read from the terminal when omitted.
+    #[arg(long, global = true)]
+    pub password: Option<String>,
+    /// Display name for a newly created account.
+    #[arg(long, global = true)]
+    pub display_name: Option<String>,
+}
+
+/// The `phoenix auth` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum AuthSubcommand {
+    /// Show the authentication state and the registered accounts.
+    Status,
+    /// Create the first owner account.
+    Init,
+    /// Sign in and store the session locally.
+    Login,
+    /// Revoke the stored session and sign out.
+    Logout,
+    /// Issue a personal access token for the signed-in account.
+    Token(AuthTokenArgs),
+    /// List the signed-in account's personal access tokens.
+    Tokens,
+    /// Revoke a personal access token.
+    Revoke(AuthRevokeArgs),
+    /// Show the signed-in account.
+    Whoami,
+}
+
+/// Arguments for `phoenix auth token`.
+#[derive(Debug, Args)]
+pub struct AuthTokenArgs {
+    /// A label for the token.
     #[arg(long)]
-    pub skill_root: PathBuf,
+    pub name: Option<String>,
+    /// Restrict the token to a permission scope, e.g. `threads:read`.
+    #[arg(long = "scope")]
+    pub scope: Vec<String>,
+    /// Expire the token after this many days.
+    #[arg(long)]
+    pub expires_in_days: Option<i64>,
+}
+
+/// Arguments for `phoenix auth revoke`.
+#[derive(Debug, Args)]
+pub struct AuthRevokeArgs {
+    /// The token identifier to revoke.
+    #[arg(value_name = "TOKEN_ID")]
+    pub token_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -158,6 +505,246 @@ pub enum MemorySubcommand {
     Approve(MemoryProposalArgs),
     /// Reject a pending proposal.
     Reject(MemoryProposalArgs),
+    /// List the live memory records of a scope.
+    List(MemoryListArgs),
+    /// Search the memories with hybrid retrieval.
+    Recall(MemoryRecallArgs),
+    /// Print the memory taxonomy: every type Phoenix supports and its policy.
+    Types,
+    /// Print the live record count of every memory type in a scope.
+    Overview(MemoryScopeArgs),
+    /// Record or read user preferences.
+    #[command(subcommand)]
+    Preferences(MemoryPreferenceSubcommand),
+    /// Print the knowledge-graph edges of a record.
+    Graph(MemoryIdArgs),
+    /// Print the detected contradictions in a scope.
+    Conflicts(MemoryScopeArgs),
+    /// Resolve a contradiction by keeping one record and refuting the other.
+    ResolveConflict(MemoryResolveArgs),
+    /// Run one consolidation pass over a scope.
+    Consolidate(MemoryScopeArgs),
+    /// Export the memory of a scope as JSON, for backup or migration.
+    Export(MemoryScopeArgs),
+    /// Import memory records from a JSON export.
+    Import(MemoryImportArgs),
+    /// Write a checksummed backup of a scope to a file.
+    Backup(MemoryBackupArgs),
+    /// Restore a scope from a checksummed backup file.
+    Restore(MemoryRestoreArgs),
+    /// Measure the retrieval quality, latency and storage cost of the memory store.
+    Benchmark(MemoryBenchmarkArgs),
+    /// Record that a memory was used, which resets its decay.
+    Reinforce(MemoryIdArgs),
+    /// Record the outcome of following a procedure.
+    Outcome(MemoryOutcomeArgs),
+    /// Compress a thread's turns into a summary memory.
+    Summarize(MemorySummarizeArgs),
+    /// Show how much of each memory's salience has faded.
+    Decay(MemoryScopeArgs),
+    /// Report the health of the memory subsystem: what it captured, what it forgot and
+    /// what is broken.
+    Health(MemoryScopeArgs),
+    /// Plan a consolidation and review it before anything is changed.
+    Plan(MemoryScopeArgs),
+    /// List the consolidation proposals waiting for a decision.
+    Proposals(MemoryScopeArgs),
+    /// Apply or refuse a consolidation proposal.
+    Decide(MemoryDecideArgs),
+    /// Run the dreaming pass: discover the relations the memory already implies.
+    Dream(MemoryScopeArgs),
+}
+
+/// The arguments of a database backup or restore.
+#[derive(Debug, Args)]
+pub struct DatabaseBackupArgs {
+    /// The file to write the backup to. The snapshot is written next to it.
+    pub path: String,
+}
+
+/// The arguments of a database restore.
+#[derive(Debug, Args)]
+pub struct DatabaseRestoreArgs {
+    /// The backup to restore. The manifest is read next to it.
+    pub path: String,
+}
+
+/// The arguments of a consolidation decision.
+#[derive(Debug, Args)]
+pub struct MemoryDecideArgs {
+    /// The proposal to decide.
+    pub id: String,
+    /// `apply` carries the plan out; `reject` refuses it.
+    #[arg(long, default_value = "apply")]
+    pub action: String,
+    /// Why the operator accepted or refused it.
+    #[arg(long)]
+    pub note: Option<String>,
+}
+
+/// The arguments of a backup.
+#[derive(Debug, Args)]
+pub struct MemoryBackupArgs {
+    /// The file to write the backup to. Use `-` for standard output.
+    pub path: String,
+    /// The scope to back up.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of a restore.
+#[derive(Debug, Args)]
+pub struct MemoryRestoreArgs {
+    /// The backup file to read. Use `-` for standard input.
+    pub path: String,
+    /// The scope to restore into. Defaults to the scope in the backup.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of the retrieval benchmark.
+#[derive(Debug, Args)]
+pub struct MemoryBenchmarkArgs {
+    /// How many records the synthetic corpus holds.
+    #[arg(long, default_value_t = 200)]
+    pub records: usize,
+    /// How many topics the corpus is divided into.
+    #[arg(long, default_value_t = 20)]
+    pub topics: usize,
+    /// How many queries to run.
+    #[arg(long, default_value_t = 40)]
+    pub queries: usize,
+    /// The depth the recall metrics are measured at.
+    #[arg(long, default_value_t = 10)]
+    pub top_k: usize,
+    /// Whether the corpus is removed when the benchmark finishes.
+    #[arg(long, default_value_t = true)]
+    pub cleanup: bool,
+    /// Whether the full per-query detail is printed.
+    #[arg(long)]
+    pub verbose: bool,
+}
+
+/// The arguments of a procedure outcome.
+#[derive(Debug, Args)]
+pub struct MemoryOutcomeArgs {
+    /// The procedure record.
+    pub id: String,
+    /// Whether the procedure worked.
+    #[arg(long)]
+    pub success: bool,
+}
+
+/// The arguments of a thread summary.
+#[derive(Debug, Args)]
+pub struct MemorySummarizeArgs {
+    /// The thread to summarize.
+    pub thread_id: String,
+    /// The scope the summary belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// How many of the thread's most recent turns to cover.
+    #[arg(long, default_value_t = 40)]
+    pub turns: usize,
+}
+
+/// The scope and type a listing covers.
+#[derive(Debug, Args)]
+pub struct MemoryListArgs {
+    /// The scope to list. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// Restrict the listing to one memory type.
+    #[arg(long)]
+    pub memory_type: Option<String>,
+    /// The maximum number of records to print.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+}
+
+/// The scope a command acts on.
+#[derive(Debug, Args)]
+pub struct MemoryScopeArgs {
+    /// The scope to act on. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of a hybrid recall.
+#[derive(Debug, Args)]
+pub struct MemoryRecallArgs {
+    /// The text to search for.
+    pub query: String,
+    /// The scope to search. Defaults to the configured scope.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// Restrict the recall to one memory type.
+    #[arg(long)]
+    pub memory_type: Option<String>,
+    /// The maximum number of hits to print.
+    #[arg(long, default_value_t = 10)]
+    pub limit: usize,
+}
+
+/// Identifies one memory record by id.
+#[derive(Debug, Args)]
+pub struct MemoryIdArgs {
+    pub id: String,
+}
+
+/// The arguments of a conflict resolution.
+#[derive(Debug, Args)]
+pub struct MemoryResolveArgs {
+    /// The conflict id.
+    pub id: String,
+    /// The record that survives.
+    #[arg(long)]
+    pub keep: String,
+    /// The record that is refuted.
+    #[arg(long)]
+    pub refute: String,
+    /// Why the conflict was resolved.
+    #[arg(long)]
+    pub resolution: Option<String>,
+}
+
+/// The arguments of a memory import.
+#[derive(Debug, Args)]
+pub struct MemoryImportArgs {
+    /// The JSON file to import. Use `-` for standard input.
+    pub path: String,
+    /// The scope the imported records belong to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The preference commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryPreferenceSubcommand {
+    /// List the preferences of a scope.
+    List(MemoryScopeArgs),
+    /// Record a preference.
+    Set(MemoryPreferenceSetArgs),
+    /// Withdraw a preference.
+    Remove(MemoryIdArgs),
+}
+
+/// The arguments of a preference write.
+#[derive(Debug, Args)]
+pub struct MemoryPreferenceSetArgs {
+    /// The preference key, e.g. `response_style`.
+    pub key: String,
+    /// The preference value.
+    pub value: String,
+    /// Who the preference is about. Defaults to `user`.
+    #[arg(long, default_value = "user")]
+    pub subject: String,
+    /// The scope the preference belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+    /// How sensitive the preference is: public, normal, private or secret.
+    #[arg(long, default_value = "normal")]
+    pub sensitivity: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -188,6 +775,111 @@ pub enum SkillsSubcommand {
 }
 
 #[derive(Debug, Args)]
+pub struct JobsArgs {
+    #[command(subcommand)]
+    pub command: JobsSubcommand,
+}
+
+#[derive(Debug, Args)]
+pub struct InsightsArgs {
+    /// Only include calls attributed to this run.
+    #[arg(long)]
+    pub run: Option<String>,
+    /// How many recent journal rows to include (1-500).
+    #[arg(long, default_value_t = 200)]
+    pub limit: usize,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum JobsSubcommand {
+    /// List the scheduled jobs.
+    List,
+    /// Show one job in full.
+    Show {
+        /// The job's id.
+        id: String,
+    },
+    /// Create a scheduled job.
+    Add {
+        /// The job's name.
+        #[arg(long)]
+        name: Option<String>,
+        /// What the job should do when it fires.
+        #[arg(long)]
+        prompt: String,
+        /// When the job should fire: a duration, an every-phrase, a cron expression or an
+        /// instant.
+        #[arg(long)]
+        schedule: String,
+    },
+    /// Stop a job from firing.
+    Pause {
+        /// The job's id.
+        id: String,
+    },
+    /// Let a paused job fire again.
+    Resume {
+        /// The job's id.
+        id: String,
+    },
+    /// Delete a job and its history.
+    Remove {
+        /// The job's id.
+        id: String,
+    },
+    /// List a job's past occurrences.
+    Runs {
+        /// The job's id.
+        id: String,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct LearnArgs {
+    #[command(subcommand)]
+    pub command: LearnSubcommand,
+    /// Include this workspace's .phoenix/skills directory alongside user skills.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LearnSubcommand {
+    /// Report whether a curator pass is due, and when it last ran.
+    CuratorStatus,
+    /// Run a curator pass now: back up the library, then archive what has gone stale.
+    CuratorRun {
+        /// Archive a skill after this many days without use. Zero archives everything that
+        /// is agent-managed and unpinned.
+        #[arg(long)]
+        stale_days: Option<i64>,
+    },
+    /// List the curator's backups, newest first.
+    Backups,
+    /// Restore a skill from a curator backup.
+    Restore {
+        /// The backup directory name, as listed by `phoenix learn backups`.
+        #[arg(long)]
+        backup: String,
+        /// The skill to restore.
+        #[arg(long)]
+        skill: String,
+    },
+    /// List the skill ledger: every recorded mutation with its before and after hashes.
+    Ledger,
+    /// Print the learning graph: the skills and memories the agent has accumulated.
+    Graph,
+    /// Print the `/learn` prompt for a request, so it can be inspected or reused.
+    Prompt {
+        /// What to learn from: a directory, a document, or a description of the work.
+        request: String,
+    },
+}
+
+#[derive(Debug, Args)]
 pub struct SkillNameArgs {
     pub name: String,
 }
@@ -209,11 +901,19 @@ pub enum SandboxSubcommand {
     /// Report the detected backend, its capabilities and local setup state.
     Status(SandboxStatusArgs),
     /// Prepare the platform backend (Windows: create sandbox state and self-test).
-    Setup,
+    Setup(SandboxSetupArgs),
     /// Remove the platform backend's machine state (Windows: revoke capability ACLs).
     Uninstall,
     /// Run one command inside the sandbox under the configured policy.
     Run(SandboxRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SandboxSetupArgs {
+    /// Prepare the elevated backend (Windows: dedicated sandbox accounts and the
+    /// registered service). It needs an Administrator shell and refuses without one.
+    #[arg(long)]
+    pub elevated: bool,
 }
 
 #[derive(Debug, Args)]
@@ -241,10 +941,234 @@ pub struct ModelsListArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct AppServerArgs {
+    /// Validate the configuration and print the startup requirements as JSON, without
+    /// starting the server.
+    #[arg(long = "print-startup-config")]
+    pub print_startup_config: bool,
+    /// Run a scripted round-trip against the app server instead of serving it.
+    #[arg(long)]
+    pub client: bool,
+    /// Print the JSON-RPC method contracts and exit.
+    #[arg(long)]
+    pub contracts: bool,
+    /// Serve the app server on a local socket (a named pipe on Windows, a Unix socket
+    /// elsewhere) instead of stdio.
+    #[arg(long = "daemon", value_name = "SOCKET")]
+    pub daemon: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
 pub struct TraceArgs {
     /// Thread id to replay.
     pub thread_id: String,
     /// Emit events as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The arguments for `phoenix artifacts`.
+#[derive(Debug, Args)]
+pub struct ArtifactsArgs {
+    /// The workspace-relative path whose lineage is read.
+    pub path: String,
+    /// Emit the records as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The arguments for `phoenix failures`.
+#[derive(Debug, Args)]
+pub struct FailuresArgs {
+    /// Emit the taxonomy as JSONL.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The arguments for `phoenix effects`.
+#[derive(Debug, Args)]
+pub struct EffectsArgs {
+    #[command(subcommand)]
+    pub command: EffectsSubcommand,
+}
+
+/// The subcommands of `phoenix effects`.
+#[derive(Debug, Subcommand)]
+pub enum EffectsSubcommand {
+    /// List the effects that are not accounted for.
+    List {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a verdict for an effect.
+    Reconcile {
+        /// The effect's identifier.
+        id: String,
+        /// The verdict: ok, failed or unknown.
+        verdict: String,
+        /// The note that explains the verdict.
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// The arguments for `phoenix checkpoint`.
+#[derive(Debug, Args)]
+pub struct CheckpointArgs {
+    #[command(subcommand)]
+    pub command: CheckpointSubcommand,
+}
+
+/// The subcommands of `phoenix checkpoint`.
+#[derive(Debug, Subcommand)]
+pub enum CheckpointSubcommand {
+    /// Take a checkpoint of the working tree.
+    Create {
+        /// The checkpoint's identifier.
+        id: String,
+        /// The message the checkpoint carries.
+        #[arg(long, default_value = "phoenix checkpoint")]
+        message: String,
+    },
+    /// List the checkpoints.
+    List {
+        /// Emit the records as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the difference between a checkpoint and the working tree.
+    Diff {
+        /// The checkpoint's identifier.
+        id: String,
+    },
+    /// Restore the tracked files to a checkpoint.
+    Restore {
+        /// The checkpoint's identifier.
+        id: String,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct QueueArgs {
+    /// The thread the message belongs to.
+    pub thread_id: String,
+    /// The message to queue.
+    pub message: Option<String>,
+    /// Only list the queued messages.
+    #[arg(long)]
+    pub list: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct FeaturesArgs {
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct WatchArgs {
+    /// Paths to watch; the current directory by default.
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+    /// How often the paths are checked, in milliseconds.
+    #[arg(long, default_value_t = 1000)]
+    pub interval_ms: u64,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardArgs {
+    #[command(subcommand)]
+    pub command: BoardSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BoardSubcommand {
+    /// List board messages.
+    List(BoardListArgs),
+    /// Post a board message.
+    Post(BoardPostArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BoardListArgs {
+    /// Filter by thread id.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// Filter by task id.
+    #[arg(long)]
+    pub task: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BoardPostArgs {
+    /// Thread the message belongs to.
+    #[arg(long)]
+    pub thread: Option<String>,
+    /// Task the message belongs to.
+    #[arg(long)]
+    pub task: Option<String>,
+    /// Message topic.
+    #[arg(long, default_value = "general")]
+    pub topic: String,
+    /// The agent posting the message.
+    #[arg(long)]
+    pub from: Option<String>,
+    /// The message body.
+    pub content: String,
+}
+
+#[derive(Debug, Args)]
+pub struct PluginsArgs {
+    #[command(subcommand)]
+    pub command: Option<PluginsSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginsSubcommand {
+    /// List the linked plugins and their grants.
+    List(PluginsListArgs),
+    /// List the installed plugin packages.
+    Packages {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search the installed plugin packages.
+    Search {
+        /// The text to search for.
+        query: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a plugin package from a directory.
+    Install {
+        /// The package directory, which must hold a `phoenix-plugin.json` manifest.
+        path: PathBuf,
+    },
+    /// Enable an installed plugin package.
+    Enable {
+        /// The plugin id.
+        id: String,
+    },
+    /// Disable an installed plugin package.
+    Disable {
+        /// The plugin id.
+        id: String,
+    },
+    /// Remove an installed plugin package.
+    Remove {
+        /// The plugin id.
+        id: String,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct PluginsListArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -259,8 +1183,28 @@ pub struct McpArgs {
 pub enum McpSubcommand {
     /// List configured MCP servers.
     List(McpListArgs),
+    /// Re-list every server's tools and report the catalog.
+    Refresh(McpRefreshArgs),
+    /// List the resources a server exposes.
+    Resources(McpResourcesArgs),
+    /// Serve Phoenix's own tools as an MCP server over stdio.
+    Serve,
     /// Call a tool on a configured MCP server.
     Call(McpCallArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct McpResourcesArgs {
+    /// The server to ask.
+    pub server: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct McpRefreshArgs {
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -291,6 +1235,22 @@ pub enum ThreadsSubcommand {
     List(ThreadsListArgs),
     /// Show a thread and its runs.
     Show(ThreadsShowArgs),
+    /// Archive a thread (its history stays auditable).
+    Archive(ThreadsArchiveArgs),
+    /// Restore an archived thread.
+    Unarchive(ThreadsArchiveArgs),
+    /// Delete a thread and its history.
+    Delete(ThreadsDeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsArchiveArgs {
+    pub thread_id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsDeleteArgs {
+    pub thread_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -344,6 +1304,8 @@ pub struct ModelsArgs {
 pub enum ModelsSubcommand {
     /// List configured models.
     List(ModelsListArgs),
+    /// List the provider profile catalogue.
+    Providers(ModelsListArgs),
 }
 
 #[derive(Debug, Args)]
@@ -495,6 +1457,15 @@ pub struct ExecArgs {
     #[arg(short = 'm', long = "model", global = true)]
     pub model: Option<String>,
 
+    /// Reasoning effort for this run: minimal, low, medium or high.
+    #[arg(long = "reasoning-effort", value_name = "LEVEL", global = true)]
+    pub reasoning_effort: Option<String>,
+
+    /// A JSON file with the editor's context (the open files, the selection, the
+    /// diagnostics). The context is injected as untrusted reference data.
+    #[arg(long = "ide-context", value_name = "FILE", global = true)]
+    pub ide_context: Option<PathBuf>,
+
     /// Use this directory as the working root before loading configuration.
     #[arg(short = 'C', long = "cd", value_name = "DIR", global = true)]
     pub cd: Option<PathBuf>,
@@ -571,6 +1542,10 @@ pub struct ExecArgs {
     /// string fallback, and dotted keys override nested values (`-c security.read_only=true`).
     #[arg(short = 'c', long = "config", value_name = "KEY=VALUE", global = true)]
     pub config_overrides: Vec<String>,
+
+    /// Run the turn inside a dedicated git worktree (created for this invocation).
+    #[arg(long = "worktree", value_name = "NAME", global = true)]
+    pub worktree: Option<String>,
 
     /// JSON Schema file describing the final response shape. The final message is validated
     /// against the schema before the run is reported as completed.
@@ -833,7 +1808,18 @@ mod tests {
             Cli::try_parse_from(["phoenix", "app-server"])
                 .unwrap()
                 .command,
-            Some(Command::AppServer)
+            Some(Command::AppServer(_))
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "app-server", "--print-startup-config"])
+                .unwrap()
+                .command,
+            Some(Command::AppServer(AppServerArgs {
+                print_startup_config: true,
+                client: false,
+                contracts: false,
+                daemon: None
+            }))
         ));
         assert!(matches!(
             Cli::try_parse_from(["phoenix", "login", "--provider", "openai"])
@@ -859,7 +1845,15 @@ mod tests {
                 .unwrap()
                 .command,
             Some(Command::Sandbox(SandboxArgs {
-                command: SandboxSubcommand::Setup
+                command: SandboxSubcommand::Setup(SandboxSetupArgs { elevated: false })
+            }))
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["phoenix", "sandbox", "setup", "--elevated"])
+                .unwrap()
+                .command,
+            Some(Command::Sandbox(SandboxArgs {
+                command: SandboxSubcommand::Setup(SandboxSetupArgs { elevated: true })
             }))
         ));
 
@@ -1092,42 +2086,5 @@ mod tests {
             panic!("expected doctor");
         };
         assert!(args.json);
-    }
-
-    #[test]
-    fn evolution_command_parses_budgets_and_review_steps() {
-        let cli = Cli::try_parse_from([
-            "phoenix",
-            "evolve",
-            "run",
-            "--skill-root",
-            "skills",
-            "--skill",
-            "demo",
-            "--dataset",
-            "cases.jsonl",
-            "--max-tokens",
-            "4000",
-            "--max-concurrency",
-            "1",
-        ])
-        .unwrap();
-        let Some(Command::Evolve(args)) = cli.command else {
-            panic!("expected evolve");
-        };
-        let EvolveSubcommand::Run(run) = args.command else {
-            panic!("expected run");
-        };
-        assert_eq!(run.skill, "demo");
-        assert_eq!(run.max_tokens, 4000);
-        assert_eq!(run.max_concurrency, 1);
-
-        let cli = Cli::try_parse_from(["phoenix", "evolve", "approve", "candidate-1"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Some(Command::Evolve(EvolveArgs {
-                command: EvolveSubcommand::Approve(_)
-            }))
-        ));
     }
 }

@@ -17,6 +17,8 @@ use thiserror::Error;
 pub struct Skill {
     pub name: String,
     pub description: String,
+    /// Alternate names the skill can be addressed by.
+    pub aliases: Vec<String>,
     pub path: PathBuf,
     pub body: String,
     pub source: SkillSource,
@@ -116,12 +118,23 @@ fn parse_skill(path: &Path, source: SkillSource) -> Result<Skill, SkillError> {
     let (front, body) = split_front_matter(&contents);
     let mut name = None;
     let mut description = None;
+    let mut aliases: Vec<String> = Vec::new();
     for line in front.lines() {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("name:") {
             name = Some(unquote(value.trim()));
         } else if let Some(value) = line.strip_prefix("description:") {
             description = Some(unquote(value.trim()));
+        } else if let Some(value) = line.strip_prefix("aliases:") {
+            // A comma or whitespace separated list, optionally bracketed.
+            aliases = value
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split([',', ' ', '\t'])
+                .map(unquote)
+                .filter(|alias| !alias.is_empty())
+                .collect();
         }
     }
     let name = name.ok_or_else(|| SkillError::Invalid(format!("{path:?}: missing `name`")))?;
@@ -135,6 +148,7 @@ fn parse_skill(path: &Path, source: SkillSource) -> Result<Skill, SkillError> {
     Ok(Skill {
         name,
         description,
+        aliases,
         path: path.to_path_buf(),
         body: body.to_string(),
         source,
@@ -176,9 +190,12 @@ pub fn render_index(skills: &[Skill], max_bytes: usize) -> String {
 }
 
 pub fn load_skill(skills: &[Skill], name: &str) -> Result<Skill, SkillError> {
+    if let Some(skill) = skills.iter().find(|skill| skill.name == name) {
+        return Ok(skill.clone());
+    }
     skills
         .iter()
-        .find(|skill| skill.name == name)
+        .find(|skill| skill.aliases.iter().any(|alias| alias == name))
         .cloned()
         .ok_or_else(|| SkillError::NotFound(name.to_string()))
 }
@@ -219,15 +236,20 @@ mod tests {
         fs::create_dir_all(&skill_dir).unwrap();
         fs::write(
             skill_dir.join("SKILL.md"),
-            "---\nname: demo\ndescription: a demo skill\n---\n# Demo\nhello\n",
+            "---\nname: demo\ndescription: a demo skill\naliases: [d, showcase]\n---\n# Demo\nhello\n",
         )
         .unwrap();
         let skills = discover_skills(&[temp.path().join("skills")]);
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].name, "demo");
         assert!(skills[0].body.contains("hello"));
+        assert_eq!(skills[0].aliases, vec!["d", "showcase"]);
         let loaded = load_skill(&skills, "demo").unwrap();
         assert_eq!(loaded.description, "a demo skill");
+        // A skill can also be addressed by one of its aliases.
+        assert_eq!(load_skill(&skills, "d").unwrap().name, "demo");
+        assert_eq!(load_skill(&skills, "showcase").unwrap().name, "demo");
+        assert!(load_skill(&skills, "missing").is_err());
         let index = render_index(&skills, 1024);
         assert!(index.contains("demo"));
     }

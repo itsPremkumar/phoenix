@@ -27,6 +27,22 @@ This roadmap follows the root prompt `PHOENIX — alpha from pyton to rust.txt`.
 - [ ] Add comprehensive contract and failure-path coverage for the runtime, providers, tools, and persistence.
 - [ ] Verify supported restart behavior and add backup/recovery workflows.
 
+### Identity, tenancy, and ownership (Phase 1 slice — implemented)
+
+- [x] Add `crates/phoenix-identity/` with principals, roles, resources, actions, and a compiled fail-closed RBAC policy.
+- [x] Hash passwords with Argon2id (19 MiB, t=2, p=1) and store them only as PHC strings; enforce a bounded strength policy.
+- [x] Sign session and personal access tokens with HMAC-SHA256 and constant-time comparison; store only keyed hashes.
+- [x] Persist `users`, `sessions`, and `personal_access_tokens` (migration `0013_identity.sql`); generate the session signing key on first use.
+- [x] Resolve a principal from a personal access token, a browser session cookie, or the configured static service token; a presented-but-invalid credential never falls back to a weaker identity.
+- [x] Compile the role policy from configuration; reject an unknown role, resource, or action as a configuration error, and let a scoped token only narrow its owner's permissions.
+- [x] Attach `owner_id` to threads, goals, tasks, bots, swarms, and memories (migration `0014_owner_scope.sql`), and claim pre-identity rows for the first owner account.
+- [x] Enforce ownership centrally from the request path: a foreign resource answers `403` and a missing one answers `404`.
+- [x] Expose `GET/POST /api/v1/auth/*` and `GET/PUT /api/user-profile`, and add `phoenix auth {status,init,login,token,tokens,revoke,whoami}`.
+- [ ] Add an OIDC or other external identity provider.
+- [ ] Extend owner scoping to the `runs`, `approvals`, `artifacts`, `usage`, and workforce-event families.
+- [ ] Add role administration endpoints and a per-route authorization test suite.
+- [ ] Add backup/restore and a migration runner with checksums before any non-loopback deployment.
+
 ### Backend priority order
 
 Backend completeness takes priority over the broader frontend port. Work through these gates before claiming a production-ready backend:

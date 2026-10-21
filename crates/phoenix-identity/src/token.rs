@@ -80,7 +80,8 @@ pub fn sign(claims: &TokenClaims, key: &[u8]) -> Result<String, TokenError> {
     if key.is_empty() {
         return Err(TokenError::Payload("signing key is empty".into()));
     }
-    let payload = serde_json::to_vec(claims).map_err(|error| TokenError::Payload(error.to_string()))?;
+    let payload =
+        serde_json::to_vec(claims).map_err(|error| TokenError::Payload(error.to_string()))?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(&payload);
     let signed = format!("{TOKEN_PREFIX}.{payload_b64}");
     let signature = compute_signature(key, &signed);

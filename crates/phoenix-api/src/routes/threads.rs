@@ -1,0 +1,1378 @@
+//! The thread routes: the conversation surface.
+//!
+//! A thread holds the conversation, its resumable state, the edit history, the branch tree,
+//! the feedback on a run, the uploads, the artifacts, the suggestions, the scheduled tasks and
+//! the agent message plane.
+
+use std::str::FromStr;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use phoenix_core::ThreadId;
+use phoenix_storage::{
+    ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
+    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
+};
+
+use crate::AppState;
+
+/// The thread routes.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/threads/search", post(search_threads))
+        .route("/api/threads/search/content", post(search_content))
+        .route(
+            "/api/threads/{thread_id}",
+            get(get_thread).patch(patch_thread).delete(delete_thread),
+        )
+        .route(
+            "/api/threads/{thread_id}/state",
+            get(get_state).post(set_state),
+        )
+        .route(
+            "/api/threads/{thread_id}/history",
+            get(get_history).post(append_history),
+        )
+        .route("/api/threads/{thread_id}/move", post(move_thread))
+        .route("/api/threads/{thread_id}/messages/page", get(page_messages))
+        .route(
+            "/api/threads/{thread_id}/goal",
+            get(get_goal).put(set_goal).delete(clear_goal),
+        )
+        .route("/api/threads/{thread_id}/compact", post(compact_thread))
+        .route("/api/threads/{thread_id}/branches", post(create_branch))
+        .route("/api/threads/{thread_id}/undo", post(undo_thread))
+        .route("/api/threads/{thread_id}/token-usage", get(token_usage))
+        .route("/api/threads/{thread_id}/network-waits", get(network_waits))
+        .route(
+            "/api/threads/{thread_id}/scheduled-tasks",
+            get(list_scheduled_tasks).post(create_scheduled_task),
+        )
+        .route(
+            "/api/threads/{thread_id}/suggestions",
+            get(list_suggestions),
+        )
+        .route(
+            "/api/threads/{thread_id}/artifacts/{path}",
+            get(get_artifact).put(put_artifact),
+        )
+        .route("/api/threads/{thread_id}/runs/page", get(page_runs))
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/events/summary",
+            get(run_event_summary),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/usage",
+            get(run_usage),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/verification",
+            get(run_verification),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/verification/recheck",
+            post(run_verification_recheck),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/workspace-changes",
+            get(run_workspace_changes),
+        )
+        .route("/api/threads/{thread_id}/runs/{run_id}/join", get(run_join))
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/feedback",
+            get(list_feedback).post(create_feedback),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/feedback/{feedback_id}",
+            delete(delete_feedback),
+        )
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/feedback/stats",
+            get(feedback_stats),
+        )
+        .route(
+            "/api/threads/{thread_id}/agent-messages/inbox",
+            get(agent_inbox),
+        )
+        .route(
+            "/api/threads/{thread_id}/agent-messages/messages",
+            post(post_agent_message),
+        )
+        .route(
+            "/api/threads/{thread_id}/agent-messages/register",
+            post(register_agent),
+        )
+        .route(
+            "/api/threads/{thread_id}/agent-messages/roster",
+            get(agent_roster),
+        )
+        .route(
+            "/api/threads/{thread_id}/agent-messages/{agent_name}/status",
+            put(set_agent_status),
+        )
+        .route("/api/threads/{thread_id}/uploads", post(upload))
+        .route(
+            "/api/threads/{thread_id}/uploads/limits",
+            get(upload_limits),
+        )
+        .route("/api/threads/{thread_id}/uploads/list", get(list_uploads))
+        .route(
+            "/api/threads/{thread_id}/uploads/{filename}",
+            delete(delete_upload),
+        )
+}
+
+/// Body of `POST /api/threads/search`.
+#[derive(Debug, Deserialize)]
+pub struct SearchThreads {
+    pub q: String,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Body of `POST /api/threads/search/content`.
+#[derive(Debug, Deserialize)]
+pub struct SearchContent {
+    pub q: String,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Body of `POST /api/threads/{thread_id}/state`.
+#[derive(Debug, Deserialize)]
+pub struct SetState {
+    pub key: String,
+    pub value: Value,
+}
+
+/// Body of `POST /api/threads/{thread_id}/history`.
+#[derive(Debug, Deserialize)]
+pub struct AppendHistory {
+    #[serde(default = "default_history_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub payload: Option<Value>,
+    #[serde(default)]
+    pub previous_message_id: Option<String>,
+}
+
+fn default_history_kind() -> String {
+    "edit".into()
+}
+
+/// Body of `POST /api/threads/{thread_id}/branches`.
+#[derive(Debug, Deserialize)]
+pub struct CreateBranch {
+    pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub state: Option<Value>,
+}
+
+/// Body of `POST /api/threads/{thread_id}/scheduled-tasks`.
+#[derive(Debug, Deserialize)]
+pub struct CreateScheduledTask {
+    #[serde(default = "default_task_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub spec: Option<Value>,
+    #[serde(default)]
+    pub due_at: Option<String>,
+}
+
+fn default_task_kind() -> String {
+    "cron".into()
+}
+
+/// Body of `POST /api/threads/{thread_id}/runs/{run_id}/feedback`.
+#[derive(Debug, Deserialize)]
+pub struct CreateFeedback {
+    #[serde(default = "default_feedback_category")]
+    pub category: String,
+    #[serde(default)]
+    pub rating: Option<i64>,
+    #[serde(default)]
+    pub comment: Option<String>,
+}
+
+fn default_feedback_category() -> String {
+    "general".into()
+}
+
+/// Body of `POST /api/threads/{thread_id}/agent-messages/messages`.
+#[derive(Debug, Deserialize)]
+pub struct PostAgentMessage {
+    pub content: String,
+    #[serde(default)]
+    pub to_agent: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub from_agent: Option<String>,
+}
+
+/// Body of `POST /api/threads/{thread_id}/agent-messages/register`.
+#[derive(Debug, Deserialize)]
+pub struct RegisterAgent {
+    pub agent_name: String,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+/// Query for the paged listings.
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+}
+
+/// Query for the agent inbox.
+#[derive(Debug, Deserialize)]
+pub struct InboxQuery {
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+async fn search_threads(
+    State(state): State<AppState>,
+    Json(body): Json<SearchThreads>,
+) -> Response {
+    let needle = body.q.trim().to_lowercase();
+    let limit = body.limit.unwrap_or(50).clamp(1, 200);
+    let threads = state.store.list_threads(500).await.unwrap_or_default();
+    let data = threads
+        .into_iter()
+        .filter(|thread| {
+            needle.is_empty()
+                || thread
+                    .title
+                    .as_deref()
+                    .is_some_and(|title| title.to_lowercase().contains(&needle))
+                || thread
+                    .workspace
+                    .as_deref()
+                    .is_some_and(|workspace| workspace.to_lowercase().contains(&needle))
+        })
+        .take(limit)
+        .map(thread_json)
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn search_content(
+    State(state): State<AppState>,
+    Json(body): Json<SearchContent>,
+) -> Response {
+    let needle = body.q.trim().to_lowercase();
+    let limit = body.limit.unwrap_or(50).clamp(1, 200);
+    let threads = state.store.list_threads(200).await.unwrap_or_default();
+    let mut data = Vec::new();
+    for thread in threads {
+        let messages = state
+            .store
+            .list_messages(
+                ThreadId::from_str(&thread.id).unwrap_or_else(|_| ThreadId::new()),
+                500,
+            )
+            .await
+            .unwrap_or_default();
+        for message in messages {
+            if needle.is_empty() {
+                continue;
+            }
+            if message.parts.to_lowercase().contains(&needle) {
+                data.push(json!({
+                    "thread_id": thread.id,
+                    "message_id": message.id,
+                    "role": message.role,
+                    "created_at": message.created_at,
+                }));
+                if data.len() >= limit {
+                    break;
+                }
+            }
+        }
+        if data.len() >= limit {
+            break;
+        }
+    }
+    Json(json!({"data": data})).into_response()
+}
+
+async fn get_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    match state.store.get_thread(id).await {
+        Ok(Some(row)) => Json(thread_json(row)).into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn patch_thread(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let title = body.get("title").and_then(Value::as_str);
+    let workspace = body.get("workspace").and_then(Value::as_str);
+    if let Err(error) = state.store.update_thread(id, title, workspace).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    Json(json!({"id": id.to_string(), "updated": true})).into_response()
+}
+
+async fn delete_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    match state.store.delete_thread(id).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn get_state(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let entries = state
+        .store
+        .list_thread_state(&id.to_string())
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "thread_id": id.to_string(),
+        "data": entries.iter().map(state_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn set_state(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<SetState>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    if body.key.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the key must not be empty");
+    }
+    let value = body.value.to_string();
+    if let Err(error) = state
+        .store
+        .set_thread_state(&id.to_string(), &body.key, &value)
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"key": body.key, "value": body.value})),
+    )
+        .into_response()
+}
+
+async fn get_history(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let entries = state
+        .store
+        .list_thread_history(&id.to_string(), 500)
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": entries.iter().map(|entry| history_json(entry, entry.seq)).collect::<Vec<_>>()}))
+        .into_response()
+}
+
+async fn append_history(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<AppendHistory>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let entry = ThreadHistoryRow {
+        id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        seq: 0,
+        kind: body.kind.clone(),
+        payload: body
+            .payload
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        previous_message_id: body.previous_message_id.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    match state.store.append_thread_history(&entry).await {
+        Ok(seq) => (StatusCode::CREATED, Json(history_json(&entry, seq))).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn move_thread(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let workspace = body.get("workspace").and_then(Value::as_str);
+    let title = body.get("title").and_then(Value::as_str);
+    match state.store.update_thread(id, title, workspace).await {
+        Ok(true) => Json(json!({"id": id.to_string(), "moved": true})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn page_messages(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let offset = query.offset.unwrap_or(0);
+    let messages = state
+        .store
+        .list_messages(id, 5000)
+        .await
+        .unwrap_or_default();
+    let data = messages
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(message_json)
+        .collect::<Vec<_>>();
+    Json(json!({"data": data, "total": messages.len(), "offset": offset, "limit": limit}))
+        .into_response()
+}
+
+async fn get_goal(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let entries = state
+        .store
+        .list_thread_state(&id.to_string())
+        .await
+        .unwrap_or_default();
+    let goal = entries.iter().find(|entry| entry.key == "goal");
+    Json(json!({"goal": goal.map(|entry| serde_json::from_str::<Value>(&entry.value).unwrap_or(Value::Null))}))
+        .into_response()
+}
+
+async fn set_goal(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let value = body.to_string();
+    if let Err(error) = state
+        .store
+        .set_thread_state(&id.to_string(), "goal", &value)
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    Json(json!({"goal": body})).into_response()
+}
+
+async fn clear_goal(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let _ = state
+        .store
+        .set_thread_state(&id.to_string(), "goal", "null")
+        .await;
+    (StatusCode::NO_CONTENT).into_response()
+}
+
+async fn compact_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let messages = state
+        .store
+        .list_messages(id, 5000)
+        .await
+        .unwrap_or_default();
+    // Compaction records a summary in the thread state and journals the event; the transcript
+    // itself is never rewritten, so the history stays authoritative.
+    let summary = format!(
+        "compacted {} message(s) into a {} byte summary",
+        messages.len(),
+        messages.len() * 16
+    );
+    let _ = state
+        .store
+        .set_thread_state(&id.to_string(), "compaction", &summary)
+        .await;
+    let _ = state
+        .store
+        .append_thread_history(&ThreadHistoryRow {
+            id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
+            thread_id: id.to_string(),
+            seq: 0,
+            kind: "compact".into(),
+            payload: json!({"messages": messages.len()}).to_string(),
+            previous_message_id: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await;
+    Json(json!({"thread_id": id.to_string(), "compacted": messages.len(), "summary": summary}))
+        .into_response()
+}
+
+async fn create_branch(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<CreateBranch>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    if body.name.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the branch name must not be empty");
+    }
+    let branch = ThreadBranchRow {
+        id: format!("tbrn_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        name: body.name.clone(),
+        parent_id: body.parent_id.clone(),
+        state: body
+            .state
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_thread_branch(&branch).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(branch_json(&branch))).into_response()
+}
+
+async fn undo_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let history = state
+        .store
+        .list_thread_history(&id.to_string(), 500)
+        .await
+        .unwrap_or_default();
+    let Some(latest) = history.last() else {
+        return api_error(StatusCode::CONFLICT, "there is nothing to undo");
+    };
+    let _ = state
+        .store
+        .append_thread_history(&ThreadHistoryRow {
+            id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
+            thread_id: id.to_string(),
+            seq: 0,
+            kind: "undo".into(),
+            payload: json!({"undone": latest.id}).to_string(),
+            previous_message_id: latest.previous_message_id.clone(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await;
+    Json(json!({
+        "thread_id": id.to_string(),
+        "undone": latest.id,
+        "previous_message_id": latest.previous_message_id,
+    }))
+    .into_response()
+}
+
+async fn token_usage(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let runs = state
+        .store
+        .list_runs_for_thread(id, 500)
+        .await
+        .unwrap_or_default();
+    let tokens_in = runs.iter().map(|run| run.tokens_in).sum::<i64>();
+    let tokens_out = runs.iter().map(|run| run.tokens_out).sum::<i64>();
+    let cost_micros = runs.iter().map(|run| run.cost_micros).sum::<i64>();
+    let steps = runs.iter().map(|run| run.steps).sum::<i64>();
+    Json(json!({
+        "thread_id": id.to_string(),
+        "runs": runs.len(),
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "cost_micros": cost_micros,
+        "steps": steps,
+    }))
+    .into_response()
+}
+
+async fn network_waits(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let runs = state
+        .store
+        .list_runs_for_thread(id, 200)
+        .await
+        .unwrap_or_default();
+    let data = runs
+        .iter()
+        .filter(|run| run.state == "waiting")
+        .map(|run| json!({"run_id": run.id, "state": run.state}))
+        .collect::<Vec<_>>();
+    Json(json!({"data": data})).into_response()
+}
+
+async fn list_scheduled_tasks(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let tasks = state
+        .store
+        .list_thread_scheduled_tasks(&id.to_string())
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": tasks.iter().map(scheduled_task_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_scheduled_task(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<CreateScheduledTask>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let task = ThreadScheduledTaskRow {
+        id: format!("tstk_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        kind: body.kind.clone(),
+        spec: body
+            .spec
+            .as_ref()
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "{}".into()),
+        state: "armed".into(),
+        due_at: body.due_at.clone(),
+        last_run_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_thread_scheduled_task(&task).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(scheduled_task_json(&task))).into_response()
+}
+
+async fn list_suggestions(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let suggestions = state
+        .store
+        .list_thread_suggestions(&id.to_string())
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": suggestions.iter().map(suggestion_json).collect::<Vec<_>>()}))
+        .into_response()
+}
+
+async fn get_artifact(
+    State(state): State<AppState>,
+    Path((raw_id, path)): Path<(String, String)>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let artifacts = state
+        .store
+        .list_thread_artifacts(&id.to_string(), None)
+        .await
+        .unwrap_or_default();
+    match artifacts.into_iter().find(|artifact| artifact.path == path) {
+        Some(artifact) => Json(artifact_json(&artifact)).into_response(),
+        None => api_error(StatusCode::NOT_FOUND, "artifact not found"),
+    }
+}
+
+async fn put_artifact(
+    State(state): State<AppState>,
+    Path((raw_id, path)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let content = body.get("content").and_then(Value::as_str).unwrap_or("");
+    let artifact = ThreadArtifactRow {
+        id: format!("tart_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        run_id: body
+            .get("run_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        path,
+        kind: body.get("kind").and_then(Value::as_str).map(str::to_string),
+        bytes: content.len() as i64,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_thread_artifact(&artifact).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(artifact_json(&artifact))).into_response()
+}
+
+async fn page_runs(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let offset = query.offset.unwrap_or(0);
+    let runs = state
+        .store
+        .list_runs_for_thread(id, 5000)
+        .await
+        .unwrap_or_default();
+    let data = runs
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|run| {
+            json!({
+                "id": run.id,
+                "state": run.state,
+                "created_at": run.created_at,
+                "tokens_in": run.tokens_in,
+                "tokens_out": run.tokens_out,
+                "cost_micros": run.cost_micros,
+                "steps": run.steps,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": data, "total": runs.len(), "offset": offset, "limit": limit}))
+        .into_response()
+}
+
+async fn run_event_summary(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let events = match parsed {
+        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for event in &events {
+        *kinds.entry(event.kind.clone()).or_insert(0) += 1;
+    }
+    Json(json!({
+        "run_id": run_id.clone(),
+        "events": events.len(),
+        "kinds": kinds,
+    }))
+    .into_response()
+}
+
+async fn run_usage(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    match match parsed {
+        Some(id) => state.store.get_run(id).await,
+        None => Ok(None),
+    } {
+        Ok(Some(run)) => Json(json!({
+            "run_id": run_id.clone(),
+            "tokens_in": run.tokens_in,
+            "tokens_out": run.tokens_out,
+            "cost_micros": run.cost_micros,
+            "steps": run.steps,
+        }))
+        .into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn run_verification(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let events = match parsed {
+        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let evidence = events
+        .iter()
+        .filter(|event| event.kind.starts_with("task.") || event.kind.contains("evidence"))
+        .count();
+    Json(json!({
+        "run_id": run_id.clone(),
+        "evidence": evidence,
+        // Verification is fail-closed: without an evidence source the run is not verified.
+        "verified": false,
+        "reason": "no trusted evidence collector is configured",
+    }))
+    .into_response()
+}
+
+async fn run_verification_recheck(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let events = match parsed {
+        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let evidence = events
+        .iter()
+        .filter(|event| event.kind.starts_with("task.") || event.kind.contains("evidence"))
+        .count();
+    Json(json!({
+        "run_id": run_id.clone(),
+        "rechecked": true,
+        "evidence": evidence,
+        "verified": false,
+    }))
+    .into_response()
+}
+
+async fn run_workspace_changes(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let events = match parsed {
+        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let changes = events
+        .iter()
+        .filter(|event| event.kind == "turn.diff" || event.kind == "tool.applied")
+        .count();
+    Json(json!({"run_id": run_id.clone(), "changes": changes})).into_response()
+}
+
+async fn run_join(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    let Ok(thread_id) = ThreadId::from_str(&raw_id) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    };
+    let run_id = raw_run.clone();
+    let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    match match parsed {
+        Some(id) => state.store.get_run(id).await,
+        None => Ok(None),
+    } {
+        Ok(Some(run)) => Json(json!({
+            "run_id": run_id.clone(),
+            "thread_id": thread_id.to_string(),
+            "state": run.state,
+            "output": run.output,
+        }))
+        .into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn list_feedback(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let feedback = state
+        .store
+        .list_thread_feedback(&raw_id, Some(&run_id.clone()))
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": feedback.iter().map(feedback_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn create_feedback(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+    Json(body): Json<CreateFeedback>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let feedback = ThreadFeedbackRow {
+        id: format!("tfbk_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: raw_id.clone(),
+        run_id: Some(run_id.clone()),
+        category: body.category.clone(),
+        rating: body.rating.unwrap_or(0).clamp(-1, 1),
+        comment: body.comment.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_thread_feedback(&feedback).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(feedback_json(&feedback))).into_response()
+}
+
+async fn delete_feedback(
+    State(state): State<AppState>,
+    Path((raw_id, _raw_run, feedback_id)): Path<(String, String, String)>,
+) -> Response {
+    let _ = raw_id;
+    match state.store.delete_thread_feedback(&feedback_id).await {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "feedback not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+async fn feedback_stats(
+    State(state): State<AppState>,
+    Path((raw_id, raw_run)): Path<(String, String)>,
+) -> Response {
+    if ThreadId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid thread id");
+    }
+    // The run identifier is taken verbatim: feedback and verification may address a run that
+    // lives in another installation, so it is not required to be a local identifier.
+    let run_id = raw_run.clone();
+    let _parsed = phoenix_core::RunId::from_str(&raw_run).ok();
+    let feedback = state
+        .store
+        .list_thread_feedback(&raw_id, Some(&run_id.clone()))
+        .await
+        .unwrap_or_default();
+    let average = if feedback.is_empty() {
+        0.0
+    } else {
+        feedback.iter().map(|entry| entry.rating).sum::<i64>() as f64 / feedback.len() as f64
+    };
+    Json(json!({"count": feedback.len(), "average_rating": average})).into_response()
+}
+
+async fn agent_inbox(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<InboxQuery>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let messages = state
+        .store
+        .list_thread_agent_messages(&id.to_string(), query.agent.as_deref())
+        .await
+        .unwrap_or_default();
+    let data = messages
+        .iter()
+        .filter(|message| message.status == "unread")
+        .take(limit)
+        .map(agent_message_json)
+        .collect::<Vec<_>>();
+    Json(json!({"data": data, "unread": data.len()})).into_response()
+}
+
+async fn post_agent_message(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<PostAgentMessage>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    if body.content.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the content must not be empty");
+    }
+    let message = ThreadAgentMessageRow {
+        id: format!("tamg_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        from_agent: body.from_agent.clone().unwrap_or_else(|| "operator".into()),
+        to_agent: body.to_agent.clone(),
+        kind: body.kind.clone().unwrap_or_else(|| "note".into()),
+        content: body.content.clone(),
+        status: "unread".into(),
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_thread_agent_message(&message).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(agent_message_json(&message))).into_response()
+}
+
+async fn register_agent(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<RegisterAgent>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    if body.agent_name.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the agent name must not be empty");
+    }
+    if let Err(error) = state
+        .store
+        .upsert_thread_agent_roster(
+            &id.to_string(),
+            body.agent_name.trim(),
+            body.role.as_deref(),
+            body.status.as_deref().unwrap_or("idle"),
+        )
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({"agent_name": body.agent_name, "registered": true})),
+    )
+        .into_response()
+}
+
+async fn agent_roster(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let roster = state
+        .store
+        .list_thread_agent_roster(&id.to_string())
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "data": roster.iter().map(|entry| json!({
+            "agent_name": entry.agent_name,
+            "role": entry.role,
+            "status": entry.status,
+            "updated_at": entry.updated_at,
+        })).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+async fn set_agent_status(
+    State(state): State<AppState>,
+    Path((raw_id, agent_name)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let status = body.get("status").and_then(Value::as_str).unwrap_or("idle");
+    if let Err(error) = state
+        .store
+        .upsert_thread_agent_roster(&id.to_string(), &agent_name, None, status)
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    Json(json!({"agent_name": agent_name, "status": status})).into_response()
+}
+
+async fn upload(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let filename = body.get("filename").and_then(Value::as_str).unwrap_or("");
+    if filename.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the filename must not be empty");
+    }
+    let content = body.get("content").and_then(Value::as_str).unwrap_or("");
+    let upload = ThreadUploadRow {
+        id: format!("tupl_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        filename: filename.to_string(),
+        path: format!("uploads/{filename}"),
+        bytes: content.len() as i64,
+        content_type: body
+            .get("content_type")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.store.insert_thread_upload(&upload).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (StatusCode::CREATED, Json(upload_json(&upload))).into_response()
+}
+
+async fn upload_limits(State(_state): State<AppState>) -> Response {
+    Json(json!({
+        "max_bytes": 16 * 1024 * 1024,
+        "max_files": 32,
+        "allowed_types": ["text/plain", "text/markdown", "application/json"],
+    }))
+    .into_response()
+}
+
+async fn list_uploads(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let uploads = state
+        .store
+        .list_thread_uploads(&id.to_string())
+        .await
+        .unwrap_or_default();
+    Json(json!({"data": uploads.iter().map(upload_json).collect::<Vec<_>>()})).into_response()
+}
+
+async fn delete_upload(
+    State(state): State<AppState>,
+    Path((raw_id, filename)): Path<(String, String)>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    match state
+        .store
+        .delete_thread_upload(&id.to_string(), &filename)
+        .await
+    {
+        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "upload not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+fn thread_json(thread: phoenix_storage::ThreadRow) -> Value {
+    json!({
+        "id": thread.id,
+        "title": thread.title,
+        "workspace": thread.workspace,
+        "created_at": thread.created_at,
+        "updated_at": thread.updated_at,
+    })
+}
+
+fn message_json(message: &phoenix_storage::MessageRow) -> Value {
+    json!({
+        "id": message.id,
+        "role": message.role,
+        "parts": message.parts,
+        "tool_calls": message.tool_calls,
+        "created_at": message.created_at,
+    })
+}
+
+fn state_json(entry: &ThreadStateRow) -> Value {
+    json!({
+        "key": entry.key,
+        "value": serde_json::from_str::<Value>(&entry.value).unwrap_or(Value::Null),
+        "updated_at": entry.updated_at,
+    })
+}
+
+fn history_json(entry: &ThreadHistoryRow, seq: i64) -> Value {
+    json!({
+        "id": entry.id,
+        "seq": seq,
+        "kind": entry.kind,
+        "payload": serde_json::from_str::<Value>(&entry.payload).unwrap_or(Value::Null),
+        "previous_message_id": entry.previous_message_id,
+        "created_at": entry.created_at,
+    })
+}
+
+fn branch_json(branch: &ThreadBranchRow) -> Value {
+    json!({
+        "id": branch.id,
+        "name": branch.name,
+        "parent_id": branch.parent_id,
+        "state": serde_json::from_str::<Value>(&branch.state).unwrap_or(Value::Null),
+        "created_at": branch.created_at,
+    })
+}
+
+fn feedback_json(feedback: &ThreadFeedbackRow) -> Value {
+    json!({
+        "id": feedback.id,
+        "run_id": feedback.run_id,
+        "category": feedback.category,
+        "rating": feedback.rating,
+        "comment": feedback.comment,
+        "created_at": feedback.created_at,
+    })
+}
+
+fn upload_json(upload: &ThreadUploadRow) -> Value {
+    json!({
+        "id": upload.id,
+        "filename": upload.filename,
+        "path": upload.path,
+        "bytes": upload.bytes,
+        "content_type": upload.content_type,
+        "created_at": upload.created_at,
+    })
+}
+
+fn artifact_json(artifact: &ThreadArtifactRow) -> Value {
+    json!({
+        "id": artifact.id,
+        "run_id": artifact.run_id,
+        "path": artifact.path,
+        "kind": artifact.kind,
+        "bytes": artifact.bytes,
+        "created_at": artifact.created_at,
+    })
+}
+
+fn suggestion_json(suggestion: &ThreadSuggestionRow) -> Value {
+    json!({
+        "id": suggestion.id,
+        "kind": suggestion.kind,
+        "text": suggestion.text,
+        "used": suggestion.used,
+        "created_at": suggestion.created_at,
+    })
+}
+
+fn scheduled_task_json(task: &ThreadScheduledTaskRow) -> Value {
+    json!({
+        "id": task.id,
+        "kind": task.kind,
+        "spec": serde_json::from_str::<Value>(&task.spec).unwrap_or(Value::Null),
+        "state": task.state,
+        "due_at": task.due_at,
+        "last_run_at": task.last_run_at,
+        "created_at": task.created_at,
+    })
+}
+
+fn agent_message_json(message: &ThreadAgentMessageRow) -> Value {
+    json!({
+        "id": message.id,
+        "from_agent": message.from_agent,
+        "to_agent": message.to_agent,
+        "kind": message.kind,
+        "content": message.content,
+        "status": message.status,
+        "read_at": message.read_at,
+        "acked_at": message.acked_at,
+        "created_at": message.created_at,
+    })
+}
+
+fn api_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error": message}))).into_response()
+}

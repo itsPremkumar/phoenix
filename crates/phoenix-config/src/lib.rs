@@ -10,10 +10,17 @@ use std::path::PathBuf;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use phoenix_core::{Budget, Capabilities, Pricing, ProcessSandboxMode, ProviderKind};
-use phoenix_hooks::{HookConfig, HookEvent};
+use phoenix_hooks::HookConfig;
 use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
 use phoenix_security::Secret;
+
+pub mod profile;
+
+pub use profile::{
+    apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
+    ProviderProfileRegistry, BUILTIN_PROFILES,
+};
 
 /// Custom (de)serialization for credentials in config files: resolves env/file references on
 /// load, redacts on save.
@@ -73,10 +80,6 @@ pub struct Config {
     #[serde(default)]
     pub memory: MemoryConfig,
     #[serde(default)]
-    pub skills: SkillsConfig,
-    #[serde(default)]
-    pub learning: LearningConfig,
-    #[serde(default)]
     pub security: SecurityConfig,
     #[serde(default)]
     pub observability: ObservabilityConfig,
@@ -84,12 +87,138 @@ pub struct Config {
     pub python: PythonConfig,
     #[serde(default)]
     pub orchestrator: OrchestratorConfig,
+    #[serde(default)]
+    pub auth: AuthConfig,
+    /// Skill curation and runtime mutation settings.
+    #[serde(default)]
+    pub skills: SkillsConfig,
+    /// Background learning settings (memory review and skill curation).
+    #[serde(default)]
+    pub learning: LearningConfig,
+    /// Settings for the self-evolution subsystem.
+    ///
+    /// The subsystem is off until a target is named explicitly, but its bounds are always
+    /// validated: an evolution run that cannot be bounded is refused at load time rather than
+    /// at run time.
+    #[serde(default)]
+    pub evolution: EvolutionSettings,
+    /// Settings for the automation scheduler.
+    #[serde(default)]
+    pub automations: AutomationsSettings,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+    /// Operator-defined toolsets. A toolset names a group of tools so the model can be given
+    /// a narrow view of the catalogue.
+    #[serde(default)]
+    pub toolsets: BTreeMap<String, ToolsetConfig>,
+    /// Operator-defined provider profiles. A profile replaces the built-in of the same name.
+    #[serde(default)]
+    pub provider_profiles: BTreeMap<String, profile::ProviderProfileConfig>,
+    /// The scheduler settings.
+    #[serde(default)]
+    pub scheduler: SchedulerConfig,
+    /// The auxiliary model routing and credential pool settings.
+    #[serde(default)]
+    pub auxiliary: AuxiliarySettings,
+    /// The execution environments. The shell tools run in the default one.
+    #[serde(default)]
+    pub environments: phoenix_environments::EnvironmentRegistry,
+    /// The webhook automations: the events that start a turn without an operator present.
+    #[serde(default)]
+    pub webhooks: WebhooksConfig,
 }
 
+/// An operator-defined toolset.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsetConfig {
+    /// A one-line description of what the toolset is for.
+    #[serde(default)]
+    pub description: String,
+    /// The tool names the toolset contributes.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// Other toolsets this one includes. Their tools are added to this one.
+    #[serde(default)]
+    pub includes: Vec<String>,
+    /// Whether the toolset is active.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// The auxiliary model settings.
+///
+/// A side task — compaction, the approval reviewer, the goal judge — is not the
+/// conversation. It gets its own route, so a cheap model can answer it and a failure in it
+/// cannot fail the turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuxiliarySettings {
+    /// The routes to try, in order.
+    #[serde(default)]
+    pub routes: Vec<AuxiliaryRouteConfig>,
+    /// Whether only free models may be used.
+    #[serde(default)]
+    pub free_only: bool,
+    /// The model to use when the chain is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_model: Option<String>,
+    /// The credential pool settings.
+    #[serde(default)]
+    pub credentials: CredentialSettings,
+}
+
+impl Default for AuxiliarySettings {
+    fn default() -> Self {
+        Self {
+            routes: Vec::new(),
+            free_only: false,
+            fallback_model: None,
+            credentials: CredentialSettings::default(),
+        }
+    }
+}
+
+/// One auxiliary route.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuxiliaryRouteConfig {
+    /// The provider's id.
+    pub provider: String,
+    /// The model to ask.
+    pub model: String,
+    /// The provider's base URL, when it is not the configured one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+}
+
+/// The credential pool settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialSettings {
+    /// How long a failed credential is skipped, in seconds.
+    #[serde(default = "default_credential_cooldown_seconds")]
+    pub cooldown_seconds: u64,
+    /// The extra keys a provider may hold, beyond the configured one.
+    #[serde(default)]
+    pub extra_keys: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for CredentialSettings {
+    fn default() -> Self {
+        Self {
+            cooldown_seconds: default_credential_cooldown_seconds(),
+            extra_keys: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_credential_cooldown_seconds() -> u64 {
+    60
+}
+
+/// Skill curation and runtime mutation settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillsConfig {
@@ -106,6 +235,10 @@ impl Default for SkillsConfig {
     }
 }
 
+/// Background learning settings.
+///
+/// The learning loop reviews completed turns for durable memories and reusable procedures.
+/// It is off by default and every write it proposes needs an approval.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LearningConfig {
@@ -118,10 +251,33 @@ pub struct LearningConfig {
     /// Periodically archive stale, unpinned, agent-managed skills.
     #[serde(default)]
     pub curator_enabled: bool,
+    /// How often the curator runs.
     #[serde(default = "default_curator_interval_hours")]
     pub curator_interval_hours: u64,
+    /// After how many days an unpinned skill counts as stale.
     #[serde(default = "default_curator_stale_days")]
     pub curator_stale_after_days: u64,
+    /// After how many days an unpinned skill is archived. The curator never deletes.
+    #[serde(default = "default_curator_archive_days")]
+    pub curator_archive_after_days: u64,
+    /// How many curator backups to keep.
+    #[serde(default = "default_curator_backup_keep")]
+    pub curator_backup_keep: usize,
+    /// How many turns pass between memory nudges. `0` disables the nudge.
+    #[serde(default = "default_nudge_interval")]
+    pub memory_nudge_interval: u64,
+    /// How many turns pass between skill nudges. `0` disables the nudge.
+    #[serde(default = "default_nudge_interval")]
+    pub skill_nudge_interval: u64,
+    /// The model the background review uses. Unset means the default model.
+    #[serde(default)]
+    pub review_model: Option<String>,
+    /// How many steps a background review may take.
+    #[serde(default = "default_review_max_turns")]
+    pub review_max_turns: u64,
+    /// Whether the curated `MEMORY.md` / `USER.md` files are injected into the prompt.
+    #[serde(default = "default_true")]
+    pub curated_memory_enabled: bool,
 }
 
 impl Default for LearningConfig {
@@ -130,17 +286,329 @@ impl Default for LearningConfig {
             background_review_enabled: false,
             memory_write_approval: true,
             curator_enabled: false,
-            curator_interval_hours: 24,
-            curator_stale_after_days: 180,
+            curator_interval_hours: default_curator_interval_hours(),
+            curator_stale_after_days: default_curator_stale_days(),
+            curator_archive_after_days: default_curator_archive_days(),
+            curator_backup_keep: default_curator_backup_keep(),
+            memory_nudge_interval: default_nudge_interval(),
+            skill_nudge_interval: default_nudge_interval(),
+            review_model: None,
+            review_max_turns: default_review_max_turns(),
+            curated_memory_enabled: true,
         }
     }
+}
+
+/// Settings for the automation scheduler.
+///
+/// The scheduler runs inside the Phoenix process. It is on by default because a schedule that
+/// silently does not fire is worse than one that does, but an operator who never wants
+/// scheduled work can turn it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationsSettings {
+    /// Whether the scheduler may run automations.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How often the scheduler looks for due automations, in seconds.
+    #[serde(default = "default_automations_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+fn default_automations_tick_seconds() -> u64 {
+    5
+}
+
+impl Default for AutomationsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: default_automations_tick_seconds(),
+        }
+    }
+}
+
+/// Settings for the self-evolution subsystem.
+///
+/// Every field has a bound. A run that exceeds its iteration, time, token or cost budget
+/// stops rather than continuing, and a promoted candidate always keeps the previous version so
+/// it can be restored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvolutionSettings {
+    /// How many optimisation iterations a run performs.
+    #[serde(default = "default_evolution_iterations")]
+    pub iterations: usize,
+    /// How many candidates are generated per iteration.
+    #[serde(default = "default_evolution_population")]
+    pub population_size: usize,
+    /// The model that generates candidates and writes the reflections.
+    ///
+    /// Empty means "use the evaluation model".
+    #[serde(default)]
+    pub optimizer_model: String,
+    /// The model that evaluates a candidate.
+    #[serde(default)]
+    pub eval_model: String,
+    /// The model that generates the evaluation dataset.
+    ///
+    /// Empty means "use the evaluation model".
+    #[serde(default)]
+    pub judge_model: String,
+
+    /// The largest a skill file may be, in characters.
+    #[serde(default = "default_evolution_max_skill_size")]
+    pub max_skill_size: usize,
+    /// The largest a tool description may be, in characters.
+    #[serde(default = "default_evolution_max_tool_desc_size")]
+    pub max_tool_desc_size: usize,
+    /// The largest relative growth a candidate may show against the baseline, as a fraction.
+    #[serde(default = "default_evolution_max_growth")]
+    pub max_growth: f64,
+
+    /// How many examples the evaluation dataset holds.
+    #[serde(default = "default_evolution_dataset_size")]
+    pub eval_dataset_size: usize,
+    /// The fraction of examples used for training.
+    #[serde(default = "default_evolution_train_ratio")]
+    pub train_ratio: f64,
+    /// The fraction used for validation.
+    #[serde(default = "default_evolution_val_ratio")]
+    pub val_ratio: f64,
+    /// The fraction held out for the final comparison.
+    #[serde(default = "default_evolution_holdout_ratio")]
+    pub holdout_ratio: f64,
+
+    /// The minimum improvement a candidate must show.
+    #[serde(default)]
+    pub min_improvement: f64,
+    /// The largest regression the gate tolerates, as a fraction of the baseline.
+    #[serde(default = "default_evolution_max_regression")]
+    pub max_regression: f64,
+    /// The number of standard deviations below which a score difference is treated as noise.
+    #[serde(default)]
+    pub confidence_threshold: f64,
+
+    /// The wall-clock budget for one iteration, in seconds.
+    #[serde(default = "default_evolution_iteration_timeout")]
+    pub iteration_timeout_secs: u64,
+    /// The wall-clock budget for one run, in seconds.
+    #[serde(default = "default_evolution_run_timeout")]
+    pub run_timeout_secs: u64,
+    /// How many times a failed provider call is retried.
+    #[serde(default = "default_evolution_max_retries")]
+    pub max_retries: u32,
+    /// How many evolution jobs may run at once.
+    #[serde(default = "default_evolution_max_concurrent")]
+    pub max_concurrent_jobs: usize,
+    /// The token budget for one run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<i64>,
+    /// The spending budget for one run, in micro-units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cost_micros: Option<i64>,
+
+    /// Require an explicit approval before a candidate is promoted.
+    ///
+    /// On by default. Turning it off is only meaningful for narrowly scoped, low-risk targets;
+    /// the promotion gate still refuses a candidate that fails a constraint or regresses.
+    #[serde(default = "default_true")]
+    pub require_approval: bool,
+    /// Allow historical session transcripts to be used as evaluation examples.
+    ///
+    /// Off by default: private conversation history must not be used for optimization without
+    /// an explicit authorization.
+    #[serde(default)]
+    pub allow_session_history: bool,
+}
+
+fn default_evolution_iterations() -> usize {
+    10
+}
+fn default_evolution_population() -> usize {
+    5
+}
+fn default_evolution_max_skill_size() -> usize {
+    15_000
+}
+fn default_evolution_max_tool_desc_size() -> usize {
+    500
+}
+fn default_evolution_max_growth() -> f64 {
+    0.2
+}
+fn default_evolution_dataset_size() -> usize {
+    20
+}
+fn default_evolution_train_ratio() -> f64 {
+    0.5
+}
+fn default_evolution_val_ratio() -> f64 {
+    0.25
+}
+fn default_evolution_holdout_ratio() -> f64 {
+    0.25
+}
+fn default_evolution_max_regression() -> f64 {
+    0.02
+}
+fn default_evolution_iteration_timeout() -> u64 {
+    300
+}
+fn default_evolution_run_timeout() -> u64 {
+    3_600
+}
+fn default_evolution_max_retries() -> u32 {
+    2
+}
+fn default_evolution_max_concurrent() -> usize {
+    1
+}
+
+impl Default for EvolutionSettings {
+    fn default() -> Self {
+        Self {
+            iterations: default_evolution_iterations(),
+            population_size: default_evolution_population(),
+            optimizer_model: String::new(),
+            eval_model: String::new(),
+            judge_model: String::new(),
+            max_skill_size: default_evolution_max_skill_size(),
+            max_tool_desc_size: default_evolution_max_tool_desc_size(),
+            max_growth: default_evolution_max_growth(),
+            eval_dataset_size: default_evolution_dataset_size(),
+            train_ratio: default_evolution_train_ratio(),
+            val_ratio: default_evolution_val_ratio(),
+            holdout_ratio: default_evolution_holdout_ratio(),
+            min_improvement: 0.0,
+            max_regression: default_evolution_max_regression(),
+            confidence_threshold: 0.0,
+            iteration_timeout_secs: default_evolution_iteration_timeout(),
+            run_timeout_secs: default_evolution_run_timeout(),
+            max_retries: default_evolution_max_retries(),
+            max_concurrent_jobs: default_evolution_max_concurrent(),
+            max_tokens: None,
+            max_cost_micros: None,
+            require_approval: true,
+            allow_session_history: false,
+        }
+    }
+}
+
+/// Identity and authorization settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthConfig {
+    /// Require an authenticated principal for every `/api/*` route.
+    ///
+    /// When disabled, Phoenix runs in single-operator mode: the local static token (if any)
+    /// resolves to a service principal, and there are no user accounts.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Allow self-service account registration.
+    ///
+    /// Off by default: the first account is created with `initialize` and further accounts are
+    /// created by an owner. Turning this on exposes registration to anyone who can reach the
+    /// listener.
+    #[serde(default)]
+    pub allow_registration: bool,
+    /// Session lifetime in hours.
+    #[serde(default = "default_session_ttl_hours")]
+    pub session_ttl_hours: i64,
+    /// Name of the browser session cookie.
+    #[serde(default = "default_session_cookie")]
+    pub session_cookie: String,
+    /// Mark the session cookie `Secure`. Disable only for plain-HTTP local development.
+    #[serde(default = "default_true")]
+    pub secure_cookies: bool,
+    /// Role granted to the account created by `initialize`.
+    #[serde(default = "default_owner_role")]
+    pub owner_role: String,
+    /// Custom role grants. Each entry maps a role name to `"resource:action"` permissions.
+    ///
+    /// Empty means "use the built-in policy".
+    #[serde(default)]
+    pub roles: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow_registration: false,
+            session_ttl_hours: default_session_ttl_hours(),
+            session_cookie: default_session_cookie(),
+            secure_cookies: true,
+            owner_role: default_owner_role(),
+            roles: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_syntax_guard() -> bool {
+    true
+}
+
+fn default_plan_lint() -> String {
+    "warn".to_string()
 }
 
 fn default_curator_interval_hours() -> u64 {
     24
 }
+
 fn default_curator_stale_days() -> u64 {
+    90
+}
+
+fn default_curator_archive_days() -> u64 {
     180
+}
+
+fn default_curator_backup_keep() -> usize {
+    2
+}
+
+fn default_nudge_interval() -> u64 {
+    10
+}
+
+fn default_review_max_turns() -> u64 {
+    8
+}
+fn default_scheduler_max_parallel_jobs() -> usize {
+    2
+}
+fn default_scheduler_catch_up_grace_seconds() -> i64 {
+    120
+}
+fn default_scheduler_inactivity_timeout_seconds() -> i64 {
+    600
+}
+fn default_scheduler_tick_seconds() -> u64 {
+    30
+}
+
+fn default_session_ttl_hours() -> i64 {
+    24
+}
+
+fn default_session_cookie() -> String {
+    "phoenix_session".to_string()
+}
+
+fn default_owner_role() -> String {
+    "owner".to_string()
+}
+
+/// `sandbox_network_access` defaults to `true` (Codex keeps network restricted by default;
+/// Phoenix documents this divergence).
+fn default_sandbox_network_access() -> bool {
+    true
+}
+
+/// The generic `true` default used by boolean settings that are opt-in.
+fn default_true() -> bool {
+    true
 }
 
 /// Options controlling configuration discovery and loading.
@@ -387,8 +855,164 @@ impl Config {
     /// Validate cross-section references and security-critical settings.
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errs = Vec::new();
+        // Identity settings.
+        if self.auth.enabled {
+            if self.auth.session_cookie.trim().is_empty() {
+                errs.push(ValidationError {
+                    path: "auth.session_cookie".into(),
+                    message: "the session cookie name must not be empty".into(),
+                });
+            }
+            if self.auth.session_ttl_hours < 1 {
+                errs.push(ValidationError {
+                    path: "auth.session_ttl_hours".into(),
+                    message: "the session lifetime must be at least one hour".into(),
+                });
+            }
+            if self.auth.owner_role.trim().is_empty() {
+                errs.push(ValidationError {
+                    path: "auth.owner_role".into(),
+                    message: "the owner role must not be empty".into(),
+                });
+            }
+        }
         let mut model_ids = std::collections::HashSet::new();
         let mut model_aliases = std::collections::HashSet::new();
+        // Tool catalogue settings. An unrecognised tool search mode is refused rather than
+        // silently falling back: an operator who asked for the bridge and did not get it
+        // would have no way to tell.
+        if !matches!(
+            self.tools.tool_search.trim(),
+            "off" | "on" | "auto" | "false" | "true" | "always" | "disabled"
+        ) {
+            errs.push(ValidationError {
+                path: "tools.tool_search".into(),
+                message: "must be one of off, on or auto".into(),
+            });
+        }
+        if self.tools.tool_search_threshold == 0 {
+            errs.push(ValidationError {
+                path: "tools.tool_search_threshold".into(),
+                message: "must be at least one tool".into(),
+            });
+        }
+        // A toolset selection that names a toolset nobody defines would silently produce an
+        // empty catalogue, so it is a configuration error.
+        let mut known_toolsets: std::collections::BTreeSet<&str> = [
+            "core",
+            "filesystem",
+            "read",
+            "write",
+            "shell",
+            "memory",
+            "skills",
+            "web",
+            "research",
+            "planning",
+            "orchestration",
+        ]
+        .into_iter()
+        .collect();
+        for name in self.toolsets.keys() {
+            known_toolsets.insert(name.as_str());
+        }
+        for name in self.tools.enabled_toolsets.iter().flatten() {
+            if !known_toolsets.contains(name.as_str()) {
+                errs.push(ValidationError {
+                    path: "tools.enabled_toolsets".into(),
+                    message: format!("`{name}` is not a known toolset"),
+                });
+            }
+        }
+        for name in &self.tools.disabled_toolsets {
+            if !known_toolsets.contains(name.as_str()) {
+                errs.push(ValidationError {
+                    path: "tools.disabled_toolsets".into(),
+                    message: format!("`{name}` is not a known toolset"),
+                });
+            }
+        }
+        for (name, toolset) in &self.toolsets {
+            if toolset.tools.is_empty() && toolset.includes.is_empty() {
+                errs.push(ValidationError {
+                    path: format!("toolsets.{name}"),
+                    message: "a toolset must name at least one tool or include another toolset"
+                        .into(),
+                });
+            }
+            for included in &toolset.includes {
+                if !known_toolsets.contains(included.as_str()) {
+                    errs.push(ValidationError {
+                        path: format!("toolsets.{name}.includes"),
+                        message: format!("`{included}` is not a known toolset"),
+                    });
+                }
+            }
+        }
+        // A provider that names a profile nobody defines would silently send its traffic
+        // somewhere else, so the name is checked at load time.
+        let profiles = self.provider_profiles();
+        for provider in &self.providers {
+            if let Some(name) = &provider.profile {
+                if profiles.get(name).is_none() {
+                    errs.push(ValidationError {
+                        path: format!("providers.{}.profile", provider.id),
+                        message: format!("`{name}` is not a known provider profile"),
+                    });
+                }
+            }
+        }
+        // Self-evolution settings. A run that cannot be bounded is refused at load time.
+        if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
+            errs.push(ValidationError {
+                path: "evolution.iterations".into(),
+                message: "must be between 1 and 1000".into(),
+            });
+        }
+        if self.evolution.population_size == 0 || self.evolution.population_size > 64 {
+            errs.push(ValidationError {
+                path: "evolution.population_size".into(),
+                message: "must be between 1 and 64".into(),
+            });
+        }
+        if self.evolution.max_skill_size == 0 || self.evolution.max_tool_desc_size == 0 {
+            errs.push(ValidationError {
+                path: "evolution.max_skill_size".into(),
+                message: "the size limits must be greater than zero".into(),
+            });
+        }
+        if !(0.0..=1.0).contains(&self.evolution.max_growth) {
+            errs.push(ValidationError {
+                path: "evolution.max_growth".into(),
+                message: "must be between 0 and 1".into(),
+            });
+        }
+        let ratio_sum =
+            self.evolution.train_ratio + self.evolution.val_ratio + self.evolution.holdout_ratio;
+        if (ratio_sum - 1.0).abs() > 0.01 {
+            errs.push(ValidationError {
+                path: "evolution.holdout_ratio".into(),
+                message: "the train, val and holdout ratios must sum to 1".into(),
+            });
+        }
+        if self.evolution.eval_dataset_size == 0 {
+            errs.push(ValidationError {
+                path: "evolution.eval_dataset_size".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.evolution.max_concurrent_jobs == 0 {
+            errs.push(ValidationError {
+                path: "evolution.max_concurrent_jobs".into(),
+                message: "must be at least one".into(),
+            });
+        }
+        if self.evolution.max_regression < 0.0 {
+            errs.push(ValidationError {
+                path: "evolution.max_regression".into(),
+                message: "must not be negative".into(),
+            });
+        }
         for m in &self.models {
             if !model_ids.insert(m.id.clone()) {
                 errs.push(ValidationError {
@@ -573,6 +1197,30 @@ impl Config {
                 message: "must be between 512 and 8192 bytes".into(),
             });
         }
+        if !(256..=8192).contains(&self.memory.parametric_budget_bytes) {
+            errs.push(ValidationError {
+                path: "memory.parametric_budget_bytes".into(),
+                message: "must be between 256 and 8192 bytes".into(),
+            });
+        }
+        if !(0..=4096).contains(&self.memory.preference_budget_bytes) {
+            errs.push(ValidationError {
+                path: "memory.preference_budget_bytes".into(),
+                message: "must be between 0 and 4096 bytes".into(),
+            });
+        }
+        if self.memory.consolidation_interval_hours > 24 * 365 {
+            errs.push(ValidationError {
+                path: "memory.consolidation_interval_hours".into(),
+                message: "must not exceed 8760 hours".into(),
+            });
+        }
+        if self.memory.max_items_per_type > 100_000 {
+            errs.push(ValidationError {
+                path: "memory.max_items_per_type".into(),
+                message: "must not exceed 100000 items per type".into(),
+            });
+        }
         errs
     }
 }
@@ -725,6 +1373,41 @@ pub const LMSTUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
+    /// The provider profile catalogue: the built-in profiles with the operator's own
+    /// layered over them.
+    ///
+    /// An operator's profile replaces the built-in of the same name, so a local gateway is
+    /// described exactly like a hosted provider.
+    pub fn provider_profiles(&self) -> ProviderProfileRegistry {
+        let mut registry = ProviderProfileRegistry::builtin();
+        for profile in self.provider_profiles.values() {
+            registry.register(profile.clone());
+        }
+        registry
+    }
+
+    /// Apply the provider profiles to the configured providers.
+    ///
+    /// A provider that names a profile takes its base URL and wire protocol from it, unless
+    /// the operator set those explicitly. A provider that names a profile nobody defines is
+    /// a configuration error: a silent fallback would send the operator's traffic to the
+    /// wrong place.
+    pub fn resolve_providers(&self) -> Result<Vec<ProviderConfig>, String> {
+        let registry = self.provider_profiles();
+        let mut resolved = Vec::with_capacity(self.providers.len());
+        for provider in &self.providers {
+            let mut provider = provider.clone();
+            if let Some(name) = &provider.profile {
+                let profile = registry
+                    .get(name)
+                    .ok_or_else(|| format!("`{name}` is not a known provider profile"))?;
+                apply_profile(&mut provider, profile)?;
+            }
+            resolved.push(provider);
+        }
+        Ok(resolved)
+    }
+
     /// Resolve a model name to a configured model id, accepting ids and aliases.
     pub fn resolve_model_id(&self, name: &str) -> Option<String> {
         if self.models.iter().any(|model| model.id == name) {
@@ -883,6 +1566,12 @@ pub struct ProviderConfig {
     /// `OpenAiCompatible` providers; other kinds have fixed shapes.
     #[serde(default)]
     pub wire_api: WireApi,
+    /// The provider profile to take the base URL and the wire protocol from.
+    ///
+    /// A profile is a *default*: a field the operator set explicitly always wins. An
+    /// operator-defined profile replaces the built-in of the same name.
+    #[serde(default)]
+    pub profile: Option<String>,
     #[serde(default)]
     pub base_url: String,
     #[serde(default, with = "serde_secret")]
@@ -902,6 +1591,7 @@ impl Default for ProviderConfig {
             enabled: true,
             kind: ProviderKind::OpenAiCompatible,
             wire_api: WireApi::default(),
+            profile: None,
             base_url: String::new(),
             api_key: Secret::new(String::new()),
             timeout_ms: default_timeout_ms(),
@@ -958,6 +1648,144 @@ pub struct ToolsConfig {
     /// Hooks executed around tool calls and turns.
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
+    /// Whether the `web_search` tool is available. It is off by default because it
+    /// reaches the network.
+    #[serde(default)]
+    pub web_search: bool,
+    /// The web search backend: `duckduckgo` (keyless) or an http(s) endpoint that returns
+    /// `{"results": [{"title", "url", "snippet"}]}`.
+    #[serde(default = "default_web_search_backend")]
+    pub web_search_backend: String,
+    /// Whether the `image_generate` tool is available. Off by default: it reaches a provider
+    /// and costs money.
+    #[serde(default)]
+    pub image_generation: bool,
+    /// The `[[models]]` id used for image generation.
+    #[serde(default)]
+    pub image_model: Option<String>,
+    /// Whether the `vision_analyze` tool is available. Off by default: it sends the image to a
+    /// provider.
+    #[serde(default)]
+    pub vision: bool,
+    /// The `[[models]]` id used to inspect images. Defaults to the configured default model.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    /// Whether the `text_to_speech` tool is available. Off by default: it sends text to a
+    /// provider.
+    #[serde(default)]
+    pub tts: bool,
+    /// The full text-to-speech endpoint, e.g. `https://api.openai.com/v1/audio/speech`.
+    #[serde(default)]
+    pub tts_endpoint: Option<String>,
+    /// The text-to-speech model name.
+    #[serde(default = "default_tts_model")]
+    pub tts_model: String,
+    /// The default text-to-speech voice.
+    #[serde(default = "default_tts_voice")]
+    pub tts_voice: String,
+    /// The text-to-speech API key.
+    #[serde(default)]
+    pub tts_api_key: Option<phoenix_security::Secret>,
+    /// Whether the `transcribe_audio` tool is available. Off by default: it sends audio to a
+    /// provider.
+    #[serde(default)]
+    pub stt: bool,
+    /// The full transcription endpoint, e.g. `https://api.openai.com/v1/audio/transcriptions`.
+    #[serde(default)]
+    pub stt_endpoint: Option<String>,
+    /// The transcription model name.
+    #[serde(default = "default_stt_model")]
+    pub stt_model: String,
+    /// The transcription API key.
+    #[serde(default)]
+    pub stt_api_key: Option<phoenix_security::Secret>,
+    /// Whether the `deep_research` tool is available. Off by default: it reaches the network
+    /// and spends model calls.
+    #[serde(default)]
+    pub deep_research: bool,
+    /// The model used for the research pipeline's verification and synthesis calls. Defaults
+    /// to the configured default model.
+    #[serde(default)]
+    pub research_model: Option<String>,
+    /// The toolsets the model may see. `None` means every toolset is active; a list narrows
+    /// the catalogue to the union of the named toolsets.
+    #[serde(default)]
+    pub enabled_toolsets: Option<Vec<String>>,
+    /// Toolsets that are inactive even when `enabled_toolsets` is unset.
+    #[serde(default)]
+    pub disabled_toolsets: Vec<String>,
+    /// How the tool search bridge is applied: `off`, `on` or `auto`.
+    ///
+    /// `auto` hides the deferrable tools behind the bridge once the catalogue is larger than
+    /// `tool_search_threshold`.
+    #[serde(default = "default_tool_search_mode")]
+    pub tool_search: String,
+    /// In `auto` mode, the catalogue size at which the bridge takes over.
+    #[serde(default = "default_tool_search_threshold")]
+    pub tool_search_threshold: usize,
+    /// The tools that may be hidden behind the bridge. An empty list means "every tool that is
+    /// not core".
+    #[serde(default)]
+    pub tool_search_defer: Vec<String>,
+    /// Whether the `checkpoint` tool is available. Off by default: it writes refs into the
+    /// workspace's repository.
+    #[serde(default)]
+    pub checkpoints: bool,
+    /// The models the `mixture` tool asks. The tool is only offered when this list holds at
+    /// least two models: a mixture of one is just a call.
+    #[serde(default)]
+    pub mixture_models: Vec<String>,
+    /// Whether the `execute_code` tool is available. Off by default: it runs arbitrary code.
+    #[serde(default)]
+    pub execute_code: bool,
+    /// The Python interpreter used by `execute_code`. Defaults to `python3` (`python` on
+    /// Windows).
+    #[serde(default)]
+    pub python_program: Option<String>,
+    /// The Node interpreter used by `execute_code`. Defaults to `node`.
+    #[serde(default)]
+    pub node_program: Option<String>,
+    /// The default timeout for one `execute_code` program, in milliseconds.
+    #[serde(default = "default_code_timeout_ms")]
+    pub code_timeout_ms: u64,
+    /// Whether the browser toolset is available. Off by default: it launches a browser
+    /// process and reaches the network.
+    #[serde(default)]
+    pub browser: bool,
+    /// An explicit Chrome/Edge executable for the browser toolset. When unset, a known
+    /// location and `PATH` are searched.
+    #[serde(default)]
+    pub browser_program: Option<String>,
+    /// Run the browser without a window. Defaults to true.
+    #[serde(default = "default_browser_headless")]
+    pub browser_headless: bool,
+    /// How long a browser launch or command may take, in milliseconds.
+    #[serde(default = "default_browser_timeout_ms")]
+    pub browser_timeout_ms: u64,
+}
+/// The webhook automations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhooksConfig {
+    /// The shared secret the GitHub webhook verifies its payload with. The reference is
+    /// resolved like every other secret: `env:NAME`, `file:/path` or a literal.
+    #[serde(default)]
+    pub github_secret: Option<phoenix_security::Secret>,
+    /// The GitHub events that start a turn. An empty list accepts every event.
+    #[serde(default)]
+    pub github_events: Vec<String>,
+    /// The workspace the webhook turn runs in. Defaults to the first workspace root.
+    #[serde(default)]
+    pub github_workspace: Option<PathBuf>,
+}
+
+impl Default for WebhooksConfig {
+    fn default() -> Self {
+        Self {
+            github_secret: None,
+            github_events: Vec::new(),
+            github_workspace: None,
+        }
+    }
 }
 
 impl Default for ToolsConfig {
@@ -971,6 +1799,38 @@ impl Default for ToolsConfig {
             custom_tools_dir: None,
             mcp_servers: Vec::new(),
             hooks: Vec::new(),
+            web_search: false,
+            web_search_backend: default_web_search_backend(),
+            image_generation: false,
+            image_model: None,
+            vision: false,
+            vision_model: None,
+            tts: false,
+            tts_endpoint: None,
+            tts_model: default_tts_model(),
+            tts_voice: default_tts_voice(),
+            tts_api_key: None,
+            stt: false,
+            stt_endpoint: None,
+            stt_model: default_stt_model(),
+            stt_api_key: None,
+            deep_research: false,
+            research_model: None,
+            enabled_toolsets: None,
+            disabled_toolsets: Vec::new(),
+            tool_search: default_tool_search_mode(),
+            tool_search_threshold: default_tool_search_threshold(),
+            tool_search_defer: Vec::new(),
+            checkpoints: false,
+            mixture_models: Vec::new(),
+            execute_code: false,
+            python_program: None,
+            node_program: None,
+            code_timeout_ms: default_code_timeout_ms(),
+            browser: false,
+            browser_program: None,
+            browser_headless: default_browser_headless(),
+            browser_timeout_ms: default_browser_timeout_ms(),
         }
     }
 }
@@ -987,11 +1847,113 @@ pub struct AgentConfig {
     /// so the next model request learns the previous turn was interrupted.
     #[serde(default = "default_interrupt_message")]
     pub interrupt_message: bool,
+    /// The sampling temperature.
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// The reasoning effort used for model requests: `minimal`, `low`, `medium` or `high`.
+    /// Unset leaves the provider's default.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     /// Resource budget enforced before every model and tool call. Unset fields are unlimited.
     #[serde(default)]
     pub budget: Budget,
+    /// Compact the thread history once it grows past this many messages. The oldest turns
+    /// are replaced by a persisted summary; `0` disables compaction.
+    #[serde(default = "default_compaction_threshold")]
+    pub compaction_threshold: usize,
+    /// How many of the most recent messages survive compaction untouched.
+    #[serde(default = "default_compaction_keep_recent")]
+    pub compaction_keep_recent: usize,
+    /// Prune old tool results in place once the thread reaches this many messages. This needs
+    /// no model call and keeps the message count unchanged; `0` disables it.
+    #[serde(default = "default_micro_compaction_threshold")]
+    pub micro_compaction_threshold: usize,
+    /// How many of the newest tool results micro-compaction never touches.
+    #[serde(default = "default_micro_compaction_keep_recent")]
+    pub micro_compaction_keep_recent: usize,
+    /// The smallest tool result micro-compaction will prune, in bytes. A smaller result is
+    /// kept because the marker would cost more than the content.
+    #[serde(default = "default_micro_compaction_min_bytes")]
+    pub micro_compaction_min_bytes: usize,
+    /// The personality to apply: a named overlay on the system prompt.
+    ///
+    /// `none` (or an empty value) means no overlay. An unknown name is a configuration
+    /// error, not a silent fallback.
+    #[serde(default)]
+    pub personality: Option<String>,
+    /// Operator-defined personalities, by name. A name that matches a built-in replaces it.
+    #[serde(default)]
+    pub personalities: BTreeMap<String, String>,
+    /// The project context file settings.
+    #[serde(default)]
+    pub context_files: ContextFilesConfig,
+}
+
+/// The scheduler settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulerConfig {
+    /// How many scheduled jobs may run at the same time.
+    #[serde(default = "default_scheduler_max_parallel_jobs")]
+    pub max_parallel_jobs: usize,
+    /// Whether a job that was due while the scheduler was down is run late.
+    ///
+    /// Off by default: running yesterday's report today is worse than not running it.
+    #[serde(default)]
+    pub catch_up_missed: bool,
+    /// The grace period for a missed one-shot, in seconds.
+    #[serde(default = "default_scheduler_catch_up_grace_seconds")]
+    pub catch_up_grace_seconds: i64,
+    /// How long a job may sit idle before it is considered stuck, in seconds.
+    ///
+    /// Zero means no limit.
+    #[serde(default = "default_scheduler_inactivity_timeout_seconds")]
+    pub inactivity_timeout_seconds: i64,
+    /// How often the scheduler ticks, in seconds.
+    #[serde(default = "default_scheduler_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            max_parallel_jobs: default_scheduler_max_parallel_jobs(),
+            catch_up_missed: false,
+            catch_up_grace_seconds: default_scheduler_catch_up_grace_seconds(),
+            inactivity_timeout_seconds: default_scheduler_inactivity_timeout_seconds(),
+            tick_seconds: default_scheduler_tick_seconds(),
+        }
+    }
+}
+
+/// The project context file settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextFilesConfig {
+    /// Whether context files (`AGENTS.md`, `SOUL.md`, …) are loaded from the working
+    /// directory.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The cap on the characters taken from one file.
+    #[serde(default = "default_context_file_max_chars")]
+    pub max_chars: usize,
+    /// The cap on the characters taken from all context files together.
+    #[serde(default = "default_context_files_total_max_chars")]
+    pub total_max_chars: usize,
+    /// How long a single read may take before the file is skipped.
+    #[serde(default = "default_context_file_read_timeout_ms")]
+    pub read_timeout_ms: u64,
+}
+
+impl Default for ContextFilesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_chars: default_context_file_max_chars(),
+            total_max_chars: default_context_files_total_max_chars(),
+            read_timeout_ms: default_context_file_read_timeout_ms(),
+        }
+    }
 }
 
 impl Default for AgentConfig {
@@ -1002,12 +1964,22 @@ impl Default for AgentConfig {
             verifier_enabled: false,
             interrupt_message: default_interrupt_message(),
             temperature: None,
+            reasoning_effort: None,
             budget: Budget::default(),
+            compaction_threshold: default_compaction_threshold(),
+            compaction_keep_recent: default_compaction_keep_recent(),
+            micro_compaction_threshold: default_micro_compaction_threshold(),
+            micro_compaction_keep_recent: default_micro_compaction_keep_recent(),
+            micro_compaction_min_bytes: default_micro_compaction_min_bytes(),
+            personality: None,
+            personalities: BTreeMap::new(),
+            context_files: ContextFilesConfig::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MemoryConfig {
     #[serde(default)]
     pub embedding_provider: Option<String>,
@@ -1023,6 +1995,58 @@ pub struct MemoryConfig {
     pub retrieval_limit: usize,
     #[serde(default = "default_memory_context_budget_bytes")]
     pub context_budget_bytes: usize,
+    /// Whether retrieval consults the lexical index, the vector index, or both.
+    #[serde(default = "default_true")]
+    pub hybrid_search: bool,
+    /// Whether the built-in local embedder is used when no embedding provider is
+    /// configured. The local embedder needs no API key and no network, so hybrid
+    /// retrieval works out of the box.
+    #[serde(default = "default_true")]
+    pub local_embedder: bool,
+    /// The byte budget of the standing profile that is always in context.
+    #[serde(default = "default_memory_parametric_budget_bytes")]
+    pub parametric_budget_bytes: usize,
+    /// The byte budget of the stated-preferences block.
+    #[serde(default = "default_memory_preference_budget_bytes")]
+    pub preference_budget_bytes: usize,
+    /// Whether contradictions between records are detected.
+    #[serde(default = "default_true")]
+    pub conflict_detection: bool,
+    /// Whether a completed turn is recorded as an episodic memory.
+    #[serde(default = "default_true")]
+    pub record_episodes: bool,
+    /// Whether the consolidation pipeline may run.
+    #[serde(default)]
+    pub consolidation_enabled: bool,
+    /// How often the consolidation pipeline may run, in hours.
+    #[serde(default = "default_memory_consolidation_interval_hours")]
+    pub consolidation_interval_hours: u64,
+    /// The maximum number of live records of one type in one scope. Zero is unbounded.
+    #[serde(default)]
+    pub max_items_per_type: usize,
+    /// The scope the runtime reads and writes agent memory in.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// The base URL of the embedding provider. Defaults to the base URL of the
+    /// provider named by `embedding_provider`.
+    #[serde(default)]
+    pub embedding_base_url: Option<String>,
+    /// The request timeout for an embedding call, in milliseconds.
+    #[serde(default = "default_memory_embedding_timeout_ms")]
+    pub embedding_timeout_ms: u64,
+    /// Whether a record fades when it is not used.
+    #[serde(default = "default_true")]
+    pub decay_enabled: bool,
+}
+
+impl MemoryConfig {
+    /// The scope the runtime reads and writes agent memory in.
+    ///
+    /// The scope is the isolation axis: a record in one scope is not visible from
+    /// another, and the runtime only ever reads the workspace scope.
+    pub fn scope_name(&self) -> String {
+        self.scope.clone().unwrap_or_else(|| "workspace".to_string())
+    }
 }
 
 impl Default for MemoryConfig {
@@ -1035,6 +2059,19 @@ impl Default for MemoryConfig {
             retrieval_enabled: true,
             retrieval_limit: default_memory_retrieval_limit(),
             context_budget_bytes: default_memory_context_budget_bytes(),
+            hybrid_search: true,
+            local_embedder: true,
+            parametric_budget_bytes: default_memory_parametric_budget_bytes(),
+            preference_budget_bytes: default_memory_preference_budget_bytes(),
+            conflict_detection: true,
+            record_episodes: true,
+            consolidation_enabled: false,
+            consolidation_interval_hours: default_memory_consolidation_interval_hours(),
+            max_items_per_type: 0,
+            scope: None,
+            embedding_base_url: None,
+            embedding_timeout_ms: default_memory_embedding_timeout_ms(),
+            decay_enabled: true,
         }
     }
 }
@@ -1057,7 +2094,7 @@ pub struct SecurityConfig {
     pub sandbox_mode: phoenix_sandbox::SandboxScope,
     /// Whether sandboxed children may reach the network directly. When an allowlist is
     /// configured the local proxy is started instead and children are pointed at it.
-    #[serde(default = "default_true")]
+    #[serde(default = "default_sandbox_network_access")]
     pub sandbox_network_access: bool,
     /// Extra writable roots on top of `workspace_roots`, the working directory and the temp
     /// directory.
@@ -1072,9 +2109,25 @@ pub struct SecurityConfig {
     /// Whether sandboxed children may reach loopback/private destinations through the proxy.
     #[serde(default)]
     pub sandbox_allow_local_binding: bool,
+    /// Whether a write is checked against the format its path names before it reaches the
+    /// disk. On by default: a file that is written with broken syntax is a defect nobody
+    /// sees. JSON and TOML are checked exactly; YAML and Python are reported as not
+    /// checked rather than as a pass.
+    #[serde(default = "default_syntax_guard")]
+    pub syntax_guard: bool,
+    /// What the specification lint does with a plan it refuses: `warn` reports the finding
+    /// and registers the plan anyway, `refuse` refuses the registration. The default is
+    /// `warn`, because a plan without acceptance criteria is common and the operator
+    /// decides whether it is a problem.
+    #[serde(default = "default_plan_lint")]
+    pub plan_lint: String,
     /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
+    /// Apply the backend's syscall filter (Linux: `bwrap --seccomp`). On by default: it is
+    /// the last line of defence when a namespace is escaped or a bind is misconfigured.
+    #[serde(default = "default_true")]
+    pub sandbox_seccomp: bool,
     #[serde(default)]
     pub allow_network: bool,
     #[serde(default)]
@@ -1105,12 +2158,15 @@ impl Default for SecurityConfig {
             sandbox_allowed_hosts: Vec::new(),
             sandbox_allow_local_binding: false,
             sandbox_exclude_tmpdir: false,
+            sandbox_seccomp: true,
             allow_network: false,
             egress_allow_private: false,
             egress_allowed_hosts: None,
             egress_denied_hosts: Vec::new(),
             max_auto_risk: String::new(),
             denied_tools: Vec::new(),
+            syntax_guard: default_syntax_guard(),
+            plan_lint: default_plan_lint(),
         }
     }
 }
@@ -1123,6 +2179,22 @@ pub struct ObservabilityConfig {
     pub log_format: String,
     #[serde(default = "default_metrics_interval_sec")]
     pub metrics_interval_sec: u64,
+    /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
+    #[serde(default)]
+    pub otlp_endpoint: String,
+    /// Record the provider traffic in a redacted debug capture.
+    ///
+    /// Off by default: a capture writes provider payloads to disk. Everything it writes is
+    /// redacted, so it never holds a credential.
+    #[serde(default)]
+    pub capture_provider_traffic: bool,
+    /// Where the captures are written.
+    #[serde(default = "default_capture_dir")]
+    pub capture_dir: String,
+}
+
+fn default_capture_dir() -> String {
+    ".phoenix/captures".into()
 }
 
 impl Default for ObservabilityConfig {
@@ -1131,6 +2203,9 @@ impl Default for ObservabilityConfig {
             log_level: default_log_level(),
             log_format: default_log_format(),
             metrics_interval_sec: default_metrics_interval_sec(),
+            otlp_endpoint: String::new(),
+            capture_provider_traffic: false,
+            capture_dir: default_capture_dir(),
         }
     }
 }
@@ -1170,12 +2245,49 @@ pub struct OrchestratorConfig {
     /// Maximum nested model-invoked delegation edges. Zero disables delegation tools.
     #[serde(default = "default_delegation_depth")]
     pub max_delegation_depth: u8,
+    /// The model a delegated child uses when its bot has no model of its own. This names a
+    /// `[[models]]` entry, so the provider comes with it.
+    #[serde(default)]
+    pub subagent_model: Option<String>,
+    /// The provider a delegated child uses when its bot has no model of its own. When
+    /// `subagent_model` is unset, the first configured model served by this provider is used.
+    #[serde(default)]
+    pub subagent_provider: Option<String>,
+    /// How often a delegated child writes an `agent.heartbeat` event while it works. Zero
+    /// disables heartbeats. A heartbeat is separate from progress notes, so a long task can
+    /// keep signalling that it is alive after the progress budget is spent.
+    #[serde(default = "default_heartbeat_seconds")]
+    pub heartbeat_seconds: u64,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
     /// Run a guardian review before a task is marked complete.
     #[serde(default)]
     pub guardian: bool,
+    /// Terminal interface settings (theme and key bindings).
+    #[serde(default)]
+    pub tui: TuiConfig,
+}
+
+/// The terminal interface settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TuiConfig {
+    /// The colour theme: `default`, `mono` or `night`.
+    #[serde(default = "default_tui_theme")]
+    pub theme: String,
+    /// Key bindings as `action = "binding"` pairs.
+    #[serde(default)]
+    pub keymap: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            theme: default_tui_theme(),
+            keymap: std::collections::BTreeMap::new(),
+        }
+    }
 }
 
 impl Default for OrchestratorConfig {
@@ -1184,8 +2296,12 @@ impl Default for OrchestratorConfig {
             max_concurrency: default_concurrency(),
             enable_subagents: false,
             max_delegation_depth: default_delegation_depth(),
+            subagent_model: None,
+            subagent_provider: None,
+            heartbeat_seconds: default_heartbeat_seconds(),
             collaboration: default_collaboration_mode(),
             guardian: false,
+            tui: TuiConfig::default(),
         }
     }
 }
@@ -1203,13 +2319,25 @@ fn default_tool_timeout_ms() -> u64 {
 fn default_max_output_bytes() -> usize {
     256 * 1024
 }
+fn default_tool_search_mode() -> String {
+    "off".to_string()
+}
+fn default_tool_search_threshold() -> usize {
+    24
+}
+fn default_context_file_max_chars() -> usize {
+    16 * 1024
+}
+fn default_context_files_total_max_chars() -> usize {
+    48 * 1024
+}
+fn default_context_file_read_timeout_ms() -> u64 {
+    5_000
+}
 fn default_max_steps() -> u64 {
     60
 }
 fn default_interrupt_message() -> bool {
-    true
-}
-fn default_true() -> bool {
     true
 }
 fn default_retention_days() -> u64 {
@@ -1223,6 +2351,18 @@ fn default_memory_retrieval_limit() -> usize {
 }
 fn default_memory_context_budget_bytes() -> usize {
     4096
+}
+fn default_memory_parametric_budget_bytes() -> usize {
+    1024
+}
+fn default_memory_preference_budget_bytes() -> usize {
+    512
+}
+fn default_memory_consolidation_interval_hours() -> u64 {
+    24
+}
+fn default_memory_embedding_timeout_ms() -> u64 {
+    30_000
 }
 fn default_log_level() -> String {
     "info".into()
@@ -1248,12 +2388,67 @@ fn default_python_max_output_bytes() -> usize {
 fn default_concurrency() -> usize {
     4
 }
+fn default_heartbeat_seconds() -> u64 {
+    30
+}
 fn default_delegation_depth() -> u8 {
     2
 }
 
 fn default_collaboration_mode() -> String {
     "single".into()
+}
+
+fn default_compaction_threshold() -> usize {
+    120
+}
+
+fn default_compaction_keep_recent() -> usize {
+    40
+}
+
+fn default_micro_compaction_threshold() -> usize {
+    20
+}
+
+fn default_micro_compaction_keep_recent() -> usize {
+    4
+}
+
+fn default_micro_compaction_min_bytes() -> usize {
+    1_024
+}
+
+fn default_code_timeout_ms() -> u64 {
+    30_000
+}
+
+fn default_browser_headless() -> bool {
+    true
+}
+
+fn default_browser_timeout_ms() -> u64 {
+    30_000
+}
+
+fn default_tts_model() -> String {
+    "tts-1".into()
+}
+
+fn default_tts_voice() -> String {
+    "alloy".into()
+}
+
+fn default_stt_model() -> String {
+    "whisper-1".into()
+}
+
+fn default_web_search_backend() -> String {
+    "duckduckgo".into()
+}
+
+fn default_tui_theme() -> String {
+    "default".into()
 }
 
 /// Errors raised during configuration loading.
@@ -1278,6 +2473,105 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_evolution_section_uses_the_same_defaults_as_a_missing_section() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let defaults = Config::default();
+        assert_eq!(config.evolution.iterations, defaults.evolution.iterations);
+        assert_eq!(
+            config.evolution.population_size,
+            defaults.evolution.population_size
+        );
+        assert_eq!(config.evolution.max_skill_size, 15_000);
+        assert_eq!(config.evolution.max_tool_desc_size, 500);
+        assert_eq!(config.evolution.max_growth, 0.2);
+        assert_eq!(config.evolution.eval_dataset_size, 20);
+        assert!(config.evolution.require_approval);
+        assert!(!config.evolution.allow_session_history);
+        // The default configuration is valid.
+        assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn the_evolution_section_is_read_from_the_configuration_file() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+
+            [evolution]
+            iterations = 3
+            population_size = 2
+            eval_model = "default-chat"
+            max_growth = 0.5
+            require_approval = false
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        assert_eq!(config.evolution.iterations, 3);
+        assert_eq!(config.evolution.population_size, 2);
+        assert_eq!(config.evolution.eval_model, "default-chat");
+        assert_eq!(config.evolution.max_growth, 0.5);
+        assert!(!config.evolution.require_approval);
+        assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn an_unusable_evolution_configuration_is_refused() {
+        let cases: &[(&str, &str)] = &[
+            ("iterations = 0\n", "evolution.iterations"),
+            ("population_size = 0\n", "evolution.population_size"),
+            ("max_growth = 2.0\n", "evolution.max_growth"),
+            ("max_skill_size = 0\n", "evolution.max_skill_size"),
+            ("eval_dataset_size = 0\n", "evolution.eval_dataset_size"),
+            ("max_concurrent_jobs = 0\n", "evolution.max_concurrent_jobs"),
+            ("max_regression = -1.0\n", "evolution.max_regression"),
+            (
+                "train_ratio = 0.5\nval_ratio = 0.5\nholdout_ratio = 0.5\n",
+                "evolution.holdout_ratio",
+            ),
+        ];
+        for (section, expected_path) in cases {
+            let raw = format!(
+                "[[providers]]\nid = \"openai\"\nkind = \"open_ai_compatible\"\n\
+                 base_url = \"https://api.openai.com/v1\"\napi_key = \"test\"\n\
+                 \n[evolution]\n{section}"
+            );
+            let config: Config = toml::from_str(&raw).unwrap();
+            let errors = config.validate();
+            assert!(
+                errors.iter().any(|error| error.path == *expected_path),
+                "expected an error on {expected_path}, got {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_evolution_setting_is_refused() {
+        let raw = r#"
+            [[providers]]
+            id = "openai"
+            kind = "open_ai_compatible"
+            base_url = "https://api.openai.com/v1"
+            api_key = "phoenix-test-api-key"
+
+            [evolution]
+            iterations = 3
+            iteration = 3
+        "#;
+        // The section denies unknown fields, so a typo is a load error rather than a
+        // silently ignored setting.
+        assert!(toml::from_str::<Config>(raw).is_err());
+    }
 
     #[test]
     fn missing_sections_use_the_same_defaults_as_empty_sections() {
@@ -1660,6 +2954,184 @@ read_only = true
             .validate()
             .iter()
             .any(|error| error.path == "security.max_auto_risk"));
+    }
+
+    #[test]
+    fn an_unrecognised_tool_search_mode_is_refused() {
+        let mut config = Config::default();
+        config.tools.tool_search = "sometimes".into();
+        let errors = config.validate();
+        assert!(errors.iter().any(|error| error.path == "tools.tool_search"));
+    }
+
+    #[test]
+    fn a_known_tool_search_mode_is_accepted() {
+        let mut config = Config::default();
+        for mode in ["off", "on", "auto"] {
+            config.tools.tool_search = mode.into();
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "tools.tool_search"));
+        }
+    }
+
+    #[test]
+    fn an_unknown_toolset_in_the_selection_is_refused() {
+        let mut config = Config::default();
+        config.tools.enabled_toolsets = Some(vec!["core".into(), "nope".into()]);
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "tools.enabled_toolsets" && error.message.contains("nope")));
+    }
+
+    #[test]
+    fn a_known_toolset_in_the_selection_is_accepted() {
+        let mut config = Config::default();
+        config.tools.enabled_toolsets = Some(vec!["core".into(), "web".into()]);
+        config.tools.disabled_toolsets = vec!["web".into()];
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("tools.enabled_toolsets")
+                || error.path.starts_with("tools.disabled_toolsets")));
+    }
+
+    #[test]
+    fn an_operator_defined_toolset_may_include_a_builtin_one() {
+        let mut config = Config::default();
+        config.toolsets.insert(
+            "mine".to_string(),
+            ToolsetConfig {
+                description: "a custom group".into(),
+                tools: vec!["todo_list".into()],
+                includes: vec!["read".into()],
+                enabled: true,
+            },
+        );
+        config.tools.enabled_toolsets = Some(vec!["mine".into()]);
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("toolsets.")));
+    }
+
+    #[test]
+    fn an_empty_operator_defined_toolset_is_refused() {
+        let mut config = Config::default();
+        config.toolsets.insert(
+            "mine".to_string(),
+            ToolsetConfig {
+                description: String::new(),
+                tools: Vec::new(),
+                includes: Vec::new(),
+                enabled: true,
+            },
+        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "toolsets.mine"));
+    }
+
+    #[test]
+    fn a_provider_takes_its_base_url_from_its_profile() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-openai".into(),
+            profile: Some("openai".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(
+            resolved[0].base_url, "https://api.openai.com/v1",
+            "the profile's base URL should have been applied"
+        );
+    }
+
+    #[test]
+    fn an_explicit_base_url_beats_the_profile() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-openai".into(),
+            profile: Some("openai".into()),
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:8080/v1");
+    }
+
+    #[test]
+    fn a_profile_sets_the_provider_kind_for_a_non_openai_wire() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-anthropic".into(),
+            profile: Some("anthropic".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].kind, ProviderKind::Anthropic);
+    }
+
+    #[test]
+    fn an_unknown_profile_is_refused() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "mystery".into(),
+            profile: Some("nope".into()),
+            ..Default::default()
+        });
+        assert!(config.resolve_providers().is_err());
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "providers.mystery.profile"));
+    }
+
+    #[test]
+    fn an_operator_profile_replaces_a_builtin_one() {
+        let mut config = Config::default();
+        config.provider_profiles.insert(
+            "openai".to_string(),
+            profile::ProviderProfile {
+                name: "openai".into(),
+                display_name: "My gateway".into(),
+                description: String::new(),
+                aliases: Vec::new(),
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+                models_url: None,
+                auth_type: profile::AuthType::None,
+                env_vars: Vec::new(),
+                wire_api: profile::ProfileWireApi::ChatCompletions,
+                signup_url: None,
+                hidden: false,
+                supports_health_check: false,
+                supports_model_listing: false,
+                supports_vision: false,
+                default_model: None,
+            },
+        );
+        config.providers.push(ProviderConfig {
+            id: "gateway".into(),
+            profile: Some("openai".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:9/v1");
+    }
+
+    #[test]
+    fn a_provider_without_a_profile_is_untouched() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "custom".into(),
+            base_url: "http://127.0.0.1:7/v1".into(),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:7/v1");
     }
 
     #[test]

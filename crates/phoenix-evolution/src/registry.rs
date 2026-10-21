@@ -1,324 +1,648 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+//! The candidate registry: the durable record of a run.
+//!
+//! The registry is the boundary between the engine and the database. It converts the
+//! engine's typed candidates into storage rows and back, and it enforces one rule that
+//! belongs to persistence rather than to the engine: **a stored candidate is never edited**.
+//! A candidate's state can move forward (proposed ΓåÆ evaluated ΓåÆ approved ΓåÆ promoted), but its
+//! body, its score and its constraints are written once.
 
-use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use thiserror::Error;
-use tokio::sync::Mutex;
-use uuid::Uuid;
+use std::sync::Arc;
 
-use crate::MetricScore;
+use phoenix_storage::Store;
 
-#[derive(Debug, Error)]
-pub enum RegistryError {
-    #[error("SQLite error: {0}")]
-    Sql(#[from] rusqlite::Error),
-    #[error("candidate `{0}` was not found")]
-    CandidateNotFound(String),
-    #[error("database error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("serialization error: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("candidate has not been approved")]
-    NotApproved,
-    #[error("maximum number of concurrent evolution jobs ({0}) is already running")]
-    ConcurrencyLimit(usize),
-}
+use crate::candidate::{Candidate, CandidateState};
+use crate::config::{EvolutionTarget, TargetKind};
+use crate::constraints::ConstraintResult;
+use crate::error::{EvolutionError, Result};
+use crate::fitness::FitnessScore;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RunRecord {
+/// A stored experiment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentRecord {
+    /// The experiment's identifier.
     pub id: String,
-    pub target: String,
+    /// The target being optimised.
+    pub target: EvolutionTarget,
+    /// The run's status: `running`, `completed`, `failed` or `cancelled`.
     pub status: String,
-    pub created_at: DateTime<Utc>,
-    pub report_json: Option<String>,
+    /// The stage the run reached.
+    pub stage: String,
+    /// How many iterations were run.
+    pub iteration: usize,
+    /// The baseline's score.
+    pub baseline_score: Option<f64>,
+    /// The best candidate's score.
+    pub best_score: Option<f64>,
+    /// The error that stopped the run, if it failed.
+    pub error: Option<String>,
+    /// When the experiment was created.
+    pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CandidateRecord {
-    pub id: String,
-    pub run_id: String,
-    pub target: String,
-    pub content: String,
-    pub sha256: String,
-    pub baseline_sha256: String,
-    pub score: MetricScore,
-    pub feedback: String,
-    pub approved: bool,
-    pub promoted: bool,
-    pub created_at: DateTime<Utc>,
+/// A stored version of a live artifact.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredVersion {
+    /// The version number.
+    pub version: i64,
+    /// The artifact's text.
+    pub body: String,
+    /// Whether the version is the live one.
+    pub live: bool,
+    /// The candidate this version came from, if any.
+    pub source_candidate_id: Option<String>,
+    /// When the version was created.
+    pub created_at: String,
 }
 
+/// A recorded decision about a candidate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecisionRecord {
+    /// The candidate the decision is about.
+    pub candidate_id: Option<String>,
+    /// The decision: `approved`, `rejected`, `promoted` or `rolled_back`.
+    pub decision: String,
+    /// The reason for the decision.
+    pub reason: Option<String>,
+    /// Who made the decision.
+    pub decided_by: Option<String>,
+    /// When the decision was made.
+    pub created_at: String,
+}
+
+/// Stores candidates, experiments and version history.
 #[derive(Clone)]
-pub struct EvolutionRegistry {
-    path: Arc<PathBuf>,
-    gate: Arc<Mutex<()>>,
+pub struct CandidateRegistry {
+    store: Arc<Store>,
 }
 
-impl EvolutionRegistry {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, RegistryError> {
-        let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        let conn = Connection::open(&path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "busy_timeout", "5000")?;
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS evolution_runs (
-            id TEXT PRIMARY KEY, target TEXT NOT NULL, status TEXT NOT NULL,
-            created_at TEXT NOT NULL, report_json TEXT
-        );
-        CREATE TABLE IF NOT EXISTS evolution_candidates (
-            id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES evolution_runs(id),
-            target TEXT NOT NULL, content TEXT NOT NULL, sha256 TEXT NOT NULL,
-            score_json TEXT NOT NULL, feedback TEXT NOT NULL,
-            approved INTEGER NOT NULL DEFAULT 0, promoted INTEGER NOT NULL DEFAULT 0,
-            baseline_sha256 TEXT NOT NULL DEFAULT '', previous_content TEXT,
-            created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS evolution_candidates_target ON evolution_candidates(target, created_at);
-        CREATE TRIGGER IF NOT EXISTS evolution_candidate_immutable_fields
-        BEFORE UPDATE OF run_id, target, content, sha256, score_json, feedback, baseline_sha256, created_at
-        ON evolution_candidates BEGIN SELECT RAISE(ABORT, 'evolution candidate provenance is immutable'); END;
-        CREATE TRIGGER IF NOT EXISTS evolution_candidate_no_delete
-        BEFORE DELETE ON evolution_candidates BEGIN SELECT RAISE(ABORT, 'evolution candidate records are immutable'); END;")?;
-        let has_baseline: bool = conn
-            .prepare("PRAGMA table_info(evolution_candidates)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .filter_map(Result::ok)
-            .any(|name| name == "baseline_sha256");
-        if !has_baseline {
-            conn.execute("ALTER TABLE evolution_candidates ADD COLUMN baseline_sha256 TEXT NOT NULL DEFAULT ''", [])?;
-        }
-        let has_previous: bool = conn
-            .prepare("PRAGMA table_info(evolution_candidates)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .filter_map(Result::ok)
-            .any(|name| name == "previous_content");
-        if !has_previous {
-            conn.execute(
-                "ALTER TABLE evolution_candidates ADD COLUMN previous_content TEXT",
-                [],
-            )?;
-        }
-        let stale_before = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
-        conn.execute("UPDATE evolution_runs SET status='interrupted' WHERE status='running' AND created_at < ?1", [stale_before])?;
-        Ok(Self {
-            path: Arc::new(path),
-            gate: Arc::new(Mutex::new(())),
-        })
+impl CandidateRegistry {
+    /// Build a registry over a store.
+    pub fn new(store: Arc<Store>) -> Self {
+        Self { store }
     }
 
-    fn connection(&self) -> Result<Connection, RegistryError> {
-        let conn = Connection::open(self.path.as_path())?;
-        conn.pragma_update(None, "busy_timeout", "5000")?;
-        Ok(conn)
+    /// The underlying store.
+    pub fn store(&self) -> &Arc<Store> {
+        &self.store
     }
 
-    pub async fn create_run(
+    /// Create an experiment.
+    pub async fn create_experiment(
         &self,
-        target: &str,
-        max_concurrent_jobs: usize,
-    ) -> Result<String, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let id = Uuid::now_v7().to_string();
-        let mut conn = self.connection()?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let active: usize = tx.query_row(
-            "SELECT COUNT(*) FROM evolution_runs WHERE status='running'",
-            [],
-            |row| row.get(0),
-        )?;
-        if active >= max_concurrent_jobs.max(1) {
-            return Err(RegistryError::ConcurrencyLimit(max_concurrent_jobs.max(1)));
-        }
-        tx.execute(
-            "INSERT INTO evolution_runs(id,target,status,created_at) VALUES (?1,?2,'running',?3)",
-            params![id, target, Utc::now().to_rfc3339()],
-        )?;
-        tx.commit()?;
-        Ok(id)
+        id: &str,
+        target: &EvolutionTarget,
+        config_json: &str,
+        dataset_source: Option<&str>,
+        owner_id: Option<&str>,
+    ) -> Result<ExperimentRecord> {
+        let row = self
+            .store
+            .create_evolution_experiment(
+                id,
+                target.kind.as_str(),
+                &target.name,
+                config_json,
+                dataset_source,
+                owner_id,
+            )
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(experiment_from_row(&row))
     }
 
-    pub async fn finish_run(
+    /// Read an experiment.
+    pub async fn experiment(&self, id: &str) -> Result<Option<ExperimentRecord>> {
+        let row = self
+            .store
+            .get_evolution_experiment(id)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(row.as_ref().map(experiment_from_row))
+    }
+
+    /// Record the stage an experiment has reached.
+    pub async fn set_stage(&self, id: &str, stage: &str, iteration: usize) -> Result<()> {
+        self.store
+            .set_evolution_experiment_stage(id, stage, iteration as i64)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))
+    }
+
+    /// Close an experiment.
+    pub async fn finish_experiment(
         &self,
         id: &str,
         status: &str,
-        report: &impl Serialize,
-    ) -> Result<(), RegistryError> {
-        let _guard = self.gate.lock().await;
-        let json = serde_json::to_string(report)?;
-        let conn = self.connection()?;
-        conn.execute(
-            "UPDATE evolution_runs SET status=?2, report_json=?3 WHERE id=?1",
-            params![id, status, json],
-        )?;
-        Ok(())
+        stage: &str,
+        baseline_score: Option<f64>,
+        best_score: Option<f64>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        self.store
+            .finish_evolution_experiment(id, status, stage, baseline_score, best_score, error)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    pub async fn insert_candidate(
-        &self,
-        run_id: &str,
-        target: &str,
-        content: &str,
-        baseline_sha256: &str,
-        score: &MetricScore,
-        feedback: &str,
-    ) -> Result<String, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let id = Uuid::now_v7().to_string();
-        let digest = hex_digest(content);
-        let conn = self.connection()?;
-        conn.execute("INSERT INTO evolution_candidates(id,run_id,target,content,sha256,score_json,feedback,baseline_sha256,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![id,run_id,target,content,digest,serde_json::to_string(score)?,feedback,baseline_sha256,Utc::now().to_rfc3339()])?;
-        Ok(id)
+    /// List an experiment's candidates.
+    pub async fn candidates(&self, experiment_id: &str) -> Result<Vec<Candidate>> {
+        let rows = self
+            .store
+            .list_evolution_candidates(experiment_id)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        rows.iter().map(candidate_from_row).collect()
     }
 
-    pub async fn candidate(&self, id: &str) -> Result<CandidateRecord, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        conn.query_row("SELECT id,run_id,target,content,sha256,baseline_sha256,score_json,feedback,approved,promoted,created_at FROM evolution_candidates WHERE id=?1", [id], row_candidate)
-            .optional()?.ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
-    }
-
-    pub async fn best_candidate(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<CandidateRecord>, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT id,run_id,target,content,sha256,baseline_sha256,score_json,feedback,approved,promoted,created_at FROM evolution_candidates WHERE run_id=?1 ORDER BY json_extract(score_json,'$.quality') DESC, json_extract(score_json,'$.tokens') ASC")?;
-        let mut rows = stmt.query([run_id])?;
-        rows.next()?
-            .map(|row| row_candidate(row))
-            .transpose()
-            .map_err(Into::into)
-    }
-
-    pub async fn approve(&self, id: &str) -> Result<(), RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let changed = conn.execute(
-            "UPDATE evolution_candidates SET approved=1 WHERE id=?1",
-            [id],
-        )?;
-        if changed == 0 {
-            return Err(RegistryError::CandidateNotFound(id.into()));
-        }
-        Ok(())
-    }
-
-    pub async fn mark_promoted(
-        &self,
-        id: &str,
-        previous_content: &str,
-    ) -> Result<(), RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let approved: Option<bool> = conn
-            .query_row(
-                "SELECT approved FROM evolution_candidates WHERE id=?1",
-                [id],
-                |r| r.get::<_, i64>(0).map(|n| n != 0),
+    /// Store a candidate.
+    ///
+    /// The candidate is written once. A later call with the same id updates only the
+    /// lifecycle state, never the body.
+    pub async fn store_candidate(&self, candidate: &Candidate) -> Result<()> {
+        let score_json = candidate
+            .score
+            .as_ref()
+            .and_then(|score| serde_json::to_string(score).ok());
+        let constraints_json =
+            serde_json::to_string(&candidate.constraints).unwrap_or_else(|_| "[]".to_string());
+        self.store
+            .insert_evolution_candidate(
+                &candidate.id,
+                &candidate.experiment_id,
+                candidate.iteration as i64,
+                candidate.target_kind.as_str(),
+                &candidate.target_name,
+                &candidate.body,
+                candidate.parent_id.as_deref(),
+                candidate.state.as_str(),
+                score_json.as_deref(),
+                candidate.composite,
+                &constraints_json,
+                candidate.rejection_reason.as_deref(),
+                candidate.rationale.as_deref(),
             )
-            .optional()?;
-        match approved {
-            None => return Err(RegistryError::CandidateNotFound(id.into())),
-            Some(false) => return Err(RegistryError::NotApproved),
-            Some(true) => {}
-        }
-        conn.execute(
-            "UPDATE evolution_candidates SET promoted=1, previous_content=?2 WHERE id=?1",
-            params![id, previous_content],
-        )?;
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
         Ok(())
     }
 
-    pub async fn rollback_content(&self, id: &str) -> Result<String, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        conn.query_row(
-            "SELECT previous_content FROM evolution_candidates WHERE id=?1 AND promoted=1",
-            [id],
-            |r| r.get::<_, Option<String>>(0),
-        )?
-        .ok_or_else(|| RegistryError::CandidateNotFound(id.into()))
-    }
-
-    pub async fn latest_promoted_before(
+    /// Move a candidate to a new state.
+    pub async fn set_candidate_state(
         &self,
-        target: &str,
         id: &str,
-    ) -> Result<Option<CandidateRecord>, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT id,run_id,target,content,sha256,baseline_sha256,score_json,feedback,approved,promoted,created_at FROM evolution_candidates WHERE target=?1 AND promoted=1 AND id<>?2 ORDER BY created_at DESC LIMIT 1")?;
-        let mut rows = stmt.query(params![target, id])?;
-        rows.next()?
-            .map(|r| row_candidate(r))
-            .transpose()
-            .map_err(Into::into)
+        state: CandidateState,
+        composite: Option<f64>,
+        rejection_reason: Option<&str>,
+    ) -> Result<()> {
+        self.store
+            .set_evolution_candidate_state(id, state.as_str(), composite, None, rejection_reason)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))
     }
 
-    pub async fn run(&self, id: &str) -> Result<RunRecord, RegistryError> {
-        let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        conn.query_row(
-            "SELECT id,target,status,created_at,report_json FROM evolution_runs WHERE id=?1",
-            [id],
-            |r| {
-                let ts: String = r.get(3)?;
-                Ok(RunRecord {
-                    id: r.get(0)?,
-                    target: r.get(1)?,
-                    status: r.get(2)?,
-                    created_at: DateTime::parse_from_rfc3339(&ts)
-                        .map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(e),
-                            )
-                        })?
-                        .with_timezone(&Utc),
-                    report_json: r.get(4)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
+    /// Store an evaluation result.
+    pub async fn store_evaluation(
+        &self,
+        id: &str,
+        experiment_id: &str,
+        candidate_id: Option<&str>,
+        dataset_name: &str,
+        split: &str,
+        examples: usize,
+        score: f64,
+        metrics_json: &str,
+        report_json: Option<&str>,
+    ) -> Result<()> {
+        self.store
+            .insert_evolution_evaluation(
+                id,
+                experiment_id,
+                candidate_id,
+                dataset_name,
+                split,
+                examples as i64,
+                score,
+                metrics_json,
+                report_json,
+            )
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Store the examples an experiment was measured against.
+    pub async fn store_examples(
+        &self,
+        experiment_id: &str,
+        dataset_name: &str,
+        examples: &[(String, String, String, String, String)],
+    ) -> Result<()> {
+        self.store
+            .insert_evolution_examples(experiment_id, dataset_name, examples)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))
+    }
+
+    /// Store the traces an experiment produced.
+    pub async fn store_traces(
+        &self,
+        experiment_id: &str,
+        candidate_id: Option<&str>,
+        traces: &[(String, Option<String>, bool, f64, u64, String)],
+    ) -> Result<()> {
+        self.store
+            .insert_evolution_traces(experiment_id, candidate_id, traces)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))
+    }
+
+    /// Record a decision about a candidate.
+    pub async fn store_decision(
+        &self,
+        id: &str,
+        experiment_id: &str,
+        candidate_id: Option<&str>,
+        decision: &str,
+        reason: Option<&str>,
+        decided_by: Option<&str>,
+    ) -> Result<()> {
+        self.store
+            .insert_evolution_decision(
+                id,
+                experiment_id,
+                candidate_id,
+                decision,
+                reason,
+                decided_by,
+            )
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(())
+    }
+
+    /// List an experiment's decisions.
+    pub async fn decisions(&self, experiment_id: &str) -> Result<Vec<DecisionRecord>> {
+        let rows = self
+            .store
+            .list_evolution_decisions(experiment_id)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| DecisionRecord {
+                candidate_id: row.candidate_id,
+                decision: row.decision,
+                reason: row.reason,
+                decided_by: row.decided_by,
+                created_at: row.created_at,
+            })
+            .collect())
+    }
+
+    /// Record a new version of an artifact and make it live.
+    ///
+    /// The previous version is kept, so a promotion can always be undone.
+    pub async fn push_version(
+        &self,
+        id: &str,
+        target: &EvolutionTarget,
+        body: &str,
+        source_candidate_id: Option<&str>,
+        note: Option<&str>,
+    ) -> Result<StoredVersion> {
+        let row = self
+            .store
+            .push_evolution_version(
+                id,
+                target.kind.as_str(),
+                &target.name,
+                body,
+                source_candidate_id,
+                note,
+            )
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(StoredVersion {
+            version: row.version,
+            body: row.body,
+            live: row.live,
+            source_candidate_id: row.source_candidate_id,
+            created_at: row.created_at,
+        })
+    }
+
+    /// List an artifact's versions, oldest first.
+    pub async fn versions(&self, target: &EvolutionTarget) -> Result<Vec<StoredVersion>> {
+        let rows = self
+            .store
+            .list_evolution_versions(target.kind.as_str(), &target.name)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| StoredVersion {
+                version: row.version,
+                body: row.body,
+                live: row.live,
+                source_candidate_id: row.source_candidate_id,
+                created_at: row.created_at,
+            })
+            .collect())
+    }
+
+    /// The live version of an artifact, if there is one.
+    pub async fn live_version(&self, target: &EvolutionTarget) -> Result<Option<StoredVersion>> {
+        Ok(self
+            .versions(target)
+            .await?
+            .into_iter()
+            .find(|version| version.live))
+    }
+
+    /// Restore an earlier version.
+    ///
+    /// The version becomes live again and the version it replaced is kept: the history is
+    /// never rewritten.
+    pub async fn rollback(&self, target: &EvolutionTarget, version: i64) -> Result<StoredVersion> {
+        let row = self
+            .store
+            .set_evolution_live_version(target.kind.as_str(), &target.name, version)
+            .await
+            .map_err(|error| EvolutionError::Storage(error.to_string()))?
+            .ok_or_else(|| {
+                EvolutionError::TargetNotFound(format!(
+                    "there is no version {version} of {}",
+                    target.key()
+                ))
+            })?;
+        Ok(StoredVersion {
+            version: row.version,
+            body: row.body,
+            live: row.live,
+            source_candidate_id: row.source_candidate_id,
+            created_at: row.created_at,
+        })
     }
 }
 
-fn row_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<CandidateRecord> {
-    let score_json: String = row.get(6)?;
-    let created: String = row.get(10)?;
-    let score = serde_json::from_str(&score_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+fn experiment_from_row(
+    row: &phoenix_storage::evolution::EvolutionExperimentRow,
+) -> ExperimentRecord {
+    let kind = TargetKind::parse(&row.target_kind).unwrap_or(TargetKind::Skill);
+    ExperimentRecord {
+        id: row.id.clone(),
+        target: EvolutionTarget::new(kind, row.target_name.clone()),
+        status: row.status.clone(),
+        stage: row.stage.clone(),
+        iteration: row.iteration.max(0) as usize,
+        baseline_score: row.baseline_score,
+        best_score: row.best_score,
+        error: row.error.clone(),
+        created_at: row.created_at.clone(),
+    }
+}
+
+fn candidate_from_row(
+    row: &phoenix_storage::evolution::EvolutionCandidateRow,
+) -> Result<Candidate> {
+    let kind = TargetKind::parse(&row.target_kind).ok_or_else(|| {
+        EvolutionError::Storage(format!("unknown target kind `{}`", row.target_kind))
     })?;
-    let created_at = DateTime::parse_from_rfc3339(&created)
-        .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e))
-        })?
-        .with_timezone(&Utc);
-    Ok(CandidateRecord {
-        id: row.get(0)?,
-        run_id: row.get(1)?,
-        target: row.get(2)?,
-        content: row.get(3)?,
-        sha256: row.get(4)?,
-        baseline_sha256: row.get(5)?,
+    let score = row
+        .score_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<FitnessScore>(json).ok());
+    let constraints =
+        serde_json::from_str::<Vec<ConstraintResult>>(&row.constraints_json).unwrap_or_default();
+    Ok(Candidate {
+        id: row.id.clone(),
+        experiment_id: row.experiment_id.clone(),
+        iteration: row.iteration.max(0) as usize,
+        target_kind: kind,
+        target_name: row.target_name.clone(),
+        body: row.body.clone(),
+        parent_id: row.parent_id.clone(),
         score,
-        feedback: row.get(7)?,
-        approved: row.get::<_, i64>(8)? != 0,
-        promoted: row.get::<_, i64>(9)? != 0,
-        created_at,
+        composite: row.composite,
+        constraints,
+        state: CandidateState::parse(&row.state).unwrap_or(CandidateState::Proposed),
+        rejection_reason: row.rejection_reason.clone(),
+        rationale: row.rationale.clone(),
     })
 }
 
-fn hex_digest(value: &str) -> String {
-    format!("{:x}", Sha256::digest(value.as_bytes()))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    async fn registry() -> (tempfile::TempDir, CandidateRegistry) {
+        let dir = tempdir().unwrap();
+        let store = Arc::new(Store::new(&dir.path().join("evolution.db")).unwrap());
+        (dir, CandidateRegistry::new(store))
+    }
+
+    #[tokio::test]
+    async fn an_experiment_round_trips_through_the_registry() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        let record = registry
+            .create_experiment("exp-1", &target, "{}", Some("synthetic"), Some("owner"))
+            .await
+            .unwrap();
+        assert_eq!(record.target, target);
+        assert_eq!(record.status, "running");
+
+        registry.set_stage("exp-1", "generating", 1).await.unwrap();
+        let record = registry.experiment("exp-1").await.unwrap().unwrap();
+        assert_eq!(record.stage, "generating");
+        assert_eq!(record.iteration, 1);
+    }
+
+    #[tokio::test]
+    async fn a_candidate_round_trips_through_the_registry() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        registry
+            .create_experiment("exp-1", &target, "{}", None, None)
+            .await
+            .unwrap();
+        let mut candidate = Candidate::proposed(
+            "cand-1",
+            "exp-1",
+            0,
+            TargetKind::Skill,
+            "release",
+            "the body",
+        );
+        candidate.composite = Some(0.75);
+        candidate.score = Some(FitnessScore {
+            correctness: 0.8,
+            procedure_following: 0.7,
+            conciseness: 0.6,
+            length_penalty: 0.0,
+            feedback: "fine".into(),
+        });
+        registry.store_candidate(&candidate).await.unwrap();
+
+        let stored = registry.candidates("exp-1").await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].body, "the body");
+        assert_eq!(stored[0].composite, Some(0.75));
+        assert_eq!(stored[0].score.as_ref().unwrap().correctness, 0.8);
+    }
+
+    #[tokio::test]
+    async fn a_version_is_pushed_and_rolled_back() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        registry
+            .push_version("v-1", &target, "body one", None, Some("initial"))
+            .await
+            .unwrap();
+        let second = registry
+            .push_version("v-2", &target, "body two", Some("cand-1"), None)
+            .await
+            .unwrap();
+        assert_eq!(second.version, 2);
+        assert!(second.live);
+
+        let live = registry.live_version(&target).await.unwrap().unwrap();
+        assert_eq!(live.body, "body two");
+
+        let restored = registry.rollback(&target, 1).await.unwrap();
+        assert_eq!(restored.body, "body one");
+        assert!(restored.live);
+
+        let versions = registry.versions(&target).await.unwrap();
+        assert_eq!(versions.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn rolling_back_to_a_missing_version_is_refused() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        assert!(registry.rollback(&target, 7).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_decision_is_recorded() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        registry
+            .create_experiment("exp-1", &target, "{}", None, None)
+            .await
+            .unwrap();
+        registry
+            .store_decision(
+                "dec-1",
+                "exp-1",
+                Some("cand-1"),
+                "approved",
+                Some("it improved"),
+                Some("operator"),
+            )
+            .await
+            .unwrap();
+        let decisions = registry.decisions("exp-1").await.unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].decision, "approved");
+    }
+
+    #[tokio::test]
+    async fn examples_and_traces_are_stored() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        registry
+            .create_experiment("exp-1", &target, "{}", None, None)
+            .await
+            .unwrap();
+        registry
+            .store_examples(
+                "exp-1",
+                "default",
+                &[(
+                    "ex-1".into(),
+                    "train".into(),
+                    "synthetic".into(),
+                    "task".into(),
+                    "rubric".into(),
+                )],
+            )
+            .await
+            .unwrap();
+        registry
+            .store_traces(
+                "exp-1",
+                None,
+                &[(
+                    "trace-1".into(),
+                    Some("ex-1".into()),
+                    false,
+                    0.1,
+                    5,
+                    "{}".into(),
+                )],
+            )
+            .await
+            .unwrap();
+        let stored = registry
+            .store
+            .list_evolution_examples("exp-1")
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 1);
+        let traces = registry
+            .store
+            .list_evolution_traces("exp-1", 10)
+            .await
+            .unwrap();
+        assert_eq!(traces.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_candidate_state_can_be_moved_forward() {
+        let (_dir, registry) = registry().await;
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        registry
+            .create_experiment("exp-1", &target, "{}", None, None)
+            .await
+            .unwrap();
+        let candidate =
+            Candidate::proposed("cand-1", "exp-1", 0, TargetKind::Skill, "release", "body");
+        registry.store_candidate(&candidate).await.unwrap();
+        registry
+            .set_candidate_state("cand-1", CandidateState::Approved, Some(0.9), None)
+            .await
+            .unwrap();
+        let stored = registry.candidates("exp-1").await.unwrap();
+        assert_eq!(stored[0].state, CandidateState::Approved);
+        assert_eq!(stored[0].composite, Some(0.9));
+    }
+
+    #[tokio::test]
+    async fn an_experiment_survives_a_restart() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("evolution.db");
+        let target = EvolutionTarget::new(TargetKind::Skill, "release");
+        {
+            let store = Arc::new(Store::new(&path).unwrap());
+            let registry = CandidateRegistry::new(store);
+            registry
+                .create_experiment("exp-1", &target, "{}", None, None)
+                .await
+                .unwrap();
+            registry
+                .push_version("v-1", &target, "body one", None, None)
+                .await
+                .unwrap();
+        }
+        let store = Arc::new(Store::new(&path).unwrap());
+        let registry = CandidateRegistry::new(store);
+        let record = registry.experiment("exp-1").await.unwrap().unwrap();
+        assert_eq!(record.target.name, "release");
+        let versions = registry.versions(&target).await.unwrap();
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].body, "body one");
+    }
 }

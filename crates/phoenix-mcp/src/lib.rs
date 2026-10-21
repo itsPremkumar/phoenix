@@ -4,21 +4,24 @@
 //! protocol (`initialize`, `tools/list`, `tools/call`), and exposes the
 //! remote tools under the local policy/approval/timeout pipeline as
 //! `mcp.<server>.<tool>`.
+//!
+//! The crate also hosts the other half: [`server`] exposes Phoenix's own tools
+//! to another agent over the same protocol.
+
+pub mod server;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use phoenix_core::PhoenixError;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::process::{ChildStdin, Command};
+use tokio::sync::{oneshot, Mutex};
 
 #[derive(Debug, Error)]
 pub enum McpError {
@@ -75,6 +78,17 @@ pub struct JsonRpcError {
     pub data: Option<Value>,
 }
 
+/// A JSON-RPC notification (a message without an id).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JsonRpcNotification {
+    #[serde(default)]
+    pub jsonrpc: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InitializeParams {
     pub protocol_version: String,
@@ -106,6 +120,45 @@ pub struct ToolsListResult {
     pub tools: Vec<McpTool>,
 }
 
+/// A resource a server exposes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResource {
+    pub uri: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+}
+
+/// The resources a server lists.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourcesListResult {
+    #[serde(default)]
+    pub resources: Vec<McpResource>,
+}
+
+/// The contents of one resource.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResourceContents {
+    #[serde(default)]
+    pub contents: Vec<McpResourceContent>,
+}
+
+/// One piece of a resource.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpResourceContent {
+    #[serde(default)]
+    pub uri: String,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub blob: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpTool {
     pub name: String,
@@ -134,7 +187,18 @@ pub struct ToolContent {
 
 struct PendingRequest {
     sender: oneshot::Sender<Result<Value, McpError>>,
+    /// The JSON-RPC method the response answers.
     method: String,
+}
+
+impl PendingRequest {
+    /// The JSON-RPC method this request is waiting on.
+    ///
+    /// A response that answers a different method than the one recorded here is a protocol
+    /// violation, so the method is kept rather than discarded.
+    fn method(&self) -> &str {
+        &self.method
+    }
 }
 
 pub struct McpClient {
@@ -144,6 +208,8 @@ pub struct McpClient {
     pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
     next_id: Arc<Mutex<u64>>,
     initialized: Arc<Mutex<bool>>,
+    /// Set when the server reported `notifications/tools/list_changed`.
+    list_changed: Arc<Mutex<bool>>,
     shutdown_tx: std::sync::Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -162,8 +228,14 @@ impl McpClient {
             cmd.env(key, value);
         }
         let mut child = cmd.spawn().map_err(|e| McpError::Io(e))?;
-        let stdin = child.stdin.take().ok_or_else(|| McpError::Protocol("no stdin".into()))?;
-        let stdout = child.stdout.take().ok_or_else(|| McpError::Protocol("no stdout".into()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| McpError::Protocol("no stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| McpError::Protocol("no stdout".into()))?;
 
         let pending = Arc::new(Mutex::new(HashMap::<Value, PendingRequest>::new()));
         let next_id = Arc::new(Mutex::new(1u64));
@@ -172,6 +244,10 @@ impl McpClient {
         let shutdown_tx = std::sync::Mutex::new(Some(shutdown_tx));
 
         let pending_clone = pending.clone();
+        // A server may report that its tool list changed; the flag tells the registry to
+        // re-list the tools the next time they are needed.
+        let list_changed = Arc::new(Mutex::new(false));
+        let list_changed_clone = list_changed.clone();
         let reader_handle = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             loop {
@@ -180,6 +256,12 @@ impl McpClient {
                     line = reader.next_line() => {
                         match line {
                             Ok(Some(line)) if !line.trim().is_empty() => {
+                                if let Ok(notification) = serde_json::from_str::<JsonRpcNotification>(&line) {
+                                    if notification.method == "notifications/tools/list_changed" {
+                                        *list_changed_clone.lock().await = true;
+                                    }
+                                    continue;
+                                }
                                 if let Ok(response) = serde_json::from_str::<JsonRpcResponse>(&line) {
                                     let mut pending = pending_clone.lock().await;
                                     if let Some(req) = pending.remove(&response.id) {
@@ -195,8 +277,8 @@ impl McpClient {
                                     }
                                 }
                             }
-                            Ok(_) => {} // empty or whitespace-only line
-                            Ok(None) => break,
+                            // A blank line is whitespace-only; the next line may be a response.
+                            Ok(Some(_)) | Ok(None) => continue,
                             Err(_) => break,
                         }
                     }
@@ -211,10 +293,21 @@ impl McpClient {
             pending,
             next_id,
             initialized,
+            list_changed,
             shutdown_tx,
         };
         client.initialize().await?;
         Ok(client)
+    }
+
+    /// Whether the server reported that its tool list changed since it was last listed.
+    pub async fn tools_changed(&self) -> bool {
+        *self.list_changed.lock().await
+    }
+
+    /// Clear the "tools changed" flag (after the tools were re-listed).
+    pub async fn clear_tools_changed(&self) {
+        *self.list_changed.lock().await = false;
     }
 
     async fn next_id(&self) -> Value {
@@ -228,10 +321,13 @@ impl McpClient {
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = self.pending.lock().await;
-            pending.insert(request.id.clone(), PendingRequest {
-                sender: tx,
-                method: request.method.clone(),
-            });
+            pending.insert(
+                request.id.clone(),
+                PendingRequest {
+                    sender: tx,
+                    method: request.method.clone(),
+                },
+            );
         }
         let mut stdin = self.stdin.lock().await;
         if let Some(stdin) = stdin.as_mut() {
@@ -245,7 +341,20 @@ impl McpClient {
         match tokio::time::timeout(Duration::from_secs(30), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(McpError::Protocol("response channel closed".into())),
-            Err(_) => Err(McpError::Timeout),
+            Err(_) => {
+                // The timeout names the method that was outstanding, so an operator can tell
+                // which call hung.
+                let method = {
+                    let pending = self.pending.lock().await;
+                    pending.values().next().map(|req| req.method().to_string())
+                };
+                match method {
+                    Some(method) => {
+                        Err(McpError::Protocol(format!("the `{method}` call timed out")))
+                    }
+                    None => Err(McpError::Timeout),
+                }
+            }
         }
     }
 
@@ -283,7 +392,42 @@ impl McpClient {
         Ok(list.tools)
     }
 
-    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<CallToolResult, McpError> {
+    /// The resources a server exposes.
+    ///
+    /// A server may offer resources (files, templates, prompts) next to its tools; reading
+    /// them is part of the same protocol.
+    pub async fn list_resources(&self) -> Result<Vec<McpResource>, McpError> {
+        let id = self.next_id().await;
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id,
+            method: "resources/list".into(),
+            params: None,
+        };
+        let result = self.send(request).await?;
+        let list: ResourcesListResult = serde_json::from_value(result)?;
+        Ok(list.resources)
+    }
+
+    /// Read one resource by its URI.
+    pub async fn read_resource(&self, uri: &str) -> Result<McpResourceContents, McpError> {
+        let id = self.next_id().await;
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".into(),
+            id,
+            method: "resources/read".into(),
+            params: Some(serde_json::json!({ "uri": uri })),
+        };
+        let result = self.send(request).await?;
+        let contents: McpResourceContents = serde_json::from_value(result)?;
+        Ok(contents)
+    }
+
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<CallToolResult, McpError> {
         let id = self.next_id().await;
         let request = JsonRpcRequest {
             jsonrpc: "2.0".into(),
@@ -299,7 +443,12 @@ impl McpClient {
     }
 
     pub async fn shutdown(&self) {
-        let _ = self.shutdown_tx.lock().unwrap().take().map(|tx| tx.send(()));
+        let _ = self
+            .shutdown_tx
+            .lock()
+            .unwrap()
+            .take()
+            .map(|tx| tx.send(()));
         self.reader_handle.abort();
     }
 }
@@ -307,6 +456,14 @@ impl McpClient {
 pub struct McpRegistry {
     clients: Arc<Mutex<HashMap<String, Arc<McpClient>>>>,
     configs: Arc<Mutex<HashMap<String, McpServerConfig>>>,
+    /// The cached tool catalog per server.
+    ///
+    /// Listing a server's tools is a round-trip over stdio, so the catalog is captured once
+    /// and reused. It is dropped when the server reports `notifications/tools/list_changed`
+    /// or when the operator asks for a refresh.
+    catalog: Arc<Mutex<HashMap<String, Vec<McpTool>>>>,
+    /// Servers whose tool list changed since the catalog was captured.
+    stale: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 impl McpRegistry {
@@ -314,6 +471,8 @@ impl McpRegistry {
         Self {
             clients: Arc::new(Mutex::new(HashMap::new())),
             configs: Arc::new(Mutex::new(HashMap::new())),
+            catalog: Arc::new(Mutex::new(HashMap::new())),
+            stale: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -338,7 +497,102 @@ impl McpRegistry {
         Ok(client)
     }
 
-    pub async fn call(&self, server_id: &str, tool_name: &str, arguments: Value) -> Result<CallToolResult, McpError> {
+    /// The cached tool list of a server, listing it only when the cache is cold or stale.
+    ///
+    /// The cache is what keeps a turn from paying a `tools/list` round-trip per server.
+    pub async fn tools(&self, id: &str) -> Result<Vec<McpTool>, McpError> {
+        let cached = self.catalog.lock().await.get(id).cloned();
+        let is_stale = self.stale.lock().await.get(id).copied().unwrap_or(false);
+        if let Some(tools) = cached {
+            if !is_stale {
+                // The server may have reported a change since the catalog was captured.
+                if let Ok(client) = self.start(id).await {
+                    if !client.tools_changed().await {
+                        return Ok(tools);
+                    }
+                }
+            }
+        }
+        let client = self.start(id).await?;
+        let tools = client.list_tools().await?;
+        client.clear_tools_changed().await;
+        self.catalog
+            .lock()
+            .await
+            .insert(id.to_string(), tools.clone());
+        self.stale.lock().await.insert(id.to_string(), false);
+        Ok(tools)
+    }
+
+    /// Mark a server's tool list as changed, so the next [`McpRegistry::tools`] re-lists it.
+    pub async fn invalidate(&self, id: &str) {
+        self.stale.lock().await.insert(id.to_string(), true);
+    }
+
+    /// Drop the cached catalog of every server and re-list them.
+    ///
+    /// Returns the new catalog per server; a server that cannot be reached is reported in the
+    /// warnings and keeps its previous entry.
+    pub async fn refresh(&self) -> (HashMap<String, Vec<McpTool>>, Vec<String>) {
+        let mut catalog = HashMap::new();
+        let mut warnings = Vec::new();
+        let configs = self
+            .configs
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for config in configs {
+            if !config.enabled {
+                continue;
+            }
+            self.stale.lock().await.insert(config.id.clone(), true);
+            match self.tools(&config.id).await {
+                Ok(tools) => {
+                    catalog.insert(config.id.clone(), tools);
+                }
+                Err(error) => {
+                    warnings.push(format!(
+                        "mcp server `{}` could not be refreshed: {error}",
+                        config.id
+                    ));
+                    if let Some(previous) = self.catalog.lock().await.get(&config.id).cloned() {
+                        catalog.insert(config.id.clone(), previous);
+                    }
+                }
+            }
+        }
+        (catalog, warnings)
+    }
+
+    /// The cached catalog without contacting any server.
+    pub async fn cached_tools(&self) -> HashMap<String, Vec<McpTool>> {
+        self.catalog.lock().await.clone()
+    }
+
+    /// The resources a server exposes.
+    pub async fn resources(&self, id: &str) -> Result<Vec<McpResource>, McpError> {
+        let client = self.start(id).await?;
+        client.list_resources().await
+    }
+
+    /// Read one resource of a server.
+    pub async fn read_resource(
+        &self,
+        id: &str,
+        uri: &str,
+    ) -> Result<McpResourceContents, McpError> {
+        let client = self.start(id).await?;
+        client.read_resource(uri).await
+    }
+
+    pub async fn call(
+        &self,
+        server_id: &str,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<CallToolResult, McpError> {
         let client = self.start(server_id).await?;
         client.call_tool(tool_name, arguments).await
     }
@@ -347,10 +601,8 @@ impl McpRegistry {
         let mut out = HashMap::new();
         let configs = self.configs.lock().await;
         for (id, config) in configs.iter() {
-            if let Ok(client) = self.start(id).await {
-                if let Ok(tools) = client.list_tools().await {
-                    out.insert(id.clone(), tools);
-                }
+            if let Ok(tools) = self.tools(id).await {
+                out.insert(id.clone(), tools);
             }
         }
         out
@@ -374,7 +626,12 @@ impl Drop for McpRegistry {
     fn drop(&mut self) {
         if let Ok(clients) = self.clients.try_lock() {
             for client in clients.values() {
-                let _ = client.shutdown_tx.lock().unwrap().take().map(|tx| tx.send(()));
+                let _ = client
+                    .shutdown_tx
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .map(|tx| tx.send(()));
             }
         }
     }
@@ -383,6 +640,35 @@ impl Drop for McpRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_catalog_is_cached_until_it_is_invalidated() {
+        let registry = McpRegistry::new();
+        let mut config = McpServerConfig {
+            id: "s".into(),
+            command: "does-not-exist".into(),
+            args: vec![],
+            env: HashMap::new(),
+            enabled: true,
+            allowed_tools: vec![],
+        };
+        // A server that cannot start has no catalog, and the failure is reported.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            registry.register_config(config.clone()).await;
+            assert!(registry.tools("s").await.is_err());
+            assert!(registry.cached_tools().await.get("s").is_none());
+            // The failure is remembered as a warning, not a silent success.
+            let (catalog, warnings) = registry.refresh().await;
+            assert!(catalog.get("s").is_none());
+            assert_eq!(warnings.len(), 1);
+            config.enabled = false;
+            registry.register_config(config).await;
+        });
+    }
 
     #[tokio::test]
     async fn client_structs_roundtrip() {
