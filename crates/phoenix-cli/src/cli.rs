@@ -475,6 +475,9 @@ pub struct AppServerArgs {
     /// Run a scripted round-trip against the app server instead of serving it.
     #[arg(long)]
     pub client: bool,
+    /// Print the JSON-RPC method contracts and exit.
+    #[arg(long)]
+    pub contracts: bool,
     /// Serve the app server on a local socket (a named pipe on Windows, a Unix socket
     /// elsewhere) instead of stdio.
     #[arg(long = "daemon", value_name = "SOCKET")]
@@ -1298,6 +1301,7 @@ mod tests {
             Some(Command::AppServer(AppServerArgs {
                 print_startup_config: true,
                 client: false,
+                contracts: false,
                 daemon: None
             }))
         ));

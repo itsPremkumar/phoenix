@@ -275,7 +275,19 @@ pub fn builtin_toolsets() -> Vec<Toolset> {
         Toolset::new(
             "web",
             "Network-facing tools. Each one is separately opt-in.",
-            &["web_search", "image_generate", "deep_research"],
+            &[
+                "web_search",
+                "web_extract",
+                "image_generate",
+                "deep_research",
+                "browser_navigate",
+                "browser_click",
+                "browser_type",
+                "browser_extract",
+                "browser_screenshot",
+                "browser_history",
+                "browser_close",
+            ],
             &[],
         ),
         Toolset::new(

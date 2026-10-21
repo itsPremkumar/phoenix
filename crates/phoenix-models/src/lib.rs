@@ -17,7 +17,7 @@ pub use adapters::{AdapterConfig, ProviderAdapter};
 pub use auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 pub use circuit::CircuitBreaker;
 pub use credentials::{Credential, CredentialPool};
-pub use images::{GeneratedImage, ImageRequest, ImageResponse};
+pub use images::{GeneratedImage, ImageRequest, ImageResponse, ImageSource};
 pub use metadata::{estimate_chars, estimate_tokens, Lookup, ModelMetadata};
 pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use phoenix_config::{

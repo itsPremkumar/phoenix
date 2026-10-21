@@ -1688,6 +1688,20 @@ pub struct ToolsConfig {
     /// The default timeout for one `execute_code` program, in milliseconds.
     #[serde(default = "default_code_timeout_ms")]
     pub code_timeout_ms: u64,
+    /// Whether the browser toolset is available. Off by default: it launches a browser
+    /// process and reaches the network.
+    #[serde(default)]
+    pub browser: bool,
+    /// An explicit Chrome/Edge executable for the browser toolset. When unset, a known
+    /// location and `PATH` are searched.
+    #[serde(default)]
+    pub browser_program: Option<String>,
+    /// Run the browser without a window. Defaults to true.
+    #[serde(default = "default_browser_headless")]
+    pub browser_headless: bool,
+    /// How long a browser launch or command may take, in milliseconds.
+    #[serde(default = "default_browser_timeout_ms")]
+    pub browser_timeout_ms: u64,
 }
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1753,6 +1767,10 @@ impl Default for ToolsConfig {
             python_program: None,
             node_program: None,
             code_timeout_ms: default_code_timeout_ms(),
+            browser: false,
+            browser_program: None,
+            browser_headless: default_browser_headless(),
+            browser_timeout_ms: default_browser_timeout_ms(),
         }
     }
 }
@@ -2087,6 +2105,11 @@ pub struct OrchestratorConfig {
     /// `subagent_model` is unset, the first configured model served by this provider is used.
     #[serde(default)]
     pub subagent_provider: Option<String>,
+    /// How often a delegated child writes an `agent.heartbeat` event while it works. Zero
+    /// disables heartbeats. A heartbeat is separate from progress notes, so a long task can
+    /// keep signalling that it is alive after the progress budget is spent.
+    #[serde(default = "default_heartbeat_seconds")]
+    pub heartbeat_seconds: u64,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
@@ -2127,6 +2150,7 @@ impl Default for OrchestratorConfig {
             max_delegation_depth: default_delegation_depth(),
             subagent_model: None,
             subagent_provider: None,
+            heartbeat_seconds: default_heartbeat_seconds(),
             collaboration: default_collaboration_mode(),
             guardian: false,
             tui: TuiConfig::default(),
@@ -2204,6 +2228,9 @@ fn default_python_max_output_bytes() -> usize {
 fn default_concurrency() -> usize {
     4
 }
+fn default_heartbeat_seconds() -> u64 {
+    30
+}
 fn default_delegation_depth() -> u8 {
     2
 }
@@ -2233,6 +2260,14 @@ fn default_micro_compaction_min_bytes() -> usize {
 }
 
 fn default_code_timeout_ms() -> u64 {
+    30_000
+}
+
+fn default_browser_headless() -> bool {
+    true
+}
+
+fn default_browser_timeout_ms() -> u64 {
     30_000
 }
 

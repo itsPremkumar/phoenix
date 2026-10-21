@@ -487,20 +487,37 @@ impl ChatProvider for ProviderAdapter {
     ) -> PResult<crate::images::ImageResponse> {
         match self.inner.kind {
             ProviderKind::OpenAiCompatible => {
-                let body = request.body();
-                let resp = self
-                    .request_builder("/images/generations")
-                    .json(&body)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
-                    })?;
-                let status = resp.status();
+                let response = if request.is_edit() {
+                    let (content_type, body) = request.multipart_body()?;
+                    self.request_builder("/images/edits")
+                        .header(reqwest::header::CONTENT_TYPE, content_type)
+                        .body(body)
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            phoenix_core::PhoenixError::provider(
+                                self.inner.id.clone(),
+                                e.to_string(),
+                            )
+                        })?
+                } else {
+                    let body = request.body();
+                    self.request_builder("/images/generations")
+                        .json(&body)
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            phoenix_core::PhoenixError::provider(
+                                self.inner.id.clone(),
+                                e.to_string(),
+                            )
+                        })?
+                };
+                let status = response.status();
                 if !status.is_success() {
-                    return Err(map_http_error(&self.inner.id, resp).await);
+                    return Err(map_http_error(&self.inner.id, response).await);
                 }
-                let value: Value = resp.json().await.map_err(|e| {
+                let value: Value = response.json().await.map_err(|e| {
                     phoenix_core::PhoenixError::provider(self.inner.id.clone(), e.to_string())
                 })?;
                 crate::images::parse_response(value)

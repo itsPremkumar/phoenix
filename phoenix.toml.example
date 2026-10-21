@@ -148,6 +148,9 @@ max_delegation_depth = 2
 # provider's first configured model.
 # subagent_model = "gpt-4o-mini"
 # subagent_provider = "openai-compatible"
+# A delegated child writes an `agent.heartbeat` event at this interval while it works.
+# Zero disables heartbeats. Heartbeats have their own budget, separate from progress notes.
+# heartbeat_seconds = 30
 # Collaboration mode: single | pair (worker + reviewer) | swarm (keyed plan DAG).
 # collaboration = "single"
 # Require a guardian review before a task is marked complete. The guardian also decides
@@ -321,6 +324,17 @@ shell_allowlist = []
 # python_program = "python3"
 # node_program = "node"
 # code_timeout_ms = 30000
+
+# Browser automation. Off by default: it launches Chrome or Edge in headless mode, opens a
+# real page and reaches the network. The process is reused across browser tool calls and
+# killed when the run ends. It refuses `file:` URLs; only http(s) and self-contained
+# `data:text/html` pages are opened. `browser_program` names the executable explicitly;
+# otherwise a known install location and PATH are searched. `browser_headless = false`
+# needs a desktop session.
+# browser = true
+# browser_program = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+# browser_headless = true
+# browser_timeout_ms = 30000
 
 # Deep research. Off by default: it reaches the network and spends model calls. The tool
 # runs a staged search (discovery, specific evidence, adversarial contradiction, fact

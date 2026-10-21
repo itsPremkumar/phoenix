@@ -75,10 +75,10 @@ name, a file path, or a recorded run. No exceptions.
 | # | Feature | Hermes source | Phoenix target | Status | Evidence |
 |---|---|---|---|---|---|
 | 4.1 | `ProviderProfile` registry | `providers/base.py` | `crates/phoenix-config/src/profile.rs` | IMPLEMENTED | the catalogue is TOML; `[[providers]] profile = "..."` |
-| 4.2 | 26 bundled provider profiles | `plugins/model-providers/` | `crates/phoenix-config/profiles/providers.toml` | PARTIAL | 18 shipped; the loader takes any number |
+| 4.2 | 26 bundled provider profiles | `plugins/model-providers/` | `crates/phoenix-config/profiles/providers.toml` | IMPLEMENTED | 26 shipped; every profile has a base URL; `the_builtin_catalogue_covers_twenty_six_provider_profiles` |
 | 4.3 | Credential pool | `agent/credential_pool.py` | `crates/phoenix-models/src/credentials.rs` | IMPLEMENTED | a failed key is stepped over, not the provider |
 | 4.4 | Auxiliary LLM routing | `agent/auxiliary_client.py` | `crates/phoenix-models/src/auxiliary.rs` | IMPLEMENTED | a side task walks the chain; the main model is the last resort |
-| 4.5 | Model switching mid-session | `hermes_cli/model_switch.py` | `crates/phoenix-cli/src/model.rs` | PARTIAL | `-m` at start only |
+| 4.5 | Model switching mid-session | `hermes_cli/model_switch.py` | `crates/phoenix-cli/src/tui.rs` | IMPLEMENTED | `/model <name>` specialises the runner before the next turn; an unknown name is refused; test |
 | 4.6 | Fallback chain + cooldown | `agent/fallback_cooldown.py` | `crates/phoenix-models/src/router.rs` | IMPLEMENTED | `[[models]] fallbacks` are tried single-hop; the provider circuit breaker has a cooldown and a probe; tests |
 | 4.7 | Nous Portal wire detection | `agent/nous_wire.py` | — | EXCLUDED | vendor-specific |
 | 4.8 | Tool Gateway | `tools/managed_tool_gateway.py` | — | EXCLUDED | vendor-specific |
@@ -90,11 +90,11 @@ name, a file path, or a recorded run. No exceptions.
 |---|---|---|---|---|---|
 | 5.1 | Unified `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | one tool selects a specialist by `agent`; `the_unified_delegate_task_selects_a_specialist_by_name` |
 | 5.2 | Batch delegation + groups | `tools/delegate_tool_tasks.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | `tasks[]`; the grouped tasks report together, a failure is reported |
-| 5.3 | Background delegation queue | `tools/async_delegation.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `spawn_subagent_to_<bot>` |
+| 5.3 | Background delegation queue | `tools/async_delegation.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | `delegation_slots` is the bounded queue; `mode = "spawn"` returns a run id before the child finishes; `collect_subagent` waits; test |
 | 5.4 | Per-subagent provider/model | `config.yaml: delegation` | `crates/phoenix-config/src/lib.rs` | IMPLEMENTED | bot model, then `subagent_model`/`subagent_provider`; a mismatched pair is an error; test asserts the child's upstream model |
 | 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a check, not a gate: the raw answer always returns |
 | 5.6 | Worktree isolation per child | `tools/subagent_worktree.py` | `crates/phoenix-runtime/src/worktree.rs` | PARTIAL | `exec --worktree` only |
-| 5.7 | Heartbeats | `tools/delegate_tool_progress.py` | `crates/phoenix-agent/src/delegations.rs` | PARTIAL | `report_progress` |
+| 5.7 | Heartbeats | `tools/delegate_tool_progress.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a periodic `agent.heartbeat` event has its own budget; `heartbeat_seconds`; a slow-child test |
 | 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-storage/src/scheduled.rs` | IMPLEMENTED | `scheduled_jobs` + `scheduled_runs`; 8 tests |
 | 5.9 | Scheduler (at-most-once) | `cron/scheduler.py` | `crates/phoenix-scheduler/` | IMPLEMENTED | the advance and the stamp are one write; the unique constraint is the backstop |
 | 5.10 | Persistent goal loop | `hermes_cli/goals.py` | `crates/phoenix-storage/src/goals.rs` | IMPLEMENTED | the judge is fail-open; the budget is the backstop; the continuation is a user message |
@@ -119,10 +119,10 @@ name, a file path, or a recorded run. No exceptions.
 | 6.6 | Chat over SSE | — | `apps/web/src/pages/Chat.tsx` | IMPLEMENTED | the turn is streamed, not polled every 700 ms |
 | 6.7 | Login surface | `hermes_cli/dashboard_auth/` | `apps/web/src/pages/Login.tsx` | IMPLEMENTED | the token lives in `sessionStorage`; sign-out in the header |
 | 6.8 | Approvals panel | - | `apps/web/src/pages/Approvals.tsx` | IMPLEMENTED | pending calls with a note/answer and a session scope; a decision is recorded before the resume; `npm run build` |
-| 6.9 | TUI v2 (multiline, overlays) | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | single-line composer |
-| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | PARTIAL | last-turn diff only |
+| 6.9 | TUI v2 (multiline, overlays) | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | IMPLEMENTED | Alt+Enter inserts a newline; the diff pane and the approval line are overlays; a configurable keymap |
+| 6.10 | Diff viewer | `ui-tui/` | `crates/phoenix-cli/src/tui.rs` | IMPLEMENTED | every turn's diff is kept with a turn header; `+`/`-`/`@@` are coloured; `the_diff_viewer_keeps_every_turn` |
 | 6.11 | ACP adapter | `acp_adapter/` | `crates/phoenix-a2a/src/lib.rs` | IMPLEMENTED | the protocol surface plus `phoenix acp` over stdio; 13 tests |
-| 6.12 | Gateway contract generation | `tui_gateway/contracts/` | `crates/phoenix-cli/src/app_server.rs` | PARTIAL | JSON-RPC exists, no generated contracts |
+| 6.12 | Gateway contract generation | `tui_gateway/contracts/` | `crates/phoenix-cli/src/app_server.rs` | IMPLEMENTED | `app-server --contracts` prints every method, its parameters, aliases and the `turnCompleted` notification; test |
 | 6.13 | Platform adapter interface | `gateway/platforms/base.py` | `crates/phoenix-gateway/src/adapter.rs` | IMPLEMENTED | one interface; the platforms are plugins |
 | 6.14 | DM pairing | `gateway/pairing.py` | `crates/phoenix-gateway/src/pairing.rs` | IMPLEMENTED | code-based approval with an expiry, a rate limit and a lockout |
 | 6.15 | 28 platform adapters | `plugins/platforms/` | — | EXCLUDED | the interface is the product; platforms are plugins |
@@ -170,11 +170,11 @@ name, a file path, or a recorded run. No exceptions.
 | 1. Learning loop | 12 | 12 | 0 | 0 | 0 |
 | 2. Tools and toolsets | 15 | 11 | 2 | 2 | 0 |
 | 3. Context, compaction, tokens | 10 | 9 | 0 | 1 | 0 |
-| 4. Providers | 9 | 5 | 2 | 0 | 2 |
-| 5. Delegation, scheduling, execution | 18 | 12 | 5 | 1 | 0 |
-| 6. Ecosystem and surfaces | 18 | 12 | 3 | 0 | 3 |
+| 4. Providers | 9 | 7 | 0 | 0 | 2 |
+| 5. Delegation, scheduling, execution | 18 | 14 | 3 | 1 | 0 |
+| 6. Ecosystem and surfaces | 18 | 15 | 0 | 0 | 3 |
 | 7. Research and evaluation | 8 | 8 | 0 | 0 | 0 |
-| **Total** | **90** | **69** | **12** | **4** | **5** |
+| **Total** | **90** | **76** | **5** | **4** | **5** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

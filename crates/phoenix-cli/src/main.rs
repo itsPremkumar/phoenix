@@ -155,6 +155,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         std::process::exit(1);
                     }
                 }
+            } else if args.contracts {
+                match app_server::print_contracts() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
             } else if args.client {
                 match app_server::client() {
                     Ok(()) => Ok(()),

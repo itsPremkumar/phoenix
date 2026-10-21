@@ -550,6 +550,34 @@ impl AgentRunner {
         })
     }
 
+    /// Start the heartbeat task for a delegated child, if heartbeats are enabled.
+    ///
+    /// The task is cancelled by dropping or aborting its handle when the child finishes. The
+    /// first tick is consumed immediately, so the first persisted heartbeat comes one full
+    /// interval after the start and a short delegation writes none.
+    fn spawn_delegation_heartbeat(&self, run_id: RunId) -> Option<tokio::task::JoinHandle<()>> {
+        let seconds = self.config.orchestrator.heartbeat_seconds;
+        if seconds == 0 {
+            return None;
+        }
+        let store = self.store.clone();
+        Some(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(seconds));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                if store
+                    .append_agent_heartbeat(run_id, "delegated agent is still working")
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }))
+    }
+
     /// Run one delegated task and return its result.
     async fn run_one_delegation(
         &self,
@@ -644,6 +672,7 @@ impl AgentRunner {
                 })?;
             let child_cancellation = cancellation.child_token();
             let store = self.store.clone();
+            let heartbeat = self.spawn_delegation_heartbeat(child_run_id);
             tokio::spawn(async move {
                 let child_task = tokio::spawn(async move {
                     Box::pin(child.execute_turn_inner(
@@ -688,6 +717,9 @@ impl AgentRunner {
                             .await;
                     }
                 }
+                if let Some(heartbeat) = heartbeat {
+                    heartbeat.abort();
+                }
                 drop(permit);
             });
             return Ok(DelegationResult {
@@ -701,6 +733,7 @@ impl AgentRunner {
                 duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             });
         }
+        let heartbeat = self.spawn_delegation_heartbeat(child_run_id);
         let result = Box::pin(child.execute_turn_inner(
             child_thread_id,
             &prompt,
@@ -713,6 +746,9 @@ impl AgentRunner {
             false,
         ))
         .await;
+        if let Some(heartbeat) = heartbeat {
+            heartbeat.abort();
+        }
         drop(permit);
         let answer = match result {
             Ok(row) => extract_message_text(&row.parts)
@@ -4530,6 +4566,8 @@ mod tests {
     struct ScriptedProvider {
         responses: Mutex<VecDeque<ChatResponse>>,
         requests: Option<Arc<Mutex<Vec<ChatRequest>>>>,
+        /// A delay before each answer, so a test can observe a long-running child.
+        delay: std::time::Duration,
     }
 
     struct AsyncSpawnProvider {
@@ -4626,6 +4664,9 @@ mod tests {
         async fn complete(&self, request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
             if let Some(requests) = &self.requests {
                 requests.lock().unwrap().push(request.clone());
+            }
+            if !self.delay.is_zero() {
+                tokio::time::sleep(self.delay).await;
             }
             self.responses
                 .lock()
@@ -4889,10 +4930,20 @@ mod tests {
         config: &Config,
         responses: Vec<ChatResponse>,
     ) -> (AgentRunner, Arc<Mutex<Vec<ChatRequest>>>) {
+        scripted_runner_with_delay(store, config, responses, std::time::Duration::ZERO)
+    }
+
+    fn scripted_runner_with_delay(
+        store: Store,
+        config: &Config,
+        responses: Vec<ChatResponse>,
+        delay: std::time::Duration,
+    ) -> (AgentRunner, Arc<Mutex<Vec<ChatRequest>>>) {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
             responses: Mutex::new(responses.into()),
             requests: Some(requests.clone()),
+            delay,
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(vec![provider], registry, None, None);
@@ -6044,6 +6095,65 @@ mod tests {
         assert!(parent_messages
             .iter()
             .any(|message| message.role == "tool" && message.parts.contains("Subagent analysis")));
+    }
+
+    #[tokio::test]
+    async fn a_slow_delegated_child_writes_heartbeats() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let bot = store
+            .create_bot(
+                "heartbeat-specialist",
+                None,
+                "researcher",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(Budget::default());
+        config.orchestrator.enable_subagents = true;
+        config.orchestrator.heartbeat_seconds = 1;
+        let tool_name = delegation_tool_name("delegate_to_", &bot);
+        let (runner, _) = scripted_runner_with_delay(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall::new(tool_name, json!({"task":"Take your time"}))],
+                ),
+                mock_response(
+                    "",
+                    vec![ToolCall::new("report_progress", json!({"note":"working"}))],
+                ),
+                mock_response("Child done", Vec::new()),
+                mock_response("Parent done", Vec::new()),
+            ],
+            std::time::Duration::from_millis(1_200),
+        );
+
+        let answer = runner.execute_turn(thread, "Delegate").await.unwrap();
+        let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
+        let children = store.list_child_runs(parent_run_id, 8).await.unwrap();
+        assert_eq!(children.len(), 1);
+        let child_id = children[0].id.parse::<RunId>().unwrap();
+        let events = store.list_events(child_id, 50).await.unwrap();
+        assert!(
+            events.iter().any(|event| event.kind == "agent.heartbeat"),
+            "a long child should persist a heartbeat: {:?}",
+            events.iter().map(|event| &event.kind).collect::<Vec<_>>()
+        );
     }
 
     #[tokio::test]

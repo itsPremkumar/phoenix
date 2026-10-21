@@ -1534,6 +1534,67 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// Record a heartbeat from a delegated agent.
+    ///
+    /// A heartbeat is deliberately not a progress note: a long-running child must still show
+    /// that it is alive after the progress-note budget (32) is spent. The same one-second
+    /// floor applies, so a caller cannot flood the event table.
+    pub async fn append_agent_heartbeat(&self, run_id: RunId, note: &str) -> Result<bool> {
+        const MAX_NOTE_BYTES: usize = 1024;
+        const MIN_INTERVAL_MS: i64 = 1000;
+        if note.trim().is_empty() || note.len() > MAX_NOTE_BYTES {
+            return Err(PhoenixError::Invalid(format!(
+                "heartbeat note must contain 1..={MAX_NOTE_BYTES} non-whitespace bytes"
+            )));
+        }
+        let pool = self.pool.clone();
+        let note = note.to_owned();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let run = run_id.to_string();
+                let latest: Option<String> = tx
+                    .query_row(
+                        "SELECT created_at FROM run_events WHERE run_id = ?1 AND kind = 'agent.heartbeat' ORDER BY seq DESC LIMIT 1",
+                        params![run],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let now = chrono::Utc::now();
+                if latest
+                    .as_deref()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .is_some_and(|last| {
+                        (now - last.with_timezone(&chrono::Utc)).num_milliseconds() < MIN_INTERVAL_MS
+                    })
+                {
+                    tx.commit()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(false);
+                }
+                let event = EventRow {
+                    id: EventId::new().to_string(),
+                    run_id: run.clone(),
+                    seq: 0,
+                    kind: "agent.heartbeat".into(),
+                    severity: Severity::Info.as_str().into(),
+                    message: "Delegated agent heartbeat".into(),
+                    payload: serde_json::json!({"note": note}).to_string(),
+                    created_at: now.to_rfc3339(),
+                };
+                append_event_in_conn(&tx, &event)?;
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     pub async fn list_events(&self, run_id: RunId, limit: usize) -> Result<Vec<EventRow>> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {

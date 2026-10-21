@@ -94,6 +94,10 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         python_program: config.tools.python_program.clone(),
         node_program: config.tools.node_program.clone(),
         code_timeout_ms: config.tools.code_timeout_ms,
+        browser_enabled: config.tools.browser,
+        browser_program: config.tools.browser_program.clone(),
+        browser_headless: Some(config.tools.browser_headless),
+        browser_timeout_ms: config.tools.browser_timeout_ms,
         syntax_guard: config.security.syntax_guard,
         checkpoint_root: config
             .security
