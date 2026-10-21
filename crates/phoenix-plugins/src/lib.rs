@@ -14,7 +14,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+pub mod declarative;
+pub mod registry;
+
+pub use declarative::DeclarativePlugin;
+pub use registry::{
+    DeclarativeTool, InstalledPackage, PackageManifest, Registry, RegistryError, RegistryState,
+    ToolKind,
+};
+
 pub const PLUGIN_API_VERSION: u32 = 1;
+
+/// Parse a risk class name into its typed form.
+pub fn risk_level(value: &str) -> Option<phoenix_core::RiskLevel> {
+    match value {
+        "read_only" => Some(phoenix_core::RiskLevel::ReadOnly),
+        "mutating" => Some(phoenix_core::RiskLevel::Mutating),
+        "destructive" => Some(phoenix_core::RiskLevel::Destructive),
+        "external" => Some(phoenix_core::RiskLevel::External),
+        "privileged" => Some(phoenix_core::RiskLevel::Privileged),
+        _ => None,
+    }
+}
 
 #[async_trait]
 pub trait PhoenixTool: Send + Sync {
@@ -215,6 +236,33 @@ impl PluginContext {
         }
         tools.insert(spec.name, (self.owner.clone(), tool));
         Ok(())
+    }
+
+    /// Build a context for a test, with no services and the given grants.
+    #[doc(hidden)]
+    pub fn for_test(owner: impl Into<String>, grants: BTreeSet<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            grants: Arc::new(grants),
+            accessible_services: Arc::new(BTreeSet::new()),
+            settings: Arc::new(Value::Object(Default::default())),
+            services: Arc::new(RwLock::new(ServiceStore::default())),
+            tools: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// The names of the tools registered through this context.
+    #[doc(hidden)]
+    pub fn tool_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .tools
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
     }
 
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {

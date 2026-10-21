@@ -18,6 +18,7 @@ base64.workspace = true
 phoenix-agent.workspace = true
 phoenix-api.workspace = true
 phoenix-apply-patch.workspace = true
+phoenix-automations.workspace = true
 phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
@@ -31,6 +32,7 @@ phoenix-orchestrator.workspace = true
 phoenix-plugins.workspace = true
 phoenix-runtime.workspace = true
 phoenix-sandbox.workspace = true
+phoenix-secrets.workspace = true
 phoenix-skills.workspace = true
 phoenix-mcp.workspace = true
 phoenix-hooks.workspace = true
@@ -43,11 +45,13 @@ anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 
 [dev-dependencies]

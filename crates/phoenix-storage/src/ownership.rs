@@ -29,6 +29,8 @@ pub enum OwnedResource {
     Runs,
     /// An approval. It inherits the owner of the run it was raised against.
     Approvals,
+    /// A scheduled automation. It inherits the owner of the account that created it.
+    Automations,
 }
 
 impl OwnedResource {
@@ -43,6 +45,7 @@ impl OwnedResource {
             OwnedResource::Memories => "memory_items",
             OwnedResource::Runs => "runs",
             OwnedResource::Approvals => "approvals",
+            OwnedResource::Automations => "automations",
         }
     }
 }
@@ -57,6 +60,7 @@ pub const OWNED_RESOURCES: &[OwnedResource] = &[
     OwnedResource::Memories,
     OwnedResource::Runs,
     OwnedResource::Approvals,
+    OwnedResource::Automations,
 ];
 
 /// The result of an ownership check.

@@ -241,6 +241,11 @@ shell_allowlist = []
 # exactly; YAML and Python are reported as not checked rather than as a pass.
 # syntax_guard = true
 
+# The specification lint. `warn` reports what is questionable about a plan and
+# registers it anyway; `refuse` refuses a plan whose tasks declare no
+# acceptance criteria or whose directives are empty.
+# plan_lint = "warn"
+
 [agent]
 max_steps = 6
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
@@ -272,9 +277,15 @@ max_output_tokens = 16384
 tags = ["chat"]
 
 
+# The automation scheduler. It runs inside the Phoenix process, so the schedules fire only
+# while Phoenix is running. A job that fails ten times in a row is disabled automatically.
+[automations]
+enabled = true
+# How often the scheduler looks for due automations, in seconds.
+tick_seconds = 5
+
 # Self-evolution: measure a skill, a prompt or a tool description against a fixed dataset
 # and promote a candidate only when it measurably beats the current version.
-#
 # The subsystem is inert until a run is launched. Its bounds are always validated at load
 # time: a run that cannot be bounded is refused before it starts.
 [evolution]

@@ -53,6 +53,10 @@ pub struct AppState {
     pub(crate) models: ModelRouter,
     /// Identity and authorization.
     pub(crate) auth: AuthService,
+    /// The persisted automation scheduler.
+    pub(crate) automations: phoenix_automations::AutomationService,
+    /// The provider traffic capture, when one is enabled.
+    pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
 }
 
 impl AppState {
@@ -150,6 +154,60 @@ pub fn router_with_plugin_status(
     tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
 ) -> Router {
+    router_with_automations(
+        store.clone(),
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        phoenix_automations::AutomationService::new(std::sync::Arc::new(store)),
+    )
+}
+
+/// Construct the local HTTP transport with the automation service the scheduler uses.
+///
+/// The service carries the executor, so `POST /api/automations/{id}/run` really runs the job
+/// instead of recording a skipped run. The server passes the same service the scheduler loop
+/// ticks with, so there is exactly one view of the schedule.
+pub fn router_with_automations(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    automations: phoenix_automations::AutomationService,
+) -> Router {
+    router_with_extras(
+        store,
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        Extras {
+            automations: Some(automations),
+            capture: None,
+        },
+    )
+}
+
+/// The optional services the routes need beyond the core runtime.
+#[derive(Clone, Default)]
+pub struct Extras {
+    /// The automation service the scheduler uses.
+    pub automations: Option<phoenix_automations::AutomationService>,
+    /// The provider traffic capture, when one is enabled.
+    pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+}
+
+/// Construct the local HTTP transport with every optional service.
+pub fn router_with_extras(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    extras: Extras,
+) -> Router {
     let origins = config
         .server
         .cors_origins
@@ -222,6 +280,10 @@ pub fn router_with_plugin_status(
             axum::routing::post(generate_goal_plan),
         )
         .route(
+            "/api/goals/{goal_id}/projection",
+            get(project_goal_plan),
+        )
+        .route(
             "/api/goals/{goal_id}/tasks/{task_id}/state",
             axum::routing::patch(update_goal_task_state),
         )
@@ -258,11 +320,16 @@ pub fn router_with_plugin_status(
     .merge(routes::checkpoints::router())
     .merge(routes::inventory::router())
     .merge(routes::effects::router())
+    .merge(routes::contracts::router())
+    .merge(routes::engines::router())
     .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
         .merge(routes::agent_memory::router())
+        .merge(routes::audit::router())
+        .merge(routes::automations::router())
+        .merge(routes::captures::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
         .merge(routes::operations::router())
@@ -299,6 +366,12 @@ pub fn router_with_plugin_status(
             memory,
             models: model_router,
             auth,
+            automations: extras
+                .automations
+                .unwrap_or_else(|| phoenix_automations::AutomationService::new(std::sync::Arc::new(
+                    store.clone(),
+                ))),
+            capture: extras.capture,
         });
     app
 }
@@ -668,7 +741,7 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
             "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
             "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
             "cost_micros":run.cost_micros,"cancel_requested":run.cancel_requested,
-            "error":run.error,
+            "error":run.error,"failure_class":run.failure_class,
         })).collect::<Vec<_>>()}))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -799,6 +872,10 @@ async fn get_run(State(state): State<AppState>, Path(raw_id): Path<String>) -> R
             "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
             "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
             "cost_micros":run.cost_micros,"error":run.error,
+            // The class says what kind of failure it was; the rule says how the class was
+            // reached, so a reader can check it instead of trusting it.
+            "failure_class":run.failure_class,
+            "failure_rule":run.failure_class.as_deref().and_then(phoenix_core::NodeFailureClass::parse).map(|class| class.rule()),
         }))
         .into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -1107,14 +1184,34 @@ async fn update_goal_state(
         Some(next) => next,
         None => return api_error(StatusCode::BAD_REQUEST, "unknown goal state"),
     };
-    match state.store.update_goal_state(id, next).await {
-        Ok(()) => match state.store.get_goal(id).await {
-            Ok(Some(goal)) => Json(goal_json(goal)).into_response(),
-            Ok(None) => api_error(StatusCode::NOT_FOUND, "goal not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        },
-        Err(error) => phoenix_error(error),
+    if let Err(error) = state.store.update_goal_state(id, next).await {
+        return phoenix_error(error);
     }
+    let goal = match state.store.get_goal(id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    // The goal integrity check runs when a goal is completed: a goal whose contract is
+    // unmet, or that still has a task with no result, is reported rather than quietly
+    // closed.
+    if next == phoenix_core::GoalState::Completed {
+        if let Ok(integrity) = state.store.check_goal_integrity(id).await {
+            if !integrity.complete {
+                return Json(json!({
+                    "data": goal_json(goal),
+                    "integrity": json!({
+                        "met": integrity.met,
+                        "unmet": integrity.unmet,
+                        "tasks_without_result": integrity.tasks_without_result,
+                        "complete": false,
+                    }),
+                }))
+                .into_response();
+            }
+        }
+    }
+    Json(goal_json(goal)).into_response()
 }
 
 async fn list_goal_tasks(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
@@ -1218,6 +1315,63 @@ async fn apply_goal_flow(
         workflow_analysis: Some(workflow_analysis),
     };
     apply_goal_plan(State(state), Path(raw_id), Json(plan)).await
+}
+
+/// The projection and the lint of a goal's plan.
+///
+/// The projection is computed from the persisted plan with no model call: the operator
+/// sees the same numbers every time they ask. The lint says whether the plan may be
+/// registered as it stands.
+async fn project_goal_plan(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    if tasks.is_empty() {
+        return api_error(StatusCode::CONFLICT, "the goal has no persisted plan");
+    }
+    let mut plan = Vec::with_capacity(tasks.len());
+    for task in &tasks {
+        let Ok(task_id) = task.id.parse::<phoenix_core::TaskId>() else {
+            return api_error(StatusCode::CONFLICT, "the plan holds a task with an invalid id");
+        };
+        let dependencies = match state.store.list_task_dependencies(task_id).await {
+            Ok(dependencies) => dependencies,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+            }
+        };
+        plan.push(phoenix_orchestrator::projection::PlanTask {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            depends_on: dependencies
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect(),
+            role: task.role.clone(),
+            acceptance: task.acceptance.clone(),
+        });
+    }
+    let projection = match phoenix_orchestrator::projection::PlanProjection::of(&plan) {
+        Ok(projection) => projection,
+        Err(reason) => return api_error(StatusCode::CONFLICT, &reason),
+    };
+    let workspace = state.config.security.workspace_roots.first().cloned();
+    let findings = phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref());
+    Json(json!({
+        "goal_id": goal_id.to_string(),
+        "projection": projection,
+        "lint": findings,
+        "refused": phoenix_orchestrator::projection::refuses(&findings),
+    }))
+    .into_response()
 }
 
 async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
@@ -4255,5 +4409,72 @@ mod tests {
         .unwrap();
         assert_eq!(body["started"], true);
         assert!(body["thread_id"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn the_projection_measures_the_plan_and_the_lint_refuses_an_unusable_one() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[PathBuf::from(directory.path())], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/goals")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"Project the plan"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let goal: Value = serde_json::from_slice(&body).unwrap();
+        let goal_id = goal["id"].as_str().unwrap();
+
+        // A task with acceptance criteria and one without.
+        for payload in [
+            r#"{"title":"Read the sources","acceptance":"the sources are read"}"#,
+            r#"{"title":"Write the fix"}"#,
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/goals/{goal_id}/tasks"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CREATED);
+        }
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/goals/{goal_id}/projection"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["projection"]["task_count"], 2);
+        // The task without acceptance criteria refuses the plan.
+        assert_eq!(body["refused"], true);
+        let lint = body["lint"].as_array().expect("the lint is reported");
+        assert!(lint
+            .iter()
+            .any(|finding| finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("acceptance criteria")));
     }
 }

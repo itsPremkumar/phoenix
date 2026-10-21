@@ -88,12 +88,20 @@ impl ModelCompleter {
 impl Completer for ModelCompleter {
     async fn complete(
         &self,
+        model: &str,
         request: &CompletionRequest,
     ) -> Result<CompletionResponse, ResearchError> {
         use phoenix_core::Message;
         use phoenix_models::ChatRequest;
+        // The model the caller names wins over the one the completer was built with, so one
+        // completer can serve a pipeline and a council.
+        let model = if model.trim().is_empty() {
+            self.model_id.clone()
+        } else {
+            model.to_string()
+        };
         let chat = ChatRequest::new(
-            self.model_id.clone(),
+            model,
             vec![
                 Message::system(request.system.clone()),
                 Message::user(request.user.clone()),
@@ -145,12 +153,13 @@ impl ResearchOutcome {
 pub async fn run(
     searcher: WebSearcher,
     completer: ModelCompleter,
+    model: &str,
     question: &str,
     thread_id: Option<&str>,
     limits: ResearchLimits,
     output_root: Option<&Path>,
 ) -> Result<ResearchOutcome, ResearchError> {
-    let engine = ResearchEngine::new(searcher, completer);
+    let engine = ResearchEngine::new(searcher, completer, model);
     let request = ResearchRequest {
         question: question.to_string(),
         limits,
