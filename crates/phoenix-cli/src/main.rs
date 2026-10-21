@@ -19,6 +19,7 @@ mod exec;
 mod execpolicy;
 mod features;
 mod ide_context;
+mod insights;
 mod jobs;
 mod learn;
 mod login;
@@ -438,6 +439,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Jobs(args)) => match jobs::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Insights(args)) => match insights::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

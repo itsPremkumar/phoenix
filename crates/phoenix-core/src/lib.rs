@@ -9,6 +9,7 @@ pub mod agent;
 pub mod budget;
 pub mod error;
 pub mod event;
+pub mod i18n;
 pub mod ids;
 pub mod message;
 pub mod model;

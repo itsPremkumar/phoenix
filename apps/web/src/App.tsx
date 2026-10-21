@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import * as api from "./api";
 import { Sessions } from "./pages/Sessions";
 import { Chat } from "./pages/Chat";
+import { Approvals } from "./pages/Approvals";
 import { Skills } from "./pages/Skills";
 import { Memory } from "./pages/Memory";
 import { Jobs } from "./pages/Jobs";
@@ -12,6 +13,7 @@ import { Login } from "./pages/Login";
 type Page =
   | "sessions"
   | "chat"
+  | "approvals"
   | "skills"
   | "memory"
   | "jobs"
@@ -21,6 +23,7 @@ type Page =
 const PAGES: Array<{ id: Page; label: string }> = [
   { id: "sessions", label: "Sessions" },
   { id: "chat", label: "Chat" },
+  { id: "approvals", label: "Approvals" },
   { id: "skills", label: "Skills" },
   { id: "memory", label: "Memory" },
   { id: "jobs", label: "Jobs" },
@@ -73,6 +76,8 @@ export function App() {
         );
       case "chat":
         return <Chat threadId={threadId} onSelectThread={setThreadId} />;
+      case "approvals":
+        return <Approvals />;
       case "skills":
         return <Skills />;
       case "memory":

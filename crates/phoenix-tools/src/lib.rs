@@ -1,6 +1,8 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod audio;
 pub mod capability;
+pub mod code_exec;
 pub mod code_index;
 pub mod deep_research;
 pub mod lifecycle;
@@ -10,6 +12,7 @@ pub mod spill;
 pub mod syntax_guard;
 pub mod tool_search;
 pub mod toolsets;
+pub mod vision;
 pub mod web_extract;
 pub mod web_search;
 pub use lifecycle::{
@@ -137,6 +140,28 @@ pub struct ToolPolicyConfig {
     pub image_model: Option<String>,
     /// The `[[models]]` id used for image generation (the configured model's provider).
     pub image_model_id: Option<String>,
+    /// Whether the `vision_analyze` tool is advertised.
+    pub vision_enabled: bool,
+    /// The model used to inspect images. Defaults to the configured default model.
+    pub vision_model: Option<String>,
+    /// Whether the `text_to_speech` tool is advertised.
+    pub tts_enabled: bool,
+    /// The full text-to-speech endpoint URL.
+    pub tts_endpoint: Option<String>,
+    /// The text-to-speech model.
+    pub tts_model: String,
+    /// The default text-to-speech voice.
+    pub tts_voice: String,
+    /// The text-to-speech API key.
+    pub tts_api_key: Option<phoenix_security::Secret>,
+    /// Whether the `transcribe_audio` tool is advertised.
+    pub stt_enabled: bool,
+    /// The full transcription endpoint URL.
+    pub stt_endpoint: Option<String>,
+    /// The transcription model.
+    pub stt_model: String,
+    /// The transcription API key.
+    pub stt_api_key: Option<phoenix_security::Secret>,
     /// Whether the `deep_research` tool is advertised.
     pub deep_research_enabled: bool,
     /// The model used for the research pipeline's verification and synthesis calls.
@@ -144,6 +169,14 @@ pub struct ToolPolicyConfig {
     /// The directory research reports are written under. Defaults to the first workspace root's
     /// `.phoenix/outputs` directory.
     pub research_output_root: Option<PathBuf>,
+    /// Whether the `execute_code` tool is advertised. Off by default: it runs arbitrary code.
+    pub execute_code_enabled: bool,
+    /// The Python interpreter used by `execute_code`.
+    pub python_program: Option<String>,
+    /// The Node interpreter used by `execute_code`.
+    pub node_program: Option<String>,
+    /// The default timeout for one `execute_code` program.
+    pub code_timeout_ms: u64,
     /// The toolsets the model may see. `None` means every toolset is active.
     pub enabled_toolsets: Option<Vec<String>>,
     /// Toolsets that are inactive even when `enabled_toolsets` is unset.
@@ -212,6 +245,42 @@ pub fn is_bridge_tool(name: &str) -> bool {
             | tool_search::TOOL_DESCRIBE_NAME
             | tool_search::TOOL_CALL_NAME
     )
+}
+
+/// Resolve the audio endpoint settings.
+fn audio_config(config: &ToolPolicyConfig) -> audio::AudioConfig {
+    audio::AudioConfig {
+        tts_endpoint: config.tts_endpoint.clone(),
+        tts_model: config.tts_model.clone(),
+        tts_voice: config.tts_voice.clone(),
+        tts_api_key: config
+            .tts_api_key
+            .as_ref()
+            .filter(|secret| !secret.is_empty())
+            .map(|secret| secret.expose().to_string()),
+        stt_endpoint: config.stt_endpoint.clone(),
+        stt_model: config.stt_model.clone(),
+        stt_api_key: config
+            .stt_api_key
+            .as_ref()
+            .filter(|secret| !secret.is_empty())
+            .map(|secret| secret.expose().to_string()),
+    }
+}
+
+/// Resolve the interpreter settings for the `execute_code` tool.
+fn code_kernel(config: &ToolPolicyConfig) -> code_exec::KernelConfig {
+    let mut kernel = code_exec::KernelConfig::default();
+    if let Some(python) = &config.python_program {
+        kernel.python = python.clone();
+    }
+    if let Some(node) = &config.node_program {
+        kernel.node = node.clone();
+    }
+    if config.code_timeout_ms > 0 {
+        kernel.timeout_ms = config.code_timeout_ms;
+    }
+    kernel
 }
 
 /// Build the toolset registry from operator configuration.
@@ -288,6 +357,21 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             "mixture",
             "the mixture of agents was configured with at least two models",
         ),
+        (
+            config.vision_enabled,
+            vision::VISION_TOOL,
+            "vision analysis was explicitly enabled in [tools] vision",
+        ),
+        (
+            config.tts_enabled,
+            audio::TTS_TOOL,
+            "text-to-speech was explicitly enabled in [tools] tts",
+        ),
+        (
+            config.stt_enabled,
+            audio::STT_TOOL,
+            "transcription was explicitly enabled in [tools] stt",
+        ),
     ] {
         if !enabled {
             continue;
@@ -298,6 +382,20 @@ fn build_policy(config: &ToolPolicyConfig) -> PermissionPolicy {
             Rule {
                 action: PolicyAction::Allow,
                 reason: Some(reason.into()),
+            },
+        );
+    }
+    // Code execution uses a configured interpreter and a workspace file, but the code is
+    // arbitrary; the operator's explicit opt-in is the consent, and it does not widen the
+    // network policy for any other tool.
+    if config.execute_code_enabled {
+        policy.rules.insert(
+            code_exec::EXECUTE_CODE_TOOL.to_string(),
+            Rule {
+                action: PolicyAction::Allow,
+                reason: Some(
+                    "code execution was explicitly enabled in [tools] execute_code".into(),
+                ),
             },
         );
     }
@@ -420,6 +518,12 @@ pub struct ToolRegistry {
     image_model: Option<String>,
     /// The configured model id used for image generation.
     image_model_id: Option<String>,
+    /// The model used by `vision_analyze`.
+    vision_model: Option<String>,
+    /// The audio endpoints.
+    audio: audio::AudioConfig,
+    /// The interpreter settings used by `execute_code`.
+    code_kernel: code_exec::KernelConfig,
     /// The model used for the research pipeline.
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
@@ -478,6 +582,9 @@ impl ToolRegistry {
             models: None,
             image_model: config.image_model.clone(),
             image_model_id: config.image_model.clone(),
+            vision_model: config.vision_model.clone(),
+            audio: audio_config(config),
+            code_kernel: code_kernel(config),
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
@@ -640,9 +747,29 @@ impl ToolRegistry {
                 ).with_timeout_ms(120_000).with_max_output_bytes(16 * 1024).with_categories(&["image", "network"]),
             );
         }
+        // Vision is opt-in: it sends the image to a provider.
+        if config.vision_enabled {
+            specs.push(vision::spec());
+        }
+        // Speech is opt-in: it sends text or audio to a provider.
+        if config.tts_enabled {
+            specs.push(audio::tts_spec());
+        }
+        if config.stt_enabled {
+            specs.push(audio::stt_spec());
+        }
         // The deep research tool reaches the network and spends model calls, so it is opt-in.
         if config.deep_research_enabled {
             specs.push(crate::deep_research::deep_research_spec());
+        }
+        // Code execution is arbitrary by construction, so it is advertised only when the
+        // operator enabled it, and only with a workspace to run in.
+        if jail.is_some() && config.execute_code_enabled && !config.read_only {
+            let mut spec = code_exec::spec();
+            if config.code_timeout_ms > 0 {
+                spec.timeout_ms = config.code_timeout_ms.clamp(100, 120_000) + 5_000;
+            }
+            specs.push(spec);
         }
         // The checkpoint tool writes to the repository's refs, so it is opt-in too.
         if config.checkpoints_enabled {
@@ -768,6 +895,9 @@ impl ToolRegistry {
             models: None,
             image_model: config.image_model.clone(),
             image_model_id: config.image_model.clone(),
+            vision_model: config.vision_model.clone(),
+            audio: audio_config(config),
+            code_kernel: code_kernel(config),
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
@@ -1389,9 +1519,13 @@ impl ToolRegistry {
             "web_search" => self.execute_web_search(arguments).await,
             "web_extract" => self.execute_web_extract(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
+            vision::VISION_TOOL => self.execute_vision_analyze(arguments).await,
+            audio::TTS_TOOL => self.execute_text_to_speech(arguments).await,
+            audio::STT_TOOL => self.execute_transcribe_audio(arguments).await,
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
             "code_index" => self.execute_code_index(arguments).await,
+            code_exec::EXECUTE_CODE_TOOL => self.execute_code(arguments).await,
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
@@ -1843,6 +1977,130 @@ impl ToolRegistry {
         Some(phoenix_skills::SkillLibrary::new(user_root, project_root))
     }
 
+    async fn execute_text_to_speech(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let text = match object.get("text").and_then(Value::as_str) {
+            Some(text) if !text.trim().is_empty() => text.to_string(),
+            _ => return ToolOutput::error("`text` must be a non-empty string"),
+        };
+        let voice = object.get("voice").and_then(Value::as_str);
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let path = match object.get("path").and_then(Value::as_str) {
+            Some(path) if !path.trim().is_empty() => path.trim().to_string(),
+            Some(_) => return ToolOutput::error("`path` must not be empty"),
+            None => audio::default_speech_path(),
+        };
+        let bytes = match audio::synthesize(&self.audio, &text, voice).await {
+            Ok(bytes) => bytes,
+            Err(error) => return ToolOutput::error(error),
+        };
+        // The default destination is created on demand; an explicit path must have an
+        // existing parent, exactly like `fs_write`.
+        if object.get("path").is_none() {
+            let _ = std::fs::create_dir_all(jail.primary_root().join(".phoenix").join("outputs"));
+        }
+        match jail.write_file(&path, &bytes) {
+            Ok(_) => {
+                let structured = json!({"path": path, "bytes": bytes.len()});
+                ToolOutput::ok(format!("Saved {} bytes of speech to {path}.", bytes.len()))
+                    .with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(format!("could not save the audio: {error}")),
+        }
+    }
+
+    async fn execute_transcribe_audio(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let path = match object.get("path").and_then(Value::as_str) {
+            Some(path) if !path.trim().is_empty() => path.trim().to_string(),
+            _ => return ToolOutput::error("`path` must be a non-empty string"),
+        };
+        let language = object.get("language").and_then(Value::as_str);
+        let prompt = object.get("prompt").and_then(Value::as_str);
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let resolved = match jail.resolve_existing(&path) {
+            Ok(resolved) => resolved,
+            Err(error) => return ToolOutput::error(format!("cannot read `{path}`: {error}")),
+        };
+        let Some(media_type) = audio::audio_media_type(&resolved) else {
+            return ToolOutput::error(
+                "`path` must name an MP3, WAV, M4A, OGG, WebM or FLAC file".to_string(),
+            );
+        };
+        let bytes = match std::fs::read(&resolved) {
+            Ok(bytes) => bytes,
+            Err(error) => return ToolOutput::error(format!("cannot read the audio: {error}")),
+        };
+        let file_name = resolved
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("audio");
+        match audio::transcribe(&self.audio, file_name, media_type, &bytes, language, prompt).await
+        {
+            Ok(text) => {
+                let structured = json!({"path": path, "text": text, "bytes": bytes.len()});
+                ToolOutput::ok(text.clone()).with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(error),
+        }
+    }
+
+    async fn execute_vision_analyze(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let path = match object.get("path").and_then(Value::as_str) {
+            Some(path) if !path.trim().is_empty() => path.trim().to_string(),
+            _ => return ToolOutput::error("`path` must be a non-empty string"),
+        };
+        let prompt = match object.get("prompt") {
+            None | Some(Value::Null) => vision::DEFAULT_PROMPT.to_string(),
+            Some(Value::String(prompt)) if !prompt.trim().is_empty() => {
+                if prompt.len() > 4_000 {
+                    return ToolOutput::error("`prompt` must be at most 4000 bytes");
+                }
+                prompt.trim().to_string()
+            }
+            Some(_) => return ToolOutput::error("`prompt` must be a non-empty string"),
+        };
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let resolved = match jail.resolve_existing(&path) {
+            Ok(resolved) => resolved,
+            Err(error) => return ToolOutput::error(format!("cannot read `{path}`: {error}")),
+        };
+        let Some(media_type) = vision::media_type(&resolved) else {
+            return ToolOutput::error(
+                "`path` must name a PNG, JPEG, GIF, WebP or BMP image".to_string(),
+            );
+        };
+        let Some(models) = &self.models else {
+            return ToolOutput::error("vision analysis is not configured for this run");
+        };
+        let Some(model) = self.vision_model.clone() else {
+            return ToolOutput::error("no vision model is configured");
+        };
+        let bytes = match std::fs::read(&resolved) {
+            Ok(bytes) => bytes,
+            Err(error) => return ToolOutput::error(format!("cannot read the image: {error}")),
+        };
+        match vision::analyze(models, &model, media_type, &bytes, &prompt).await {
+            Ok(answer) => {
+                ToolOutput::ok(answer.clone()).with_structured(vision::structured(&model, &answer))
+            }
+            Err(error) => ToolOutput::error(error),
+        }
+    }
+
     async fn execute_image_generate(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
@@ -2003,6 +2261,46 @@ impl ToolRegistry {
     }
 
     /// Look up where a symbol is defined.
+    async fn execute_code(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let code = match object.get("code").and_then(Value::as_str) {
+            Some(code) if !code.trim().is_empty() => code.to_string(),
+            _ => return ToolOutput::error("`code` must be a non-empty string"),
+        };
+        let language = match object.get("language").and_then(Value::as_str) {
+            None => code_exec::Language::Python,
+            Some(value) => match code_exec::Language::parse(value) {
+                Some(language) => language,
+                None => return ToolOutput::error("`language` must be `python` or `node`"),
+            },
+        };
+        let cwd = match object.get("cwd").and_then(Value::as_str) {
+            Some(cwd) if !cwd.trim().is_empty() => Some(cwd.trim()),
+            Some(_) => return ToolOutput::error("`cwd` must not be empty"),
+            None => None,
+        };
+        let timeout_ms = match object.get("timeout_ms") {
+            None | Some(Value::Null) => None,
+            Some(value) => match value.as_u64() {
+                Some(value) => Some(value),
+                None => return ToolOutput::error("`timeout_ms` must be an integer"),
+            },
+        };
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let root = jail.primary_root();
+        match code_exec::run(root, &self.code_kernel, &code, language, timeout_ms, cwd).await {
+            Ok(run) => {
+                let (text, structured) = code_exec::render(&run);
+                ToolOutput::ok(text).with_structured(structured)
+            }
+            Err(error) => ToolOutput::error(error),
+        }
+    }
+
     async fn execute_code_index(&self, arguments: &Value) -> ToolOutput {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");

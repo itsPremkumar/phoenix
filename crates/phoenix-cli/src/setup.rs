@@ -62,6 +62,21 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         image_generation_enabled: config.tools.image_generation,
         image_model: config.tools.image_model.clone(),
         image_model_id: config.tools.image_model.clone(),
+        vision_enabled: config.tools.vision,
+        vision_model: config
+            .tools
+            .vision_model
+            .clone()
+            .or_else(|| config.default_model.clone()),
+        tts_enabled: config.tools.tts,
+        tts_endpoint: config.tools.tts_endpoint.clone(),
+        tts_model: config.tools.tts_model.clone(),
+        tts_voice: config.tools.tts_voice.clone(),
+        tts_api_key: config.tools.tts_api_key.clone(),
+        stt_enabled: config.tools.stt,
+        stt_endpoint: config.tools.stt_endpoint.clone(),
+        stt_model: config.tools.stt_model.clone(),
+        stt_api_key: config.tools.stt_api_key.clone(),
         deep_research_enabled: config.tools.deep_research,
         research_model: config
             .tools
@@ -75,6 +90,10 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .map(|root| root.join(".phoenix").join("outputs")),
         checkpoints_enabled: config.tools.checkpoints,
         mixture_models: config.tools.mixture_models.clone(),
+        execute_code_enabled: config.tools.execute_code,
+        python_program: config.tools.python_program.clone(),
+        node_program: config.tools.node_program.clone(),
+        code_timeout_ms: config.tools.code_timeout_ms,
         syntax_guard: config.security.syntax_guard,
         checkpoint_root: config
             .security

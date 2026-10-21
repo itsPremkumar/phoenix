@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 mod approvals;
 pub mod compaction;
 pub mod context_files;
+pub mod micro;
 pub mod personality;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
@@ -82,7 +83,29 @@ enum DelegationMode {
     Spawn,
 }
 
+impl DelegationMode {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "delegate" => Some(Self::Delegate),
+            "transfer" => Some(Self::Transfer),
+            "spawn" => Some(Self::Spawn),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Delegate => "delegate",
+            Self::Transfer => "transfer",
+            Self::Spawn => "spawn",
+        }
+    }
+}
+
 const MAX_DELEGATION_INPUT_BYTES: usize = 8 * 1024;
+/// The unified delegation tool. One name selects the specialist by `agent`, instead of one
+/// tool name per bot.
+const DELEGATE_TASK_TOOL: &str = "delegate_task";
 /// The largest schema a parent may ask a delegated child to satisfy.
 const MAX_OUTPUT_SCHEMA_BYTES: usize = 16 * 1024;
 /// The largest number of tasks one delegation batch may carry.
@@ -348,6 +371,89 @@ impl AgentRunner {
         }
     }
 
+    /// Resolve the unified `delegate_task` call.
+    ///
+    /// The per-bot tools name the specialist in the tool itself; this tool names it in an
+    /// `agent` argument. Everything after the lookup is the same path: the sanitized
+    /// arguments go through `parse_delegation_tasks`, so the single and batch forms, the
+    /// output schema and the group reporting behave identically.
+    fn resolve_unified_delegation<'a>(
+        &'a self,
+        call: &'a ToolCall,
+        delegation_targets: &'a HashMap<String, (BotRow, DelegationMode)>,
+        parent_run_id: RunId,
+        parent_budget: Arc<phoenix_core::BudgetTracker>,
+        cancellation: &'a CancellationToken,
+    ) -> futures_util::future::BoxFuture<'a, ToolOutcome> {
+        Box::pin(async move {
+            let failure = |content: String| ToolOutcome {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                decision: ToolDecision::Allow,
+                approval: ApprovalState::NotRequired,
+                result: ToolCallResult::Output {
+                    output: ToolOutput::error(content).truncate_to(MAX_DELEGATION_OUTPUT_BYTES),
+                    patch_delta: None,
+                },
+            };
+            let Some(arguments) = call.arguments.as_object() else {
+                return failure("delegation arguments must be a JSON object".into());
+            };
+            let agent = match arguments.get("agent").and_then(|value| value.as_str()) {
+                Some(agent) if !agent.trim().is_empty() => agent.trim().to_string(),
+                _ => return failure("`agent` must name an available specialist".into()),
+            };
+            let requested_mode = match arguments.get("mode") {
+                None | Some(serde_json::Value::Null) => DelegationMode::Delegate,
+                Some(value) => match value.as_str().and_then(DelegationMode::parse) {
+                    Some(mode) => mode,
+                    None => {
+                        return failure("`mode` must be `delegate`, `transfer` or `spawn`".into())
+                    }
+                },
+            };
+            let mut target: Option<(&BotRow, DelegationMode)> = None;
+            for (bot, mode) in delegation_targets.values() {
+                if bot.name != agent
+                    && bot.id != agent
+                    && bot.display_name.as_deref() != Some(agent.as_str())
+                {
+                    continue;
+                }
+                // The map holds every mode for every bot. Prefer the requested one, and fall
+                // back to `delegate` if a future build offers fewer modes.
+                if *mode == requested_mode || target.is_none() {
+                    target = Some((bot, requested_mode));
+                }
+                if *mode == requested_mode {
+                    break;
+                }
+            }
+            let Some((bot, mode)) = target else {
+                return failure(format!(
+                    "no specialist named `{agent}` is available; use list_subagents or the active bot roster"
+                ));
+            };
+            let mut sanitized = arguments.clone();
+            sanitized.remove("agent");
+            sanitized.remove("mode");
+            let sanitized = ToolCall {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                arguments: serde_json::Value::Object(sanitized),
+            };
+            self.resolve_delegation(
+                &sanitized,
+                bot,
+                mode,
+                parent_run_id,
+                parent_budget,
+                cancellation,
+            )
+            .await
+        })
+    }
+
     /// Execute a model-requested specialist call as a child run. The child gets its own durable
     /// thread/run lineage, a restrictive profile/subagent budget, identical tool policy, bounded
     /// input/output, and the parent's cancellation token. Transfer calls return the child's answer
@@ -471,6 +577,10 @@ impl AgentRunner {
             .and_then(|encoded| serde_json::from_str::<Budget>(encoded).ok())
             .unwrap_or_default()
             .most_restrictive(Budget::subagent());
+        let model = match subagent_model(self, bot.model.clone()) {
+            Ok(model) => model,
+            Err(error) => return Err(error),
+        };
         let child = self.specialize(
             Some(TaskIdentity {
                 agent_id: target_id,
@@ -478,7 +588,7 @@ impl AgentRunner {
                 display_name: bot.display_name.clone(),
                 soul: bot.soul.clone(),
             }),
-            bot.model.clone(),
+            model,
             Some(budget),
         );
         let mut child = child;
@@ -950,6 +1060,17 @@ impl AgentRunner {
                 self.resolve_collect_subagent(call, run_id, cancellation)
                     .await,
             ));
+        }
+        if call.name == DELEGATE_TASK_TOOL {
+            let outcome = Box::pin(self.resolve_unified_delegation(
+                call,
+                delegation_targets,
+                run_id,
+                budget.clone(),
+                cancellation,
+            ))
+            .await;
+            return Ok(CallResolution::Outcome(outcome));
         }
         if let Some((bot, mode)) = delegation_targets.get(&call.name) {
             let outcome = Box::pin(self.resolve_delegation(
@@ -2525,6 +2646,24 @@ impl AgentRunner {
         let mut compaction_summary: Option<String> = None;
         let threshold = self.config.agent.compaction_threshold;
         let keep_recent = self.config.agent.compaction_keep_recent.clamp(1, 500);
+        // Micro-compaction runs before the full-compaction check. It prunes only the oldest
+        // tool results, needs no model call, and leaves the message count unchanged, so a
+        // thread that is below the compaction threshold still sheds its cheapest bulk.
+        let micro_threshold = self.config.agent.micro_compaction_threshold;
+        if micro_threshold > 0 && history.len() >= micro_threshold {
+            let keep_tool_results = self.config.agent.micro_compaction_keep_recent.min(64);
+            let min_bytes = self.config.agent.micro_compaction_min_bytes;
+            if let Some(plan) = micro::plan(&history, keep_tool_results, min_bytes) {
+                let _ = append_micro_compaction_event(
+                    &self.store,
+                    run_id,
+                    plan.pruned,
+                    plan.saved_bytes,
+                )
+                .await;
+                history = plan.messages;
+            }
+        }
         if threshold > 0 && history.len() > threshold {
             if let Some(plan) =
                 compaction::plan(&history, keep_recent, compaction::DEFAULT_PROTECTED_HEAD)
@@ -2657,7 +2796,8 @@ impl AgentRunner {
             && self.delegation_depth < self.config.orchestrator.max_delegation_depth
         {
             let bots = self.store.list_bots(Some("active"), None, 32).await?;
-            for bot in bots {
+            let mut agent_names: Vec<String> = Vec::new();
+            for bot in bots.iter() {
                 if self
                     .identity
                     .as_ref()
@@ -2665,6 +2805,7 @@ impl AgentRunner {
                 {
                     continue;
                 }
+                agent_names.push(bot.name.clone());
                 for (mode, prefix, verb) in [
                     (
                         DelegationMode::Delegate,
@@ -2704,6 +2845,35 @@ impl AgentRunner {
                     tool_specs.push(spec);
                     delegation_targets.insert(name, (bot.clone(), mode));
                 }
+            }
+            // One tool for every specialist. The per-bot tools remain for providers that
+            // rely on the name to route, but a model can now delegate without knowing the
+            // tool naming convention.
+            if !agent_names.is_empty() {
+                let mut names = agent_names.clone();
+                names.sort();
+                names.dedup();
+                let context_schema = json!({"type":"string","description":"Optional bounded context from the parent agent"});
+                let output_schema_schema = json!({"type":"object","description":"Optional JSON Schema the specialist's final answer must satisfy. The raw answer is always returned, with `schema_valid` reporting whether it matched."});
+                let tasks_schema = json!({"type":"array","description":"Optional batch of tasks to run concurrently instead of a single `task`.","items":{"type":"object","properties":{"task":{"type":"string","maxLength":8192},"context":context_schema,"group":{"type":"string"},"output_schema":output_schema_schema},"required":["task"],"additionalProperties":false}});
+                tool_specs.push(
+                    ToolSpec::new(
+                        DELEGATE_TASK_TOOL,
+                        "Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.",
+                        json!({"type":"object","properties":{
+                            "agent":{"type":"string","enum":names,"description":"The specialist's name"},
+                            "mode":{"type":"string","enum":["delegate","transfer","spawn"],"description":"How the child relates to this turn; defaults to delegate"},
+                            "task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},
+                            "tasks":tasks_schema,
+                            "context":context_schema,
+                            "output_schema":output_schema_schema
+                        },"required":["agent"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    )
+                    .with_timeout_ms(600_000)
+                    .with_max_output_bytes(MAX_DELEGATION_OUTPUT_BYTES)
+                    .with_categories(&["agents", "delegation"]),
+                );
             }
             tool_specs.push(
                 ToolSpec::new(
@@ -3222,6 +3392,57 @@ fn summarize_history(messages: &[Message]) -> String {
         return "(no summarised content)".into();
     }
     truncate_text_bytes(&lines.join("\n"), 8 * 1024).to_string()
+}
+
+/// Resolve the model a delegated child should use.
+///
+/// Precedence is: the bot's own model, then `[orchestrator] subagent_model`, then the first
+/// model served by `subagent_provider`, then the parent's model. A provider/model pair that
+/// does not match a configured model is an error: silently delegating to a different model
+/// would make the operator's choice unobservable.
+fn subagent_model(
+    runner: &AgentRunner,
+    bot_model: Option<String>,
+) -> Result<Option<String>, String> {
+    if let Some(model) = bot_model.filter(|model| !model.trim().is_empty()) {
+        return Ok(Some(model));
+    }
+    let configured = runner
+        .config
+        .orchestrator
+        .subagent_model
+        .clone()
+        .filter(|model| !model.trim().is_empty());
+    let provider = runner
+        .config
+        .orchestrator
+        .subagent_provider
+        .clone()
+        .filter(|provider| !provider.trim().is_empty());
+    match (provider, configured) {
+        (None, model) => Ok(model),
+        (Some(provider), Some(model)) => {
+            let matches = runner.config.models.iter().any(|candidate| {
+                candidate.provider == provider
+                    && (candidate.id == model
+                        || candidate.aliases.iter().any(|alias| alias == &model))
+            });
+            if matches {
+                Ok(Some(model))
+            } else {
+                Err(format!(
+                    "subagent model `{model}` is not served by provider `{provider}`"
+                ))
+            }
+        }
+        (Some(provider), None) => runner
+            .config
+            .models
+            .iter()
+            .find(|candidate| candidate.provider == provider)
+            .map(|candidate| Some(candidate.id.clone()))
+            .ok_or_else(|| format!("no configured model is served by provider `{provider}`")),
+    }
 }
 
 fn delegation_tool_name(prefix: &str, bot: &BotRow) -> String {
@@ -4069,6 +4290,32 @@ async fn append_turn_diff_event(store: &Store, run_id: RunId, unified_diff: &str
             severity: Severity::Info.as_str().into(),
             message: "Turn diff updated".into(),
             payload: json!({"unified_diff": unified_diff}).to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await
+        .map(|_| ())
+}
+
+/// Record a micro-compaction: the old tool results that were replaced by markers in place.
+async fn append_micro_compaction_event(
+    store: &Store,
+    run_id: RunId,
+    pruned: usize,
+    saved_bytes: usize,
+) -> Result<()> {
+    store
+        .append_event(&EventRow {
+            id: EventId::new().to_string(),
+            run_id: run_id.to_string(),
+            seq: 0,
+            kind: "micro_compaction".into(),
+            severity: Severity::Info.as_str().into(),
+            message: format!("Pruned {pruned} old tool result(s)"),
+            payload: json!({
+                "pruned_tool_results": pruned,
+                "saved_bytes": saved_bytes,
+            })
+            .to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
         })
         .await
@@ -5797,6 +6044,133 @@ mod tests {
         assert!(parent_messages
             .iter()
             .any(|message| message.role == "tool" && message.parts.contains("Subagent analysis")));
+    }
+
+    #[tokio::test]
+    async fn the_unified_delegate_task_selects_a_specialist_by_name() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let bot = store
+            .create_bot(
+                "analyst",
+                None,
+                "researcher",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(Budget::default());
+        config.orchestrator.enable_subagents = true;
+        let (runner, _requests) = scripted_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall::new(
+                        "delegate_task",
+                        json!({"agent":"analyst","task":"Analyze this input"}),
+                    )],
+                ),
+                mock_response("Subagent analysis", Vec::new()),
+                mock_response("Parent synthesis", Vec::new()),
+            ],
+        );
+
+        let answer = runner
+            .execute_turn(thread, "Analyze the question")
+            .await
+            .unwrap();
+        assert!(extract_message_text(&answer.parts)
+            .unwrap()
+            .contains("Parent synthesis"));
+        let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
+        let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].agent_id.as_deref(), Some(bot.id.as_str()));
+        assert_eq!(children[0].output.as_deref(), Some("Subagent analysis"));
+    }
+
+    #[tokio::test]
+    async fn a_delegated_child_uses_the_configured_subagent_model() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let bot = store
+            .create_bot(
+                "analyst",
+                None,
+                "researcher",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = budget_config(Budget::default());
+        config.orchestrator.enable_subagents = true;
+        config.orchestrator.subagent_model = Some("child-model-id".into());
+        config.models.push(phoenix_config::ModelConfig {
+            id: "child-model-id".into(),
+            provider: "mock".into(),
+            model: "child-upstream".into(),
+            ..Default::default()
+        });
+        let (runner, requests) = scripted_runner(
+            store.clone(),
+            &config,
+            vec![
+                mock_response(
+                    "",
+                    vec![ToolCall::new(
+                        "delegate_task",
+                        json!({"agent":"analyst","task":"Analyze this input"}),
+                    )],
+                ),
+                mock_response("Subagent analysis", Vec::new()),
+                mock_response("Parent synthesis", Vec::new()),
+            ],
+        );
+
+        let answer = runner
+            .execute_turn(thread, "Analyze the question")
+            .await
+            .unwrap();
+        assert!(extract_message_text(&answer.parts)
+            .unwrap()
+            .contains("Parent synthesis"));
+        let requests = requests.lock().unwrap();
+        // The parent keeps its model; only the child switches. A request carries the
+        // upstream model name, after the configured model id has been resolved.
+        assert_eq!(requests[0].model, "budget-model");
+        assert_eq!(
+            requests[1].model, "child-upstream",
+            "the child should use the configured subagent model"
+        );
+        assert_eq!(requests[2].model, "budget-model");
+        let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
+        let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].agent_id.as_deref(), Some(bot.id.as_str()));
     }
 
     #[tokio::test]

@@ -83,6 +83,8 @@ pub enum Command {
     Learn(LearnArgs),
     /// Manage the scheduled jobs that run unattended.
     Jobs(JobsArgs),
+    /// Summarise provider usage: tokens, cost, cache hits, latency and failures.
+    Insights(InsightsArgs),
     /// Speak the Agent Client Protocol over stdio, for editor integrations.
     Acp {
         /// Print the startup configuration and exit.
@@ -302,6 +304,19 @@ pub enum SkillsSubcommand {
 pub struct JobsArgs {
     #[command(subcommand)]
     pub command: JobsSubcommand,
+}
+
+#[derive(Debug, Args)]
+pub struct InsightsArgs {
+    /// Only include calls attributed to this run.
+    #[arg(long)]
+    pub run: Option<String>,
+    /// How many recent journal rows to include (1-500).
+    #[arg(long, default_value_t = 200)]
+    pub limit: usize,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Subcommand)]

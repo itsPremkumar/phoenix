@@ -143,6 +143,11 @@ enable_subagents = false
 max_concurrency = 4
 # Nested model-invoked agent calls; 0 disables delegation, maximum supported value is 4.
 max_delegation_depth = 2
+# The model and provider a delegated child uses when its bot has no model of its own. Naming
+# a model is enough (the provider comes with it); naming only a provider selects that
+# provider's first configured model.
+# subagent_model = "gpt-4o-mini"
+# subagent_provider = "openai-compatible"
 # Collaboration mode: single | pair (worker + reviewer) | swarm (keyed plan DAG).
 # collaboration = "single"
 # Require a guardian review before a task is marked complete. The guardian also decides
@@ -291,6 +296,32 @@ shell_allowlist = []
 # image_generation = true
 # image_model = "dall-e-3"
 
+# Vision. Off by default: the image is sent inline to a provider. The model defaults to the
+# configured default model; name a vision-capable one here.
+# vision = true
+# vision_model = "gpt-4o"
+
+# Speech. Both are off by default: they send text or audio to a provider. The endpoints use
+# the OpenAI audio shape, so a local gateway works too. Keys are resolved like every other
+# secret (`env:NAME`, `file:/path` or a literal).
+# tts = true
+# tts_endpoint = "https://api.openai.com/v1/audio/speech"
+# tts_model = "tts-1"
+# tts_voice = "alloy"
+# tts_api_key = "env:OPENAI_API_KEY"
+# stt = true
+# stt_endpoint = "https://api.openai.com/v1/audio/transcriptions"
+# stt_model = "whisper-1"
+# stt_api_key = "env:OPENAI_API_KEY"
+
+# Code execution. Off by default: the program is arbitrary. Each call is a fresh process,
+# runs inside the workspace, inherits only the shell environment allowlist, and is killed at
+# the timeout. The interpreters are operator configuration, not model input.
+# execute_code = true
+# python_program = "python3"
+# node_program = "node"
+# code_timeout_ms = 30000
+
 # Deep research. Off by default: it reaches the network and spends model calls. The tool
 # runs a staged search (discovery, specific evidence, adversarial contradiction, fact
 # verification, synthesis) and writes a report with an explicit citation contract under
@@ -326,6 +357,15 @@ shell_allowlist = []
 
 [agent]
 max_steps = 6
+# Full compaction happens once the thread passes this many messages; the older turns are
+# replaced by a model-written summary (with a deterministic fallback).
+# compaction_threshold = 120
+# compaction_keep_recent = 40
+# Micro-compaction prunes old tool results in place once the thread reaches this many
+# messages. It needs no model call and keeps the message count unchanged; 0 disables it.
+# micro_compaction_threshold = 20
+# micro_compaction_keep_recent = 4
+# micro_compaction_min_bytes = 1024
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
 # provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
 # reasoning_effort = "medium"

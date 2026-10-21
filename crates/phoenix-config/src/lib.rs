@@ -1603,6 +1603,42 @@ pub struct ToolsConfig {
     /// The `[[models]]` id used for image generation.
     #[serde(default)]
     pub image_model: Option<String>,
+    /// Whether the `vision_analyze` tool is available. Off by default: it sends the image to a
+    /// provider.
+    #[serde(default)]
+    pub vision: bool,
+    /// The `[[models]]` id used to inspect images. Defaults to the configured default model.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    /// Whether the `text_to_speech` tool is available. Off by default: it sends text to a
+    /// provider.
+    #[serde(default)]
+    pub tts: bool,
+    /// The full text-to-speech endpoint, e.g. `https://api.openai.com/v1/audio/speech`.
+    #[serde(default)]
+    pub tts_endpoint: Option<String>,
+    /// The text-to-speech model name.
+    #[serde(default = "default_tts_model")]
+    pub tts_model: String,
+    /// The default text-to-speech voice.
+    #[serde(default = "default_tts_voice")]
+    pub tts_voice: String,
+    /// The text-to-speech API key.
+    #[serde(default)]
+    pub tts_api_key: Option<phoenix_security::Secret>,
+    /// Whether the `transcribe_audio` tool is available. Off by default: it sends audio to a
+    /// provider.
+    #[serde(default)]
+    pub stt: bool,
+    /// The full transcription endpoint, e.g. `https://api.openai.com/v1/audio/transcriptions`.
+    #[serde(default)]
+    pub stt_endpoint: Option<String>,
+    /// The transcription model name.
+    #[serde(default = "default_stt_model")]
+    pub stt_model: String,
+    /// The transcription API key.
+    #[serde(default)]
+    pub stt_api_key: Option<phoenix_security::Secret>,
     /// Whether the `deep_research` tool is available. Off by default: it reaches the network
     /// and spends model calls.
     #[serde(default)]
@@ -1639,6 +1675,19 @@ pub struct ToolsConfig {
     /// least two models: a mixture of one is just a call.
     #[serde(default)]
     pub mixture_models: Vec<String>,
+    /// Whether the `execute_code` tool is available. Off by default: it runs arbitrary code.
+    #[serde(default)]
+    pub execute_code: bool,
+    /// The Python interpreter used by `execute_code`. Defaults to `python3` (`python` on
+    /// Windows).
+    #[serde(default)]
+    pub python_program: Option<String>,
+    /// The Node interpreter used by `execute_code`. Defaults to `node`.
+    #[serde(default)]
+    pub node_program: Option<String>,
+    /// The default timeout for one `execute_code` program, in milliseconds.
+    #[serde(default = "default_code_timeout_ms")]
+    pub code_timeout_ms: u64,
 }
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1680,6 +1729,17 @@ impl Default for ToolsConfig {
             web_search_backend: default_web_search_backend(),
             image_generation: false,
             image_model: None,
+            vision: false,
+            vision_model: None,
+            tts: false,
+            tts_endpoint: None,
+            tts_model: default_tts_model(),
+            tts_voice: default_tts_voice(),
+            tts_api_key: None,
+            stt: false,
+            stt_endpoint: None,
+            stt_model: default_stt_model(),
+            stt_api_key: None,
             deep_research: false,
             research_model: None,
             enabled_toolsets: None,
@@ -1689,6 +1749,10 @@ impl Default for ToolsConfig {
             tool_search_defer: Vec::new(),
             checkpoints: false,
             mixture_models: Vec::new(),
+            execute_code: false,
+            python_program: None,
+            node_program: None,
+            code_timeout_ms: default_code_timeout_ms(),
         }
     }
 }
@@ -1722,6 +1786,17 @@ pub struct AgentConfig {
     /// How many of the most recent messages survive compaction untouched.
     #[serde(default = "default_compaction_keep_recent")]
     pub compaction_keep_recent: usize,
+    /// Prune old tool results in place once the thread reaches this many messages. This needs
+    /// no model call and keeps the message count unchanged; `0` disables it.
+    #[serde(default = "default_micro_compaction_threshold")]
+    pub micro_compaction_threshold: usize,
+    /// How many of the newest tool results micro-compaction never touches.
+    #[serde(default = "default_micro_compaction_keep_recent")]
+    pub micro_compaction_keep_recent: usize,
+    /// The smallest tool result micro-compaction will prune, in bytes. A smaller result is
+    /// kept because the marker would cost more than the content.
+    #[serde(default = "default_micro_compaction_min_bytes")]
+    pub micro_compaction_min_bytes: usize,
     /// The personality to apply: a named overlay on the system prompt.
     ///
     /// `none` (or an empty value) means no overlay. An unknown name is a configuration
@@ -1815,6 +1890,9 @@ impl Default for AgentConfig {
             budget: Budget::default(),
             compaction_threshold: default_compaction_threshold(),
             compaction_keep_recent: default_compaction_keep_recent(),
+            micro_compaction_threshold: default_micro_compaction_threshold(),
+            micro_compaction_keep_recent: default_micro_compaction_keep_recent(),
+            micro_compaction_min_bytes: default_micro_compaction_min_bytes(),
             personality: None,
             personalities: BTreeMap::new(),
             context_files: ContextFilesConfig::default(),
@@ -2001,6 +2079,14 @@ pub struct OrchestratorConfig {
     /// Maximum nested model-invoked delegation edges. Zero disables delegation tools.
     #[serde(default = "default_delegation_depth")]
     pub max_delegation_depth: u8,
+    /// The model a delegated child uses when its bot has no model of its own. This names a
+    /// `[[models]]` entry, so the provider comes with it.
+    #[serde(default)]
+    pub subagent_model: Option<String>,
+    /// The provider a delegated child uses when its bot has no model of its own. When
+    /// `subagent_model` is unset, the first configured model served by this provider is used.
+    #[serde(default)]
+    pub subagent_provider: Option<String>,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
@@ -2039,6 +2125,8 @@ impl Default for OrchestratorConfig {
             max_concurrency: default_concurrency(),
             enable_subagents: false,
             max_delegation_depth: default_delegation_depth(),
+            subagent_model: None,
+            subagent_provider: None,
             collaboration: default_collaboration_mode(),
             guardian: false,
             tui: TuiConfig::default(),
@@ -2130,6 +2218,34 @@ fn default_compaction_threshold() -> usize {
 
 fn default_compaction_keep_recent() -> usize {
     40
+}
+
+fn default_micro_compaction_threshold() -> usize {
+    20
+}
+
+fn default_micro_compaction_keep_recent() -> usize {
+    4
+}
+
+fn default_micro_compaction_min_bytes() -> usize {
+    1_024
+}
+
+fn default_code_timeout_ms() -> u64 {
+    30_000
+}
+
+fn default_tts_model() -> String {
+    "tts-1".into()
+}
+
+fn default_tts_voice() -> String {
+    "alloy".into()
+}
+
+fn default_stt_model() -> String {
+    "whisper-1".into()
 }
 
 fn default_web_search_backend() -> String {

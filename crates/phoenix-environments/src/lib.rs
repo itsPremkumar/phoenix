@@ -395,6 +395,320 @@ impl Environment for DockerEnvironment {
     }
 }
 
+/// An SSH environment.
+///
+/// The command runs on a remote host through the OpenSSH client. The same two rules as every
+/// other environment hold: the program and its arguments are explicit, and the output is
+/// bounded. Because SSH hands the remote command to the remote login shell, every word is
+/// single-quoted before it is sent; a value that contains a quote is escaped, never
+/// interpolated.
+#[derive(Debug, Clone)]
+pub struct SshEnvironment {
+    id: String,
+    host: String,
+    user: Option<String>,
+    port: Option<u16>,
+    working_dir: String,
+    /// The identity file passed as `-i`.
+    identity: Option<PathBuf>,
+    /// The SSH client. A full path is accepted; `ssh` is looked up on the path.
+    ssh_program: String,
+}
+
+impl SshEnvironment {
+    /// Build an SSH environment for a host.
+    pub fn new(
+        id: impl Into<String>,
+        host: impl Into<String>,
+        working_dir: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            host: host.into(),
+            user: None,
+            port: None,
+            working_dir: working_dir.into(),
+            identity: None,
+            ssh_program: "ssh".into(),
+        }
+    }
+
+    /// The remote user.
+    pub fn with_user(mut self, user: impl Into<String>) -> Self {
+        self.user = Some(user.into());
+        self
+    }
+
+    /// The remote port.
+    pub fn with_port(mut self, port: u16) -> Self {
+        self.port = Some(port);
+        self
+    }
+
+    /// The identity file.
+    pub fn with_identity(mut self, path: impl Into<PathBuf>) -> Self {
+        self.identity = Some(path.into());
+        self
+    }
+
+    /// Use a different SSH client binary.
+    pub fn with_program(mut self, program: impl Into<String>) -> Self {
+        self.ssh_program = program.into();
+        self
+    }
+
+    /// `user@host`, or `host` when no user is configured.
+    pub fn endpoint(&self) -> String {
+        match &self.user {
+            Some(user) if !user.is_empty() => format!("{user}@{}", self.host),
+            _ => self.host.clone(),
+        }
+    }
+
+    /// The remote shell command, with every word single-quoted.
+    pub fn remote_command(request: &ExecRequest) -> String {
+        let mut words: Vec<String> = Vec::new();
+        if !request.env.is_empty() {
+            words.push(shell_quote("env"));
+            for (key, value) in &request.env {
+                words.push(shell_quote(&format!("{key}={value}")));
+            }
+        }
+        words.push(shell_quote(&request.program));
+        for argument in &request.args {
+            words.push(shell_quote(argument));
+        }
+        let command = words.join(" ");
+        // The working directory is part of the remote command, not an SSH option: SSH has no
+        // working-directory flag.
+        let directory = request
+            .cwd
+            .clone()
+            .filter(|directory| !directory.is_empty());
+        match directory {
+            Some(directory) => format!("cd {} && {command}", shell_quote(&directory)),
+            None => command,
+        }
+    }
+
+    /// The argument vector handed to `ssh`.
+    pub fn arguments(&self, request: &ExecRequest) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(identity) = &self.identity {
+            args.push("-i".into());
+            args.push(identity.to_string_lossy().into_owned());
+        }
+        if let Some(port) = self.port {
+            args.push("-p".into());
+            args.push(port.to_string());
+        }
+        // A batch-mode connection fails instead of prompting for a password: an agent turn
+        // cannot answer a prompt, so a hang would be worse than an error.
+        args.push("-o".into());
+        args.push("BatchMode=yes".into());
+        args.push("-T".into());
+        args.push(self.endpoint());
+        args.push(Self::remote_command(request));
+        args
+    }
+}
+
+/// Quote one word for a POSIX shell. The empty word is quoted as `''`.
+fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+impl Environment for SshEnvironment {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn is_available(&self) -> bool {
+        which(&self.ssh_program).is_some()
+    }
+
+    fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError> {
+        if request.program.trim().is_empty() {
+            return Err(EnvironmentError::Refused(
+                "the program must not be empty".into(),
+            ));
+        }
+        if !self.is_available() {
+            return Err(EnvironmentError::Unavailable(self.id.clone()));
+        }
+        let mut request = request.clone();
+        if request.cwd.is_none() {
+            request.cwd = Some(self.working_dir.clone());
+        }
+        let output = run_runtime(
+            &self.ssh_program,
+            &self.arguments(&request),
+            Duration::from_secs(request.yield_time_ms.max(1) / 1000 + 1),
+        )
+        .map_err(EnvironmentError::Failed)?;
+        let mut text = output.0;
+        let truncated = text.len() > request.max_output_bytes;
+        if truncated {
+            text.truncate(request.max_output_bytes);
+        }
+        Ok(ExecOutcome {
+            session_id: String::new(),
+            output: text,
+            running: false,
+            exit_code: output.1,
+            truncated,
+        })
+    }
+
+    fn write_stdin(&self, session: &str, _data: &str) -> Result<String, EnvironmentError> {
+        Err(EnvironmentError::NoSuchSession(session.to_string()))
+    }
+
+    fn list_sessions(&self) -> Result<Vec<SessionInfo>, EnvironmentError> {
+        Ok(Vec::new())
+    }
+
+    fn terminate(&self, session: &str) -> Result<(), EnvironmentError> {
+        Err(EnvironmentError::NoSuchSession(session.to_string()))
+    }
+}
+
+/// A Singularity / Apptainer environment.
+///
+/// The image is an SIF file or a registry reference. The container is contained
+/// (`--containall`), has no home directory mounted, and starts in the configured working
+/// directory. The runtime is `singularity` by default; an Apptainer install is selected with
+/// `runtime = "apptainer"`.
+#[derive(Debug, Clone)]
+pub struct SingularityEnvironment {
+    id: String,
+    image: String,
+    working_dir: String,
+    runtime: String,
+    /// Extra host directories, as `host:container` and optionally `:ro`.
+    binds: Vec<String>,
+    /// Environment variables passed into the container.
+    env: Vec<(String, String)>,
+}
+
+impl SingularityEnvironment {
+    /// Build a Singularity environment.
+    pub fn new(
+        id: impl Into<String>,
+        image: impl Into<String>,
+        working_dir: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            image: image.into(),
+            working_dir: working_dir.into(),
+            runtime: "singularity".into(),
+            binds: Vec::new(),
+            env: Vec::new(),
+        }
+    }
+
+    /// Use a different runtime binary (`apptainer`).
+    pub fn with_runtime(mut self, runtime: impl Into<String>) -> Self {
+        self.runtime = runtime.into();
+        self
+    }
+
+    /// Mount a host directory.
+    pub fn with_bind(mut self, bind: impl Into<String>) -> Self {
+        self.binds.push(bind.into());
+        self
+    }
+
+    /// Set an environment variable in the container.
+    pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
+    }
+
+    /// The arguments handed to `singularity exec`.
+    pub fn exec_arguments(&self, request: &ExecRequest) -> Vec<String> {
+        let mut args = vec![
+            "exec".to_string(),
+            "--containall".to_string(),
+            "--no-home".to_string(),
+            "--pwd".to_string(),
+            request
+                .cwd
+                .clone()
+                .unwrap_or_else(|| self.working_dir.clone()),
+        ];
+        for bind in &self.binds {
+            args.push("--bind".to_string());
+            args.push(bind.clone());
+        }
+        for (key, value) in self.env.iter().chain(request.env.iter()) {
+            args.push("--env".to_string());
+            args.push(format!("{key}={value}"));
+        }
+        args.push(self.image.clone());
+        args.push(request.program.clone());
+        args.extend(request.args.iter().cloned());
+        args
+    }
+
+    /// Whether the runtime is on the machine.
+    pub fn runtime_available(&self) -> bool {
+        which(&self.runtime).is_some()
+    }
+}
+
+impl Environment for SingularityEnvironment {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn is_available(&self) -> bool {
+        self.runtime_available()
+    }
+
+    fn run(&self, request: &ExecRequest) -> Result<ExecOutcome, EnvironmentError> {
+        if request.program.trim().is_empty() {
+            return Err(EnvironmentError::Refused(
+                "the program must not be empty".into(),
+            ));
+        }
+        if !self.runtime_available() {
+            return Err(EnvironmentError::Unavailable(self.id.clone()));
+        }
+        let output = run_runtime(
+            &self.runtime,
+            &self.exec_arguments(request),
+            Duration::from_secs(request.yield_time_ms.max(1) / 1000 + 1),
+        )
+        .map_err(EnvironmentError::Failed)?;
+        let mut text = output.0;
+        let truncated = text.len() > request.max_output_bytes;
+        if truncated {
+            text.truncate(request.max_output_bytes);
+        }
+        Ok(ExecOutcome {
+            session_id: String::new(),
+            output: text,
+            running: false,
+            exit_code: output.1,
+            truncated,
+        })
+    }
+
+    fn write_stdin(&self, session: &str, _data: &str) -> Result<String, EnvironmentError> {
+        Err(EnvironmentError::NoSuchSession(session.to_string()))
+    }
+
+    fn list_sessions(&self) -> Result<Vec<SessionInfo>, EnvironmentError> {
+        Ok(Vec::new())
+    }
+
+    fn terminate(&self, session: &str) -> Result<(), EnvironmentError> {
+        Err(EnvironmentError::NoSuchSession(session.to_string()))
+    }
+}
+
 /// The configured environments.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EnvironmentRegistry {
@@ -438,6 +752,13 @@ pub struct EnvironmentConfig {
     /// The SSH port, for an SSH environment.
     #[serde(default)]
     pub ssh_port: Option<u16>,
+    /// The SSH identity file, for an SSH environment.
+    #[serde(default)]
+    pub ssh_identity: Option<String>,
+    /// The container runtime, for a container environment: `docker` (the default),
+    /// `podman`, `singularity` or `apptainer`.
+    #[serde(default)]
+    pub runtime: Option<String>,
 }
 
 fn default_environment_kind() -> String {
@@ -475,10 +796,61 @@ impl EnvironmentRegistry {
                         .unwrap_or_else(|| format!("phoenix-{}", config.name)),
                 )
                 .with_network(config.network);
+                if let Some(runtime) = &config.runtime {
+                    environment.runtime = runtime.clone();
+                }
                 for volume in &config.volumes {
                     if let Some((host, container)) = volume.split_once(':') {
                         environment = environment.with_volume(host, container);
                     }
+                }
+                for (key, value) in &config.env {
+                    environment = environment.with_env(key.clone(), value.clone());
+                }
+                Ok(Box::new(environment))
+            }
+            "ssh" => {
+                let host = config.ssh_host.clone().ok_or_else(|| {
+                    EnvironmentError::Unavailable(format!(
+                        "the ssh environment `{}` has no host",
+                        config.name
+                    ))
+                })?;
+                let mut environment =
+                    SshEnvironment::new(config.name.clone(), host, config.working_dir.clone());
+                if let Some(user) = &config.ssh_user {
+                    environment = environment.with_user(user.clone());
+                }
+                if let Some(port) = config.ssh_port {
+                    environment = environment.with_port(port);
+                }
+                if let Some(identity) = &config.ssh_identity {
+                    environment = environment.with_identity(identity);
+                }
+                if let Some(program) = &config.runtime {
+                    environment = environment.with_program(program.clone());
+                }
+                Ok(Box::new(environment))
+            }
+            "singularity" | "apptainer" => {
+                let image = config.image.clone().ok_or_else(|| {
+                    EnvironmentError::Unavailable(format!(
+                        "the singularity environment `{}` has no image",
+                        config.name
+                    ))
+                })?;
+                let mut environment = SingularityEnvironment::new(
+                    config.name.clone(),
+                    image,
+                    config.working_dir.clone(),
+                );
+                if let Some(runtime) = &config.runtime {
+                    environment = environment.with_runtime(runtime.clone());
+                } else if config.kind == "apptainer" {
+                    environment = environment.with_runtime("apptainer");
+                }
+                for bind in &config.volumes {
+                    environment = environment.with_bind(bind.clone());
                 }
                 for (key, value) in &config.env {
                     environment = environment.with_env(key.clone(), value.clone());
@@ -697,5 +1069,135 @@ mod tests {
             }],
         };
         assert!(registry.build("quantum").is_err());
+    }
+
+    #[test]
+    fn an_ssh_command_is_quoted_and_uses_the_endpoint() {
+        let environment = SshEnvironment::new("build", "example.test", "/srv/work")
+            .with_user("deploy")
+            .with_port(2222);
+        let request = ExecRequest {
+            program: "printf".into(),
+            args: vec!["%s\\n".into(), "it's fine".into()],
+            ..Default::default()
+        };
+        let args = environment.arguments(&request);
+        assert_eq!(environment.endpoint(), "deploy@example.test");
+        assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
+        assert!(args.contains(&"BatchMode=yes".to_string()));
+        assert_eq!(args.last().unwrap(), "'printf' '%s\\n' 'it'\\''s fine'");
+        assert!(args.contains(&"deploy@example.test".to_string()));
+    }
+
+    #[test]
+    fn an_ssh_command_starts_in_the_working_directory() {
+        let environment = SshEnvironment::new("build", "example.test", "/srv/work");
+        let request = ExecRequest {
+            program: "ls".into(),
+            ..Default::default()
+        };
+        let command = SshEnvironment::remote_command(&request);
+        assert_eq!(command, "'ls'");
+        let mut in_directory = request;
+        in_directory.cwd = Some("/srv/other".into());
+        assert_eq!(
+            SshEnvironment::remote_command(&in_directory),
+            "cd '/srv/other' && 'ls'"
+        );
+        let args = environment.arguments(&in_directory);
+        let remote = args.last().unwrap();
+        assert!(remote.starts_with("cd '/srv/other' && "));
+    }
+
+    #[test]
+    fn an_ssh_command_passes_explicit_environment_variables() {
+        let request = ExecRequest {
+            program: "env".into(),
+            env: vec![("GREETING".into(), "hello world".into())],
+            ..Default::default()
+        };
+        let command = SshEnvironment::remote_command(&request);
+        assert_eq!(command, "'env' 'GREETING=hello world' 'env'");
+    }
+
+    #[test]
+    fn the_registry_builds_an_ssh_environment() {
+        let registry = EnvironmentRegistry {
+            default_environment: Some("remote".into()),
+            environments: vec![EnvironmentConfig {
+                name: "remote".into(),
+                kind: "ssh".into(),
+                ssh_host: Some("example.test".into()),
+                ssh_user: Some("deploy".into()),
+                ssh_port: Some(2222),
+                ..Default::default()
+            }],
+        };
+        let environment = registry.build("remote").unwrap();
+        assert_eq!(environment.id(), "remote");
+    }
+
+    #[test]
+    fn an_ssh_environment_without_a_host_is_refused() {
+        let registry = EnvironmentRegistry {
+            default_environment: None,
+            environments: vec![EnvironmentConfig {
+                name: "remote".into(),
+                kind: "ssh".into(),
+                ..Default::default()
+            }],
+        };
+        assert!(registry.build("remote").is_err());
+    }
+
+    #[test]
+    fn a_singularity_command_is_contained() {
+        let environment = SingularityEnvironment::new("bio", "library://alpine:3.20", "/workspace")
+            .with_bind("/data:/data:ro")
+            .with_env("MODE", "test");
+        let request = ExecRequest {
+            program: "python".into(),
+            args: vec!["-c".into(), "print(1)".into()],
+            ..Default::default()
+        };
+        let args = environment.exec_arguments(&request);
+        assert_eq!(args[0], "exec");
+        assert!(args.contains(&"--containall".to_string()));
+        assert!(args.contains(&"--no-home".to_string()));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--bind", "/data:/data:ro"]));
+        assert!(args.windows(2).any(|pair| pair == ["--env", "MODE=test"]));
+        assert!(args.contains(&"library://alpine:3.20".to_string()));
+        assert!(args.windows(2).any(|pair| pair == ["python", "-c"]));
+    }
+
+    #[test]
+    fn the_registry_builds_a_singularity_environment() {
+        let registry = EnvironmentRegistry {
+            default_environment: Some("bio".into()),
+            environments: vec![EnvironmentConfig {
+                name: "bio".into(),
+                kind: "singularity".into(),
+                image: Some("alpine.sif".into()),
+                working_dir: "/work".into(),
+                ..Default::default()
+            }],
+        };
+        let environment = registry.build("bio").unwrap();
+        assert_eq!(environment.id(), "bio");
+    }
+
+    #[test]
+    fn a_singularity_environment_without_an_image_is_refused() {
+        let registry = EnvironmentRegistry {
+            default_environment: None,
+            environments: vec![EnvironmentConfig {
+                name: "bio".into(),
+                kind: "singularity".into(),
+                ..Default::default()
+            }],
+        };
+        assert!(registry.build("bio").is_err());
     }
 }
