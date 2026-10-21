@@ -118,6 +118,16 @@ impl SkillLibrary {
         }
     }
 
+    /// The user skill root. The curator's backups and ledger live here.
+    pub fn user_root(&self) -> Option<&Path> {
+        Some(self.user_root.as_path())
+    }
+
+    /// The project skill root, when the library has one.
+    pub fn project_root(&self) -> Option<&Path> {
+        self.project_root.as_deref()
+    }
+
     pub fn list(&self) -> Result<Vec<ManagedSkill>, LibraryError> {
         let mut result = Vec::new();
         let mut seen = std::collections::HashSet::new();

@@ -3,7 +3,7 @@
 //! The registry is the boundary between the engine and the database. It converts the
 //! engine's typed candidates into storage rows and back, and it enforces one rule that
 //! belongs to persistence rather than to the engine: **a stored candidate is never edited**.
-//! A candidate's state can move forward (proposed → evaluated → approved → promoted), but its
+//! A candidate's state can move forward (proposed ΓåÆ evaluated ΓåÆ approved ΓåÆ promoted), but its
 //! body, its score and its constraints are written once.
 
 use std::sync::Arc;

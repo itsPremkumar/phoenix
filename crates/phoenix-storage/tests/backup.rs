@@ -61,7 +61,7 @@ async fn an_edited_backup_is_refused_rather_than_restored() {
     let thread = ThreadId::new();
     store.create_thread(thread, Some("a thread"), None).await.unwrap();
     let target = dir.path().join("backup");
-    let manifest = backup::backup_database(&database, &target).await.unwrap();
+    backup::backup_database(&database, &target).await.unwrap();
     drop(store);
 
     // The snapshot is edited after the fact.

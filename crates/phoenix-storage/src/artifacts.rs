@@ -240,14 +240,28 @@ mod tests {
         let run = RunId::new();
 
         let first = store
-            .record_artifact_lineage(Some(thread), Some(run), "notes.md", "file", b"first", Some("fs_write"))
+            .record_artifact_lineage(
+                Some(thread),
+                Some(run),
+                "notes.md",
+                "file",
+                b"first",
+                Some("fs_write"),
+            )
             .await
             .unwrap();
         assert_eq!(first.previous_digest, None);
         assert_eq!(first.digest, content_digest(b"first"));
 
         let second = store
-            .record_artifact_lineage(Some(thread), Some(run), "notes.md", "file", b"second", Some("apply_patch"))
+            .record_artifact_lineage(
+                Some(thread),
+                Some(run),
+                "notes.md",
+                "file",
+                b"second",
+                Some("apply_patch"),
+            )
             .await
             .unwrap();
         assert_eq!(second.previous_digest, Some(first.digest.clone()));

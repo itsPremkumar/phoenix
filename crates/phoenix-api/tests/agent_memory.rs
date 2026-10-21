@@ -387,6 +387,37 @@ async fn the_overview_counts_the_records_of_each_type() {
 }
 
 #[tokio::test]
+async fn the_consensus_reports_where_two_agents_diverge() {
+    let (client, _store, _dir) = Client::new().await;
+    // Two agents write about the same subject and disagree.
+    for (agent, content) in [
+        ("agent-a", "the database engine is sqlite"),
+        ("agent-b", "the database engine is postgres"),
+    ] {
+        let response = client
+            .post(
+                "/api/memory/records",
+                json!({
+                    "content": content,
+                    "type": "semantic",
+                    "key": "database.engine",
+                    "agent_id": agent,
+                    "source": "the operator"
+                }),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{:?}", response);
+    }
+    let response = client.get("/api/memory/consensus?scope=workspace").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    // Both records belong to the same subject, so the consensus reports the
+    // divergence between them.
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(body["divergences"], 1);
+}
+
+#[tokio::test]
 async fn a_record_can_be_forgotten() {
     let (client, _store, _dir) = Client::new().await;
     let body = body_json(

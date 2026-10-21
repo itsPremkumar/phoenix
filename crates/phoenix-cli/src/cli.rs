@@ -77,6 +77,8 @@ pub enum Command {
     Auth(AuthArgs),
     /// Run and inspect self-evolution jobs.
     Evolution(EvolutionArgs),
+    /// Run and inspect the recursive agent harnessing loop.
+    Harness(HarnessArgs),
     /// Inspect and maintain the self-improving skill library.
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
@@ -96,6 +98,18 @@ pub enum Command {
     Secrets(SecretsArgs),
     /// Detect the AI access this machine already has and write a working configuration.
     Onboard(OnboardArgs),
+    /// Inspect the learning loop: the curator, the skill ledger and the learning graph.
+    Learn(LearnArgs),
+    /// Manage the scheduled jobs that run unattended.
+    Jobs(JobsArgs),
+    /// Summarise provider usage: tokens, cost, cache hits, latency and failures.
+    Insights(InsightsArgs),
+    /// Speak the Agent Client Protocol over stdio, for editor integrations.
+    Acp {
+        /// Print the startup configuration and exit.
+        #[arg(long)]
+        print_startup_config: bool,
+    },
     /// Run the lightweight terminal interface.
     Tui,
 }
@@ -317,6 +331,191 @@ pub struct OnboardArgs {
     pub wizard: bool,
 }
 
+/// Arguments for `phoenix harness`.
+#[derive(Debug, Args)]
+pub struct HarnessArgs {
+    #[command(subcommand)]
+    pub command: HarnessSubcommand,
+}
+
+/// The `phoenix harness` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum HarnessSubcommand {
+    /// Run the harnessing loop over one task.
+    Run {
+        /// The task id. The first task of the stream is used when omitted.
+        #[arg(long)]
+        task: Option<String>,
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// The seed that fixes the task-stream order.
+        #[arg(long)]
+        seed: Option<i64>,
+        /// A tag that separates this run's namespace.
+        #[arg(long)]
+        tag: Option<String>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// A rubric file that scores the deliverables.
+        #[arg(long)]
+        rubric: Option<String>,
+        /// The model that proposes the harness edits.
+        #[arg(long)]
+        model: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Check the run before any money is spent.
+    Check {
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Run the whole loop with no model and no network.
+    ///
+    /// The demo exercises the real wiring against a simulated rollout. It costs nothing.
+    Demo {
+        /// The task id. The first task of the file is used when omitted.
+        #[arg(long)]
+        task: Option<String>,
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Run the harnessing loop over the whole task stream.
+    Sweep {
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes: `agg` (parallel) and `seq` (sequential).
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// The seed that fixes the task-stream order.
+        #[arg(long)]
+        seed: Option<i64>,
+        /// A tag that separates this run's namespace.
+        #[arg(long)]
+        tag: Option<String>,
+        /// The only tasks to run.
+        #[arg(long, value_delimiter = ',')]
+        only_tasks: Option<Vec<String>>,
+        /// The largest number of tasks to run per domain.
+        #[arg(long)]
+        max_tasks: Option<usize>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// A rubric file that scores the deliverables.
+        #[arg(long)]
+        rubric: Option<String>,
+        /// The model that proposes the harness edits.
+        #[arg(long)]
+        model: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Judge the recorded selections and print the summary.
+    Report {
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+        /// The base harness directory.
+        #[arg(long)]
+        base: Option<String>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Show the experience library of one domain.
+    Library {
+        /// The domain.
+        #[arg(long)]
+        domain: String,
+        /// The recursion mode.
+        #[arg(long, default_value = "agg")]
+        mode: String,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+    /// Validate a harness tree against the surface.
+    Validate {
+        /// The harness directory. The configured base harness is used when omitted.
+        #[arg(long)]
+        base: Option<String>,
+        /// The task file.
+        #[arg(long)]
+        tasks: Option<String>,
+    },
+    /// Show the configured harnessing settings.
+    Config {
+        /// The width or the depth of the recursion.
+        #[arg(long)]
+        k: Option<usize>,
+        /// The recursion modes.
+        #[arg(long, value_delimiter = ',')]
+        modes: Option<Vec<String>>,
+        /// Where the runs are written.
+        #[arg(long)]
+        runs: Option<String>,
+        /// Where the per-domain libraries are written.
+        #[arg(long)]
+        library: Option<String>,
+    },
+}
+
 /// Arguments for `phoenix evolution`.
 #[derive(Debug, Args)]
 pub struct EvolutionArgs {
@@ -470,7 +669,6 @@ pub struct AuthRevokeArgs {
     pub token_id: String,
 }
 
-
 #[derive(Debug, Args)]
 pub struct SkillsArgs {
     #[command(subcommand)]
@@ -542,6 +740,8 @@ pub enum MemorySubcommand {
     Decide(MemoryDecideArgs),
     /// Run the dreaming pass: discover the relations the memory already implies.
     Dream(MemoryScopeArgs),
+    /// Report what the agents in a shared scope agree on, and where they differ.
+    Consensus(MemoryScopeArgs),
 }
 
 /// The arguments of a database backup or restore.
@@ -764,6 +964,111 @@ pub enum SkillsSubcommand {
 }
 
 #[derive(Debug, Args)]
+pub struct JobsArgs {
+    #[command(subcommand)]
+    pub command: JobsSubcommand,
+}
+
+#[derive(Debug, Args)]
+pub struct InsightsArgs {
+    /// Only include calls attributed to this run.
+    #[arg(long)]
+    pub run: Option<String>,
+    /// How many recent journal rows to include (1-500).
+    #[arg(long, default_value_t = 200)]
+    pub limit: usize,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum JobsSubcommand {
+    /// List the scheduled jobs.
+    List,
+    /// Show one job in full.
+    Show {
+        /// The job's id.
+        id: String,
+    },
+    /// Create a scheduled job.
+    Add {
+        /// The job's name.
+        #[arg(long)]
+        name: Option<String>,
+        /// What the job should do when it fires.
+        #[arg(long)]
+        prompt: String,
+        /// When the job should fire: a duration, an every-phrase, a cron expression or an
+        /// instant.
+        #[arg(long)]
+        schedule: String,
+    },
+    /// Stop a job from firing.
+    Pause {
+        /// The job's id.
+        id: String,
+    },
+    /// Let a paused job fire again.
+    Resume {
+        /// The job's id.
+        id: String,
+    },
+    /// Delete a job and its history.
+    Remove {
+        /// The job's id.
+        id: String,
+    },
+    /// List a job's past occurrences.
+    Runs {
+        /// The job's id.
+        id: String,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct LearnArgs {
+    #[command(subcommand)]
+    pub command: LearnSubcommand,
+    /// Include this workspace's .phoenix/skills directory alongside user skills.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LearnSubcommand {
+    /// Report whether a curator pass is due, and when it last ran.
+    CuratorStatus,
+    /// Run a curator pass now: back up the library, then archive what has gone stale.
+    CuratorRun {
+        /// Archive a skill after this many days without use. Zero archives everything that
+        /// is agent-managed and unpinned.
+        #[arg(long)]
+        stale_days: Option<i64>,
+    },
+    /// List the curator's backups, newest first.
+    Backups,
+    /// Restore a skill from a curator backup.
+    Restore {
+        /// The backup directory name, as listed by `phoenix learn backups`.
+        #[arg(long)]
+        backup: String,
+        /// The skill to restore.
+        #[arg(long)]
+        skill: String,
+    },
+    /// List the skill ledger: every recorded mutation with its before and after hashes.
+    Ledger,
+    /// Print the learning graph: the skills and memories the agent has accumulated.
+    Graph,
+    /// Print the `/learn` prompt for a request, so it can be inspected or reused.
+    Prompt {
+        /// What to learn from: a directory, a document, or a description of the work.
+        request: String,
+    },
+}
+
+#[derive(Debug, Args)]
 pub struct SkillNameArgs {
     pub name: String,
 }
@@ -833,6 +1138,9 @@ pub struct AppServerArgs {
     /// Run a scripted round-trip against the app server instead of serving it.
     #[arg(long)]
     pub client: bool,
+    /// Print the JSON-RPC method contracts and exit.
+    #[arg(long)]
+    pub contracts: bool,
     /// Serve the app server on a local socket (a named pipe on Windows, a Unix socket
     /// elsewhere) instead of stdio.
     #[arg(long = "daemon", value_name = "SOCKET")]
@@ -1185,6 +1493,8 @@ pub struct ModelsArgs {
 pub enum ModelsSubcommand {
     /// List configured models.
     List(ModelsListArgs),
+    /// List the provider profile catalogue.
+    Providers(ModelsListArgs),
 }
 
 #[derive(Debug, Args)]
@@ -1696,6 +2006,7 @@ mod tests {
             Some(Command::AppServer(AppServerArgs {
                 print_startup_config: true,
                 client: false,
+                contracts: false,
                 daemon: None
             }))
         ));

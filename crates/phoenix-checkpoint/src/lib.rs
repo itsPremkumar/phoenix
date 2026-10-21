@@ -131,7 +131,11 @@ impl CheckpointStore {
             &["add", "--all", "--force", "."],
             &[("GIT_INDEX_FILE", &index_path)],
         )?;
-        let tree = run_git_with_env(&self.root, &["write-tree"], &[("GIT_INDEX_FILE", &index_path)])?;
+        let tree = run_git_with_env(
+            &self.root,
+            &["write-tree"],
+            &[("GIT_INDEX_FILE", &index_path)],
+        )?;
         let tree = tree.trim().to_string();
         let _ = std::fs::remove_file(&index);
         let _ = std::fs::remove_file(&index_lock);
@@ -214,11 +218,9 @@ impl CheckpointStore {
         self.list()?
             .into_iter()
             .find(|checkpoint| checkpoint.id == id)
-            .ok_or_else(|| {
-                CheckpointError::CommandFailed {
-                    command: "read checkpoint".into(),
-                    message: format!("no checkpoint named `{id}`"),
-                }
+            .ok_or_else(|| CheckpointError::CommandFailed {
+                command: "read checkpoint".into(),
+                message: format!("no checkpoint named `{id}`"),
             })
     }
 
@@ -270,11 +272,7 @@ impl CheckpointStore {
         let id = validate_id(id)?;
         run_git(
             &self.root,
-            &[
-                "update-ref",
-                "-d",
-                &format!("{CHECKPOINT_REF_PREFIX}{id}"),
-            ],
+            &["update-ref", "-d", &format!("{CHECKPOINT_REF_PREFIX}{id}")],
         )?;
         Ok(())
     }
