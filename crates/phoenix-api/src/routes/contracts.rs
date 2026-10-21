@@ -28,8 +28,11 @@ pub fn router() -> Router<AppState> {
             "/api/goals/{goal_id}/contract",
             get(goal_contract).post(set_goal_contract),
         )
-        .route("/api/jobs", get(list_jobs).post(create_job))
-        .route("/api/jobs/{job_id}", patch(update_job))
+        // The tracked jobs live under `/api/contracts/jobs`: `/api/jobs` is the
+        // scheduled-job surface the web client and the CLI read, and the two record
+        // different things.
+        .route("/api/contracts/jobs", get(list_jobs).post(create_job))
+        .route("/api/contracts/jobs/{job_id}", patch(update_job))
         .route(
             "/api/runs/{run_id}/deliveries",
             get(list_deliveries).post(record_delivery),

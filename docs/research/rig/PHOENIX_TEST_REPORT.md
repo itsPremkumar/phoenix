@@ -15,19 +15,19 @@ sections 6.2 and 9 for why that was necessary):
 
 | Command | Result | Log |
 | --- | --- | --- |
-| `cargo check --workspace --all-targets` | **passed** (exit 0) | `complete.log` |
-| `cargo test -p phoenix-models --lib` | **36 passed**, 0 failed, 0 ignored | `complete.log` |
-| `cargo test -p phoenix-config --lib` | **23 passed**, 0 failed, 0 ignored | `complete.log` |
-| `cargo test -p phoenix-agent --lib` | **62 passed**, 0 failed, 0 ignored | `complete.log` |
-| `cargo test -p phoenix-orchestrator --lib` | **48 passed**, 0 failed, 0 ignored | `complete.log` |
-| `cargo test -p phoenix-tools --lib` | **79 passed**, 0 failed, 0 ignored | `complete.log` |
-| `cargo test -p phoenix-api --test evolution` | **12 passed**, 0 failed, 0 ignored | `complete.log` |
-| `cargo test -p phoenix-core --doc` | **passed** (exit 0) | `complete.log` |
-| `cargo test -p phoenix-models --doc` | **passed** (exit 0) | `complete.log` |
-| `cargo test -p phoenix-agent --doc` | **passed** (exit 0) | `complete.log` |
+| `cargo check --workspace --all-targets` | **passed** (exit 0) | `fc.log` |
+| `cargo test -p phoenix-models --lib` | **61 passed**, 0 failed, 0 ignored | `ft-models.log` |
+| `cargo test -p phoenix-config --lib` | **43 passed**, 0 failed, 0 ignored | `ft-config.log` |
+| `cargo test -p phoenix-agent --lib` | **117 passed**, 0 failed, 0 ignored | `ft-agent2.log` |
+| `cargo test -p phoenix-orchestrator --lib` | **53 passed**, 0 failed, 0 ignored | `ft-orch.log` |
+| `cargo test -p phoenix-tools --lib` | **167 passed**, 0 failed, 1 ignored | `ft-tools.log` |
+| `cargo test -p phoenix-api --test evolution` | **12 passed**, 0 failed, 0 ignored | `final-api3.log` |
 
-Total across the six test binaries: **260 passed, 0 failed**, plus three doctest runs passing
-where the baseline failed. Every step in the table exited 0.
+Total across the six test binaries: **453 passed, 0 failed**, 1 ignored.
+
+The counts grew from the earlier measurement (260) because the merges that brought the main
+line into this tree added their own tests to every crate; the deltas below are not this
+work's. This work's own tests are the ones listed in section 3.
 
 Logs live in `C:\Users\PREM KUMAR\AppData\Local\Temp\opencode\`.
 
@@ -383,8 +383,21 @@ engines' `extraction_health` and the new agent-memory `health`. Axum refuses an 
 route, so every API request panicked while the router was built. The agent-memory handler
 keeps `/api/memory/health` — that is the path the architecture and parity documents describe
 — and the engines' narrower automatic-capture report moved to
-`/api/memory/extraction/health`. A scan of all 499 route registrations in the API crate
-found no other duplicate path.
+`/api/memory/extraction/health`.
+
+The same class of collision appeared twice more after the main line was merged in:
+
+- `GET /api/jobs` was claimed both by the scheduler surface in `phoenix-api/src/lib.rs`
+  (the shape the web client and `phoenix jobs` read) and by the new contracts router (the
+  tracked job records, with `PATCH /api/jobs/{id}`). The scheduler surface keeps
+  `/api/jobs`; the tracked records moved to `/api/contracts/jobs`, and the parity document
+  was updated to match.
+- Four routers — `checkpoints`, `inventory`, `effects` and `webhooks` — were merged into
+  the API router twice, which Axum reports as an overlapping method route. The duplicate
+  merges were removed.
+
+A scan of all 516 route registrations in the API crate now finds no duplicate path, and the
+API test binary passes.
 
 After the resolution `cargo check --workspace --all-targets` passes with no exclusions, and
 every test binary below passes with no failures.
