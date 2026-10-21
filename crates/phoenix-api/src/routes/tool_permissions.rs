@@ -25,7 +25,10 @@ use crate::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/tools/permissions", get(list).post(set))
-        .route("/api/tools/permissions/{capability}", axum::routing::delete(remove))
+        .route(
+            "/api/tools/permissions/{capability}",
+            axum::routing::delete(remove),
+        )
 }
 
 /// Body of `POST /api/tools/permissions`.
@@ -120,7 +123,11 @@ async fn remove(
             "this request has no owner, so a permission cannot be removed",
         );
     };
-    match state.store.remove_tool_permission(&owner, &capability).await {
+    match state
+        .store
+        .remove_tool_permission(&owner, &capability)
+        .await
+    {
         Ok(true) => (StatusCode::NO_CONTENT, Json(json!({}))).into_response(),
         Ok(false) => crate::api_error(
             StatusCode::NOT_FOUND,

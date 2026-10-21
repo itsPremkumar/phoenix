@@ -221,9 +221,7 @@ mod tests {
     #[test]
     fn the_layout_places_records_at_the_convention_paths() {
         let layout = OfficeLayout::new("/workspace");
-        assert!(layout
-            .open_dir()
-            .ends_with("projects/commitments/open"));
+        assert!(layout.open_dir().ends_with("projects/commitments/open"));
         assert!(layout
             .calibration_file()
             .ends_with("projects/commitments/calibration.md"));
@@ -234,7 +232,9 @@ mod tests {
     #[test]
     fn a_readiness_path_names_the_project_and_the_branch() {
         let layout = OfficeLayout::new("/workspace");
-        let path = layout.readiness_path("nearai", "ironclaw", "feature/Thing").unwrap();
+        let path = layout
+            .readiness_path("nearai", "ironclaw", "feature/Thing")
+            .unwrap();
         assert!(path.ends_with("projects/nearai-ironclaw/readiness/feature-thing.md"));
     }
 }

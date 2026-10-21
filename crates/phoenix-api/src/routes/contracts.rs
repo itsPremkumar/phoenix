@@ -15,9 +15,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use phoenix_core::{GoalId, RunId};
-use std::str::FromStr;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::str::FromStr;
 
 use crate::AppState;
 
@@ -95,21 +95,22 @@ pub struct JobQuery {
 }
 
 /// The contract of a goal, with its integrity check.
-async fn goal_contract(
-    State(state): State<AppState>,
-    Path(raw_id): Path<String>,
-) -> Response {
+async fn goal_contract(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
     let contracts = match state.store.list_goal_contracts(goal_id).await {
         Ok(contracts) => contracts,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
     };
     let integrity = match state.store.check_goal_integrity(goal_id).await {
         Ok(integrity) => integrity,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+        }
     };
     Json(json!({
         "goal_id": goal_id.to_string(),
@@ -139,23 +140,19 @@ async fn set_goal_contract(
         .set_goal_contract(goal_id, &body.criteria, body.verification.as_deref())
         .await
     {
-        Ok(contract) => (StatusCode::CREATED, Json(json!({"data": contract_json(&contract)})))
+        Ok(contract) => (
+            StatusCode::CREATED,
+            Json(json!({"data": contract_json(&contract)})),
+        )
             .into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     }
 }
 
 /// The tracked jobs.
-async fn list_jobs(
-    State(state): State<AppState>,
-    Query(query): Query<JobQuery>,
-) -> Response {
+async fn list_jobs(State(state): State<AppState>, Query(query): Query<JobQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    match state
-        .store
-        .list_jobs(query.state.as_deref(), limit)
-        .await
-    {
+    match state.store.list_jobs(query.state.as_deref(), limit).await {
         Ok(jobs) => Json(json!({
             "data": jobs.iter().map(job_json).collect::<Vec<_>>(),
         }))
@@ -208,10 +205,7 @@ async fn update_job(
 }
 
 /// The delivery receipts of a run.
-async fn list_deliveries(
-    State(state): State<AppState>,
-    Path(raw_id): Path<String>,
-) -> Response {
+async fn list_deliveries(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let run_id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid run id"),
@@ -254,7 +248,10 @@ async fn record_delivery(
             } else {
                 StatusCode::CREATED
             };
-            (status, Json(json!({"data": delivery_json(&delivery), "existing": existed})))
+            (
+                status,
+                Json(json!({"data": delivery_json(&delivery), "existing": existed})),
+            )
                 .into_response()
         }
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),

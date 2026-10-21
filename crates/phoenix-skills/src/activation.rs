@@ -239,7 +239,8 @@ impl ActivationCriteria {
         if self.max_context_tokens == 0 {
             DEFAULT_MAX_CONTEXT_TOKENS
         } else {
-            self.max_context_tokens.clamp(MIN_MAX_CONTEXT_TOKENS, MAX_MAX_CONTEXT_TOKENS)
+            self.max_context_tokens
+                .clamp(MIN_MAX_CONTEXT_TOKENS, MAX_MAX_CONTEXT_TOKENS)
         }
     }
 
@@ -338,7 +339,9 @@ pub fn parse_activation_block(front: &str) -> ActivationBlock {
                 continue;
             }
             let Some((key, value)) = text.split_once(':') else {
-                block.notes.push(format!("`{text}` is not a key/value pair"));
+                block
+                    .notes
+                    .push(format!("`{text}` is not a key/value pair"));
                 continue;
             };
             let key = key.trim().to_string();
@@ -346,16 +349,17 @@ pub fn parse_activation_block(front: &str) -> ActivationBlock {
             current_key = Some(key.clone());
             match key.as_str() {
                 "keywords" => block.criteria.keywords.extend(parse_inline_list(value)),
-                "exclude_keywords" => {
-                    block.criteria.exclude_keywords.extend(parse_inline_list(value))
-                }
+                "exclude_keywords" => block
+                    .criteria
+                    .exclude_keywords
+                    .extend(parse_inline_list(value)),
                 "patterns" => block.criteria.patterns.extend(parse_inline_list(value)),
                 "tags" => block.criteria.tags.extend(parse_inline_list(value)),
                 "max_context_tokens" => match value.parse::<u32>() {
                     Ok(parsed) => block.criteria.max_context_tokens = parsed,
-                    Err(_) => block.notes.push(format!(
-                        "`max_context_tokens` is not a number: `{value}`"
-                    )),
+                    Err(_) => block
+                        .notes
+                        .push(format!("`max_context_tokens` is not a number: `{value}`")),
                 },
                 "auto_activate" => {
                     if value == "false" {
@@ -378,10 +382,7 @@ fn parse_inline_list(value: &str) -> Vec<String> {
     if trimmed.is_empty() {
         return Vec::new();
     }
-    let inner = trimmed
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .trim();
+    let inner = trimmed.trim_start_matches('[').trim_end_matches(']').trim();
     if inner.is_empty() {
         return Vec::new();
     }
@@ -432,7 +433,9 @@ mod tests {
     #[test]
     fn limits_are_enforced_with_the_offending_field_named() {
         let criteria = ActivationCriteria {
-            keywords: (0..MAX_KEYWORDS_PER_SKILL + 1).map(|i| format!("word{i}")).collect(),
+            keywords: (0..MAX_KEYWORDS_PER_SKILL + 1)
+                .map(|i| format!("word{i}"))
+                .collect(),
             ..Default::default()
         };
         let error = criteria.enforce_limits().unwrap_err();
@@ -449,7 +452,9 @@ mod tests {
     #[test]
     fn too_many_patterns_are_rejected() {
         let criteria = ActivationCriteria {
-            patterns: (0..MAX_PATTERNS_PER_SKILL + 1).map(|i| format!("p{i}")).collect(),
+            patterns: (0..MAX_PATTERNS_PER_SKILL + 1)
+                .map(|i| format!("p{i}"))
+                .collect(),
             ..Default::default()
         };
         assert!(criteria.enforce_limits().is_err());
@@ -461,14 +466,23 @@ mod tests {
             max_context_tokens: 5,
             ..Default::default()
         };
-        assert_eq!(criteria.effective_max_context_tokens(), MIN_MAX_CONTEXT_TOKENS);
+        assert_eq!(
+            criteria.effective_max_context_tokens(),
+            MIN_MAX_CONTEXT_TOKENS
+        );
         let criteria = ActivationCriteria {
             max_context_tokens: 999_999,
             ..Default::default()
         };
-        assert_eq!(criteria.effective_max_context_tokens(), MAX_MAX_CONTEXT_TOKENS);
+        assert_eq!(
+            criteria.effective_max_context_tokens(),
+            MAX_MAX_CONTEXT_TOKENS
+        );
         let criteria = ActivationCriteria::default();
-        assert_eq!(criteria.effective_max_context_tokens(), DEFAULT_MAX_CONTEXT_TOKENS);
+        assert_eq!(
+            criteria.effective_max_context_tokens(),
+            DEFAULT_MAX_CONTEXT_TOKENS
+        );
     }
 
     #[test]

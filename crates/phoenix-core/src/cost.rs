@@ -261,10 +261,11 @@ mod tests {
     #[test]
     fn a_local_model_is_free_when_the_provider_says_it_is_local() {
         // The provider is the reliable signal: Ollama runs on the operator's hardware.
-        assert!(
-            model_cost_for("llama3.2:3b-instruct-q4_K_M", Some(crate::model::ProviderKind::Ollama))
-                .is_free()
-        );
+        assert!(model_cost_for(
+            "llama3.2:3b-instruct-q4_K_M",
+            Some(crate::model::ProviderKind::Ollama)
+        )
+        .is_free());
         assert!(
             !model_cost_for(
                 "llama3.2:3b-instruct-q4_K_M",
@@ -337,7 +338,10 @@ mod tests {
         assert_eq!(RunCost::from_usd(1.5).format_usd(), "$1.50");
         assert_eq!(RunCost::from_usd(0.0).format_usd(), "$0.00");
         let tiny = RunCost::from_usd(0.000002).format_usd();
-        assert!(!tiny.contains('e'), "a cost must not be in scientific notation: {tiny}");
+        assert!(
+            !tiny.contains('e'),
+            "a cost must not be in scientific notation: {tiny}"
+        );
         assert!(tiny.starts_with('$'));
     }
 

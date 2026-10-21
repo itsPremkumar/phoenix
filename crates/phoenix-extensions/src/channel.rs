@@ -240,7 +240,10 @@ impl std::fmt::Display for ChannelError {
                 formatter,
                 "the channel `{channel}` may call any path of `{host}`"
             ),
-            ChannelError::UnknownCredential { channel, credential } => write!(
+            ChannelError::UnknownCredential {
+                channel,
+                credential,
+            } => write!(
                 formatter,
                 "the channel `{channel}` uses the credential `{credential}`, which it does \
                  not declare"
@@ -260,7 +263,10 @@ impl std::error::Error for ChannelError {}
 ///   verifies nothing is an open door, and the recipe is how the host closes it.
 /// * An egress must be bounded to paths. A host-wide egress is a channel that can
 ///   reach anything the host can reach.
-pub fn check(channel: &ChannelSurface, declared_credentials: &[String]) -> Result<(), ChannelError> {
+pub fn check(
+    channel: &ChannelSurface,
+    declared_credentials: &[String],
+) -> Result<(), ChannelError> {
     if let Some(ingress) = &channel.ingress {
         if matches!(ingress.verification, VerificationRecipe::ChannelVerified) {
             // The channel's own transport verifies the request. The host has nothing

@@ -1,4 +1,4 @@
-﻿//! Rust-owned bounded agent execution.
+//! Rust-owned bounded agent execution.
 //!
 //! Swarms-RS delegation and handoff behavior is adapted here to Phoenix bot profiles and
 //! parent-linked runs. See `THIRD_PARTY_NOTICES.md` for the upstream source and license.
@@ -304,8 +304,8 @@ impl AgentRunner {
                 cancellation: cancellation.child_token(),
                 thread_id: context.thread_id,
                 run_id: context.run_id,
-            origin: self.origin,
-                })
+                origin: self.origin,
+            })
             .await;
         if let Some(effect) = effect {
             if let Err(error) = self.store.account_side_effect(&effect).await {
@@ -1056,7 +1056,12 @@ impl AgentRunner {
                         self.approvals.record_session_grant(scope, keys);
                     }
                     let outcome = self
-                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation, context)
+                        .dispatch_tool_with(
+                            call,
+                            ApprovalState::ApprovedOnce,
+                            cancellation,
+                            context,
+                        )
                         .await;
                     CallResolution::Outcome(outcome)
                 }
@@ -1083,7 +1088,12 @@ impl AgentRunner {
                 }
                 ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
                     let outcome = self
-                        .dispatch_tool_with(call, ApprovalState::ApprovedOnce, cancellation, context)
+                        .dispatch_tool_with(
+                            call,
+                            ApprovalState::ApprovedOnce,
+                            cancellation,
+                            context,
+                        )
                         .await;
                     return Ok(CallResolution::Outcome(outcome));
                 }
@@ -1113,9 +1123,7 @@ impl AgentRunner {
             .specs()
             .iter()
             .find(|spec| spec.name == call.name)
-            .map(|spec| {
-                phoenix_security::analyze(&call.name, spec.risk, &call.arguments)
-            });
+            .map(|spec| phoenix_security::analyze(&call.name, spec.risk, &call.arguments));
         if let Some(consequence) = &consequence {
             if !consequence.touches.is_empty() || !consequence.reversible {
                 let _ = self
@@ -1664,8 +1672,8 @@ impl AgentRunner {
                 cancellation: cancellation.clone(),
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
-            origin: self.origin,
-                })
+                origin: self.origin,
+            })
             .await;
         let (output, patch_delta) = outcome.into_parts();
         record_tool_event(
@@ -1736,7 +1744,9 @@ impl AgentRunner {
                     .run_finished(
                         &run_id.to_string(),
                         phoenix_core::AuditOutcome::Succeeded,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
                     .await;
@@ -1773,7 +1783,9 @@ impl AgentRunner {
                         } else {
                             phoenix_core::AuditOutcome::Failed
                         },
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
                     .await;
@@ -2106,7 +2118,9 @@ impl AgentRunner {
         self.audit
             .run_started(
                 &run_id.to_string(),
-                self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                self.identity
+                    .as_ref()
+                    .map(|identity| identity.agent_id.to_string()),
             )
             .await;
         if self
@@ -2185,7 +2199,9 @@ impl AgentRunner {
                     .run_finished(
                         &run_id.to_string(),
                         phoenix_core::AuditOutcome::Succeeded,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
                     .await;
@@ -2236,7 +2252,9 @@ impl AgentRunner {
                         } else {
                             phoenix_core::AuditOutcome::Failed
                         },
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
                     .await;
@@ -2505,7 +2523,8 @@ impl AgentRunner {
         for step in 0..=step_limit {
             if cancellation.is_cancelled() {
                 return Err(PhoenixError::Cancelled);
-            }            self.check_budget_hierarchy(&budget)?;
+            }
+            self.check_budget_hierarchy(&budget)?;
             let mut request_messages = Vec::with_capacity(history.len() + 1);
             let mut system_text = self.config.agent.system_prompt.clone().unwrap_or_default();
             if !system_text.is_empty() {
@@ -2755,7 +2774,9 @@ impl AgentRunner {
                         &run_id.to_string(),
                         &call.name,
                         &call.id,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                     )
                     .await;
                 if let Some(events) = events.as_ref() {
@@ -2858,7 +2879,9 @@ impl AgentRunner {
                         &call.name,
                         &call.id,
                         audit_outcome_for(&kind),
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                     )
                     .await;
                 if let Some(delta) = outcome.patch_delta() {
@@ -2927,11 +2950,8 @@ impl AgentRunner {
                         })
                         .await;
                 }
-                let mut result_message = Message::tool_result(
-                    call.id.clone(),
-                    call.name.clone(),
-                    screened.text.clone(),
-                );
+                let mut result_message =
+                    Message::tool_result(call.id.clone(), call.name.clone(), screened.text.clone());
                 // A tool that loaded an image (the `view_image` tool) hands the model the
                 // picture itself, not only a path.
                 if let Some(image) = image_part_from_output(&output) {
@@ -6433,18 +6453,19 @@ mod tests {
         let summary = store.side_effect_summary().await.unwrap();
         // The write was recorded and accounted for.
         assert_eq!(summary.unaccounted, 0);
-        let effects = store.list_run_side_effects(
-            store
-                .list_runs_for_thread(thread, 10)
-                .await
-                .unwrap()
-                .first()
-                .map(|run| run.id.parse().unwrap())
-                .unwrap(),
-            10,
-        )
-        .await
-        .unwrap();
+        let effects = store
+            .list_run_side_effects(
+                store
+                    .list_runs_for_thread(thread, 10)
+                    .await
+                    .unwrap()
+                    .first()
+                    .map(|run| run.id.parse().unwrap())
+                    .unwrap(),
+                10,
+            )
+            .await
+            .unwrap();
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0].tool, "fs_write");
         assert_eq!(effects[0].level, "mutating");

@@ -1,4 +1,4 @@
-﻿//! The engineering gates.
+//! The engineering gates.
 //!
 //! These run as part of `cargo test --workspace`, which is Phoenix's gate. They cannot
 //! be skipped by forgetting to run a script, and they fail with the same output as
@@ -18,8 +18,9 @@ use phoenix_arch_tests::{
 fn the_dependency_boundaries_are_respected() {
     let matrix = boundaries::load_matrix(&declarations_dir().join("boundaries.toml"))
         .expect("the boundary matrix parses");
-    let edges = boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
-        .expect("the workspace manifests are readable");
+    let edges =
+        boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
+            .expect("the workspace manifests are readable");
     let found = boundaries::violations(&matrix, &edges);
     assert!(
         found.is_empty(),
@@ -40,8 +41,9 @@ fn the_dependency_boundaries_are_respected() {
 fn every_workspace_crate_is_declared() {
     let matrix = boundaries::load_matrix(&declarations_dir().join("boundaries.toml"))
         .expect("the boundary matrix parses");
-    let edges = boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
-        .expect("the workspace manifests are readable");
+    let edges =
+        boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
+            .expect("the workspace manifests are readable");
     let undeclared = boundaries::undeclared_crates(&matrix, &edges);
     assert!(
         undeclared.is_empty(),
@@ -57,8 +59,9 @@ fn every_workspace_crate_is_declared() {
 fn the_boundary_matrix_does_not_declare_edges_that_do_not_exist() {
     let matrix = boundaries::load_matrix(&declarations_dir().join("boundaries.toml"))
         .expect("the boundary matrix parses");
-    let edges = boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
-        .expect("the workspace manifests are readable");
+    let edges =
+        boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
+            .expect("the workspace manifests are readable");
     let mut stale: Vec<String> = Vec::new();
     for (crate_name, allowed) in &matrix.crates {
         let Some(actual) = edges.get(crate_name) else {
@@ -81,10 +84,11 @@ fn the_boundary_matrix_does_not_declare_edges_that_do_not_exist() {
 /// No crate is over its composition budget.
 #[test]
 fn no_crate_is_over_its_composition_budget() {
-    let budget: composition::CompositionBudget =
-        toml::from_str(&std::fs::read_to_string(declarations_dir().join("composition_budget.toml"))
-            .expect("the composition budget is readable"))
-        .expect("the composition budget parses");
+    let budget: composition::CompositionBudget = toml::from_str(
+        &std::fs::read_to_string(declarations_dir().join("composition_budget.toml"))
+            .expect("the composition budget is readable"),
+    )
+    .expect("the composition budget parses");
     let measured = composition::measure_crates(&repo_root().join("crates"));
     let over: Vec<String> = composition::findings(&budget, &measured)
         .into_iter()
@@ -111,10 +115,11 @@ fn no_crate_is_over_its_composition_budget() {
 /// No file gained a panic.
 #[test]
 fn no_file_gained_a_panic() {
-    let baseline: panics::PanicBaseline =
-        toml::from_str(&std::fs::read_to_string(declarations_dir().join("no_panics_baseline.toml"))
-            .expect("the panic baseline is readable"))
-        .expect("the panic baseline parses");
+    let baseline: panics::PanicBaseline = toml::from_str(
+        &std::fs::read_to_string(declarations_dir().join("no_panics_baseline.toml"))
+            .expect("the panic baseline is readable"),
+    )
+    .expect("the panic baseline parses");
     let measured = panics::measure_crates(&repo_root().join("crates"));
     let worse: Vec<String> = panics::findings(&baseline, &measured)
         .into_iter()
@@ -172,9 +177,8 @@ fn an_unclassified_path_makes_the_plan_unactionable() {
 fn the_source_level_invariants_hold() {
     for rule in sources::rules() {
         let path = repo_root().join(&rule.file);
-        let contents = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            panic!("could not read {}: {error}", path.display())
-        });
+        let contents = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()));
         let problems = sources::check_file(&path, &contents);
         assert!(
             problems.is_empty(),
@@ -189,7 +193,9 @@ fn the_source_level_invariants_hold() {
 /// The planner built for this workspace.
 fn workspace_planner() -> affected::Planner {
     let mut planner = affected::Planner::default();
-    let edges = boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml")).expect("readable");
+    let edges =
+        boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml"))
+            .expect("readable");
     planner.packages = edges.keys().cloned().collect();
 
     // A change to a crate must be tested with the crates that depend on it, or a

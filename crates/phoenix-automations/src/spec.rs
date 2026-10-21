@@ -91,7 +91,11 @@ pub enum SpecError {
         limit: usize,
     },
     /// The contract asks for more items than the bound allows.
-    TooMany { field: &'static str, count: usize, limit: usize },
+    TooMany {
+        field: &'static str,
+        count: usize,
+        limit: usize,
+    },
     /// The contract permits a capability the job is not allowed to use.
     CapabilityNotAllowed { capability: String },
     /// The contract requires a skill the job does not declare.
@@ -110,7 +114,11 @@ impl std::fmt::Display for SpecError {
                 formatter,
                 "the `{field}` is {size} bytes, and the limit is {limit}"
             ),
-            SpecError::TooMany { field, count, limit } => write!(
+            SpecError::TooMany {
+                field,
+                count,
+                limit,
+            } => write!(
                 formatter,
                 "the `{field}` has {count} entries, and the limit is {limit}"
             ),
@@ -266,7 +274,9 @@ impl ExecutionSpec {
             prompt.push('\n');
         }
         if let Some(text) = &self.no_result_text {
-            prompt.push_str("\nIf there is nothing to report, reply with exactly this and nothing else:\n");
+            prompt.push_str(
+                "\nIf there is nothing to report, reply with exactly this and nothing else:\n",
+            );
             prompt.push_str(text.trim());
             prompt.push('\n');
         }
@@ -345,9 +355,7 @@ mod tests {
             Err(SpecError::CapabilityNotAllowed { .. })
         ));
         // The job does allow it, so the contract is accepted.
-        assert!(spec
-            .preflight(&["shell_exec".to_string()], &[])
-            .is_ok());
+        assert!(spec.preflight(&["shell_exec".to_string()], &[]).is_ok());
     }
 
     #[test]

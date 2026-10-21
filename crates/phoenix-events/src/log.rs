@@ -163,10 +163,12 @@ impl FailureCategory {
         if lowered.contains("budget") {
             return FailureCategory::Budget;
         }
-        if lowered.contains("denied") || lowered.contains("forbidden") || lowered.contains("refus") {
+        if lowered.contains("denied") || lowered.contains("forbidden") || lowered.contains("refus")
+        {
             return FailureCategory::Policy;
         }
-        if lowered.contains("storage") || lowered.contains("database") || lowered.contains("sqlite") {
+        if lowered.contains("storage") || lowered.contains("database") || lowered.contains("sqlite")
+        {
             return FailureCategory::Storage;
         }
         if lowered.contains("provider") || lowered.contains("api") {
@@ -212,7 +214,8 @@ pub trait EventSink: Send + Sync {
     fn append(&self, kind: RuntimeEventKind, summary: &str, occurred_at: &str) -> EventCursor;
 
     /// The events after a cursor, contiguous.
-    fn read_after(&self, cursor: EventCursor, limit: usize) -> Result<Vec<RuntimeEvent>, ReplayGap>;
+    fn read_after(&self, cursor: EventCursor, limit: usize)
+        -> Result<Vec<RuntimeEvent>, ReplayGap>;
 
     /// The oldest cursor still available.
     fn oldest(&self) -> EventCursor;
@@ -285,10 +288,20 @@ impl EventSink for DurableEventLog {
         cursor
     }
 
-    fn read_after(&self, cursor: EventCursor, limit: usize) -> Result<Vec<RuntimeEvent>, ReplayGap> {
+    fn read_after(
+        &self,
+        cursor: EventCursor,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEvent>, ReplayGap> {
         let events = self.lock();
-        let oldest = events.front().map(|event| event.cursor).unwrap_or_else(EventCursor::start);
-        let newest = events.back().map(|event| event.cursor).unwrap_or_else(EventCursor::start);
+        let oldest = events
+            .front()
+            .map(|event| event.cursor)
+            .unwrap_or_else(EventCursor::start);
+        let newest = events
+            .back()
+            .map(|event| event.cursor)
+            .unwrap_or_else(EventCursor::start);
         // The consumer asked for everything after `cursor`. If the log no longer holds
         // `cursor + 1`, there is a gap and the consumer has to know.
         let wanted = cursor.next();
@@ -384,7 +397,11 @@ mod tests {
     fn events_are_read_in_order_after_a_cursor() {
         let log = DurableEventLog::new(100);
         for index in 0..5 {
-            log.append(RuntimeEventKind::RunStarted, &format!("run {index}"), "2026-10-20T00:00:00Z");
+            log.append(
+                RuntimeEventKind::RunStarted,
+                &format!("run {index}"),
+                "2026-10-20T00:00:00Z",
+            );
         }
         let events = log.read_after(EventCursor::start(), 10).unwrap();
         assert_eq!(events.len(), 5);
@@ -396,7 +413,11 @@ mod tests {
     fn a_consumer_that_fell_behind_is_told_it_missed_something() {
         let log = DurableEventLog::new(4);
         for index in 0..8 {
-            log.append(RuntimeEventKind::RunStarted, &format!("run {index}"), "2026-10-20T00:00:00Z");
+            log.append(
+                RuntimeEventKind::RunStarted,
+                &format!("run {index}"),
+                "2026-10-20T00:00:00Z",
+            );
         }
         // The consumer was at cursor 1, and the log has rolled past it.
         let error = log.read_after(EventCursor::of(1), 10).unwrap_err();
@@ -409,7 +430,11 @@ mod tests {
     fn a_consumer_that_kept_up_is_served() {
         let log = DurableEventLog::new(4);
         for index in 0..8 {
-            log.append(RuntimeEventKind::RunStarted, &format!("run {index}"), "2026-10-20T00:00:00Z");
+            log.append(
+                RuntimeEventKind::RunStarted,
+                &format!("run {index}"),
+                "2026-10-20T00:00:00Z",
+            );
         }
         // The consumer is at the newest cursor, so nothing is missing.
         let events = log.read_after(EventCursor::of(8), 10).unwrap();
@@ -420,7 +445,9 @@ mod tests {
     fn a_secret_is_redacted_before_it_is_stored() {
         let log = DurableEventLog::new(10);
         log.append(
-            RuntimeEventKind::Failed { category: FailureCategory::Provider },
+            RuntimeEventKind::Failed {
+                category: FailureCategory::Provider,
+            },
             "the request failed with Authorization: Bearer abcdef123456",
             "2026-10-20T00:00:00Z",
         );
@@ -448,7 +475,7 @@ mod tests {
     #[test]
     fn the_log_reports_its_window() {
         let log = DurableEventLog::new(3);
-        for index in 0..5 {
+        for _ in 0..5 {
             log.append(RuntimeEventKind::RunStarted, "x", "2026-10-20T00:00:00Z");
         }
         assert_eq!(log.len(), 3);

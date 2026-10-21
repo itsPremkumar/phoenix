@@ -218,9 +218,7 @@ impl crate::Store {
             pool.with_conn(|connection| {
                 connection
                     .query_row(
-                        &format!(
-                            "SELECT {AUTOMATION_COLUMNS} FROM automations WHERE id = ?1"
-                        ),
+                        &format!("SELECT {AUTOMATION_COLUMNS} FROM automations WHERE id = ?1"),
                         params![id],
                         automation_row,
                     )
@@ -274,11 +272,8 @@ impl crate::Store {
                 let tx = connection
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                tx.execute(
-                    "DELETE FROM automation_runs WHERE job_id = ?1",
-                    params![id],
-                )
-                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.execute("DELETE FROM automation_runs WHERE job_id = ?1", params![id])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let changed = tx
                     .execute("DELETE FROM automations WHERE id = ?1", params![id])
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -715,6 +710,10 @@ mod tests {
             .await
             .unwrap();
         assert!(store.delete_automation("auto_1").await.unwrap());
-        assert!(store.list_automation_runs("auto_1", 10).await.unwrap().is_empty());
+        assert!(store
+            .list_automation_runs("auto_1", 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

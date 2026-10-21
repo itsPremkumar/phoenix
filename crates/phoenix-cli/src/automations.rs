@@ -47,12 +47,8 @@ async fn runtime_service(
         .map_err(|error| anyhow::anyhow!("cannot assemble the tools: {error}"))?;
     let models = phoenix_models::build_router(config, None, None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
-    let agent = phoenix_agent::AgentRunner::new(
-        store.clone(),
-        config.clone(),
-        models,
-        tools.clone(),
-    );
+    let agent =
+        phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone());
     let workspace = config
         .security
         .workspace_roots
@@ -130,7 +126,7 @@ async fn add_job(service: &AutomationService, args: AutomationAddArgs) -> Result
             delivery_url: None,
             keep_after_run: args.keep_after_run,
             owner_id: None,
-             spec: None,
+            spec: None,
         })
         .await?;
     println!("Created automation {} ({})", job.id, job.name);
@@ -206,7 +202,11 @@ async fn run_now(service: &AutomationService, id: &str) -> Result<()> {
     let Some(run) = service.run_now(id).await? else {
         bail!("automation `{id}` was not found");
     };
-    println!("Run {} finished with status {}", run.id, run.status.as_str());
+    println!(
+        "Run {} finished with status {}",
+        run.id,
+        run.status.as_str()
+    );
     if let Some(output) = run.output.as_deref() {
         println!("{output}");
     }
@@ -226,7 +226,10 @@ async fn runs(service: &AutomationService, id: &str, json: bool) -> Result<()> {
         println!("Automation {id} has not run yet.");
         return Ok(());
     }
-    println!("{:<40} {:<10} {:<12} {}", "RUN", "STATUS", "STARTED", "TRIGGER");
+    println!(
+        "{:<40} {:<10} {:<12} {}",
+        "RUN", "STATUS", "STARTED", "TRIGGER"
+    );
     for run in &rows {
         println!(
             "{:<40} {:<10} {:<12} {}",

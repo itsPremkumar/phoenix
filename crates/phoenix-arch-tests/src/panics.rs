@@ -138,10 +138,7 @@ pub fn measure_crates(crates_dir: &Path) -> BTreeMap<String, u64> {
 }
 
 /// The files whose panic count changed.
-pub fn findings(
-    baseline: &PanicBaseline,
-    measured: &BTreeMap<String, u64>,
-) -> Vec<PanicFinding> {
+pub fn findings(baseline: &PanicBaseline, measured: &BTreeMap<String, u64>) -> Vec<PanicFinding> {
     let mut found: Vec<PanicFinding> = Vec::new();
     for (file, current) in measured {
         let recorded = baseline.files.get(file).copied().unwrap_or(0);
@@ -202,15 +199,9 @@ mod tests {
     #[test]
     fn a_gained_panic_is_worse_and_a_fixed_one_is_better() {
         let baseline = PanicBaseline {
-            files: BTreeMap::from([
-                ("a.rs".to_string(), 1u64),
-                ("b.rs".to_string(), 2u64),
-            ]),
+            files: BTreeMap::from([("a.rs".to_string(), 1u64), ("b.rs".to_string(), 2u64)]),
         };
-        let measured = BTreeMap::from([
-            ("a.rs".to_string(), 3u64),
-            ("b.rs".to_string(), 1u64),
-        ]);
+        let measured = BTreeMap::from([("a.rs".to_string(), 3u64), ("b.rs".to_string(), 1u64)]);
         let found = findings(&baseline, &measured);
         assert_eq!(found.len(), 2);
         let a = found.iter().find(|entry| entry.file == "a.rs").unwrap();

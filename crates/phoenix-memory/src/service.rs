@@ -230,11 +230,7 @@ fn tag_bucket(item: &MemoryItem) -> String {
 pub fn render_tree(node: &MemoryTreeNode, max_depth: usize) -> String {
     fn walk(node: &MemoryTreeNode, depth: usize, max_depth: usize, out: &mut String) {
         let indent = "  ".repeat(depth);
-        out.push_str(&format!(
-            "{indent}{} ({})\n",
-            node.label,
-            node.count
-        ));
+        out.push_str(&format!("{indent}{} ({})\n", node.label, node.count));
         if depth >= max_depth {
             return;
         }

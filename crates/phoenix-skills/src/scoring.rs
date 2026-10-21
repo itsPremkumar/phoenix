@@ -160,7 +160,9 @@ pub fn score_skill(
     };
 
     if matches!(strategy, ActivationStrategy::Disabled) {
-        result.reasons.push("the strategy disables automatic activation".to_string());
+        result
+            .reasons
+            .push("the strategy disables automatic activation".to_string());
         return result;
     }
     if let ActivationStrategy::ThirdParty { extension_id } = strategy {
@@ -177,7 +179,9 @@ pub fn score_skill(
         if contains_phrase(query, veto) {
             result.vetoed = true;
             result.score = 0;
-            result.reasons.push(format!("the veto keyword `{veto}` matched"));
+            result
+                .reasons
+                .push(format!("the veto keyword `{veto}` matched"));
             return result;
         }
     }
@@ -187,7 +191,9 @@ pub fn score_skill(
         if contains_phrase(query, keyword) {
             result.score += KEYWORD_EXACT_SCORE;
             result.matched_keywords.push(keyword.clone());
-            result.reasons.push(format!("the keyword `{keyword}` matched"));
+            result
+                .reasons
+                .push(format!("the keyword `{keyword}` matched"));
         }
     }
     if !criteria.patterns.is_empty() {
@@ -197,12 +203,16 @@ pub fn score_skill(
                     if pattern.is_match(query) {
                         result.score += PATTERN_SCORE;
                         result.matched_patterns.push(source.clone());
-                        result.reasons.push(format!("the pattern `{source}` matched"));
+                        result
+                            .reasons
+                            .push(format!("the pattern `{source}` matched"));
                     }
                 }
             }
             Err(error) => {
-                result.reasons.push(format!("the activation patterns were rejected: {error}"));
+                result
+                    .reasons
+                    .push(format!("the activation patterns were rejected: {error}"));
             }
         }
     }
@@ -218,7 +228,9 @@ pub fn score_skill(
             }
             if contains_word(&query_tokens, token) {
                 fallback += NAME_WORD_SCORE;
-                result.reasons.push(format!("the name word `{token}` matched"));
+                result
+                    .reasons
+                    .push(format!("the name word `{token}` matched"));
             }
         }
         for token in &description_tokens {
@@ -227,7 +239,9 @@ pub fn score_skill(
             }
             if contains_word(&query_tokens, token) {
                 fallback += DESCRIPTION_WORD_SCORE;
-                result.reasons.push(format!("the description word `{token}` matched"));
+                result
+                    .reasons
+                    .push(format!("the description word `{token}` matched"));
             }
         }
         result.score += fallback.min(MAX_FALLBACK_SCORE);

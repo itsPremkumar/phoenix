@@ -1,4 +1,4 @@
-﻿//! The dependency boundary matrix.
+//! The dependency boundary matrix.
 //!
 //! A workspace with thirty crates and no declared boundaries will drift into a ball of
 //! mud one `use` statement at a time. The matrix says which crate may depend on which,
@@ -137,7 +137,7 @@ pub fn workspace_edges(
 
     // A dependency is a workspace edge when it names a path, either directly or by
     // inheriting from `[workspace.dependencies]`, where the path is declared.
-    let workspace_dependencies = workspace_path_dependencies(&workspace_manifest)?;
+    let workspace_dependencies = workspace_path_dependencies(workspace_manifest)?;
 
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let entries = std::fs::read_dir(crates_dir)
@@ -151,8 +151,9 @@ pub fn workspace_edges(
         if !manifest_path.is_file() {
             continue;
         }
-        let contents = std::fs::read_to_string(&manifest_path)
-            .map_err(|error| BoundaryError::Io(manifest_path.display().to_string(), error.to_string()))?;
+        let contents = std::fs::read_to_string(&manifest_path).map_err(|error| {
+            BoundaryError::Io(manifest_path.display().to_string(), error.to_string())
+        })?;
         let manifest: Manifest = toml::from_str(&contents).map_err(|error| {
             BoundaryError::Parse(manifest_path.display().to_string(), error.to_string())
         })?;
@@ -216,9 +217,7 @@ fn workspace_path_dependencies(
     for (key, dependency) in &workspace.workspace.dependencies {
         let (is_path, package) = match dependency {
             WorkspaceDependency::Simple(_) => (false, None),
-            WorkspaceDependency::Detailed { path, package } => {
-                (path.is_some(), package.clone())
-            }
+            WorkspaceDependency::Detailed { path, package } => (path.is_some(), package.clone()),
         };
         if is_path {
             names.insert(key.clone(), package.unwrap_or_else(|| key.clone()));

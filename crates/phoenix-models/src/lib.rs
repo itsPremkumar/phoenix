@@ -25,9 +25,7 @@ pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use router::ModelRouter;
-pub use selection::{
-    ModelPreferences, ModelSelectionPolicy, SelectionError, UserModelPreference,
-};
+pub use selection::{ModelPreferences, ModelSelectionPolicy, SelectionError, UserModelPreference};
 pub use smart_routing::{
     score as score_complexity, ComplexityScore, ComplexityTier, Dimension, DimensionScore,
     RequestShape, TierSelection,

@@ -165,7 +165,10 @@ pub fn discover_skills(dirs: &[PathBuf]) -> Vec<Skill> {
 pub fn discover_all(dirs: &[PathBuf]) -> Vec<Skill> {
     let mut skills = bundled_skills();
     for skill in discover_skills(dirs) {
-        match skills.iter_mut().find(|existing| existing.name == skill.name) {
+        match skills
+            .iter_mut()
+            .find(|existing| existing.name == skill.name)
+        {
             Some(existing) => *existing = skill,
             None => skills.push(skill),
         }
@@ -194,12 +197,7 @@ pub fn discover_skills_in(roots: &[SkillRoot], policy: &SkillTrustPolicy) -> Vec
     deduped
 }
 
-fn walk_dir(
-    dir: &Path,
-    source: SkillSource,
-    policy: &SkillTrustPolicy,
-    out: &mut Vec<Skill>,
-) {
+fn walk_dir(dir: &Path, source: SkillSource, policy: &SkillTrustPolicy, out: &mut Vec<Skill>) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return,
@@ -554,7 +552,10 @@ mod tests {
     fn a_manifest_that_breaks_a_limit_is_rejected_rather_than_loaded() {
         let temp = TempDir::new().unwrap();
         let root = temp.path().join("skills");
-        let keywords = (0..40).map(|i| format!("word{i}")).collect::<Vec<_>>().join(", ");
+        let keywords = (0..40)
+            .map(|i| format!("word{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
         write_skill(
             &root,
             "greedy",

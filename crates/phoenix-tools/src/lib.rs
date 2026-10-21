@@ -1,4 +1,4 @@
-﻿//! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
+//! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
 pub mod automations;
 pub mod capability;
@@ -309,9 +309,7 @@ pub fn call_fingerprint(tool: &str, arguments: &Value) -> String {
     let mut hasher = sha2::Sha256::new();
     hasher.update(tool.as_bytes());
     hasher.update([0u8]);
-    hasher.update(
-        serde_json::to_vec(arguments).unwrap_or_else(|_| b"<unserialisable>".to_vec()),
-    );
+    hasher.update(serde_json::to_vec(arguments).unwrap_or_else(|_| b"<unserialisable>".to_vec()));
     hex::encode(hasher.finalize())
 }
 
@@ -920,10 +918,18 @@ impl ToolRegistry {
             phoenix_trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
         };
         match (&base, &gated) {
-            (ToolDecision::Deny { reason }, _) => ToolDecision::Deny { reason: reason.clone() },
-            (_, ToolDecision::Deny { reason }) => ToolDecision::Deny { reason: reason.clone() },
-            (ToolDecision::Ask { reason }, _) => ToolDecision::Ask { reason: reason.clone() },
-            (_, ToolDecision::Ask { reason }) => ToolDecision::Ask { reason: reason.clone() },
+            (ToolDecision::Deny { reason }, _) => ToolDecision::Deny {
+                reason: reason.clone(),
+            },
+            (_, ToolDecision::Deny { reason }) => ToolDecision::Deny {
+                reason: reason.clone(),
+            },
+            (ToolDecision::Ask { reason }, _) => ToolDecision::Ask {
+                reason: reason.clone(),
+            },
+            (_, ToolDecision::Ask { reason }) => ToolDecision::Ask {
+                reason: reason.clone(),
+            },
             (ToolDecision::Allow, ToolDecision::Allow) => ToolDecision::Allow,
         }
     }
@@ -1213,7 +1219,10 @@ impl ToolRegistry {
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments, context).await,
-            "apply_patch" => self.execute_apply_patch(arguments, patch_delta, context).await,
+            "apply_patch" => {
+                self.execute_apply_patch(arguments, patch_delta, context)
+                    .await
+            }
             "skill" => self.execute_skill(arguments).await,
             "fs_find" => self.execute_fs_find(arguments).await,
             "fs_grep" => self.execute_fs_grep(arguments).await,
@@ -1656,12 +1665,11 @@ impl ToolRegistry {
         let Some(models) = &self.models else {
             return ToolOutput::error("no model router is configured for this run");
         };
-        let completer: std::sync::Arc<dyn phoenix_research::Completer> = std::sync::Arc::new(
-            crate::deep_research::ModelCompleter::new(
+        let completer: std::sync::Arc<dyn phoenix_research::Completer> =
+            std::sync::Arc::new(crate::deep_research::ModelCompleter::new(
                 models.clone(),
                 self.mixture_models[0].clone(),
-            ),
-        );
+            ));
         let engine = phoenix_research::CouncilEngine::new(self.mixture_models.clone(), completer);
         let council = engine.run(question, evidence).await;
         let structured = council.to_json();
@@ -1689,7 +1697,8 @@ impl ToolRegistry {
         let Some(models) = &self.models else {
             return ToolOutput::error("no model router is configured for this run");
         };
-        let engine = phoenix_models::MixtureEngine::new(self.mixture_models.clone(), models.clone());
+        let engine =
+            phoenix_models::MixtureEngine::new(self.mixture_models.clone(), models.clone());
         let mixture = engine.run(question).await;
         let structured = mixture.to_json();
         ToolOutput::ok(mixture.to_text()).with_structured(structured)
@@ -1717,14 +1726,22 @@ impl ToolRegistry {
                             Some(count) => count.to_string(),
                             None => "unreadable".to_string(),
                         };
-                        format!("{:<14} {:<12} {count}", registry.name, registry.health.as_str())
+                        format!(
+                            "{:<14} {:<12} {count}",
+                            registry.name,
+                            registry.health.as_str()
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
                 ToolOutput::ok(rendered).with_structured(structured)
             }
             "describe" => {
-                let name = object.get("registry").and_then(Value::as_str).unwrap_or("").trim();
+                let name = object
+                    .get("registry")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
                 if name.is_empty() {
                     return ToolOutput::error("`registry` is required to describe a registry");
                 }
@@ -1768,10 +1785,12 @@ impl ToolRegistry {
             return ToolOutput::error("`query` must be at most 512 bytes");
         }
         let kind = match object.get("kind").and_then(Value::as_str) {
-            Some(raw) if !raw.trim().is_empty() => match crate::code_index::parse_symbol_kind(raw) {
-                Some(kind) => Some(kind),
-                None => return ToolOutput::error("`kind` is not a known symbol kind"),
-            },
+            Some(raw) if !raw.trim().is_empty() => {
+                match crate::code_index::parse_symbol_kind(raw) {
+                    Some(kind) => Some(kind),
+                    None => return ToolOutput::error("`kind` is not a known symbol kind"),
+                }
+            }
             _ => None,
         };
         let mut limits = crate::code_index::IndexLimits::default();
@@ -2053,9 +2072,10 @@ impl ToolRegistry {
             return ToolOutput::error("memory is not configured for this run");
         };
         let scope = object.get("scope").and_then(Value::as_str);
-        let kind = object.get("kind").and_then(Value::as_str).map(|value| {
-            phoenix_memory::MemoryKind::parse(value)
-        });
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(|value| phoenix_memory::MemoryKind::parse(value));
         // Over-fetch so the kind filter still has something to return.
         let fetch = (limit * 4).clamp(limit, 200);
         let hits = match memory.search(&query, scope, fetch).await {
@@ -2251,14 +2271,7 @@ impl ToolRegistry {
             return;
         };
         if let Err(error) = store
-            .record_artifact_lineage(
-                context.thread_id,
-                context.run_id,
-                path,
-                kind,
-                content,
-                tool,
-            )
+            .record_artifact_lineage(context.thread_id, context.run_id, path, kind, content, tool)
             .await
         {
             tracing::warn!(%error, path, "the artifact lineage could not be recorded");
@@ -2324,13 +2337,17 @@ impl ToolRegistry {
                             (path.as_str(), "file", content.as_str())
                         }
                         phoenix_apply_patch::AppliedChange::Update {
-                            path,
-                            new_content,
-                            ..
+                            path, new_content, ..
                         } => (path.as_str(), "file", new_content.as_str()),
                     };
-                    self.record_lineage(context, path, kind, content.as_bytes(), Some("apply_patch"))
-                        .await;
+                    self.record_lineage(
+                        context,
+                        path,
+                        kind,
+                        content.as_bytes(),
+                        Some("apply_patch"),
+                    )
+                    .await;
                 }
                 ToolOutput::ok(applied.summary()).with_structured(patch_change_payload(
                     &display_jail,
@@ -2597,7 +2614,9 @@ impl PatchFs for JailPatchFs {
         if self.syntax_guard {
             let verdict = crate::syntax_guard::check(Path::new(path), contents);
             if let crate::syntax_guard::Verdict::Invalid(reason) = verdict {
-                return Err(format!("the patch was refused by the syntax guard: {reason}"));
+                return Err(format!(
+                    "the patch was refused by the syntax guard: {reason}"
+                ));
             }
         }
         let resolved = self
@@ -3921,9 +3940,7 @@ mod tests {
         })
         .unwrap();
         registry
-            .register_plugin_tool(Arc::new(SkillManageTool::new(&[
-                dir.path().to_path_buf()
-            ])))
+            .register_plugin_tool(Arc::new(SkillManageTool::new(&[dir.path().to_path_buf()])))
             .unwrap();
         let skill_text = "---\nname: proposed\ndescription: proposal\n---\n\nDo the task safely.\n";
 
@@ -4040,7 +4057,11 @@ mod tests {
         // The gate classifies exactly one capability. Everything else is forbidden,
         // because an unclassified capability folds to Forbidden.
         let mut matrix = phoenix_trust::OriginGateMatrix::new();
-        matrix.set("fs_read", Origin::LoopRun, phoenix_trust::GateRequirement::Ungated);
+        matrix.set(
+            "fs_read",
+            Origin::LoopRun,
+            phoenix_trust::GateRequirement::Ungated,
+        );
         let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
             phoenix_trust::HostTrustPolicy::new(),
             matrix,
@@ -4086,7 +4107,11 @@ mod tests {
     async fn the_gate_never_widens_a_policy_decision() {
         let dir = tempfile::tempdir().unwrap();
         let mut matrix = phoenix_trust::OriginGateMatrix::new();
-        matrix.set("fs_write", Origin::LoopRun, phoenix_trust::GateRequirement::Allow);
+        matrix.set(
+            "fs_write",
+            Origin::LoopRun,
+            phoenix_trust::GateRequirement::Allow,
+        );
         let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
             phoenix_trust::HostTrustPolicy::new(),
             matrix,
@@ -4123,7 +4148,10 @@ mod tests {
         let same = call_fingerprint("fs_read", &json!({"path": "a.txt"}));
         assert_ne!(first, second);
         assert_eq!(first, same);
-        assert_ne!(first, call_fingerprint("fs_write", &json!({"path": "a.txt"})));
+        assert_ne!(
+            first,
+            call_fingerprint("fs_write", &json!({"path": "a.txt"}))
+        );
     }
 
     #[tokio::test]
@@ -5662,7 +5690,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry.specs().iter().any(|spec| spec.name == "web_search"));
+        assert!(registry
+            .specs()
+            .iter()
+            .any(|spec| spec.name == "web_search"));
         assert!(registry
             .specs()
             .iter()
@@ -5699,7 +5730,9 @@ mod tests {
     #[tokio::test]
     async fn a_write_is_recorded_in_the_artifact_lineage() {
         let dir = tempfile::tempdir().unwrap();
-        let store = std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("lineage.db")).unwrap());
+        let store = std::sync::Arc::new(
+            phoenix_storage::Store::new(&dir.path().join("lineage.db")).unwrap(),
+        );
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             store: Some(store.clone()),
@@ -5717,7 +5750,10 @@ mod tests {
         assert_eq!(chain[0].previous_digest, None);
 
         let output = registry
-            .execute("fs_write", &json!({"path": "note.txt", "content": "second"}))
+            .execute(
+                "fs_write",
+                &json!({"path": "note.txt", "content": "second"}),
+            )
             .await;
         assert!(!output.is_error, "{}", output.content);
         let chain = store.list_artifact_lineage("note.txt", 10).await.unwrap();
@@ -5769,7 +5805,9 @@ mod tests {
             .structured
             .as_ref()
             .expect("the index returns structured symbols");
-        let symbols = structured["symbols"].as_array().expect("symbols are listed");
+        let symbols = structured["symbols"]
+            .as_array()
+            .expect("symbols are listed");
         assert_eq!(symbols.len(), 1);
         assert_eq!(symbols[0]["name"], "answer");
         assert_eq!(symbols[0]["kind"], "function");
@@ -5782,7 +5820,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
 
-        let output = registry.execute("capability", &json!({"action": "list"})).await;
+        let output = registry
+            .execute("capability", &json!({"action": "list"}))
+            .await;
         assert!(!output.is_error, "{}", output.content);
         let structured = output
             .structured
@@ -5801,12 +5841,17 @@ mod tests {
         assert_eq!(bots["health"], "unavailable");
 
         let output = registry
-            .execute("capability", &json!({"action": "describe", "registry": "tools"}))
+            .execute(
+                "capability",
+                &json!({"action": "describe", "registry": "tools"}),
+            )
             .await;
         assert!(!output.is_error, "{}", output.content);
         assert!(output.content.contains("tool"));
 
-        let output = registry.execute("capability", &json!({"action": "health"})).await;
+        let output = registry
+            .execute("capability", &json!({"action": "health"}))
+            .await;
         assert!(!output.is_error, "{}", output.content);
     }
 
@@ -5819,10 +5864,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .all(|spec| spec.name != "mixture"));
+        assert!(registry.specs().iter().all(|spec| spec.name != "mixture"));
 
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -5830,10 +5872,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert!(registry
-            .specs()
-            .iter()
-            .any(|spec| spec.name == "mixture"));
+        assert!(registry.specs().iter().any(|spec| spec.name == "mixture"));
     }
 
     #[tokio::test]
@@ -5847,14 +5886,20 @@ mod tests {
         .unwrap();
 
         let broken = registry
-            .execute("fs_write", &json!({"path": "config.json", "content": "{\"a\": "}))
+            .execute(
+                "fs_write",
+                &json!({"path": "config.json", "content": "{\"a\": "}),
+            )
             .await;
         assert!(broken.is_error, "{}", broken.content);
         assert!(broken.content.contains("syntax guard"));
         assert!(!dir.path().join("config.json").exists());
 
         let valid = registry
-            .execute("fs_write", &json!({"path": "config.json", "content": "{\"a\": 1}"}))
+            .execute(
+                "fs_write",
+                &json!({"path": "config.json", "content": "{\"a\": 1}"}),
+            )
             .await;
         assert!(!valid.is_error, "{}", valid.content);
         assert!(dir.path().join("config.json").exists());
@@ -5862,7 +5907,10 @@ mod tests {
         // A format the guardrail cannot parse is written, but it is not claimed to be
         // valid.
         let python = registry
-            .execute("fs_write", &json!({"path": "script.py", "content": "def broken(:"}))
+            .execute(
+                "fs_write",
+                &json!({"path": "script.py", "content": "def broken(:"}),
+            )
             .await;
         assert!(!python.is_error, "{}", python.content);
     }

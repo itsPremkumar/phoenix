@@ -1,4 +1,4 @@
-﻿//! Standing approvals, per-capability overrides and the auto-approve setting.
+//! Standing approvals, per-capability overrides and the auto-approve setting.
 //!
 //! An *interactive* approval answers one call. A *standing* approval answers a class of
 //! calls: "always allow this, from this origin, for this fingerprint". The second kind
@@ -158,8 +158,7 @@ impl CapabilityOverridePolicy {
 
     /// Install an override.
     pub fn set(&mut self, capability: &str, requirement: GateRequirement) {
-        self.overrides
-            .insert(capability.to_string(), requirement);
+        self.overrides.insert(capability.to_string(), requirement);
     }
 
     /// Remove an override.
@@ -189,23 +188,13 @@ impl CapabilityOverridePolicy {
 }
 
 /// Whether low-risk calls are approved without a human.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoApproveSetting {
     /// Whether auto-approval is on.
     pub enabled: bool,
     /// The highest risk level that may be auto-approved.
     pub max_risk: Option<phoenix_core::RiskLevel>,
 }
-
-impl Default for AutoApproveSetting {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            max_risk: None,
-        }
-    }
-}
-
 impl AutoApproveSetting {
     /// Whether a call of this risk may be auto-approved.
     pub fn allows(&self, risk: phoenix_core::RiskLevel) -> bool {
@@ -261,7 +250,11 @@ mod tests {
     #[test]
     fn an_override_replaces_the_matrix_entry() {
         let mut matrix = crate::origin::OriginGateMatrix::new();
-        matrix.set("memory_read", Origin::Automation, GateRequirement::Forbidden);
+        matrix.set(
+            "memory_read",
+            Origin::Automation,
+            GateRequirement::Forbidden,
+        );
         let mut overrides = CapabilityOverridePolicy::new();
         overrides.set("memory_read", GateRequirement::Ungated);
         assert_eq!(

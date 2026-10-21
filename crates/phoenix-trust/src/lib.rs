@@ -22,9 +22,7 @@ pub mod policy;
 pub mod trust;
 
 pub use actor::ActorBinding;
-pub use evidence::{
-    MintAuthority, Presents, TrustedInboundRequest, UntrustedInboundRequest,
-};
+pub use evidence::{MintAuthority, Presents, TrustedInboundRequest, UntrustedInboundRequest};
 pub use lease::{CapabilityLease, LeaseError, LeaseState, LeaseStore};
 pub use origin::{GateRequirement, Origin, OriginGateMatrix};
 pub use policy::{
@@ -116,7 +114,10 @@ impl Dispatcher {
 
         if requirement.is_forbidden() {
             return DispatchOutcome::Deny {
-                reason: format!("`{capability}` is forbidden at the {} origin", origin.as_str()),
+                reason: format!(
+                    "`{capability}` is forbidden at the {} origin",
+                    origin.as_str()
+                ),
             };
         }
         if requirement == GateRequirement::Allow || requirement == GateRequirement::Ungated {
@@ -138,7 +139,10 @@ impl Dispatcher {
         }
         DispatchOutcome::NeedsApproval {
             requirement,
-            reason: format!("`{capability}` needs a decision at the {} origin", origin.as_str()),
+            reason: format!(
+                "`{capability}` needs a decision at the {} origin",
+                origin.as_str()
+            ),
         }
     }
 }
@@ -213,7 +217,12 @@ mod tests {
             standing,
             AutoApproveSetting::default(),
         )
-        .decide("shell_exec", Origin::LoopRun, "fingerprint", RiskLevel::Destructive);
+        .decide(
+            "shell_exec",
+            Origin::LoopRun,
+            "fingerprint",
+            RiskLevel::Destructive,
+        );
         assert!(matches!(outcome, DispatchOutcome::Allow { .. }));
     }
 
@@ -236,14 +245,23 @@ mod tests {
             standing,
             AutoApproveSetting::default(),
         )
-        .decide("shell_exec", Origin::Automation, "fingerprint", RiskLevel::Destructive);
+        .decide(
+            "shell_exec",
+            Origin::Automation,
+            "fingerprint",
+            RiskLevel::Destructive,
+        );
         assert!(matches!(outcome, DispatchOutcome::Deny { .. }));
     }
 
     #[test]
     fn a_gated_unless_granted_capability_is_denied_without_a_grant() {
         let mut matrix = OriginGateMatrix::new();
-        matrix.set("fs_write", Origin::Product, GateRequirement::GatedUnlessGranted);
+        matrix.set(
+            "fs_write",
+            Origin::Product,
+            GateRequirement::GatedUnlessGranted,
+        );
         let outcome = dispatcher(matrix).decide(
             "fs_write",
             Origin::Product,

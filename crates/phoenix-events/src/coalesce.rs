@@ -180,7 +180,11 @@ impl EventSink for RecordingSink {
         cursor
     }
 
-    fn read_after(&self, cursor: EventCursor, limit: usize) -> Result<Vec<RuntimeEvent>, crate::log::ReplayGap> {
+    fn read_after(
+        &self,
+        cursor: EventCursor,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEvent>, crate::log::ReplayGap> {
         let events = self.events();
         Ok(events
             .into_iter()

@@ -197,13 +197,8 @@ mod tests {
     fn an_untrusted_request_is_a_different_type_and_cannot_be_minted() {
         // The untrusted request is buildable by anyone, which is the point: it is the
         // only kind an outside caller can produce.
-        let request = UntrustedInboundRequest::new(
-            "req-2",
-            "webhook.receive",
-            Origin::Product,
-            None,
-            "{}",
-        );
+        let request =
+            UntrustedInboundRequest::new("req-2", "webhook.receive", Origin::Product, None, "{}");
         assert_eq!(request.capability, "webhook.receive");
         // A trusted path takes a trusted request, so an untrusted one does not fit.
         // The compiler enforces this: there is no conversion.

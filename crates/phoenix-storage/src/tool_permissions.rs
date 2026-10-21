@@ -168,7 +168,10 @@ mod tests {
     async fn an_override_is_stored_and_read_back() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("p.db")).unwrap();
-        store.set_tool_permission(&row("user-1", "shell_exec")).await.unwrap();
+        store
+            .set_tool_permission(&row("user-1", "shell_exec"))
+            .await
+            .unwrap();
         let stored = store
             .get_tool_permission("user-1", "shell_exec")
             .await
@@ -182,7 +185,10 @@ mod tests {
     async fn a_second_override_replaces_the_first() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("p.db")).unwrap();
-        store.set_tool_permission(&row("user-1", "shell_exec")).await.unwrap();
+        store
+            .set_tool_permission(&row("user-1", "shell_exec"))
+            .await
+            .unwrap();
         let mut second = row("user-1", "shell_exec");
         second.requirement = "ask".to_string();
         store.set_tool_permission(&second).await.unwrap();
@@ -192,27 +198,39 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.requirement, "ask");
-        assert_eq!(store.list_tool_permissions("user-1").await.unwrap().len(), 1);
+        assert_eq!(
+            store.list_tool_permissions("user-1").await.unwrap().len(),
+            1
+        );
     }
 
     #[tokio::test]
     async fn an_override_belongs_to_one_user_only() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("p.db")).unwrap();
-        store.set_tool_permission(&row("user-1", "shell_exec")).await.unwrap();
+        store
+            .set_tool_permission(&row("user-1", "shell_exec"))
+            .await
+            .unwrap();
         assert!(store
             .get_tool_permission("user-2", "shell_exec")
             .await
             .unwrap()
             .is_none());
-        assert_eq!(store.list_tool_permissions("user-2").await.unwrap().len(), 0);
+        assert_eq!(
+            store.list_tool_permissions("user-2").await.unwrap().len(),
+            0
+        );
     }
 
     #[tokio::test]
     async fn an_override_is_removable() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("p.db")).unwrap();
-        store.set_tool_permission(&row("user-1", "shell_exec")).await.unwrap();
+        store
+            .set_tool_permission(&row("user-1", "shell_exec"))
+            .await
+            .unwrap();
         assert!(store
             .remove_tool_permission("user-1", "shell_exec")
             .await

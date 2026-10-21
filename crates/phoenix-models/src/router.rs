@@ -147,7 +147,10 @@ impl ModelRouter {
     /// The reason is returned so the choice can be explained. A routing decision that
     /// cannot be explained is a routing decision nobody can debug when the bill
     /// arrives.
-    pub fn resolve_model(&self, req: &ChatRequest) -> (String, Option<crate::smart_routing::ComplexityTier>) {
+    pub fn resolve_model(
+        &self,
+        req: &ChatRequest,
+    ) -> (String, Option<crate::smart_routing::ComplexityTier>) {
         if !req.model.is_empty() {
             return (req.model.clone(), None);
         }
@@ -159,10 +162,7 @@ impl ModelRouter {
                 return (model.to_string(), Some(tier));
             }
         }
-        (
-            self.default_model.clone().unwrap_or_default(),
-            None,
-        )
+        (self.default_model.clone().unwrap_or_default(), None)
     }
 
     pub fn default_model(&self) -> Option<&str> {

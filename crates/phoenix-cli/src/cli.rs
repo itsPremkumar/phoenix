@@ -466,7 +466,6 @@ pub struct AuthRevokeArgs {
     pub token_id: String,
 }
 
-
 #[derive(Debug, Args)]
 pub struct SkillsArgs {
     #[command(subcommand)]

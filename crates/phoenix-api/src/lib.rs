@@ -275,10 +275,7 @@ pub fn router_with_extras(
             "/api/goals/{goal_id}/plan/generate",
             axum::routing::post(generate_goal_plan),
         )
-        .route(
-            "/api/goals/{goal_id}/projection",
-            get(project_goal_plan),
-        )
+        .route("/api/goals/{goal_id}/projection", get(project_goal_plan))
         .route(
             "/api/goals/{goal_id}/tasks/{task_id}/state",
             axum::routing::patch(update_goal_task_state),
@@ -313,12 +310,12 @@ pub fn router_with_extras(
         .merge(routes::auth::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
-    .merge(routes::checkpoints::router())
-    .merge(routes::inventory::router())
-    .merge(routes::effects::router())
-    .merge(routes::contracts::router())
-    .merge(routes::engines::router())
-    .merge(routes::webhooks::router())
+        .merge(routes::checkpoints::router())
+        .merge(routes::inventory::router())
+        .merge(routes::effects::router())
+        .merge(routes::contracts::router())
+        .merge(routes::engines::router())
+        .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
@@ -327,7 +324,7 @@ pub fn router_with_extras(
         .merge(routes::captures::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
-    .merge(routes::tool_permissions::router())
+        .merge(routes::tool_permissions::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
@@ -362,11 +359,9 @@ pub fn router_with_extras(
             memory,
             models: model_router,
             auth,
-            automations: extras
-                .automations
-                .unwrap_or_else(|| phoenix_automations::AutomationService::new(std::sync::Arc::new(
-                    store.clone(),
-                ))),
+            automations: extras.automations.unwrap_or_else(|| {
+                phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
+            }),
             capture: extras.capture,
         });
     app
@@ -1278,10 +1273,7 @@ async fn apply_goal_flow(
 /// The projection is computed from the persisted plan with no model call: the operator
 /// sees the same numbers every time they ask. The lint says whether the plan may be
 /// registered as it stands.
-async fn project_goal_plan(
-    State(state): State<AppState>,
-    Path(raw_id): Path<String>,
-) -> Response {
+async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
@@ -1296,7 +1288,10 @@ async fn project_goal_plan(
     let mut plan = Vec::with_capacity(tasks.len());
     for task in &tasks {
         let Ok(task_id) = task.id.parse::<phoenix_core::TaskId>() else {
-            return api_error(StatusCode::CONFLICT, "the plan holds a task with an invalid id");
+            return api_error(
+                StatusCode::CONFLICT,
+                "the plan holds a task with an invalid id",
+            );
         };
         let dependencies = match state.store.list_task_dependencies(task_id).await {
             Ok(dependencies) => dependencies,
@@ -1307,10 +1302,7 @@ async fn project_goal_plan(
         plan.push(phoenix_orchestrator::projection::PlanTask {
             id: task.id.clone(),
             title: task.title.clone(),
-            depends_on: dependencies
-                .into_iter()
-                .map(|id| id.to_string())
-                .collect(),
+            depends_on: dependencies.into_iter().map(|id| id.to_string()).collect(),
             role: task.role.clone(),
             acceptance: task.acceptance.clone(),
         });
@@ -4255,15 +4247,20 @@ mod tests {
 
         let response = app
             .clone()
-            .oneshot(Request::get("/api/intelligence/inventory").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/intelligence/inventory")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 64 * 1024).await.unwrap(),
-        )
-        .unwrap();
-        let registries = body["registries"].as_array().expect("registries are listed");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        let registries = body["registries"]
+            .as_array()
+            .expect("registries are listed");
         assert!(!registries.is_empty());
         // The tool registry is readable and empty, so it reports a zero.
         let tools = registries
@@ -4341,10 +4338,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 16 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["started"], false);
 
         // A verified, enabled event starts a thread.
@@ -4359,10 +4355,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 16 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["started"], true);
         assert!(body["thread_id"].as_str().is_some());
     }
@@ -4418,19 +4413,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["projection"]["task_count"], 2);
         // The task without acceptance criteria refuses the plan.
         assert_eq!(body["refused"], true);
         let lint = body["lint"].as_array().expect("the lint is reported");
-        assert!(lint
-            .iter()
-            .any(|finding| finding["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("acceptance criteria")));
+        assert!(lint.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("acceptance criteria")));
     }
 }

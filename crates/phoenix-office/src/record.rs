@@ -555,7 +555,9 @@ impl Decision {
             decided_at: document.get("decided_at").unwrap_or("").to_string(),
             context: document.get("context").map(str::to_string),
             participants: document.list("participants"),
-            confidence: document.get("confidence").and_then(|value| value.parse().ok()),
+            confidence: document
+                .get("confidence")
+                .and_then(|value| value.parse().ok()),
             reversible: document
                 .get("reversible")
                 .map(|value| value.eq_ignore_ascii_case("true"))
@@ -586,7 +588,10 @@ mod tests {
             Urgency::Critical,
             "an overdue commitment is critical"
         );
-        assert_eq!(Urgency::from_due(Some("2026-10-20"), now), Urgency::Critical);
+        assert_eq!(
+            Urgency::from_due(Some("2026-10-20"), now),
+            Urgency::Critical
+        );
         assert_eq!(Urgency::from_due(Some("2026-10-22"), now), Urgency::High);
         assert_eq!(Urgency::from_due(Some("2026-10-30"), now), Urgency::Medium);
         assert_eq!(Urgency::from_due(Some("2027-01-01"), now), Urgency::Low);

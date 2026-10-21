@@ -182,13 +182,13 @@ impl LeaseStore {
             .get_mut(id)
             .ok_or_else(|| LeaseError::NotFound(id.to_string()))?;
         if lease.state != from {
-            return Err(if lease.state == LeaseState::Claimed
-                || lease.state == LeaseState::Dispatching
-            {
-                LeaseError::AlreadyClaimed(id.to_string())
-            } else {
-                LeaseError::InvalidTransition(id.to_string(), lease.state)
-            });
+            return Err(
+                if lease.state == LeaseState::Claimed || lease.state == LeaseState::Dispatching {
+                    LeaseError::AlreadyClaimed(id.to_string())
+                } else {
+                    LeaseError::InvalidTransition(id.to_string(), lease.state)
+                },
+            );
         }
         lease.state = to;
         Ok(lease.clone())
@@ -226,7 +226,10 @@ mod tests {
         let (store, id) = store_with_lease();
         assert_eq!(store.get(&id).unwrap().state, LeaseState::Active);
         assert_eq!(store.claim(&id).unwrap().state, LeaseState::Claimed);
-        assert_eq!(store.begin_dispatch(&id).unwrap().state, LeaseState::Dispatching);
+        assert_eq!(
+            store.begin_dispatch(&id).unwrap().state,
+            LeaseState::Dispatching
+        );
         assert_eq!(store.consume(&id).unwrap().state, LeaseState::Consumed);
     }
 

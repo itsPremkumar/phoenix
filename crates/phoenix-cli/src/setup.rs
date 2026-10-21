@@ -414,9 +414,9 @@ pub async fn build_tooling(
         store.clone(),
     )))?;
     // The agent's own view of the scheduler: it may manage automations, never anything wider.
-    tools.register_plugin_tool(Arc::new(phoenix_tools::automations::AutomationManageTool::new(
-        store.clone(),
-    )))?;
+    tools.register_plugin_tool(Arc::new(
+        phoenix_tools::automations::AutomationManageTool::new(store.clone()),
+    ))?;
     // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {

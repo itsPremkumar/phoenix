@@ -215,7 +215,10 @@ pub fn score(shape: &RequestShape) -> ComplexityScore {
 
     if shape.input_chars >= LONG_INPUT_CHARS {
         // The longer the input, the more the model has to hold in mind.
-        push(Dimension::InputLength, (shape.input_chars as f64 / LONG_INPUT_CHARS as f64).min(3.0));
+        push(
+            Dimension::InputLength,
+            (shape.input_chars as f64 / LONG_INPUT_CHARS as f64).min(3.0),
+        );
     }
     if shape.output_tokens >= LARGE_OUTPUT_TOKENS {
         push(
@@ -422,7 +425,10 @@ mod tests {
             capable: Some("the-capable-one".to_string()),
         };
         let shape = RequestShape::default();
-        assert_eq!(selection.model_for_score(&score(&shape)), Some("the-capable-one"));
+        assert_eq!(
+            selection.model_for_score(&score(&shape)),
+            Some("the-capable-one")
+        );
     }
 
     #[test]
@@ -433,7 +439,10 @@ mod tests {
             capable: Some("the-capable-one".to_string()),
         };
         let shape = RequestShape::default();
-        assert_eq!(selection.model_for_score(&score(&shape)), Some("the-cheap-one"));
+        assert_eq!(
+            selection.model_for_score(&score(&shape)),
+            Some("the-cheap-one")
+        );
     }
 
     #[test]
@@ -449,7 +458,10 @@ mod tests {
         use phoenix_core::{ContentPart, Message, Role};
         let mut request = crate::types::ChatRequest::new(
             "",
-            vec![Message::new(Role::User, "please look at this ```rust\nfn main() {}\n```")],
+            vec![Message::new(
+                Role::User,
+                "please look at this ```rust\nfn main() {}\n```",
+            )],
         );
         request.tools = vec![phoenix_core::ToolSpec::new(
             "fs_read",

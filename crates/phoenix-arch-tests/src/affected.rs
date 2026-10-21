@@ -105,9 +105,7 @@ pub fn classify_path(planner: &Planner, path: &str) -> Origin {
     for prefix in &planner.package_prefixes {
         if let Some(rest) = path.strip_prefix(prefix) {
             if let Some((directory, _)) = rest.split_once('/') {
-                if planner
-                    .packages
-                    .contains(&format!("phoenix-{directory}"))
+                if planner.packages.contains(&format!("phoenix-{directory}"))
                     || planner.packages.contains(directory)
                 {
                     return Origin::Package;
@@ -143,7 +141,9 @@ pub fn plan(planner: &Planner, paths: &[String]) -> AffectedPlan {
         match classify_path(planner, path) {
             Origin::Global => {
                 result.exhaustive = true;
-                result.reasons.push(format!("`{path}` can affect every package"));
+                result
+                    .reasons
+                    .push(format!("`{path}` can affect every package"));
             }
             Origin::Package => {
                 if let Some(package) = package_for_path(planner, path) {

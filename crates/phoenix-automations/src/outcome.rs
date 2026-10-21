@@ -112,7 +112,11 @@ pub struct DeliveryDecision {
 /// The rule is short and absolute: a run that reported nothing is suppressed, and
 /// nothing else suppresses a run. A failed run is delivered as a failure, because a
 /// silent failure is the failure mode this whole design exists to prevent.
-pub fn decide_delivery(outcome: &StructuredOutcome, failed: bool, cancelled: bool) -> DeliveryDecision {
+pub fn decide_delivery(
+    outcome: &StructuredOutcome,
+    failed: bool,
+    cancelled: bool,
+) -> DeliveryDecision {
     if failed {
         return DeliveryDecision {
             disposition: DeliveryDisposition::Failed,

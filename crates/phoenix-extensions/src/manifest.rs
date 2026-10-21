@@ -234,7 +234,11 @@ pub enum ManifestError {
     /// The manifest is a version this build does not understand.
     UnsupportedVersion { found: u32, expected: u32 },
     /// The manifest declares too many of something.
-    TooMany { field: &'static str, count: usize, limit: usize },
+    TooMany {
+        field: &'static str,
+        count: usize,
+        limit: usize,
+    },
     /// The manifest names a credential that no auth surface binds and no credential
     /// spec declares.
     UnknownCredential { name: String },
@@ -259,12 +263,19 @@ impl std::fmt::Display for ManifestError {
                 formatter,
                 "the manifest is version {found}, and this build understands {expected}"
             ),
-            ManifestError::TooMany { field, count, limit } => write!(
+            ManifestError::TooMany {
+                field,
+                count,
+                limit,
+            } => write!(
                 formatter,
                 "the manifest declares {count} {field}, and the limit is {limit}"
             ),
             ManifestError::UnknownCredential { name } => {
-                write!(formatter, "the manifest names the unknown credential `{name}`")
+                write!(
+                    formatter,
+                    "the manifest names the unknown credential `{name}`"
+                )
             }
             ManifestError::UnboundCredential { name } => write!(
                 formatter,
@@ -283,7 +294,10 @@ impl std::fmt::Display for ManifestError {
                  any path of its host"
             ),
             ManifestError::UnknownRisk { tool, risk } => {
-                write!(formatter, "the tool `{tool}` names the unknown risk class `{risk}`")
+                write!(
+                    formatter,
+                    "the tool `{tool}` names the unknown risk class `{risk}`"
+                )
             }
             ManifestError::MalformedToolName { name } => {
                 write!(formatter, "`{name}` is not a usable tool name")
@@ -387,7 +401,8 @@ pub fn admit(manifest: &ExtensionManifest) -> Result<(), ManifestError> {
     // Every credential is bounded.
     for credential in &manifest.credentials {
         let name = credential.name.as_str().to_string();
-        if credential.audience.scheme.trim().is_empty() || credential.audience.host.trim().is_empty()
+        if credential.audience.scheme.trim().is_empty()
+            || credential.audience.host.trim().is_empty()
         {
             return Err(ManifestError::IncompleteAudience { name });
         }
@@ -405,7 +420,8 @@ mod tests {
     use crate::channel::ChannelSurface;
 
     fn manifest() -> ExtensionManifest {
-        let mut manifest = ExtensionManifest::new(ExtensionId::new("telegram"), Runtime::FirstParty);
+        let mut manifest =
+            ExtensionManifest::new(ExtensionId::new("telegram"), Runtime::FirstParty);
         manifest.tools.push(ToolDeclaration {
             name: "telegram.send".to_string(),
             description: "Send a message".to_string(),
@@ -500,7 +516,9 @@ mod tests {
     #[test]
     fn a_manifest_may_declare_several_surfaces_of_different_kinds() {
         let mut manifest = manifest();
-        manifest.channels.push(ChannelSurface::new("telegram.channel"));
+        manifest
+            .channels
+            .push(ChannelSurface::new("telegram.channel"));
         manifest.auth.push(AuthSurface {
             name: "telegram.login".to_string(),
             credential: CredentialName::new("telegram_bot_token"),

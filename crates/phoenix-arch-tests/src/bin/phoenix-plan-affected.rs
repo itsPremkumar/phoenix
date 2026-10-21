@@ -1,4 +1,4 @@
-﻿//! `phoenix-plan-affected`: decide which packages a change can break.
+//! `phoenix-plan-affected`: decide which packages a change can break.
 //!
 //! The binary exists so a CI workflow can ask the question without reimplementing it in
 //! a shell script. It prints a JSON plan and exits non-zero when the plan is not
@@ -46,7 +46,10 @@ fn main() -> ExitCode {
     }
 
     let mut planner = affected::Planner::default();
-    let edges = match boundaries::workspace_edges(&repo_root().join("crates"), &repo_root().join("Cargo.toml")) {
+    let edges = match boundaries::workspace_edges(
+        &repo_root().join("crates"),
+        &repo_root().join("Cargo.toml"),
+    ) {
         Ok(edges) => edges,
         Err(error) => {
             eprintln!("could not read the workspace: {error}");

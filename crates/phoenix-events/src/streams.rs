@@ -23,7 +23,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::log::{EventCursor, RuntimeEvent, RuntimeEventKind};
+use crate::log::{EventCursor, RuntimeEvent};
 
 /// Who is consuming the stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,10 +161,7 @@ pub enum EventOutcome {
         lag: u64,
     },
     /// The consumer has to rebase.
-    Rebase {
-        from: EventCursor,
-        reason: String,
-    },
+    Rebase { from: EventCursor, reason: String },
 }
 
 /// Whether a consumer may see an event.
@@ -223,6 +220,7 @@ pub fn redact_for_stream(event: &RuntimeEvent) -> RuntimeEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log::RuntimeEventKind;
 
     fn event(cursor: u64, summary: &str) -> RuntimeEvent {
         RuntimeEvent {

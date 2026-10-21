@@ -24,16 +24,14 @@ pub struct SourceRule {
 
 /// The rules this repository enforces.
 pub fn rules() -> Vec<SourceRule> {
-    vec![
-        SourceRule {
-            file: "crates/phoenix-trust/src/trust.rs".to_string(),
-            forbidden: vec![
-                "impl<'de> Deserialize<'de> for EffectiveTrustClass".to_string(),
-                "Deserialize for EffectiveTrustClass".to_string(),
-            ],
-            because: "a trust class that can be deserialised can be forged by a manifest".to_string(),
-        },
-    ]
+    vec![SourceRule {
+        file: "crates/phoenix-trust/src/trust.rs".to_string(),
+        forbidden: vec![
+            "impl<'de> Deserialize<'de> for EffectiveTrustClass".to_string(),
+            "Deserialize for EffectiveTrustClass".to_string(),
+        ],
+        because: "a trust class that can be deserialised can be forged by a manifest".to_string(),
+    }]
 }
 
 /// The problems found in a file.
@@ -58,14 +56,12 @@ pub fn check_file(path: &Path, contents: &str) -> Vec<String> {
                 ));
             }
         }
-        for forbidden in &["Deserialize for EffectiveTrustClass"] {
-            if trimmed.contains(forbidden) {
-                problems.push(format!(
-                    "{}:{}: `EffectiveTrustClass` must not implement `Deserialize`",
-                    path.display(),
-                    number + 1
-                ));
-            }
+        if trimmed.contains("Deserialize for EffectiveTrustClass") {
+            problems.push(format!(
+                "{}:{}: `EffectiveTrustClass` must not implement `Deserialize`",
+                path.display(),
+                number + 1
+            ));
         }
     }
     problems

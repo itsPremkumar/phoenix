@@ -21,14 +21,7 @@ use chrono::Utc;
 /// These are matched case-insensitively as whole words. The list is deliberately narrow:
 /// it names the specific claims that would mislead somebody, not every past-tense verb.
 pub const CONFIRMATION_PHRASES: &[&str] = &[
-    "captured",
-    "recorded",
-    "tracked",
-    "noted",
-    "saved",
-    "logged",
-    "filed",
-    "added to",
+    "captured", "recorded", "tracked", "noted", "saved", "logged", "filed", "added to",
 ];
 
 /// An open claim: the agent intends to persist something, and has not yet.

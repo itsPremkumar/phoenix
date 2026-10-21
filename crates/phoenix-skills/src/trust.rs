@@ -98,14 +98,23 @@ mod tests {
     fn the_restrictive_policy_can_only_lower_trust() {
         let policy = SkillTrustPolicy::restrictive();
         assert_eq!(policy.trust_for(SkillSource::User), SkillTrust::Installed);
-        assert_eq!(policy.trust_for(SkillSource::Project), SkillTrust::Installed);
-        assert_eq!(policy.trust_for(SkillSource::Installed), SkillTrust::Installed);
+        assert_eq!(
+            policy.trust_for(SkillSource::Project),
+            SkillTrust::Installed
+        );
+        assert_eq!(
+            policy.trust_for(SkillSource::Installed),
+            SkillTrust::Installed
+        );
     }
 
     #[test]
     fn the_standard_policy_leaves_origins_alone() {
         let policy = SkillTrustPolicy::standard();
         assert_eq!(policy.trust_for(SkillSource::User), SkillTrust::Trusted);
-        assert_eq!(policy.trust_for(SkillSource::Installed), SkillTrust::Installed);
+        assert_eq!(
+            policy.trust_for(SkillSource::Installed),
+            SkillTrust::Installed
+        );
     }
 }

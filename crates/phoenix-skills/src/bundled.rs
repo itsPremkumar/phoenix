@@ -15,14 +15,8 @@ use crate::{Skill, SkillError, SkillSource};
 
 /// The bundled skill catalogue: `(name, manifest text)`.
 const BUNDLED: &[(&str, &str)] = &[
-    (
-        "coding",
-        include_str!("../../../skills/coding/SKILL.md"),
-    ),
-    (
-        "commit",
-        include_str!("../../../skills/commit/SKILL.md"),
-    ),
+    ("coding", include_str!("../../../skills/coding/SKILL.md")),
+    ("commit", include_str!("../../../skills/commit/SKILL.md")),
     (
         "commitment-digest",
         include_str!("../../../skills/commitment-digest/SKILL.md"),
@@ -124,10 +118,7 @@ pub fn is_bundled_path(path: &std::path::Path) -> bool {
 
 /// The parse helper used by both the filesystem loader and the bundled catalogue.
 #[cfg(test)]
-pub(crate) fn parse_bundled_manifest(
-    manifest: &str,
-    name: &str,
-) -> Result<Skill, SkillError> {
+pub(crate) fn parse_bundled_manifest(manifest: &str, name: &str) -> Result<Skill, SkillError> {
     crate::parse_skill_contents(
         manifest,
         Some(name),
@@ -154,7 +145,11 @@ mod tests {
     #[test]
     fn every_bundled_skill_has_a_description_and_activation_criteria() {
         for skill in bundled_skills() {
-            assert!(!skill.description.is_empty(), "{} has no description", skill.name);
+            assert!(
+                !skill.description.is_empty(),
+                "{} has no description",
+                skill.name
+            );
             assert!(
                 !skill.activation.keywords.is_empty(),
                 "{} has no activation keywords",
@@ -190,6 +185,8 @@ mod tests {
     #[test]
     fn a_bundled_path_is_recognised() {
         assert!(is_bundled_path(&bundled_path("coding")));
-        assert!(!is_bundled_path(std::path::Path::new("/tmp/coding/SKILL.md")));
+        assert!(!is_bundled_path(std::path::Path::new(
+            "/tmp/coding/SKILL.md"
+        )));
     }
 }

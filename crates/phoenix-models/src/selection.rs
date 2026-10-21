@@ -171,7 +171,8 @@ mod tests {
         let policy = ModelSelectionPolicy::unrestricted();
         assert!(policy.allows("anything"));
         assert_eq!(
-            policy.resolve(Some(&UserModelPreference::new("u", "anything")))
+            policy
+                .resolve(Some(&UserModelPreference::new("u", "anything")))
                 .unwrap(),
             Some("anything")
         );

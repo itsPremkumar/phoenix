@@ -221,7 +221,10 @@ mod tests {
     #[test]
     fn an_unclassified_capability_is_external() {
         let policy = HostTrustPolicy::new();
-        assert_eq!(policy.effective("never-heard-of-it"), EffectiveTrustClass::External);
+        assert_eq!(
+            policy.effective("never-heard-of-it"),
+            EffectiveTrustClass::External
+        );
     }
 
     #[test]
@@ -253,7 +256,10 @@ mod tests {
             EffectiveTrustClass::FirstParty,
             PolicySource::BundledEntry,
         );
-        assert_eq!(policy.effective("shell_exec"), EffectiveTrustClass::FirstParty);
+        assert_eq!(
+            policy.effective("shell_exec"),
+            EffectiveTrustClass::FirstParty
+        );
 
         let mut staged = StagedPolicy::default();
         staged.stage(
@@ -263,7 +269,10 @@ mod tests {
         );
         staged.commit(&mut policy, &bus);
 
-        assert_eq!(policy.effective("shell_exec"), EffectiveTrustClass::External);
+        assert_eq!(
+            policy.effective("shell_exec"),
+            EffectiveTrustClass::External
+        );
         let changes = bus.changes();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].previous, EffectiveTrustClass::FirstParty);

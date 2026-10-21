@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 
 pub mod service;
 pub use service::{
-    render_tree, Embedder, MemoryContext, MemoryItem, MemoryKind, MemoryService,
-    MemoryTreeNode, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
+    render_tree, Embedder, MemoryContext, MemoryItem, MemoryKind, MemoryService, MemoryTreeNode,
+    PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
 };
 
 /// Errors raised by the memory subsystem.
@@ -283,7 +283,11 @@ mod tests {
 
         let tree = s.tree(None, 3, 100).await.unwrap();
         assert_eq!(tree.count, 3);
-        let scopes: Vec<&str> = tree.children.iter().map(|node| node.label.as_str()).collect();
+        let scopes: Vec<&str> = tree
+            .children
+            .iter()
+            .map(|node| node.label.as_str())
+            .collect();
         assert!(scopes.contains(&"workspace"));
         assert!(scopes.contains(&"private"));
 

@@ -200,12 +200,7 @@ fn collect(
 ) -> Result<(), String> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
-        Err(error) => {
-            return Err(format!(
-                "cannot read {}: {error}",
-                directory.display()
-            ))
-        }
+        Err(error) => return Err(format!("cannot read {}: {error}", directory.display())),
     };
     let mut directories = Vec::new();
     for entry in entries.flatten() {
@@ -262,13 +257,7 @@ fn collect(
     }
     for directory in directories {
         collect(
-            root,
-            &directory,
-            query_text,
-            kind,
-            limits,
-            symbols,
-            files_read,
+            root, &directory, query_text, kind, limits, symbols, files_read,
         )?;
         if *files_read >= limits.max_files || symbols.len() >= limits.max_symbols {
             return Ok(());
@@ -327,7 +316,11 @@ pub fn extract(content: &str, path: &str) -> Vec<Symbol> {
 /// The one-line documentation of a declaration, if the line before it carries one.
 fn doc_comment(trimmed: &str, language: Language) -> Option<String> {
     let text = match language {
-        Language::Python => trimmed.strip_prefix("\"\"\"")?.trim_matches('"').trim().to_string(),
+        Language::Python => trimmed
+            .strip_prefix("\"\"\"")?
+            .trim_matches('"')
+            .trim()
+            .to_string(),
         _ => trimmed
             .strip_prefix("///")
             .or_else(|| trimmed.strip_prefix("//!"))?

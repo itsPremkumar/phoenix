@@ -215,10 +215,8 @@ mod tests {
             parsed.requirement("memory_write", Origin::Product),
             GateRequirement::Ask
         );
-        assert!(
-            parsed
-                .requirement("memory_write", Origin::LoopRun)
-                .is_forbidden()
-        );
+        assert!(parsed
+            .requirement("memory_write", Origin::LoopRun)
+            .is_forbidden());
     }
 }

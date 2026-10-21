@@ -27,7 +27,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/automations", get(list).post(create))
         .route("/api/automations/runs", get(recent_runs))
-        .route("/api/automations/{id}", get(show).patch(update).delete(remove))
+        .route(
+            "/api/automations/{id}",
+            get(show).patch(update).delete(remove),
+        )
         .route("/api/automations/{id}/runs", get(runs))
         .route("/api/automations/{id}/run", post(run_now))
         .route("/api/automations/{id}/enable", post(enable))
@@ -114,8 +117,8 @@ pub struct UpdateBody {
 }
 
 fn parse_schedule(value: &Value) -> Result<Schedule, String> {
-    let schedule: Schedule =
-        serde_json::from_value(value.clone()).map_err(|error| format!("invalid schedule: {error}"))?;
+    let schedule: Schedule = serde_json::from_value(value.clone())
+        .map_err(|error| format!("invalid schedule: {error}"))?;
     schedule.validate().map_err(|error| error.to_string())?;
     Ok(schedule)
 }
@@ -141,7 +144,9 @@ fn parse_delivery(value: Option<&str>) -> Result<DeliveryMode, String> {
     match value.map(str::trim).filter(|value| !value.is_empty()) {
         None | Some("none") => Ok(DeliveryMode::None),
         Some("webhook") => Ok(DeliveryMode::Webhook),
-        Some(other) => Err(format!("unknown delivery mode `{other}`; use none or webhook")),
+        Some(other) => Err(format!(
+            "unknown delivery mode `{other}`; use none or webhook"
+        )),
     }
 }
 
