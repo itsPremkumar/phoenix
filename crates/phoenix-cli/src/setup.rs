@@ -203,9 +203,6 @@ pub async fn sandbox_policy_with_proxy(
     Ok((policy, Vec::new()))
 }
 
-<<<<<<< HEAD
-/// Load the enabled declarative packages from the plugin registry.
-=======
 /// The allow and deny lists the network proxy enforces.
 ///
 /// The configured hosts and the execpolicy's `network_rule` entries are merged. A
@@ -258,8 +255,7 @@ pub(crate) fn merge_network_hosts(
     (allowed, denied)
 }
 
-/// Build the guardian's approval reviewer when the operator enabled it.
->>>>>>> 0646cbebf0925613c153ab5f3d6c7aae57982d00
+/// Load the enabled declarative packages from the plugin registry.
 ///
 /// A package that the operator enabled is returned with the activation it was given: the
 /// grants recorded when it was enabled, and nothing more.
@@ -303,7 +299,8 @@ fn load_registry_packages() -> Vec<(
     loaded
 }
 
-/// Build the guardian's approval reviewer when the operator enabled it.///
+/// Build the guardian's approval reviewer when the operator enabled it.
+///
 /// The reviewer decides approval requests before they reach an operator, exactly like the
 /// upstream guardian: an approved call runs, a rejected call is denied, and a reviewer that
 /// cannot answer denies. The decision is fail-closed.
