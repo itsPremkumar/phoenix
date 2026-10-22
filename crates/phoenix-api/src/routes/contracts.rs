@@ -28,8 +28,10 @@ pub fn router() -> Router<AppState> {
             "/api/goals/{goal_id}/contract",
             get(goal_contract).post(set_goal_contract),
         )
-        .route("/api/jobs", get(list_jobs).post(create_job))
-        .route("/api/jobs/{job_id}", patch(update_job))
+        // The scheduler's own jobs are at `/api/jobs`; these are the tracked jobs of the
+        // long-running work a run hands off, which is a different thing.
+        .route("/api/work-jobs", get(list_jobs).post(create_job))
+        .route("/api/work-jobs/{job_id}", patch(update_job))
         .route(
             "/api/runs/{run_id}/deliveries",
             get(list_deliveries).post(record_delivery),

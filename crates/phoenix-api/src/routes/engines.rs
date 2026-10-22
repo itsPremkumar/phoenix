@@ -25,7 +25,9 @@ pub fn router() -> Router<AppState> {
             post(record_procedure_verdict),
         )
         .route("/api/memory/utility", get(list_utility).post(record_utility))
-        .route("/api/memory/health", get(extraction_health))
+        // The memory system's own health is at `/api/memory/health`; this is the health of
+        // the automatic capture, which is a different thing.
+        .route("/api/memory/extraction-health", get(extraction_health))
         .route("/api/memory/beliefs", post(check_beliefs))
 }
 
