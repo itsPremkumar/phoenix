@@ -101,7 +101,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Goal contracts | IMPLEMENTED | POST /api/goals/{id}/contract writes the criteria a goal must meet and how each one is verified; GET /api/goals/{id}/contract reads them back with the integrity check. |
 | Goal integrity | IMPLEMENTED | The integrity check reads the contract and the task results and names the criteria that are backed by evidence, the ones that are not and the tasks that carry no result. Completing a goal reports the check instead of closing quietly. |
 | Group coordination | PARTIAL | The group surface exists; the coordination panel and activity view are not. |
-| Jobs | IMPLEMENTED | GET/POST /api/work-jobs and PATCH /api/work-jobs/{id} track the long-running work a run hands off, independently of the run itself. |
+| Jobs | IMPLEMENTED | GET/POST /api/contracts/jobs and PATCH /api/contracts/jobs/{id} track the long-running work a run hands off, independently of the run itself. `/api/jobs` is the separate scheduled-job surface (`phoenix jobs`). |
 | Features | IMPLEMENTED | `phoenix features` reports the configuration-driven capability state. |
 | Predictive RSI | IMPLEMENTED | GET /api/intelligence/forecast gives the advisory probability that the next run succeeds, read from the runs that finished. GET /api/intelligence/calibration reports the Brier score, the calibration error and the coverage of the forecasts that were recorded and checked. |
 | Capabilities | IMPLEMENTED | The capability mesh (`routes/capability_mesh.rs`, `phoenix-storage/src/capability.rs`) records evidence-backed capabilities. |

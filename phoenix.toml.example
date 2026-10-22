@@ -213,6 +213,13 @@ base_url = "https://api.openai.com/v1"
 # Credentials accept env:NAME, $NAME, file:/path, phoenix-auth:PROVIDER (from
 # `phoenix login --provider NAME`) or a literal value.
 api_key = "env:OPENAI_API_KEY"
+# Transient provider failures are retried with bounded exponential backoff. A provider
+# `retry-after` hint is honoured instead of the computed delay; jitter spreads retries from
+# concurrent processes. Set max_retries = 0 to disable retries entirely.
+# max_retries = 2
+# retry_base_delay_ms = 250
+# retry_max_delay_ms = 30000
+# retry_jitter = true
 
 # A provider profile supplies the base URL and the wire protocol, so a provider entry can
 # be three lines. A profile is a *default*: an explicit `base_url`, `kind` or `wire_api`
@@ -417,6 +424,15 @@ shell_allowlist = []
 
 [agent]
 max_steps = 6
+# A single model request (including a streamed response) must finish within this many
+# seconds; the run fails with a timeout instead of hanging.
+# request_timeout_seconds = 120
+# Stop the run after this many tool calls in a row return an error. A successful call
+# resets the count; 0 disables the guard.
+# max_consecutive_tool_errors = 3
+# Refuse a request that needs a capability the model has not verified, instead of trying it.
+# The default (false) allows unverified capabilities and relies on the provider to reject.
+# strict_capabilities = false
 # Full compaction happens once the thread passes this many messages; the older turns are
 # replaced by a model-written summary (with a deterministic fallback).
 # compaction_threshold = 120
@@ -472,6 +488,12 @@ display_name = "Default chat model"
 context_window = 128000
 max_output_tokens = 16384
 tags = ["chat"]
+# Ordered fallback model ids. Phoenix never picks an alternate model on its own: only the
+# ids listed here are tried, and every switch is logged and emitted as a run event.
+# fallbacks = ["fast-chat"]
+# "disabled" (default) never falls back. "configured" permits the list above. Leaving this
+# unset infers "configured" when fallbacks is non-empty, preserving older configurations.
+# fallback_mode = "disabled"
 
 
 # The automation scheduler. It runs inside the Phoenix process, so the schedules fire only

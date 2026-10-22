@@ -18,7 +18,7 @@ pub mod vision;
 pub mod web_extract;
 pub mod web_search;
 pub use lifecycle::{
-    ApprovalState, InvocationContext, ToolCallResult, ToolInvocation, ToolOutcome,
+    ApprovalState, InvocationContext, Origin, ToolCallResult, ToolInvocation, ToolOutcome,
 };
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
 pub use tool_search::{ToolSearchConfig, ToolSearchMode, ToolSearchPlan};
@@ -32,7 +32,7 @@ use std::{
 use phoenix_apply_patch::{AppliedChange, AppliedPatch, PatchFs};
 use phoenix_core::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSpec};
 use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest};
-use phoenix_security::{PathJail, PermissionPolicy, PolicyAction, Rule};
+use phoenix_security::{CopyLimits, PathJail, PermissionPolicy, PolicyAction, Rule};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -114,6 +114,20 @@ pub struct ToolPolicyConfig {
     pub hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     pub memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The open claims of this run.
+    ///
+    /// A claim is opened before the agent says it will record something, and is resolved
+    /// by the write that satisfies it. While a claim is open, a confirmation phrase in the
+    /// agent's output is a lie the run can be stopped for.
+    pub claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
+    /// The trust dispatcher.
+    ///
+    /// The dispatcher folds the trust class and the per-origin gate matrix into a
+    /// decision. It is optional, so an operator who has not classified their
+    /// capabilities keeps the existing behaviour. Once it is present, an unclassified
+    /// capability is refused at every origin, because that is the fold the matrix
+    /// defines.
+    pub gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     pub store: Option<std::sync::Arc<phoenix_storage::Store>>,
@@ -474,6 +488,22 @@ pub fn shell_command_words(arguments: &Value) -> Option<Vec<String>> {
 }
 
 /// Whether a tool name belongs to the shell capability (allowlisted process execution).
+/// The fingerprint of one tool call.
+///
+/// A standing approval can be pinned to one exact call, so the fingerprint has to
+/// identify the call and not the capability. The arguments are hashed rather than
+/// stored, so the fingerprint can be recorded in a log without carrying the arguments
+/// with it.
+pub fn call_fingerprint(tool: &str, arguments: &Value) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(tool.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(serde_json::to_vec(arguments).unwrap_or_else(|_| b"<unserialisable>".to_vec()));
+    hex::encode(hasher.finalize())
+}
+
+/// Whether a tool is a shell tool.
 pub fn is_shell_tool(name: &str) -> bool {
     matches!(name, "shell_exec" | "exec_command" | "write_stdin")
 }
@@ -524,6 +554,10 @@ pub struct ToolRegistry {
     hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
     memory: Option<std::sync::Arc<phoenix_memory::MemoryService>>,
+    /// The open claims of this run.
+    claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
+    /// The trust dispatcher.
+    gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
@@ -605,6 +639,8 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            claims: config.claims.clone(),
+            gate: config.gate.clone(),
             store: config.store.clone(),
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
@@ -662,8 +698,8 @@ impl ToolRegistry {
             specs.push(
                 ToolSpec::new(
                     "skill",
-                    "Load the full instructions for a named skill from the configured skill directories. The system prompt lists available skills; pass the skill name from that index.",
-                    json!({"type":"object","properties":{"name":{"type":"string","description":"Skill name from the index"}},"required":["name"],"additionalProperties":false}),
+                    "Load the full instructions for a named skill, or search the catalogue when you are not sure which skill applies. The system prompt lists available skills; pass the skill name from that index, or a `query` to have the catalogue ranked against it.",
+                    json!({"type":"object","properties":{"name":{"type":"string","description":"Skill name from the index"},"query":{"type":"string","description":"Optional text to rank the catalogue against; returns the matching skills with their activation score and the reason each one matched"}},"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(5_000).with_max_output_bytes(64 * 1024).with_categories(&["skills"]).with_idempotent(true),
             );
@@ -736,6 +772,22 @@ impl ToolRegistry {
                     json!({"type":"object","properties":{"query":{"type":"string","description":"Search text"},"scope":{"type":"string","description":"Optional scope filter; omit to search every scope"},"type":{"type":"string","description":"Optional memory type filter, e.g. `semantic`, `episodic`, `procedural`, `preference`"},"limit":{"type":"integer","description":"Maximum entries to return; defaults to 5"}},"required":["query"],"additionalProperties":false}),
                     RiskLevel::ReadOnly,
                 ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["memory"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "memory_search",
+                    "Rank durable memories against a query and return them best-first with their relevance score. Use this when the question is 'what do we know about X'; use `memory_tree` when the question is 'what is in here at all'.",
+                    json!({"type":"object","properties":{"query":{"type":"string","description":"Search text"},"scope":{"type":"string","description":"Optional scope filter"},"kind":{"type":"string","description":"Optional memory kind filter: semantic, episodic, procedural or declarative"},"limit":{"type":"integer","description":"Maximum entries to return; defaults to 10, at most 50"}},"required":["query"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(10_000).with_max_output_bytes(24 * 1024).with_categories(&["memory"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "memory_tree",
+                    "Browse the durable memory store as a tree of scope, kind and tag, with the item count at every level. This is how you find what exists without knowing the words for it.",
+                    json!({"type":"object","properties":{"scope":{"type":"string","description":"Optional scope to root the tree at; omit for every scope"},"depth":{"type":"integer","description":"How many levels to render: 1 scope, 2 kinds, 3 tags, 4 items. Defaults to 3, at most 4"},"limit":{"type":"integer","description":"Maximum items to consider; defaults to 200, at most 1000"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                ).with_timeout_ms(10_000).with_max_output_bytes(24 * 1024).with_categories(&["memory"]).with_idempotent(true),
             );
             if !config.read_only {
                 specs.push(
@@ -861,6 +913,22 @@ impl ToolRegistry {
             );
             specs.push(
                 ToolSpec::new(
+                    "fs_mkdir",
+                    "Create a directory inside a configured workspace root, including any missing parents. An existing directory is accepted; a file at the path is rejected.",
+                    json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory path"}},"required":["path"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(10_000).with_max_output_bytes(4 * 1024).with_categories(&["workspace", "filesystem"]).with_idempotent(true),
+            );
+            specs.push(
+                ToolSpec::new(
+                    "fs_copy",
+                    "Copy one file or directory tree to a new destination inside a configured workspace root. The destination must not exist; symbolic links and hard-linked files are rejected. The copy is bounded to 10,000 entries, 64 MiB and 64 directory levels.",
+                    json!({"type":"object","properties":{"source":{"type":"string","description":"Workspace-relative source file or directory"},"destination":{"type":"string","description":"Workspace-relative new destination path"}},"required":["source","destination"],"additionalProperties":false}),
+                    RiskLevel::Mutating,
+                ).with_timeout_ms(30_000).with_max_output_bytes(8 * 1024).with_categories(&["workspace", "filesystem"]),
+            );
+            specs.push(
+                ToolSpec::new(
                     "apply_patch",
                     "Apply a patch block (`*** Begin Patch` ... `*** End Patch`) to workspace files. Supports `*** Add File:`, `*** Delete File:` and `*** Update File:` hunks with `@@` context blocks and an optional `*** Move to:` target. Paths are workspace-relative; application is sequential, so a failing hunk can leave earlier changes applied.",
                     json!({"type":"object","properties":{"patch":{"type":"string","description":"Full apply_patch text; at most 256 KiB"}},"required":["patch"],"additionalProperties":false}),
@@ -949,6 +1017,8 @@ impl ToolRegistry {
             mcp_servers: config.mcp_servers.clone(),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
+            claims: config.claims.clone(),
+            gate: config.gate.clone(),
             store: config.store.clone(),
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
@@ -985,7 +1055,7 @@ impl ToolRegistry {
     /// Register the tools exposed by the configured MCP servers.
     ///
     /// Each remote tool is exposed as `mcp.<server>.<tool>`. A server that cannot be started
-    /// or that does not answer is reported as a warning and skipped — a broken MCP server must
+    /// or that does not answer is reported as a warning and skipped â€” a broken MCP server must
     /// never take the whole tool catalog down.
     pub async fn register_mcp_tools(&mut self) -> Vec<String> {
         let mut warnings = Vec::new();
@@ -1117,7 +1187,7 @@ impl ToolRegistry {
             return Err("plugin tool must declare a non-empty owner ID".into());
         }
         if spec.name.is_empty() || spec.name.len() > 128 {
-            return Err("plugin tool name must be 1–128 bytes".into());
+            return Err("plugin tool name must be 1â€“128 bytes".into());
         }
         if self.specs.iter().any(|current| current.name == spec.name) {
             return Err(format!("tool `{}` is already registered", spec.name));
@@ -1155,7 +1225,7 @@ impl ToolRegistry {
     /// A tool that the policy would *ask* about is not advertised: an approval is a decision
     /// about a call the model has not made yet, and offering a capability the operator has not
     /// enabled would defeat the point of the opt-in. `request_permissions` is the one
-    /// exception — it is advertised *while asking*, because calling it is what triggers the
+    /// exception â€” it is advertised *while asking*, because calling it is what triggers the
     /// approval.
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut specs: Vec<ToolSpec> = self
@@ -1261,7 +1331,51 @@ impl ToolRegistry {
     /// matching `allow` rule can never widen them. Otherwise, when at least one rule matches the
     /// command the strictest matching decision replaces the risk heuristic; with no match the
     /// heuristic decision stands.
-    fn decision_for(&self, spec: &ToolSpec, arguments: &Value) -> ToolDecision {
+    /// Fold the trust gate into a policy decision.
+    ///
+    /// The strictest answer wins: a denial anywhere is a denial, and a request for
+    /// approval anywhere is a request for approval. The gate never *widens* a decision.
+    fn fold_gate(
+        &self,
+        base: ToolDecision,
+        spec: &ToolSpec,
+        arguments: &Value,
+        origin: crate::lifecycle::Origin,
+    ) -> ToolDecision {
+        let Some(dispatcher) = &self.gate else {
+            return base;
+        };
+        let fingerprint = call_fingerprint(&spec.name, arguments);
+        let gated = match dispatcher.decide(&spec.name, origin, &fingerprint, spec.risk) {
+            phoenix_trust::DispatchOutcome::Allow { .. } => return base,
+            phoenix_trust::DispatchOutcome::NeedsApproval { reason, .. } => {
+                ToolDecision::Ask { reason }
+            }
+            phoenix_trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
+        };
+        match (&base, &gated) {
+            (ToolDecision::Deny { reason }, _) => ToolDecision::Deny {
+                reason: reason.clone(),
+            },
+            (_, ToolDecision::Deny { reason }) => ToolDecision::Deny {
+                reason: reason.clone(),
+            },
+            (ToolDecision::Ask { reason }, _) => ToolDecision::Ask {
+                reason: reason.clone(),
+            },
+            (_, ToolDecision::Ask { reason }) => ToolDecision::Ask {
+                reason: reason.clone(),
+            },
+            (ToolDecision::Allow, ToolDecision::Allow) => ToolDecision::Allow,
+        }
+    }
+
+    fn decision_for(
+        &self,
+        spec: &ToolSpec,
+        arguments: &Value,
+        origin: crate::lifecycle::Origin,
+    ) -> ToolDecision {
         // The `tool_call` bridge is a pass-through, so it is decided by the tool it
         // dispatches to. Otherwise a destructive tool would look read-only to the policy
         // just because the model reached it through the discovery bridge.
@@ -1289,6 +1403,10 @@ impl ToolRegistry {
             }
         }
         let base = self.policy.evaluate(spec);
+        // The trust gate is folded in here rather than checked separately, so there is
+        // one decision per call and the strictest answer wins. A gate that runs beside
+        // the policy can disagree with it, and two disagreeing answers is one too many.
+        let base = self.fold_gate(base, spec, arguments, origin);
         if spec.name == "skill_manage"
             && self.skill_write_approval
             && arguments.get("action").and_then(Value::as_str) != Some("list")
@@ -1415,6 +1533,7 @@ impl ToolRegistry {
             cancellation,
             thread_id,
             run_id,
+            origin,
         } = invocation;
         let context = InvocationContext { thread_id, run_id };
         let Some(spec) = self.find_spec(&tool) else {
@@ -1429,7 +1548,7 @@ impl ToolRegistry {
                 result: ToolCallResult::Denied { reason },
             };
         };
-        let decision = self.decision_for(&spec, &arguments);
+        let decision = self.decision_for(&spec, &arguments, origin);
         // A human denial is terminal: it outranks the policy, current or future.
         if approval == ApprovalState::Denied {
             return ToolOutcome {
@@ -1567,6 +1686,8 @@ impl ToolRegistry {
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments, context).await,
+            "fs_mkdir" => self.execute_fs_mkdir(arguments).await,
+            "fs_copy" => self.execute_fs_copy(arguments).await,
             "apply_patch" => {
                 self.execute_apply_patch(arguments, patch_delta, context)
                     .await
@@ -1577,6 +1698,8 @@ impl ToolRegistry {
             "view_image" => self.execute_view_image(arguments).await,
             "update_plan" => self.execute_update_plan(arguments).await,
             "memory_read" => self.execute_memory_read(arguments).await,
+            "memory_search" => self.execute_memory_search(arguments).await,
+            "memory_tree" => self.execute_memory_tree(arguments).await,
             "session_search" => self.execute_session_search(arguments).await,
             "cronjob_manage" => self.execute_cronjob_manage(arguments).await,
             other if other.contains('.') && self.is_external_tool(other) => {
@@ -2019,10 +2142,11 @@ impl ToolRegistry {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
-        let name = match object.get("name").and_then(Value::as_str) {
-            Some(name) if !name.trim().is_empty() => name.trim(),
-            _ => return ToolOutput::error("`name` must be a non-empty string"),
-        };
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
         let roots: Vec<std::path::PathBuf> = self
             .jail
             .as_ref()
@@ -2037,7 +2161,53 @@ impl ToolRegistry {
         for root in &roots {
             skill_dirs.extend(phoenix_skills::default_skill_dirs(Some(root)));
         }
-        let skills = phoenix_skills::discover_skills(&skill_dirs);
+        let skills = phoenix_skills::discover_all(&skill_dirs);
+
+        // A query with no name ranks the catalogue. This is how the model finds the
+        // right skill when the index in the system prompt did not make it obvious.
+        if name.is_empty() {
+            let Some(query) = object.get("query").and_then(Value::as_str) else {
+                return ToolOutput::error("pass either `name` or `query`");
+            };
+            if query.trim().is_empty() {
+                return ToolOutput::error("`query` must be a non-empty string");
+            }
+            let candidates: Vec<(String, String, phoenix_skills::ActivationCriteria)> = skills
+                .iter()
+                .filter(|skill| skill.auto_activate)
+                .map(|skill| {
+                    (
+                        skill.name.clone(),
+                        skill.description.clone(),
+                        skill.activation.clone(),
+                    )
+                })
+                .collect();
+            let scored = phoenix_skills::select_activated(
+                &candidates,
+                query,
+                &phoenix_skills::ActivationStrategy::NameAndDescription,
+            );
+            if scored.is_empty() {
+                return ToolOutput::ok(
+                    "no skill matched. The full catalogue is in the system prompt index.",
+                );
+            }
+            let rendered: Vec<String> = scored
+                .iter()
+                .map(|score| {
+                    let reasons = if score.reasons.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" â€” {}", score.reasons.join("; "))
+                    };
+                    format!("- {} (score {}){reasons}", score.name, score.score)
+                })
+                .collect();
+            return ToolOutput::ok(rendered.join("\n"));
+        }
+        let name = name.to_string();
+        let name = name.as_str();
         match phoenix_skills::load_skill(&skills, name) {
             Ok(skill) => {
                 if !self.policy.read_only_mode {
@@ -2046,14 +2216,14 @@ impl ToolRegistry {
                     }
                 }
                 ToolOutput::ok(format!(
-                    "Skill: {}\nSource: {}\nPath: {}\n\n{}",
+                    "Skill: {}\nSource: {}\nTrust: {}\nPath: {}\n\n{}",
                     skill.name,
-                    match skill.source {
-                        phoenix_skills::SkillSource::User => "user",
-                        phoenix_skills::SkillSource::Project => "project",
-                    },
+                    skill.source.as_str(),
+                    skill.trust.as_str(),
                     skill.path.display(),
-                    skill.body
+                    // An installed skill's body is withheld: it arrived from outside the
+                    // operator's workspace and nobody has reviewed the instructions in it.
+                    skill.exposed_body()
                 ))
             }
             Err(error) => ToolOutput::error(error.to_string()),
@@ -2519,12 +2689,11 @@ impl ToolRegistry {
         let Some(models) = &self.models else {
             return ToolOutput::error("no model router is configured for this run");
         };
-        let completer: std::sync::Arc<dyn phoenix_research::Completer> = std::sync::Arc::new(
-            crate::deep_research::ModelCompleter::new(
+        let completer: std::sync::Arc<dyn phoenix_research::Completer> =
+            std::sync::Arc::new(crate::deep_research::ModelCompleter::new(
                 models.clone(),
                 self.mixture_models[0].clone(),
-            ),
-        );
+            ));
         let engine = phoenix_research::CouncilEngine::new(self.mixture_models.clone(), completer);
         let council = engine.run(question, evidence).await;
         let structured = council.to_json();
@@ -2968,7 +3137,7 @@ impl ToolRegistry {
         ToolOutput::ok(rendered.join("\n"))
     }
 
-    /// `cronjob_manage` — manage the jobs that run unattended.
+    /// `cronjob_manage` ΓÇö manage the jobs that run unattended.
     async fn execute_cronjob_manage(&self, arguments: &Value) -> ToolOutput {
         let Some(scheduler) = &self.scheduler else {
             return ToolOutput::error("the scheduler is not configured for this run");
@@ -2990,7 +3159,7 @@ impl ToolRegistry {
                     .iter()
                     .map(|job| {
                         format!(
-                            "- {} ({}): {} — next at {}",
+                            "- {} ({}): {} ΓÇö next at {}",
                             job.id, job.name, job.schedule, job.next_run_at
                         )
                     })
@@ -3106,7 +3275,7 @@ impl ToolRegistry {
         }
     }
 
-    /// `web_extract` — fetch a page and return its readable text.
+    /// `web_extract` ΓÇö fetch a page and return its readable text.
     async fn execute_web_extract(&self, arguments: &Value) -> ToolOutput {
         let Some(url) = arguments.get("url").and_then(Value::as_str) else {
             return ToolOutput::error("`url` is required");
@@ -3170,7 +3339,7 @@ impl ToolRegistry {
         output
     }
 
-    /// `session_search` — find the agent's own past conversations.
+    /// `session_search` ΓÇö find the agent's own past conversations.
     ///
     /// The mode is inferred from the arguments, and every shape returns real transcript
     /// rows. A search never invents a summary: a summary of a conversation that the model
@@ -3241,11 +3410,99 @@ impl ToolRegistry {
                 session
                     .title
                     .as_deref()
-                    .map(|title| format!(" — {title}"))
+                    .map(|title| format!(" ΓÇö {title}"))
                     .unwrap_or_default()
             ));
         }
         ToolOutput::ok(rendered.join("\n")).with_structured(structured)
+    }
+
+    /// Ranked memory search.
+    ///
+    /// `memory_read` answers "give me the entries that match these words". This answers
+    /// "what do we know about this, best first", with the score shown so the ordering is
+    /// checkable rather than a black box.
+    async fn execute_memory_search(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let query = match object.get("query").and_then(Value::as_str) {
+            Some(query) if !query.trim().is_empty() => query.trim().to_string(),
+            _ => return ToolOutput::error("`query` must be a non-empty string"),
+        };
+        let limit = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(10)
+            .clamp(1, 50) as usize;
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let scope = object.get("scope").and_then(Value::as_str);
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(|value| phoenix_memory::MemoryKind::parse(value));
+        // Over-fetch so the kind filter still has something to return.
+        let fetch = (limit * 4).clamp(limit, 200);
+        let hits = match memory.search(&query, scope, fetch).await {
+            Ok(hits) => hits,
+            Err(error) => return ToolOutput::error(format!("memory search failed: {error}")),
+        };
+        let mut rendered: Vec<String> = Vec::new();
+        for hit in hits {
+            if let Some(kind) = kind {
+                if hit.item.kind != kind {
+                    continue;
+                }
+            }
+            if rendered.len() >= limit {
+                break;
+            }
+            rendered.push(format!(
+                "- [{:.3}] [{}] (scope {}, kind {}, confidence {:.2}) {}",
+                hit.score,
+                hit.item.id,
+                hit.item.scope,
+                hit.item.kind.as_str(),
+                hit.item.confidence,
+                hit.item.content
+            ));
+        }
+        if rendered.is_empty() {
+            return ToolOutput::ok("no matching memories");
+        }
+        ToolOutput::ok(rendered.join("\n"))
+    }
+
+    /// The memory store as a tree.
+    async fn execute_memory_tree(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let depth = object
+            .get("depth")
+            .and_then(Value::as_u64)
+            .unwrap_or(3)
+            .clamp(1, 4) as usize;
+        let limit = object
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(200)
+            .clamp(1, 1000) as usize;
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let scope = object.get("scope").and_then(Value::as_str);
+        let tree = match memory.tree(scope, depth, limit).await {
+            Ok(tree) => tree,
+            Err(error) => return ToolOutput::error(format!("memory tree failed: {error}")),
+        };
+        if tree.children.is_empty() {
+            return ToolOutput::ok("the memory store is empty");
+        }
+        let rendered = phoenix_memory::render_tree(&tree, depth);
+        ToolOutput::ok(rendered.trim_end().to_string())
     }
 
     async fn execute_memory_write(&self, arguments: &Value) -> ToolOutput {
@@ -3319,6 +3576,8 @@ impl ToolRegistry {
             .clamped(),
             None => phoenix_memory::Affect::neutral(),
         };
+        // The content is moved into the request, so the claim ledger keeps a copy.
+        let written = content.clone();
         let request = phoenix_memory::MemoryWrite {
             memory_type: Some(memory_type),
             scope: Some(scope.clone()),
@@ -3332,11 +3591,18 @@ impl ToolRegistry {
             ..phoenix_memory::MemoryWrite::default()
         };
         match memory.write(request).await {
-            Ok(item) => ToolOutput::ok(format!(
-                "stored memory {} (type {}) in scope {scope}",
-                item.id,
-                item.memory_type.as_str()
-            )),
+            Ok(item) => {
+                // The write succeeded, so any claim it satisfies is now fulfilled. This is
+                // what makes "I've captured that" true rather than merely likely.
+                if let Some(claims) = &self.claims {
+                    claims.resolve_matching(&written);
+                }
+                ToolOutput::ok(format!(
+                    "stored memory {} (type {}) in scope {scope}",
+                    item.id,
+                    item.memory_type.as_str()
+                ))
+            }
             Err(error) => ToolOutput::error(format!("cannot store the memory: {error}")),
         }
     }
@@ -3541,6 +3807,94 @@ impl ToolRegistry {
                 }))
             }
             Ok(Err(error)) => ToolOutput::error(format!("could not write file: {error}")),
+            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
+    async fn execute_fs_mkdir(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 1 || !object.contains_key("path") {
+            return ToolOutput::error("exactly `path` is required");
+        }
+        let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `path` is missing");
+        };
+        if path.trim().is_empty() || path.len() > 4096 {
+            return ToolOutput::error("`path` must be non-empty and at most 4096 bytes");
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let relative = jail.display_relative(Path::new(path));
+        let jail = jail.clone();
+        let path = path.to_string();
+        match tokio::task::spawn_blocking(move || jail.create_dir_all(path)).await {
+            Ok(Ok(created)) => {
+                let message = if created {
+                    format!("created directory {relative}")
+                } else {
+                    format!("directory {relative} already exists")
+                };
+                ToolOutput::ok(message)
+                    .with_structured(json!({"path": relative, "created": created}))
+            }
+            Ok(Err(error)) => ToolOutput::error(format!("could not create directory: {error}")),
+            Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
+        }
+    }
+
+    async fn execute_fs_copy(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        if object.len() != 2
+            || !object.contains_key("source")
+            || !object.contains_key("destination")
+        {
+            return ToolOutput::error("exactly `source` and `destination` are required");
+        }
+        let Some(source) = arguments.get("source").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `source` is missing");
+        };
+        let Some(destination) = arguments.get("destination").and_then(Value::as_str) else {
+            return ToolOutput::error("required string argument `destination` is missing");
+        };
+        if source.trim().is_empty()
+            || source.len() > 4096
+            || destination.trim().is_empty()
+            || destination.len() > 4096
+        {
+            return ToolOutput::error(
+                "`source` and `destination` must be non-empty and at most 4096 bytes",
+            );
+        }
+        let Some(jail) = &self.jail else {
+            return ToolOutput::error("no workspace roots are configured");
+        };
+        let source_display = jail.display_relative(Path::new(source));
+        let destination_display = jail.display_relative(Path::new(destination));
+        let jail = jail.clone();
+        let source = source.to_string();
+        let destination = destination.to_string();
+        match tokio::task::spawn_blocking(move || {
+            jail.copy(source, destination, CopyLimits::default())
+        })
+        .await
+        {
+            Ok(Ok(report)) => ToolOutput::ok(format!(
+                "copied {source_display} to {destination_display} ({} files, {} directories, {} bytes)",
+                report.files, report.directories, report.bytes
+            ))
+            .with_structured(json!({
+                "source": source_display,
+                "destination": destination_display,
+                "files": report.files,
+                "directories": report.directories,
+                "bytes": report.bytes,
+            })),
+            Ok(Err(error)) => ToolOutput::error(format!("could not copy: {error}")),
             Err(error) => ToolOutput::error(format!("filesystem worker failed: {error}")),
         }
     }
@@ -4331,7 +4685,6 @@ async fn run_allowlisted_command(
     timeout: std::time::Duration,
     sandbox: Option<&SandboxRuntime>,
 ) -> ToolOutput {
-    let started = Instant::now();
     let (spawn_program, spawn_args, sandbox_env) = match sandbox {
         None => (program.to_string(), args.to_vec(), Vec::new()),
         Some(runtime) => match runtime.wrap(program, args) {
@@ -4342,14 +4695,7 @@ async fn run_allowlisted_command(
         },
     };
     let mut command = tokio::process::Command::new(&spawn_program);
-    command
-        .args(&spawn_args)
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .env_clear();
+    command.args(&spawn_args).current_dir(cwd).env_clear();
     for key in SHELL_ENV_ALLOWLIST {
         if let Ok(value) = std::env::var(key) {
             command.env(key, value);
@@ -4358,57 +4704,42 @@ async fn run_allowlisted_command(
     for (key, value) in &sandbox_env {
         command.env(key, value);
     }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => return ToolOutput::error(format!("could not start `{program}`: {error}")),
+    // The capture runner drains both streams, bounds each one, kills the whole process tree on
+    // timeout, and returns after a short drain grace instead of waiting forever for a
+    // backgrounded grandchild that inherited the pipes.
+    let captured = match phoenix_unified_exec::capture::run(
+        command,
+        timeout,
+        phoenix_unified_exec::capture::Limits::shared(output_limit),
+    )
+    .await
+    {
+        Ok(captured) => captured,
+        Err(error) => return ToolOutput::error(format!("could not run `{program}`: {error}")),
     };
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let per_stream_limit = output_limit / 2;
-    let stdout_sink = Arc::new(std::sync::Mutex::new((Vec::<u8>::new(), false)));
-    let stderr_sink = Arc::new(std::sync::Mutex::new((Vec::<u8>::new(), false)));
-    // Reading and waiting are one bounded operation: a hung process must not outlive `timeout`.
-    let outcome = {
-        let lifecycle = async {
-            let (_, _, status) = tokio::join!(
-                read_into(stdout.take(), per_stream_limit, Arc::clone(&stdout_sink)),
-                read_into(stderr.take(), per_stream_limit, Arc::clone(&stderr_sink)),
-                child.wait(),
-            );
-            status
-        };
-        tokio::time::timeout(timeout, lifecycle).await
-    };
-    let (stdout_bytes, stdout_truncated) = take_sink(&stdout_sink);
-    let (stderr_bytes, stderr_truncated) = take_sink(&stderr_sink);
-    let status = match outcome {
-        Ok(Ok(status)) => status,
-        Ok(Err(error)) => return ToolOutput::error(format!("`{program}` failed to run: {error}")),
-        Err(_) => {
-            let _ = child.kill().await;
-            let elapsed = started.elapsed().as_millis() as u64;
-            return ToolOutput::error(format!(
-                "`{program}` exceeded the {} ms timeout and was killed",
-                timeout.as_millis()
-            ))
-            .with_structured(json!({
-                "program": program,
-                "args": args,
-                "timed_out": true,
-                "duration_ms": elapsed,
-                "stdout": String::from_utf8_lossy(&stdout_bytes),
-                "stderr": String::from_utf8_lossy(&stderr_bytes),
-            }));
-        }
-    };
-    let truncated = stdout_truncated || stderr_truncated;
-    let exit_code = status.code();
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&stdout_bytes),
-        String::from_utf8_lossy(&stderr_bytes)
-    );
-    let denial = (!status.success())
+    let stdout = String::from_utf8_lossy(&captured.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&captured.stderr).into_owned();
+    let duration_ms = captured.duration.as_millis() as u64;
+    let truncated = captured.stdout_truncated || captured.stderr_truncated;
+    if captured.timed_out {
+        return ToolOutput::error(format!(
+            "`{program}` exceeded the {} ms timeout and was killed",
+            timeout.as_millis()
+        ))
+        .with_structured(json!({
+            "program": program,
+            "args": args,
+            "timed_out": true,
+            "duration_ms": duration_ms,
+            "stdout": stdout,
+            "stderr": stderr,
+            "truncated": truncated,
+        }));
+    }
+    let exit_code = captured.exit_code;
+    let success = captured.success();
+    let combined = format!("{stdout}\n{stderr}");
+    let denial = (!success)
         .then(|| phoenix_sandbox::classify_denial(&combined, exit_code))
         .flatten();
     let summary = format!(
@@ -4423,57 +4754,22 @@ async fn run_allowlisted_command(
         "args": args,
         "cwd": cwd.display().to_string(),
         "exit_code": exit_code,
-        "success": status.success(),
+        "success": success,
         "timed_out": false,
-        "stdout": String::from_utf8_lossy(&stdout_bytes),
-        "stderr": String::from_utf8_lossy(&stderr_bytes),
+        "stdout": stdout,
+        "stderr": stderr,
         "truncated": truncated,
-        "duration_ms": started.elapsed().as_millis() as u64,
+        "duration_ms": duration_ms,
         "sandbox_denied": denial.is_some(),
         "sandbox_denied_reason": denial.as_ref().map(|denial| denial.reason),
         "sandbox_backend": denial.as_ref().map(|denial| denial.backend),
     }));
-    if status.success() {
+    if success {
         output
     } else {
         let mut failed = output;
         failed.is_error = true;
         failed
-    }
-}
-
-type OutputSink = Arc<std::sync::Mutex<(Vec<u8>, bool)>>;
-
-fn take_sink(sink: &OutputSink) -> (Vec<u8>, bool) {
-    let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    std::mem::take(&mut *guard)
-}
-
-/// Read a stream into a bounded shared sink while draining it fully, so a chatty child cannot
-/// deadlock on a full pipe. Only the first `limit` bytes are retained.
-async fn read_into<R>(stream: Option<R>, limit: usize, sink: OutputSink)
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    use tokio::io::AsyncReadExt;
-    let Some(mut stream) = stream else {
-        return;
-    };
-    let mut buffer = [0u8; 8192];
-    loop {
-        match stream.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let mut guard = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let (kept, truncated) = &mut *guard;
-                if kept.len() < limit {
-                    let remaining = limit - kept.len();
-                    kept.extend_from_slice(&buffer[..read.min(remaining)]);
-                } else {
-                    *truncated = true;
-                }
-            }
-        }
     }
 }
 
@@ -5369,6 +5665,111 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_gate_refuses_a_capability_at_an_origin_it_forbids() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.txt"), "hello").unwrap();
+
+        // The gate classifies exactly one capability. Everything else is forbidden,
+        // because an unclassified capability folds to Forbidden.
+        let mut matrix = phoenix_trust::OriginGateMatrix::new();
+        matrix.set(
+            "fs_read",
+            Origin::LoopRun,
+            phoenix_trust::GateRequirement::Ungated,
+        );
+        let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
+            phoenix_trust::HostTrustPolicy::new(),
+            matrix,
+            phoenix_trust::CapabilityOverridePolicy::new(),
+            phoenix_trust::PersistentApprovalPolicy::new(),
+            phoenix_trust::AutoApproveSetting::default(),
+        ));
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            gate: Some(gate),
+            ..Default::default()
+        })
+        .unwrap();
+
+        // The interactive origin is classified, so the call runs.
+        let allowed = registry
+            .invoke(
+                ToolInvocation::new("c1", "fs_read", json!({"path": "note.txt"}))
+                    .with_origin(Origin::LoopRun),
+            )
+            .await;
+        assert!(
+            matches!(allowed.result, ToolCallResult::Output { .. }),
+            "the classified origin should be allowed, got {:?}",
+            allowed.result
+        );
+
+        // The automation origin is not classified, so the call is refused.
+        let refused = registry
+            .invoke(
+                ToolInvocation::new("c2", "fs_read", json!({"path": "note.txt"}))
+                    .with_origin(Origin::Automation),
+            )
+            .await;
+        assert!(
+            matches!(refused.result, ToolCallResult::Denied { .. }),
+            "an unclassified origin should be refused, got {:?}",
+            refused.result
+        );
+    }
+
+    #[tokio::test]
+    async fn the_gate_never_widens_a_policy_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut matrix = phoenix_trust::OriginGateMatrix::new();
+        matrix.set(
+            "fs_write",
+            Origin::LoopRun,
+            phoenix_trust::GateRequirement::Allow,
+        );
+        let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
+            phoenix_trust::HostTrustPolicy::new(),
+            matrix,
+            phoenix_trust::CapabilityOverridePolicy::new(),
+            phoenix_trust::PersistentApprovalPolicy::new(),
+            phoenix_trust::AutoApproveSetting::default(),
+        ));
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            // The policy refuses writes; the gate permits them. The stricter answer wins.
+            read_only: true,
+            gate: Some(gate),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let outcome = registry
+            .invoke(
+                ToolInvocation::new("c1", "fs_write", json!({"path": "out.txt", "content": "x"}))
+                    .with_origin(Origin::LoopRun),
+            )
+            .await;
+        assert!(
+            matches!(outcome.result, ToolCallResult::Denied { .. }),
+            "the gate must not widen a policy denial, got {:?}",
+            outcome.result
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_fingerprint_identifies_the_call_not_the_capability() {
+        let first = call_fingerprint("fs_read", &json!({"path": "a.txt"}));
+        let second = call_fingerprint("fs_read", &json!({"path": "b.txt"}));
+        let same = call_fingerprint("fs_read", &json!({"path": "a.txt"}));
+        assert_ne!(first, second);
+        assert_eq!(first, same);
+        assert_ne!(
+            first,
+            call_fingerprint("fs_write", &json!({"path": "a.txt"}))
+        );
+    }
+
+    #[tokio::test]
     async fn memory_tools_round_trip_a_stored_memory() {
         let dir = tempfile::tempdir().unwrap();
         let store =
@@ -5656,6 +6057,8 @@ mod tests {
                 "code_index",
                 "capability",
                 "fs_write",
+                "fs_mkdir",
+                "fs_copy",
                 "apply_patch"
             ]
         );
@@ -5805,6 +6208,66 @@ mod tests {
             )
             .await;
         assert!(extra.is_error);
+    }
+
+    #[tokio::test]
+    async fn workspace_tools_create_directories_and_copy_bounded_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::new(&[dir.path().to_path_buf()], false, &[]).unwrap();
+
+        let created = registry
+            .execute("fs_mkdir", &json!({"path":"source/nested"}))
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        assert_eq!(structured(&created)["created"], true);
+        assert!(dir.path().join("source/nested").is_dir());
+
+        let existing = registry
+            .execute("fs_mkdir", &json!({"path":"source/nested"}))
+            .await;
+        assert!(!existing.is_error, "{}", existing.content);
+        assert_eq!(structured(&existing)["created"], false);
+
+        let written = registry
+            .execute(
+                "fs_write",
+                &json!({"path":"source/nested/file.txt","content":"copied"}),
+            )
+            .await;
+        assert!(!written.is_error, "{}", written.content);
+
+        let copied = registry
+            .execute(
+                "fs_copy",
+                &json!({"source":"source","destination":"destination"}),
+            )
+            .await;
+        assert!(!copied.is_error, "{}", copied.content);
+        let report = structured(&copied);
+        assert_eq!(report["files"], 1);
+        assert_eq!(report["directories"], 2);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("destination/nested/file.txt")).unwrap(),
+            "copied"
+        );
+
+        let clobber = registry
+            .execute(
+                "fs_copy",
+                &json!({"source":"source","destination":"destination"}),
+            )
+            .await;
+        assert!(clobber.is_error);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("destination/nested/file.txt")).unwrap(),
+            "copied"
+        );
+
+        let escape = registry
+            .execute("fs_copy", &json!({"source":"..","destination":"outside"}))
+            .await;
+        assert!(escape.is_error);
+        assert!(!dir.path().join("outside").exists());
     }
 
     #[tokio::test]
@@ -7319,6 +7782,7 @@ mod tests {
                 .find(|spec| spec.name == "tool_call")
                 .unwrap(),
             &json!({"name": "shell_exec", "arguments": {"program": "echo"}}),
+            crate::lifecycle::Origin::LoopRun,
         );
         assert!(matches!(decision, ToolDecision::Ask { .. }));
     }
@@ -7334,6 +7798,7 @@ mod tests {
                 .find(|spec| spec.name == "tool_call")
                 .unwrap(),
             &json!({"name": "fs_read", "arguments": {"path": "a.txt"}}),
+            crate::lifecycle::Origin::LoopRun,
         );
         assert!(matches!(decision, ToolDecision::Allow));
     }

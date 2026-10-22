@@ -940,6 +940,8 @@ pub struct MemoryPreferenceSetArgs {
 pub enum SkillsSubcommand {
     /// List managed skills, their usage, pin state and current content hash.
     List,
+    /// List the bundled office catalogue, with each skill's activation criteria.
+    Catalogue,
     /// List background learning proposals waiting for review.
     Pending,
     /// Apply one reviewed learning proposal.

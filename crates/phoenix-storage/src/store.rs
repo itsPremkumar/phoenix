@@ -204,6 +204,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0047_harness",
         include_str!("../../../migrations/0047_harness.sql"),
     ),
+    (
+        "0048_automation_execution_spec",
+        include_str!("../../../migrations/0048_automation_execution_spec.sql"),
+    ),
+    (
+        "0049_tool_permission_overrides",
+        include_str!("../../../migrations/0049_tool_permission_overrides.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -292,9 +300,11 @@ impl Pool {
             rows.filter_map(|r| r.ok()).collect()
         };
         let mut next_version: i64 = conn
-            .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         for (idx, (name, sql)) in MIGRATIONS.iter().enumerate() {
             if applied.contains(*name) {
@@ -1409,11 +1419,7 @@ impl Store {
     ///
     /// The class is stored next to the free-form message: the message says what happened,
     /// the class says what kind of thing it was. A run that did not fail has no class.
-    pub async fn set_run_failure_class(
-        &self,
-        id: RunId,
-        class: &str,
-    ) -> Result<bool> {
+    pub async fn set_run_failure_class(&self, id: RunId, class: &str) -> Result<bool> {
         if class.trim().is_empty() || class.len() > 64 {
             return Err(PhoenixError::Invalid(
                 "a failure class must be 1-64 bytes".into(),
@@ -4637,7 +4643,11 @@ mod tests {
         let mut unique = recorded.clone();
         unique.sort();
         unique.dedup();
-        assert_eq!(unique.len(), recorded.len(), "a migration was applied twice");
+        assert_eq!(
+            unique.len(),
+            recorded.len(),
+            "a migration was applied twice"
+        );
     }
 
     #[tokio::test]

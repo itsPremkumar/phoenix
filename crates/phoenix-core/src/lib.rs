@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod audit;
 pub mod budget;
+pub mod cost;
 pub mod error;
 pub mod event;
 pub mod failure;
@@ -31,11 +32,11 @@ pub use ids::{
     MessageId, RunId, SwarmId, TaskId, ThreadId,
 };
 pub use message::{ContentPart, Message, Role, ToolCall};
-pub use redact::redact;
 pub use model::{
-    Capabilities, CapabilitySource, CapabilityState, FinishReason, ModelDescriptor, Pricing,
-    ProviderKind, Usage,
+    Capabilities, CapabilitySource, CapabilityState, FallbackMode, FinishReason, ModelDescriptor,
+    Pricing, ProviderKind, Usage,
 };
+pub use redact::redact;
 pub use state::{GoalState, RunState, TaskState};
 pub use tool::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSource, ToolSpec};
 pub use workforce::{

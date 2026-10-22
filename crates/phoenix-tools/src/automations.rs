@@ -14,8 +14,8 @@ use std::sync::Arc;
 use phoenix_automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
-use phoenix_plugins::{PhoenixTool, PluginContext};
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
+use phoenix_plugins::{PhoenixTool, PluginContext};
 use serde_json::{json, Value};
 
 /// Linked extension: the persisted automation scheduler.
@@ -222,6 +222,7 @@ impl AutomationManageTool {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 owner_id: None,
+                spec: None,
             })
             .await
             .map_err(|error| error.to_string())?;
@@ -302,8 +303,8 @@ impl AutomationManageTool {
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        let seconds = parse_duration_seconds(raw)
-            .ok_or("`in` must be a duration such as 30m, 2h or 1d")?;
+        let seconds =
+            parse_duration_seconds(raw).ok_or("`in` must be a duration such as 30m, 2h or 1d")?;
         let job = self
             .service
             .propose_next_check(&current, seconds)
@@ -376,10 +377,7 @@ fn parse_schedule(arguments: &Value) -> Result<Schedule, String> {
                 .get("every_seconds")
                 .and_then(Value::as_i64)
                 .ok_or("every_seconds is required for an interval schedule")?;
-            Schedule::every(
-                chrono::Duration::seconds(seconds),
-                chrono::Utc::now(),
-            )
+            Schedule::every(chrono::Duration::seconds(seconds), chrono::Utc::now())
         }
         "at" => {
             let at = arguments

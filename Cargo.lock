@@ -1544,6 +1544,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "phoenix-trust",
  "serde",
  "serde_json",
  "sha2",
@@ -1562,6 +1563,19 @@ dependencies = [
 [[package]]
 name = "phoenix-apply-patch"
 version = "0.1.0"
+
+[[package]]
+name = "phoenix-arch-tests"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "walkdir",
+]
 
 [[package]]
 name = "phoenix-automations"
@@ -1632,6 +1646,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "phoenix-trust",
  "ratatui",
  "reqwest",
  "serde",
@@ -1699,6 +1714,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-events"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "phoenix-evolution"
 version = "0.1.0"
 dependencies = [
@@ -1723,6 +1749,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "phoenix-extensions"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1885,6 +1922,19 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "phoenix-office"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -2055,6 +2105,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "phoenix-core",
+ "rand",
  "regex",
  "serde",
  "serde_json",
@@ -2134,6 +2185,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hex",
  "phoenix-apply-patch",
  "phoenix-automations",
  "phoenix-checkpoint",
@@ -2145,6 +2197,7 @@ dependencies = [
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
+ "phoenix-office",
  "phoenix-plugins",
  "phoenix-python",
  "phoenix-research",
@@ -2153,6 +2206,7 @@ dependencies = [
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
+ "phoenix-trust",
  "phoenix-unified-exec",
  "regex",
  "reqwest",
@@ -2172,13 +2226,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-trust"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "phoenix-unified-exec"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "portable-pty",
  "rand",
  "tempfile",
  "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

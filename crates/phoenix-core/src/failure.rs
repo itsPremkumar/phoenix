@@ -203,7 +203,9 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
         PhoenixError::Invalid(_) => NodeFailureClass::InvalidInput,
         PhoenixError::NotFound { .. } => NodeFailureClass::NotFound,
         PhoenixError::Storage(_) => NodeFailureClass::StorageError,
-        PhoenixError::Provider { status, retryable, .. } => {
+        PhoenixError::Provider {
+            status, retryable, ..
+        } => {
             if *retryable {
                 NodeFailureClass::ProviderUnavailable
             } else if matches!(status, Some(401) | Some(403)) {
@@ -225,6 +227,7 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
             }
         }
         PhoenixError::ApprovalRequired { .. } => NodeFailureClass::ApprovalRequired,
+        PhoenixError::UnsupportedCapability { .. } => NodeFailureClass::InvalidInput,
         PhoenixError::Tool { .. } => NodeFailureClass::ToolFailed,
         PhoenixError::BudgetExhausted(_) => NodeFailureClass::BudgetExhausted,
         PhoenixError::Io(_) => NodeFailureClass::StorageError,
