@@ -142,6 +142,14 @@ pub struct EvolutionConfig {
     /// Off by default: private conversation history must not be used for optimization without
     /// an explicit authorization.
     pub allow_session_history: bool,
+
+    /// The bundle the run starts from, when it does not start from the live target.
+    ///
+    /// A run normally starts from the target's current body. Naming a bundle starts it
+    /// from that exact content instead, so a run can be repeated against a known
+    /// starting point.
+    #[serde(default)]
+    pub base_bundle_id: Option<String>,
 }
 
 impl Default for EvolutionConfig {
@@ -171,6 +179,7 @@ impl Default for EvolutionConfig {
             max_cost_micros: None,
             require_approval: true,
             allow_session_history: false,
+            base_bundle_id: None,
         }
     }
 }
@@ -275,6 +284,9 @@ impl From<&phoenix_config::EvolutionSettings> for EvolutionConfig {
             max_cost_micros: settings.max_cost_micros,
             require_approval: settings.require_approval,
             allow_session_history: settings.allow_session_history,
+            // The operator's file does not name a bundle; the run starts from the live
+            // target unless the caller names one itself.
+            base_bundle_id: None,
         }
     }
 }

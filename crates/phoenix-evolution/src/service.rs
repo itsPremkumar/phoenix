@@ -62,6 +62,11 @@ pub struct EvolutionService {
     /// The candidate source. When it is set, it replaces the provider-backed generator, which
     /// is how a dry run or a test supplies candidates without a model.
     generator: Option<Arc<dyn crate::generator::CandidateSource>>,
+    /// The bundle the run starts from, when it does not start from the live target.
+    ///
+    /// A run normally starts from the target's current body. A bundle names an exact
+    /// starting point, so a run can be repeated against the same content.
+    base_bundle: Option<crate::bundles::Bundle>,
 }
 
 impl EvolutionService {
@@ -76,7 +81,19 @@ impl EvolutionService {
             config,
             router,
             generator: None,
+            base_bundle: None,
         }
+    }
+
+    /// Start the run from a bundle instead of the target's current body.
+    pub fn with_base_bundle(mut self, bundle: crate::bundles::Bundle) -> Self {
+        self.base_bundle = Some(bundle);
+        self
+    }
+
+    /// The bundle the run starts from, when one was named.
+    pub fn base_bundle(&self) -> Option<&crate::bundles::Bundle> {
+        self.base_bundle.as_ref()
     }
 
     /// Replace the candidate source.
@@ -123,6 +140,16 @@ impl EvolutionService {
         self.config
             .validate()
             .map_err(|error| EvolutionError::Config(error.to_string()))?;
+        // A named bundle overrides the baseline: the run starts from that exact content.
+        let baseline: String = match &self.base_bundle {
+            Some(bundle) => bundle
+                .files
+                .first()
+                .map(|file| file.content.clone())
+                .unwrap_or_else(|| baseline.to_string()),
+            None => baseline.to_string(),
+        };
+        let baseline = baseline.as_str();
         let dataset: EvalDataset =
             build_dataset(&self.config, source, baseline, golden, generated)?;
         let config_json = serde_json::to_string(&self.config).unwrap_or_else(|_| "{}".to_string());
