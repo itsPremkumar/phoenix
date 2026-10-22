@@ -173,6 +173,46 @@ pub fn build_channel_manager(
             );
         }
     }
+    let discord = &config.channels.discord;
+    if discord.enabled {
+        if let Some(token) = discord.bot_token.as_ref() {
+            let adapter = phoenix_channels::discord_slack::DiscordAdapter::new(
+                token.expose(),
+                discord.allowed_chats.clone(),
+            );
+            manager.register(
+                std::sync::Arc::new(adapter),
+                phoenix_channels::ChannelConfig {
+                    enabled: true,
+                    allowed_users: discord.allowed_users.clone(),
+                    allowed_chats: discord.allowed_chats.clone(),
+                    respond_to: Some(discord.respond_to.clone()),
+                    rate_per_minute: None,
+                    rate_burst: None,
+                },
+            );
+        }
+    }
+    let slack = &config.channels.slack;
+    if slack.enabled {
+        if let Some(token) = slack.bot_token.as_ref() {
+            let adapter = phoenix_channels::discord_slack::SlackAdapter::new(
+                token.expose(),
+                slack.allowed_chats.clone(),
+            );
+            manager.register(
+                std::sync::Arc::new(adapter),
+                phoenix_channels::ChannelConfig {
+                    enabled: true,
+                    allowed_users: slack.allowed_users.clone(),
+                    allowed_chats: slack.allowed_chats.clone(),
+                    respond_to: Some(slack.respond_to.clone()),
+                    rate_per_minute: None,
+                    rate_burst: None,
+                },
+            );
+        }
+    }
     for (id, webhook) in &config.channels.webhook {
         if !webhook.enabled {
             continue;

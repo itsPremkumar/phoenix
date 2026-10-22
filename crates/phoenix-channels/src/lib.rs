@@ -24,6 +24,7 @@
 //!   queued, not interleaved into the running turn.
 
 pub mod adapters;
+pub mod discord_slack;
 pub mod governor;
 pub mod manager;
 pub mod telegram;

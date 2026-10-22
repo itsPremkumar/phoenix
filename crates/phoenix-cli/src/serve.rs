@@ -158,6 +158,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // browser would show, with the same tools, budget and approval rules.
     let channels = phoenix_api::build_channel_manager(store.clone(), &config);
     let channel_worker = if config.channels.telegram.enabled
+        || config.channels.discord.enabled
+        || config.channels.slack.enabled
         || config
             .channels
             .webhook

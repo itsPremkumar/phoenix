@@ -243,9 +243,57 @@ pub struct ChannelsConfig {
     /// The Telegram bot.
     #[serde(default)]
     pub telegram: TelegramChannelConfig,
+    /// The Discord bot.
+    #[serde(default)]
+    pub discord: DiscordChannelConfig,
+    /// The Slack bot.
+    #[serde(default)]
+    pub slack: SlackChannelConfig,
     /// The generic webhook channels, keyed by the operator's own channel name.
     #[serde(default)]
     pub webhook: BTreeMap<String, WebhookChannelConfig>,
+}
+
+/// The Discord channel settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscordChannelConfig {
+    /// Run the channel.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The bot token.
+    #[serde(default)]
+    pub bot_token: Option<phoenix_security::Secret>,
+    /// The channel ids to watch.
+    #[serde(default)]
+    pub allowed_chats: Vec<String>,
+    /// The user ids the bot answers.
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    /// When the bot answers.
+    #[serde(default = "default_respond_to")]
+    pub respond_to: String,
+}
+
+/// The Slack channel settings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelConfig {
+    /// Run the channel.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The bot token.
+    #[serde(default)]
+    pub bot_token: Option<phoenix_security::Secret>,
+    /// The conversation ids to watch.
+    #[serde(default)]
+    pub allowed_chats: Vec<String>,
+    /// The user ids the bot answers.
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    /// When the bot answers.
+    #[serde(default = "default_respond_to")]
+    pub respond_to: String,
 }
 
 /// The Telegram channel settings.
