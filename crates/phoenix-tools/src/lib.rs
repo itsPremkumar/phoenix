@@ -6194,24 +6194,47 @@ mod tests {
             other => panic!("expected output, got {other:?}"),
         }
 
-        let interrupted = registry
+        // The interrupt kills the child. The kill is observed asynchronously, so the session
+        // is polled until it reports the exit rather than sampled once: on a loaded machine
+        // the first sample can still show the session as running.
+        let mut interrupted = registry
             .invoke(ToolInvocation::new(
                 "call-3",
                 "write_stdin",
                 json!({"session_id": session_id, "chars": "\u{3}", "yield_time_ms": 250}),
             ))
             .await;
-        match &interrupted.result {
+        let mut report = match &interrupted.result {
             ToolCallResult::Output { output, .. } => {
                 assert!(!output.is_error, "{}", output.content);
-                let structured = structured(output);
-                assert!(
-                    structured["session_id"].is_null(),
-                    "the interrupted session no longer runs: {structured}"
-                );
+                structured(output)
             }
             other => panic!("expected output, got {other:?}"),
+        };
+        for _ in 0..20 {
+            if report["session_id"].is_null() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            interrupted = registry
+                .invoke(ToolInvocation::new(
+                    "call-3-poll",
+                    "write_stdin",
+                    json!({"session_id": session_id, "chars": "", "yield_time_ms": 250}),
+                ))
+                .await;
+            report = match &interrupted.result {
+                ToolCallResult::Output { output, .. } => {
+                    assert!(!output.is_error, "{}", output.content);
+                    structured(output)
+                }
+                other => panic!("expected output, got {other:?}"),
+            };
         }
+        assert!(
+            report["session_id"].is_null(),
+            "the interrupted session no longer runs: {report}"
+        );
 
         let unknown = registry
             .invoke(ToolInvocation::new(

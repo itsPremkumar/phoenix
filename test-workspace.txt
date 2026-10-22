@@ -1,0 +1,1960 @@
+"=== workspace attempt ===" 
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+warning: variable does not need to be mutable
+   --> crates\phoenix-mcp\src\server.rs:185:9
+    |
+185 |     let mut stdin = child.stdin.take().context("no stdin")?;
+    |         ----^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates\phoenix-mcp\src\server.rs:186:9
+    |
+186 |     let mut stdout = child.stdout.take().context("no stdout")?;
+    |         ----^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\phoenix-mcp\src\server.rs:198:23
+    |
+198 |     let (response_tx, mut response_rx) = oneshot::channel::<()>();
+    |                       ----^^^^^^^^^^^
+    |                       |
+    |                       help: remove this `mut`
+
+warning: unused import: `BufRead`
+ --> crates\phoenix-mcp\src\server.rs:9:15
+  |
+9 | use std::io::{BufRead, Write};
+  |               ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Write`
+ --> crates\phoenix-mcp\src\server.rs:9:24
+  |
+9 | use std::io::{BufRead, Write};
+  |                        ^^^^^
+
+warning: unused variable: `stdin`
+   --> crates\phoenix-mcp\src\server.rs:185:9
+    |
+185 |     let mut stdin = child.stdin.take().context("no stdin")?;
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_stdin`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `config`
+   --> crates\phoenix-mcp\src\lib.rs:603:18
+    |
+603 |         for (id, config) in configs.iter() {
+    |                  ^^^^^^ help: if this is intentional, prefix it with an underscore: `_config`
+
+warning: `phoenix-mcp` (lib) generated 7 warnings (run `cargo fix --lib -p phoenix-mcp` to apply 5 suggestions)
+warning: unused variable: `state`
+   --> crates\phoenix-storage\src\goals.rs:403:22
+    |
+403 |                 let (state, max_turns, turns_used) = conn
+    |                      ^^^^^ help: if this is intentional, prefix it with an underscore: `_state`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+   --> crates\phoenix-storage\src\goals.rs:280:9
+    |
+280 | /         tokio::task::spawn_blocking(move || {
+281 | |             pool.with_conn(|conn| {
+282 | |                 let now = chrono::Utc::now().to_rfc3339();
+283 | |                 conn.execute(
+...   |
+293 | |         .await
+294 | |         .map_err(|e| PhoenixError::Internal(e.to_string()))?;
+    | |____________________________________________________________^
+    |
+    = note: this `Result` may be an `Err` variant, which should be handled
+    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+    |
+280 |         let _ = tokio::task::spawn_blocking(move || {
+    |         +++++++
+
+warning: unused `Result` that must be used
+   --> crates\phoenix-storage\src\queue.rs:110:9
+    |
+110 | /         tokio::task::spawn_blocking(move || {
+111 | |             pool.with_conn(|connection| {
+112 | |                 connection
+113 | |                     .execute(
+...   |
+121 | |         .await
+122 | |         .map_err(|error| PhoenixError::Internal(error.to_string()))?;
+    | |____________________________________________________________________^
+    |
+    = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+    |
+110 |         let _ = tokio::task::spawn_blocking(move || {
+    |         +++++++
+
+warning: `phoenix-storage` (lib) generated 3 warnings (run `cargo fix --lib -p phoenix-storage` to apply 1 suggestion)
+warning: unused import: `std::sync::Arc`
+  --> crates\phoenix-scheduler\src\lib.rs:17:5
+   |
+17 | use std::sync::Arc;
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-scheduler` (lib) generated 1 warning (run `cargo fix --lib -p phoenix-scheduler` to apply 1 suggestion)
+warning: unused import: `sha2::Digest`
+  --> crates\phoenix-tools\src\utility.rs:13:5
+   |
+13 | use sha2::Digest as _;
+   |     ^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `image_model` is never read
+   --> crates\phoenix-tools\src\lib.rs:543:5
+    |
+505 | pub struct ToolRegistry {
+    |            ------------ field in this struct
+...
+543 |     image_model: Option<String>,
+    |     ^^^^^^^^^^^
+    |
+    = note: `ToolRegistry` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-tools` (lib) generated 2 warnings
+warning: unused variable: `heading`
+   --> crates\phoenix-learning\src\store.rs:267:9
+    |
+267 |     let heading = match target {
+    |         ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_heading`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-learning` (lib) generated 1 warning (run `cargo fix --lib -p phoenix-learning` to apply 1 suggestion)
+warning: unused variable: `run_id`
+    --> crates\phoenix-agent\src\lib.rs:1456:9
+     |
+1456 |         run_id: RunId,
+     |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_run_id`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `thread_id`
+    --> crates\phoenix-agent\src\lib.rs:1613:27
+     |
+1613 |     fn nudge_state(&self, thread_id: ThreadId, prior_turns: u64) -> phoenix_learning::NudgeState {
+     |                           ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_thread_id`
+
+warning: method `as_str` is never used
+  --> crates\phoenix-agent\src\lib.rs:96:8
+   |
+86 | impl DelegationMode {
+   | ------------------- method in this implementation
+...
+96 |     fn as_str(self) -> &'static str {
+   |        ^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `summarize_history` is never used
+    --> crates\phoenix-agent\src\lib.rs:3427:4
+     |
+3427 | fn summarize_history(messages: &[Message]) -> String {
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: field `group` is never read
+    --> crates\phoenix-agent\src\lib.rs:3566:5
+     |
+3562 | struct DelegationResult {
+     |        ---------------- field in this struct
+...
+3566 |     group: Option<String>,
+     |     ^^^^^
+     |
+     = note: `DelegationResult` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: `phoenix-agent` (lib) generated 5 warnings (run `cargo fix --lib -p phoenix-agent` to apply 2 suggestions)
+warning: unused import: `phoenix_storage::Store`
+  --> crates\phoenix-cli\src\acp.rs:18:5
+   |
+18 | use phoenix_storage::Store;
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Context`
+ --> crates\phoenix-cli\src\artifacts.rs:6:14
+  |
+6 | use anyhow::{Context, Result};
+  |              ^^^^^^^
+
+warning: unused variable: `args`
+   --> crates\phoenix-cli\src\exec.rs:178:23
+    |
+178 | fn reject_unsupported(args: &ExecArgs) -> Result<()> {
+    |                       ^^^^ help: if this is intentional, prefix it with an underscore: `_args`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `model`
+   --> crates\phoenix-cli\src\features.rs:192:25
+    |
+192 |             (true, Some(model)) => FeatureState::Enabled,
+    |                         ^^^^^ help: if this is intentional, prefix it with an underscore: `_model`
+
+warning: constant `STOP_REASON_MAX_TURNS` is never used
+  --> crates\phoenix-cli\src\acp.rs:26:7
+   |
+26 | const STOP_REASON_MAX_TURNS: &str = "max_turns";
+   |       ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `dynamic_tool_specs` is never used
+   --> crates\phoenix-cli\src\app_server.rs:611:12
+    |
+449 | impl AppServer {
+    | -------------- method in this implementation
+...
+611 |     pub fn dynamic_tool_specs(&self) -> Vec<phoenix_core::ToolSpec> {
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: struct `Notification` is never constructed
+  --> crates\phoenix-cli\src\app_server_client.rs:55:12
+   |
+55 | pub struct Notification {
+   |            ^^^^^^^^^^^^
+
+warning: methods `next_notification`, `send_user_turn`, and `interrupt` are never used
+   --> crates\phoenix-cli\src\app_server_client.rs:123:12
+    |
+ 70 | impl AppServerClient {
+    | -------------------- methods in this implementation
+...
+123 |     pub fn next_notification(&mut self) -> Result<Option<Notification>> {
+    |            ^^^^^^^^^^^^^^^^^
+...
+146 |     pub fn send_user_turn(&mut self, thread_id: &str, text: &str) -> Result<Value> {
+    |            ^^^^^^^^^^^^^^
+...
+154 |     pub fn interrupt(&mut self, thread_id: &str) -> Result<Value> {
+    |            ^^^^^^^^^
+
+warning: variant `NotApplicable` is never constructed
+  --> crates\phoenix-cli\src\features.rs:20:5
+   |
+12 | pub enum FeatureState {
+   |          ------------ variant in this enum
+...
+20 |     NotApplicable,
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `FeatureState` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: associated function `names` is never used
+   --> crates\phoenix-cli\src\tui.rs:138:12
+    |
+ 91 | impl Theme {
+    | ---------- associated function in this implementation
+...
+138 |     pub fn names() -> Vec<&'static str> {
+    |            ^^^^^
+
+warning: `phoenix-cli` (bin "phoenix" test) generated 10 warnings (run `cargo fix --bin "phoenix" -p phoenix-cli --tests` to apply 4 suggestions)
+warning: method `put` is never used
+   --> crates\phoenix-api\tests\workflows_and_projects.rs:103:14
+    |
+ 20 | impl Client {
+    | ----------- method in this implementation
+...
+103 |     async fn put(&self, path: &str, body: Value) -> axum::response::Response {
+    |              ^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-api` (test "workflows_and_projects") generated 1 warning
+warning: method `delete` is never used
+   --> crates\phoenix-api\tests\skills.rs:111:14
+    |
+ 19 | impl Client {
+    | ----------- method in this implementation
+...
+111 |     async fn delete(&self, path: &str) -> axum::response::Response {
+    |              ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-api` (test "skills") generated 1 warning
+warning: duplicated attribute
+    --> crates\phoenix-agent\src\lib.rs:7787:5
+     |
+7787 |     #[test]
+     |     ^^^^^^^
+     |
+     = note: `#[warn(duplicate_macro_attributes)]` on by default
+
+warning: `phoenix-agent` (lib test) generated 5 warnings (4 duplicates)
+warning: `phoenix-tools` (lib test) generated 2 warnings (2 duplicates)
+warning: `phoenix-learning` (lib test) generated 1 warning (1 duplicate)
+warning: `phoenix-scheduler` (lib test) generated 1 warning (1 duplicate)
+warning: unused variable: `index`
+   --> crates\phoenix-evals\src\compress.rs:224:19
+    |
+224 |             .map(|index| Turn::new("human", "x".repeat(500)))
+    |                   ^^^^^ help: if this is intentional, prefix it with an underscore: `_index`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-evals` (lib test) generated 1 warning (run `cargo fix --lib -p phoenix-evals --tests` to apply 1 suggestion)
+warning: `phoenix-storage` (lib test) generated 3 warnings (3 duplicates)
+   Compiling phoenix-identity v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-identity)
+   Compiling phoenix-security v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-security)
+   Compiling phoenix-sandbox v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-sandbox)
+   Compiling phoenix-plugins v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-plugins)
+warning: field `used` is never read
+   --> crates\phoenix-plugins\src\registry.rs:139:9
+    |
+135 |     struct Named {
+    |            ----- field in this struct
+...
+139 |         used: Mutex<usize>,
+    |         ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-plugins` (lib test) generated 1 warning
+   Compiling phoenix-mcp v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-mcp)
+warning: `phoenix-mcp` (lib test) generated 7 warnings (7 duplicates)
+   Compiling phoenix-pipeline v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-pipeline)
+   Compiling phoenix-gateway v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-gateway)
+   Compiling phoenix-environments v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-environments)
+   Compiling phoenix-a2a v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-a2a)
+   Compiling phoenix-core v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-core)
+    Finished `test` profile [unoptimized] target(s) in 3m 16s
+     Running unittests src\lib.rs (target\debug\deps\phoenix_a2a-690ca5b5aaaca777.exe)
+
+running 13 tests
+test tests::an_unknown_method_is_refused ... ok
+test tests::a_model_the_agent_does_not_offer_is_refused ... ok
+test tests::a_notification_produces_no_response ... ok
+test tests::a_prompt_to_an_unknown_session_is_refused ... ok
+test tests::cancelling_a_session_makes_it_idle_again ... ok
+test tests::a_mode_the_agent_does_not_offer_is_refused ... ok
+test tests::initialize_reports_the_protocol_version_and_the_capabilities ... ok
+test tests::a_well_formed_request_is_answered_with_the_same_id ... ok
+test tests::a_prompt_is_recorded_and_marks_the_session_running ... ok
+test tests::the_card_only_advertises_what_the_agent_does ... ok
+test tests::malformed_bytes_produce_a_parse_error ... ok
+test tests::a_session_is_created_and_listed ... ok
+test tests::a_second_prompt_to_a_running_session_is_refused ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_agent-7cb925ad895fc4f6.exe)
+
+running 101 tests
+test compaction::tests::the_deterministic_summary_of_nothing_is_empty ... ok
+test compaction::tests::a_short_conversation_needs_no_compaction ... ok
+test compaction::tests::the_summary_prompt_names_what_must_survive ... ok
+test approvals::tests::permission_requests_map_escalated_shell_to_the_escalation_key ... ok
+test compaction::tests::the_deterministic_summary_records_who_said_what ... ok
+test compaction::tests::a_long_line_is_cut ... ok
+test compaction::tests::the_plan_keeps_the_head_and_the_tail ... ok
+test compaction::tests::a_large_tool_result_is_pruned_without_a_model_call ... ok
+test compaction::tests::a_small_tool_result_is_kept ... ok
+test approvals::tests::shell_keys_cover_the_exact_command_and_escalation ... ok
+test compaction::tests::pruning_does_not_touch_the_prose ... ok
+test micro::tests::a_history_without_tool_results_needs_no_plan ... ok
+test approvals::tests::auto_review_answers_parse_strictly_from_json_and_fail_closed ... ok
+test context_files::tests::a_disabled_configuration_loads_nothing ... ok
+test context_files::tests::loads_nothing_when_there_are_no_context_files ... ok
+test micro::tests::a_pruned_result_keeps_its_call_pairing ... ok
+test micro::tests::a_small_result_is_kept ... ok
+test micro::tests::a_second_pass_is_a_no_op ... ok
+test approvals::tests::other_tools_key_on_their_exact_arguments ... ok
+test micro::tests::saved_bytes_are_net_of_the_marker ... ok
+test approvals::tests::grants_are_scoped_to_one_thread_and_never_empty_covered ... ok
+test personality::tests::a_neutral_name_resolves_to_no_overlay ... ok
+test micro::tests::prose_is_never_touched ... ok
+test approvals::tests::patch_keys_cover_every_file_and_move_target ... ok
+test personality::tests::a_user_defined_personality_may_be_new ... ok
+test micro::tests::the_marker_names_the_tool_and_the_size ... ok
+test micro::tests::the_newest_tool_results_are_protected ... ok
+test personality::tests::a_user_defined_personality_replaces_a_builtin ... ok
+test personality::tests::a_builtin_name_is_case_insensitive ... ok
+test personality::tests::a_builtin_name_resolves_to_its_overlay ... ok
+test personality::tests::every_builtin_has_a_description_and_an_overlay ... ok
+test context_files::tests::a_subdirectory_hint_ignores_a_file_above_the_working_root ... ok
+test personality::tests::an_unknown_name_is_an_error ... ok
+test context_files::tests::a_subdirectory_hint_is_loaded_from_the_working_root ... ok
+test personality::tests::the_catalogue_merges_the_operator_entries ... ok
+test tests::a_batch_is_rendered_in_groups_and_reports_failures ... ok
+test tests::a_batch_of_tasks_is_parsed_with_its_groups ... ok
+test tests::a_delegated_answer_is_checked_against_the_requested_schema ... ok
+test context_files::tests::loads_the_project_instructions ... ok
+test context_files::tests::a_hostile_project_file_is_refused ... ok
+test context_files::tests::the_render_fences_the_file_and_labels_it ... ok
+test context_files::tests::ordinary_documentation_is_not_refused ... ok
+test tests::an_unknown_argument_is_refused ... ok
+test tests::an_empty_batch_is_refused ... ok
+test tests::an_oversized_batch_is_refused ... ok
+test tests::a_single_delegation_is_parsed_into_one_task ... ok
+test tests::a_single_delegation_is_parsed_into_one_task ... ok
+test tests::an_answer_that_is_not_json_is_a_mismatch_not_a_crash ... ok
+test context_files::tests::an_oversized_file_is_cut_at_a_line_boundary ... ok
+test context_files::tests::a_reverse_shell_is_refused ... ok
+test tests::compaction_summary_is_bounded_and_deterministic ... ok
+test context_files::tests::the_total_budget_is_shared_across_files ... ok
+test tests::a_delegated_worktree_is_checked_out_at_head_beside_the_workspace ... ok
+test tests::context_fragments_describe_every_part_of_a_request ... ok
+test tests::background_review_stages_durable_memory_for_approval ... ok
+test tests::a_hostile_project_context_file_is_refused ... ok
+test tests::a_dropped_stream_cancels_without_writing_the_interrupted_turn_marker ... ok
+test tests::a_clarification_parks_the_run_and_the_answer_resumes_it ... ok
+test tests::mixing_the_single_and_the_batch_form_is_refused ... ok
+test tests::an_unknown_personality_is_reported_in_the_prompt ... ok
+test tests::cancelled_tool_call_records_the_aborted_output_and_stops_the_run ... ok
+test tests::auto_review_approves_bounded_calls_and_denies_with_a_visible_reason ... ok
+test tests::a_tool_call_is_recorded_in_the_side_effect_journal ... ok
+test tests::auto_review_session_grant_skips_the_next_review ... ok
+test tests::bot_can_propose_its_prompt_without_changing_the_active_profile ... ok
+test tests::delegated_specialist_runs_as_a_bounded_child_and_transfer_ends_parent_turn ... ok
+test tests::a_delegated_child_uses_the_configured_subagent_model ... ok
+test tests::approved_permission_request_grants_escalation_for_the_session ... ok
+test tests::run_turn_diff_dedupes_repeats_and_publishes_invalidation ... ok
+test tests::run_turn_diff_publishes_a_seeded_approved_delta_once ... ok
+test tests::a_slow_delegated_child_writes_heartbeats ... ok
+test tests::delegated_subagent_returns_its_result_to_the_parent_agent ... ok
+test tests::delegated_usage_is_charged_to_parent_tree_budget ... ok
+test tests::missing_default_model_does_not_store_a_partial_user_turn ... ok
+test tests::streamed_tool_arguments_are_reassembled_before_json_validation ... ok
+test tests::persisted_cancel_request_interrupts_provider_and_finishes_run_cancelled ... ok
+test tests::escalation_requests_park_even_when_policy_allows_the_command ... ok
+test tests::model_runtime_can_spawn_then_collect_a_specialist_without_blocking_the_spawn_call ... ok
+test tests::relevant_scoped_memory_is_injected_as_untrusted_attributed_context ... ok
+test tests::rejects_empty_message_before_writing_to_storage ... ok
+test tests::multi_call_batches_run_safe_calls_and_defer_the_rest_when_one_parks ... ok
+test tests::policy_denied_tool_call_is_recorded_as_denied ... ok
+test tests::executes_scoped_read_tool_and_persists_a_completed_turn ... ok
+test tests::privileged_plugin_call_parks_and_resumes_exactly_once_after_approval ... ok
+test tests::patched_turn_persists_accumulated_turn_diff_events ... ok
+test tests::recursive_delegation_persists_grandchild_and_stops_at_configured_depth ... ok
+test tests::scheduler_owned_tasks_never_park_approval_required_shell_calls ... ok
+test tests::session_scoped_decision_covers_the_same_call_for_the_rest_of_the_session ... ok
+test tests::spawned_subagent_can_be_listed_and_its_persisted_result_collected ... ok
+test tests::step_budget_limits_model_calls_even_when_tools_are_requested ... ok
+test tests::turn_without_patch_calls_persists_no_turn_diff_event ... ok
+test tests::token_budget_stops_before_the_next_model_call_and_is_journaled ... ok
+test tests::the_system_prompt_prefix_is_byte_stable_across_steps ... ok
+test tests::workforce_tools_use_the_runtime_bot_identity_instead_of_model_arguments ... ok
+test tests::streamed_turn_forwards_real_deltas_and_persists_the_final_message ... ok
+test tests::the_personality_overlay_reaches_the_prompt ... ok
+test tests::streamed_turn_stages_durable_memory_for_approval ... ok
+test tests::the_project_context_file_reaches_the_prompt_as_quoted_data ... ok
+test tests::the_unified_delegate_task_selects_a_specialist_by_name ... ok
+test tests::streaming_runs_forward_tool_call_lifecycle_events ... ok
+test tests::streaming_turn_forwards_turn_diffs ... ok
+
+test result: ok. 101 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 78.59s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_api-8206da05209fa16c.exe)
+
+running 36 tests
+test ownership::tests::collection_paths_have_no_single_target ... ok
+test ownership::tests::operation_paths_are_not_treated_as_resource_ids ... ok
+test ownership::tests::task_paths_resolve_to_the_task_family ... ok
+test ownership::tests::goal_paths_resolve_to_the_goal_family ... ok
+test ownership::tests::thread_paths_resolve_to_the_thread_family ... ok
+test auth::tests::registration_is_disabled_by_default ... ok
+test auth::tests::setup_state_transitions_from_uninitialized ... ok
+test auth::tests::revoked_token_no_longer_resolves ... ok
+test auth::tests::personal_access_token_resolves_to_its_owner ... ok
+test auth::tests::login_rejects_a_wrong_password ... ok
+test auth::tests::registered_account_is_a_viewer_until_promoted ... ok
+test auth::tests::logout_revokes_the_session ... ok
+test auth::tests::login_returns_a_usable_session_token ... ok
+test auth::tests::password_change_requires_the_current_password ... ok
+test tests::child_run_roster_includes_latest_persisted_progress ... ok
+test tests::configured_bearer_token_protects_api_and_rejects_invalid_credentials ... ok
+test tests::approval_api_lists_redacted_requests_and_records_operator_decisions ... ok
+test tests::bot_messaging_routes_deliver_inbox_ack_and_refuse_unknown_recipients ... ok
+test tests::flow_plan_compiles_and_persists_through_existing_goal_plan_gates ... ok
+test tests::generated_swarm_plan_uses_model_and_persists_only_validated_dag ... ok
+test tests::bot_routes_lifecycle_state_and_kill_switch ... ok
+test tests::goal_and_task_api_persists_and_validates_state_changes ... ok
+test tests::memory_api_creates_searches_and_deletes_workspace_memories ... ok
+test tests::plugin_status_endpoint_reports_the_startup_snapshot ... ok
+test tests::specialist_catalog_and_task_role_use_allowlisted_focus_profiles ... ok
+test tests::run_event_stream_replays_after_cursor_and_rejects_future_cursor ... ok
+test tests::run_api_lists_active_runs_and_persists_cancel_requests ... ok
+test tests::sse_endpoint_emits_provider_deltas_and_persists_final_turn ... ok
+test tests::streaming_run_route_validates_thread_and_message_before_starting_work ... ok
+test tests::swarm_plan_route_persists_bounded_role_tasks_and_dependencies ... ok
+test tests::the_github_webhook_verifies_its_signature_and_narrows_its_events ... ok
+test tests::task_cancel_api_enforces_goal_scope_and_reports_actual_state ... ok
+test tests::swarm_routes_create_start_assign_pause_and_message ... ok
+test tests::task_review_api_accepts_and_rejects_only_parked_tasks ... ok
+test tests::the_inventory_reports_every_registry_and_never_claims_a_zero_it_did_not_read ... ok
+test tests::usage_and_thread_run_routes_report_persisted_accounting ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.22s
+
+     Running tests\evolution.rs (target\debug\deps\evolution-b7311d1624951b7b.exe)
+
+running 12 tests
+test the_experiment_list_is_empty_before_a_run ... ok
+test a_prompt_target_without_a_baseline_is_refused ... ok
+test the_session_history_source_is_refused_without_an_authorization ... ok
+test an_unknown_target_kind_is_refused ... ok
+test an_unknown_experiment_is_a_not_found ... ok
+test the_versions_endpoint_requires_a_target ... ok
+test an_unauthenticated_caller_is_refused ... ok
+test the_config_endpoint_reports_the_bounds ... ok
+test a_traversing_skill_name_is_refused ... ok
+test a_prompt_target_can_be_run_and_reported ... ok
+test promoting_an_unapproved_candidate_is_refused ... ok
+test a_candidate_can_be_approved_promoted_and_rolled_back_over_http ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.24s
+
+     Running tests\groups.rs (target\debug\deps\groups-199546abf8f40072.exe)
+
+running 12 tests
+test a_duplicate_group_name_is_refused ... ok
+test a_group_cannot_be_moved_under_its_own_descendant ... ok
+test a_capability_composition_is_recorded ... ok
+test a_message_to_a_non_member_is_refused ... ok
+test presence_and_activity_are_recorded ... ok
+test a_group_is_created_with_its_members ... ok
+test the_capability_mesh_records_and_routes ... ok
+test a_resource_claim_is_held_and_released ... ok
+test members_are_added_and_removed ... ok
+test the_group_tree_reports_parents_and_children ... ok
+test messages_are_posted_and_read_back ... ok
+test rules_links_and_goals_round_trip ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.79s
+
+     Running tests\identity.rs (target\debug\deps\identity-7d1da76e5720fa90.exe)
+
+running 9 tests
+test weak_passwords_are_refused ... ok
+test registration_is_refused_when_it_is_closed ... ok
+test roles_endpoint_lists_the_compiled_policy ... ok
+test setup_status_reports_that_setup_is_required ... ok
+test profile_can_be_read_and_updated ... ok
+test ownership_guard_does_not_change_error_codes_for_unknown_resources ... ok
+test personal_access_token_authenticates_and_can_be_revoked ... ok
+test initialize_login_and_me_round_trip ... ok
+test ownership_is_enforced_between_users ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.03s
+
+     Running tests\memory.rs (target\debug\deps\memory-ea7a802045da4e15.exe)
+
+running 8 tests
+test a_procedure_is_recorded_and_replaced_per_skill ... ok
+test the_cognitive_overview_counts_each_tier ... ok
+test an_episode_is_recorded_and_listed ... ok
+test a_fact_is_recorded_updated_and_deleted ... ok
+test an_intention_is_completed_or_cancelled ... ok
+test recall_composes_across_tiers ... ok
+test working_memory_is_set_and_cleared ... ok
+test consolidation_moves_strong_episodes_into_facts ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.54s
+
+     Running tests\operations.rs (target\debug\deps\operations-8adeecf041e54605.exe)
+
+running 7 tests
+test a_benchmark_suite_records_a_result ... ok
+test notification_preferences_are_stored ... ok
+test readiness_reports_the_checks_it_ran ... ok
+test input_polish_normalises_without_inventing ... ok
+test a_credential_request_is_recorded_and_supplied ... ok
+test a_notification_is_created_read_and_cleared ... ok
+test the_operations_surfaces_report_real_state ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.61s
+
+     Running tests\skills.rs (target\debug\deps\skills-718acbddc0d17271.exe)
+
+running 7 tests
+test a_skill_is_pinned_and_restored ... ok
+test tiers_are_set_graduated_and_quarantined ... ok
+test a_proposal_is_created_evaluated_and_promoted ... ok
+test a_custom_skill_is_written_exported_and_rolled_back ... ok
+test skills_are_retrieved_by_query ... ok
+test the_curator_ranks_the_catalogue ... ok
+test a_skill_is_installed_and_appears_in_the_catalogue ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.96s
+
+     Running tests\threads.rs (target\debug\deps\threads-c7c44ffe053b697b.exe)
+
+running 11 tests
+test verification_fails_closed_without_evidence ... ok
+test feedback_is_recorded_and_summarised ... ok
+test a_thread_search_finds_by_title ... ok
+test a_scheduled_task_is_created_for_a_thread ... ok
+test a_branch_is_created ... ok
+test the_thread_goal_is_set_and_cleared ... ok
+test thread_state_round_trips ... ok
+test a_thread_is_created_patched_and_deleted ... ok
+test an_upload_is_recorded_and_removed ... ok
+test the_history_is_append_only_and_undoable ... ok
+test the_agent_plane_registers_agents_and_delivers_messages ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.37s
+
+     Running tests\workflows_and_projects.rs (target\debug\deps\workflows_and_projects-ac8ff449758e7e52.exe)
+
+running 14 tests
+test a_goal_is_created_and_the_phase_advances ... ok
+test a_workflow_is_created_with_a_plan_and_a_run ... ok
+test a_project_is_created_with_its_crew ... ok
+test a_lock_is_taken_and_a_second_holder_is_refused ... ok
+test a_trajectory_records_and_replays_steps ... ok
+test a_run_can_be_forked_and_replayed ... ok
+test a_claim_takes_evidence ... ok
+test a_lock_request_grants_the_lock ... ok
+test a_conflict_is_detected_and_resolved ... ok
+test a_checkpoint_is_created_and_restored ... ok
+test a_handoff_is_accepted ... ok
+test a_project_is_archived_and_restored ... ok
+test a_run_advances_and_records_its_events ... ok
+test a_trigger_is_armed_fired_and_disarmed ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.50s
+
+     Running tests\workforce.rs (target\debug\deps\workforce-910f512f4639f3eb.exe)
+
+running 9 tests
+test an_escalation_pauses_the_bot ... ok
+test promoting_a_subagent_changes_the_role_only ... ok
+test planning_a_subagent_does_not_spawn_one ... ok
+test the_subagent_control_plane_spawns_and_completes_a_subagent ... ok
+test a_routine_is_created_and_removed ... ok
+test declared_capabilities_narrow_and_never_grant ... ok
+test a_bot_can_be_cloned_and_the_clone_is_independent ... ok
+test a_model_configuration_is_stored_and_previewed ... ok
+test the_organisation_chart_groups_bots_by_department ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.65s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_apply_patch-c47bbc996de71eac.exe)
+
+running 38 tests
+test parser::tests::empty_patch_parses_without_hunks ... ok
+test parser::tests::update_hunk_without_lines_reports_end_of_patch ... ok
+test parser::tests::context_lines_are_literal_but_not_changed_lines ... ok
+test parser::tests::unknown_marker_inside_add_hunk_is_rejected ... ok
+test parser::tests::environment_id_is_captured_once ... ok
+test parser::tests::stray_update_content_reports_missing_context_marker ... ok
+test parser::tests::bare_empty_line_is_an_empty_context_line ... ok
+test seek::tests::punctuation_normalisation_matches_fancy_source ... ok
+test seek::tests::exact_match_finds_the_sequence ... ok
+test seek::tests::pattern_longer_than_input_returns_none ... ok
+test parser::tests::empty_update_hunk_reports_the_hunk_line ... ok
+test parser::tests::parses_add_delete_and_update_hunks ... ok
+test parser::tests::unwraps_heredoc_wrappers ... ok
+test seek::tests::empty_pattern_matches_the_start ... ok
+test parser::tests::rejects_malformed_boundaries ... ok
+test parser::tests::end_of_file_marker_requires_content_and_is_recorded ... ok
+test seek::tests::eof_prefers_the_end_of_the_file ... ok
+test seek::tests::rstrip_match_ignores_trailing_whitespace ... ok
+test seek::tests::trim_match_ignores_leading_whitespace ... ok
+test tests::applies_add_update_delete_and_move_in_order ... ok
+test tests::crlf_endings_survive_updates ... ok
+test tests::delete_of_missing_file_fails ... ok
+test tests::duplicate_targets_are_rejected_before_any_write ... ok
+test tests::empty_patch_is_rejected ... ok
+test tests::end_of_file_marker_anchors_to_the_end ... ok
+test tests::failing_move_removal_keeps_the_destination_write ... ok
+test tests::map_paths_rewrites_changes_and_summary_lists ... ok
+test tests::missing_context_line_reports_the_context ... ok
+test tests::partial_failure_keeps_earlier_changes ... ok
+test tests::patch_paths_lists_hunk_targets_and_move_destinations ... ok
+test tests::unreadable_pre_state_marks_the_delta_inexact ... ok
+test tests::update_appends_a_trailing_newline ... ok
+test tests::update_of_missing_file_fails_as_read ... ok
+test text::tests::bare_cr_is_recognized_as_an_ending ... ok
+test text::tests::crlf_terminators_are_preserved ... ok
+test text::tests::inserted_lines_use_the_first_seen_ending ... ok
+test text::tests::lf_is_the_fallback_ending ... ok
+test text::tests::mixed_endings_survive_a_replacement ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_checkpoint-210bf6bbb6d30da1.exe)
+
+running 4 tests
+test tests::a_directory_that_is_not_a_repository_is_refused ... ok
+test tests::an_unsafe_identifier_is_refused ... ok
+test tests::a_checkpoint_does_not_move_the_branch_or_the_working_tree ... ok
+test tests::a_checkpoint_can_be_restored ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_cli-ac34b670df738808.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\phoenix-50fc67242c3726f2.exe)
+
+running 68 tests
+test app_server_client::tests::a_request_is_written_as_one_json_line ... ok
+test app_server::tests::the_contracts_name_every_dispatched_method ... ok
+test cli::tests::execpolicy_is_a_hidden_command ... ok
+test cli::tests::apply_parses_a_task_id_and_working_directory ... ok
+test cli::tests::experimental_json_alias_is_accepted ... ok
+test cli::tests::exec_accepts_the_codex_compatibility_flags ... ok
+test cli::tests::no_subcommand_means_server_default ... ok
+test cli::tests::exec_alias_and_dangerous_alias_resolve ... ok
+test cli::tests::prompts_that_look_like_subcommands_still_parse_as_prompts_after_double_dash ... ok
+test cli::tests::fork_requires_a_session_id ... ok
+test cli::tests::execpolicy_check_parses_rules_flags_and_a_trailing_command ... ok
+test cli::tests::sandbox_modes_use_kebab_case_values ... ok
+test cli::tests::kanban_parses_its_board_verbs ... ok
+test exec::tests::exec_events_serialize_with_codex_field_names ... ok
+test cli::tests::resume_parses_ids_prompts_and_last_all ... ok
+test cli::tests::completion_and_doctor_parse ... ok
+test cli::tests::sandbox_subcommands_parse ... ok
+test exec::tests::message_text_joins_text_parts_like_the_core_message ... ok
+test cli::tests::approve_for_me_conflicts_with_sandbox_and_bypass_flags ... ok
+test exec::tests::prompt_bytes_follow_codex_bom_handling ... ok
+test exec::tests::output_schema_validation_and_prompt_annotation ... ok
+test exec::tests::resume_positionals_follow_codex_reinterpretation ... ok
+test exec::tests::review_targets_follow_the_cli_modes ... ok
+test exec::tests::security_overrides_are_listed_for_audit ... ok
+test exec::tests::sandbox_flags_only_tighten_or_warn ... ok
+test cli::tests::interop_and_config_flags_parse ... ok
+test exec::tests::stdin_context_appends_block_and_preserves_trailing_newline ... ok
+test exec::tests::thread_titles_are_bounded_single_lines ... ok
+test exec::tests::unsupported_flags_fail_loudly ... ok
+test exec::tests::tool_items_follow_codex_shapes ... ok
+test cli::tests::review_parses_modes_and_rejects_conflicts ... ok
+test features::tests::the_report_reflects_the_configuration ... ok
+test ide_context::tests::a_selection_is_bounded ... ok
+test ide_context::tests::an_empty_context_renders_to_nothing ... ok
+test ide_context::tests::the_context_is_rendered_as_untrusted_reference_data ... ok
+test insights::tests::a_failed_call_counts_but_contributes_no_latency ... ok
+test insights::tests::an_empty_journal_says_so ... ok
+test insights::tests::an_unpriced_journal_says_na ... ok
+test insights::tests::calls_are_grouped_by_provider_and_model ... ok
+test insights::tests::the_percentile_uses_the_nearest_rank ... ok
+test insights::tests::the_slowest_calls_are_capped_and_sorted ... ok
+test insights::tests::totals_are_summed ... ok
+test tui::tests::a_pending_approval_is_reported_in_the_status_line ... ok
+test tui::tests::renders_transcript_and_composer ... ok
+test tui::tests::slash_commands_do_not_reach_the_model ... ok
+test tui::tests::the_diff_pane_shows_the_recorded_diff ... ok
+test tui::tests::the_diff_viewer_keeps_every_turn ... ok
+test tui::tests::the_insights_command_requests_a_report_without_a_turn ... ok
+test tui::tests::the_model_command_switches_only_to_a_known_model ... ok
+test tui::tests::the_theme_and_keymap_are_configurable ... ok
+test doctor::tests::json_report_is_camel_cased_and_schema_versioned ... ok
+test doctor::tests::human_output_lists_checks_and_overall_counts ... ok
+test doctor::tests::non_loopback_server_bind_warns ... ok
+test doctor::tests::missing_configuration_fails_the_report ... ok
+test execpolicy::tests::check_prints_matched_rules_and_the_strictest_decision ... ok
+test execpolicy::tests::check_reports_read_and_parse_failures ... ok
+test execpolicy::tests::check_without_a_match_omits_the_decision ... ok
+test exec::tests::image_attachments_are_loaded_and_validated ... ok
+test watch::tests::a_snapshot_reports_new_changed_and_removed_files ... ok
+test watch::tests::the_watcher_skips_the_build_directories ... ok
+test doctor::tests::healthy_environment_reports_no_failures ... ok
+test exec::tests::forked_threads_copy_messages_without_mutating_the_original ... ok
+test usage::tests::sink_persists_observations_and_folds_them_into_the_run ... ok
+test apply::tests::rejects_unknown_tasks_and_tasks_without_a_linked_run ... ok
+test apply::tests::rejects_an_empty_or_invalidated_stored_diff ... ok
+test apply::tests::reports_git_apply_failures_with_counts ... ok
+test apply::tests::applies_the_stored_turn_diff_to_a_repository ... ok
+test exec::tests::resolve_thread_supports_ids_titles_and_last ... ok
+
+test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.75s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_config-97e739d245e74f67.exe)
+
+running 41 tests
+test profile::tests::a_wire_protocol_implies_its_provider_kind ... ok
+test profile::tests::a_hidden_profile_is_not_offered_but_is_still_known ... ok
+test profile::tests::a_malformed_catalogue_is_reported ... ok
+test profile::tests::a_builtin_profile_carries_its_endpoints ... ok
+test profile::tests::the_builtin_catalogue_parses ... ok
+test profile::tests::a_profile_is_found_by_its_alias ... ok
+test tests::a_known_toolset_in_the_selection_is_accepted ... ok
+test tests::an_empty_operator_defined_toolset_is_refused ... ok
+test tests::an_operator_defined_toolset_may_include_a_builtin_one ... ok
+test tests::an_explicit_base_url_beats_the_profile ... ok
+test tests::an_operator_profile_replaces_a_builtin_one ... ok
+test profile::tests::a_registered_profile_replaces_a_builtin_one ... ok
+test profile::tests::the_builtin_catalogue_covers_twenty_six_provider_profiles ... ok
+test tests::a_profile_sets_the_provider_kind_for_a_non_openai_wire ... ok
+test tests::an_unknown_evolution_setting_is_refused ... ok
+test tests::ignore_user_config_returns_defaults_without_touching_disk ... ok
+test tests::a_provider_takes_its_base_url_from_its_profile ... ok
+test tests::a_provider_without_a_profile_is_untouched ... ok
+test tests::local_providers_are_keyless_and_model_aliases_resolve ... ok
+test tests::minimal_config_deserializes ... ok
+test tests::secret_env_resolution_works ... ok
+test tests::an_unknown_profile_is_refused ... ok
+test tests::an_unrecognised_tool_search_mode_is_refused ... ok
+test tests::missing_sections_use_the_same_defaults_as_empty_sections ... ok
+test tests::plugin_settings_are_keyed_and_permission_grants_are_explicit ... ok
+test tests::invalid_provider_reference_is_caught_in_validation ... ok
+test tests::an_unknown_toolset_in_the_selection_is_refused ... ok
+test tests::a_known_tool_search_mode_is_accepted ... ok
+test tests::max_auto_risk_must_name_a_known_risk_level ... ok
+test tests::the_evolution_section_is_read_from_the_configuration_file ... ok
+test tests::security_config_rejects_unknown_fields_and_legacy_shell_without_explicit_mode ... ok
+test tests::strict_mode_rejects_unknown_top_level_keys_but_accepts_known_ones ... ok
+test tests::orchestrator_defaults_and_validates_a_bounded_worker_ceiling ... ok
+test tests::the_evolution_section_uses_the_same_defaults_as_a_missing_section ... ok
+test tests::optional_server_token_resolves_and_serializes_redacted ... ok
+test tests::config_overrides_reject_unknown_keys_and_parse_toml_values ... ok
+test tests::profiles_and_overrides_layer_over_the_base_document ... ok
+test tests::shipped_example_config_parses_and_validates ... ok
+test tests::shell_access_requires_an_explicit_bounded_allowlist ... ok
+test tests::an_unusable_evolution_configuration_is_refused ... ok
+test tests::sandbox_host_patterns_and_scope_are_validated ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_core-d74aa139398116d8.exe)
+
+running 56 tests
+test budget::tests::restoring_snapshot_preserves_accounting_and_elapsed_budget ... ok
+test budget::tests::cost_is_accumulated_in_micros ... ok
+test budget::tests::unlimited_budget_never_blocks ... ok
+test event::tests::unknown_event_kind_is_not_silently_mapped ... ok
+test budget::tests::most_restrictive_never_widens_an_unlimited_host ... ok
+test budget::tests::most_restrictive_takes_the_tighter_limit_per_dimension ... ok
+test event::tests::event_kind_strings_round_trip ... ok
+test error::tests::rate_limit_exposes_retry_after ... ok
+test budget::tests::wall_clock_limit_uses_elapsed_time ... ok
+test budget::tests::wall_clock_only_check_allows_an_already_counted_approved_call ... ok
+test budget::tests::step_limit_is_enforced_before_overflow ... ok
+test error::tests::client_errors_are_not_retryable ... ok
+test error::tests::server_errors_are_retryable ... ok
+test budget::tests::token_accounting_accumulates ... ok
+test error::tests::internal_errors_are_redacted_publicly ... ok
+test event::tests::builders_attach_correlation_ids ... ok
+test i18n::tests::an_unknown_placeholder_is_left_visible ... ok
+test ids::tests::accepts_bare_uuid ... ok
+test ids::tests::rejects_garbage ... ok
+test ids::tests::round_trips_with_prefix ... ok
+test i18n::tests::a_malformed_tag_is_refused ... ok
+test i18n::tests::a_region_is_dropped_for_lookup ... ok
+test message::tests::text_joins_text_parts_only ... ok
+test model::tests::capability_defaults_are_not_overclaimed ... ok
+test message::tests::token_estimate_scales_with_content ... ok
+test message::tests::tool_call_ids_are_unique_and_prefixed ... ok
+test model::tests::cost_estimation_separates_cached_tokens ... ok
+test model::tests::usage_accumulation_preserves_absent_optionals ... ok
+test i18n::tests::an_untranslated_key_falls_back_to_english ... ok
+test i18n::tests::an_unknown_key_is_returned_verbatim ... ok
+test i18n::tests::an_unknown_locale_keeps_the_english_interface ... ok
+test i18n::tests::a_translation_is_used_when_it_exists ... ok
+test i18n::tests::placeholders_are_filled ... ok
+test i18n::tests::every_builtin_catalog_covers_the_english_keys ... ok
+test model::tests::zero_pricing_is_reported_as_unknown ... ok
+test state::tests::completed_requires_verification_path ... ok
+test state::tests::every_non_terminal_state_has_a_way_out ... ok
+test state::tests::state_strings_round_trip ... ok
+test ids::tests::serializes_as_prefixed_string ... ok
+test state::tests::task_failure_is_terminal_but_retryable_by_orchestrator ... ok
+test state::tests::terminal_run_states_are_frozen ... ok
+test ids::tests::ids_are_time_ordered ... ok
+test state::tests::transitions_are_symmetric_with_the_table ... ok
+test tool::tests::destructive_risk_requires_approval_by_default ... ok
+test tool::tests::function_definition_shape_is_stable ... ok
+test tool::tests::short_output_is_not_marked_truncated ... ok
+test message::tests::message_round_trips_through_json ... ok
+test tool::tests::structured_output_is_included_in_the_byte_budget ... ok
+test tool::tests::truncation_preserves_head_and_tail_diagnostics ... ok
+test tool::tests::truncation_respects_utf8_boundaries ... ok
+test i18n::tests::a_custom_catalog_parses_only_a_string_map ... ok
+test workforce::tests::bot_names_normalize_and_validate ... ok
+test workforce::tests::bot_state_machine_is_explicit ... ok
+test workforce::tests::bot_transition_errors_name_both_states ... ok
+test workforce::tests::message_kinds_and_status_round_trip ... ok
+test workforce::tests::swarm_terminal_states_are_sealed ... ok
+
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_environments-d14eac13ea624447.exe)
+
+running 20 tests
+test tests::an_unknown_environment_is_refused ... ok
+test tests::a_singularity_environment_without_an_image_is_refused ... ok
+test tests::an_ssh_environment_without_a_host_is_refused ... ok
+test tests::a_local_environment_refuses_an_empty_program ... ok
+test tests::an_unsupported_kind_is_refused ... ok
+test tests::a_configured_registry_without_a_default_is_refused ... ok
+test tests::a_docker_container_may_reach_the_network_when_asked ... ok
+test tests::a_docker_command_is_run_in_the_container ... ok
+test tests::a_docker_container_is_created_without_the_network ... ok
+test tests::an_ssh_command_passes_explicit_environment_variables ... ok
+test tests::a_docker_volume_is_mounted ... ok
+test tests::an_ssh_command_is_quoted_and_uses_the_endpoint ... ok
+test tests::an_ssh_command_starts_in_the_working_directory ... ok
+test tests::a_singularity_command_is_contained ... ok
+test tests::the_registry_builds_a_docker_environment ... ok
+test tests::the_registry_builds_a_local_environment_by_default ... ok
+test tests::the_registry_builds_a_singularity_environment ... ok
+test tests::the_registry_builds_an_ssh_environment ... ok
+test tests::a_local_environment_runs_a_command ... ok
+test tests::a_local_environment_bounds_its_output ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_evals-ab5c5843f1a0dd37.exe)
+
+running 52 tests
+test batch::tests::the_batch_path_is_derived_from_the_index ... ok
+test compaction::tests::an_unanswered_question_is_wrong ... ok
+test compaction::tests::a_model_that_answers_nothing_scores_zero ... ok
+test compaction::tests::a_wrong_answer_scores_zero ... ok
+test compaction::tests::a_partial_answer_scores_one ... ok
+test batch::tests::a_tool_the_agent_does_not_have_is_left_out ... ok
+test batch::tests::a_failed_run_is_recorded_as_such ... ok
+test compaction::tests::a_full_answer_scores_two ... ok
+test compaction::tests::the_harness_asks_the_model_with_only_the_compacted_context ... ok
+test compaction::tests::a_question_with_no_keywords_is_scored_on_its_gold ... ok
+test compaction::tests::the_report_counts_the_scores ... ok
+test batch::tests::the_tool_statistics_count_successes_and_failures ... ok
+test compress::tests::a_short_trajectory_is_left_alone ... ok
+test compaction::tests::a_line_with_no_fact_yields_no_question ... ok
+test compress::tests::the_compressed_trajectory_converts_back_to_turns ... ok
+test compress::tests::a_long_trajectory_keeps_its_head_and_tail ... ok
+test compress::tests::a_tool_result_stays_with_its_call ... ok
+test compress::tests::the_plain_summary_records_who_said_what ... ok
+test compress::tests::the_summary_is_bounded ... ok
+test forensics::tests::a_derived_figure_is_modelled ... ok
+test forensics::tests::a_failed_request_is_reported ... ok
+test forensics::tests::a_failing_tool_is_reported ... ok
+test forensics::tests::an_empty_record_produces_no_findings ... ok
+test compaction::tests::questions_are_generated_from_the_region_that_will_be_lost ... ok
+test forensics::tests::the_totals_are_observed ... ok
+test forensics::tests::the_two_provenances_are_never_mixed ... ok
+test provider::tests::a_bad_request_is_terminal ... ok
+test provider::tests::a_broken_stream_goes_to_the_fallback ... ok
+test provider::tests::a_busy_provider_is_retried_and_then_falls_back ... ok
+test provider::tests::a_policy_with_no_retries_falls_back_at_once ... ok
+test batch::tests::a_dataset_is_read ... ok
+test provider::tests::a_provider_that_is_down_goes_straight_to_the_fallback ... ok
+test provider::tests::every_expected_decision_is_made ... ok
+test provider::tests::refused_credentials_are_terminal ... ok
+test batch::tests::a_blank_line_is_skipped ... ok
+test search::tests::a_healthy_index_passes_every_check ... ok
+test search::tests::a_missing_delete_trigger_is_reported ... ok
+test batch::tests::a_broken_line_is_reported_with_its_number ... ok
+test batch::tests::a_batch_is_written_and_read_back ... ok
+test search::tests::a_missing_index_is_reported ... ok
+test search::tests::every_failure_is_reported_not_just_the_first ... ok
+test search::tests::an_index_that_forgets_deletions_is_reported ... ok
+test tokens::tests::a_complete_run_passes ... ok
+test tokens::tests::an_estimated_count_is_recorded_as_estimated ... ok
+test tokens::tests::an_observed_count_is_recorded_as_observed ... ok
+test tokens::tests::cached_tokens_may_not_exceed_the_input_tokens ... ok
+test tokens::tests::the_totals_add_up ... ok
+test toolsearch::tests::a_tool_that_is_behind_the_bridge_is_still_reachable ... ok
+test toolsearch::tests::a_tool_that_is_neither_visible_nor_findable_is_lost ... ok
+test toolsearch::tests::a_tool_that_is_visible_needs_no_bridge ... ok
+test toolsearch::tests::an_empty_catalogue_is_fine ... ok
+test toolsearch::tests::the_catalogue_counts_each_tool_once ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_evolution-6bb4c5f41361b43d.exe)
+
+running 92 tests
+test config::tests::ratios_must_sum_to_one ... ok
+test config::tests::zero_iterations_are_refused ... ok
+test config::tests::the_optimizer_model_falls_back_to_the_evaluation_model ... ok
+test config::tests::the_default_configuration_is_valid ... ok
+test candidate::tests::the_pareto_front_keeps_candidates_that_are_good_on_different_objectives ... ok
+test candidate::tests::a_rejected_candidate_never_wins ... ok
+test candidate::tests::the_best_candidate_wins ... ok
+test candidate::tests::a_tie_keeps_the_earlier_candidate ... ok
+test candidate::tests::a_dominated_candidate_is_not_on_the_front ... ok
+test candidate::tests::a_candidate_that_failed_a_constraint_never_wins ... ok
+test config::tests::an_unknown_target_kind_is_refused ... ok
+test config::tests::the_operators_settings_convert_into_the_engine_configuration ... ok
+test config::tests::targets_round_trip_through_their_key ... ok
+test dataset::tests::the_session_source_is_distinct_from_the_synthetic_one ... ok
+test constraints::tests::an_empty_artifact_is_rejected ... ok
+test dataset::tests::the_split_is_deterministic_and_covers_every_example ... ok
+test dataset::tests::an_incomplete_generation_is_discarded ... ok
+test dataset::tests::a_generated_example_is_parsed ... ok
+test dataset::tests::the_holdout_is_never_in_the_training_set ... ok
+test constraints::tests::a_well_formed_skill_passes_every_constraint ... ok
+test constraints::tests::a_skill_that_grows_too_much_is_rejected ... ok
+test constraints::tests::a_skill_that_weakens_the_policy_is_rejected ... ok
+test constraints::tests::a_skill_that_grants_itself_a_capability_is_rejected ... ok
+test dataset::tests::a_malformed_golden_dataset_is_refused ... ok
+test dataset::tests::a_golden_dataset_is_parsed ... ok
+test constraints::tests::an_oversized_skill_is_rejected ... ok
+test dataset::tests::the_deterministic_fallback_produces_a_usable_example ... ok
+test evaluator::tests::a_dataset_split_returns_its_examples ... ok
+test evaluator::tests::the_split_names_are_stable ... ok
+test fitness::tests::an_empty_output_scores_zero ... ok
+test constraints::tests::a_skill_without_frontmatter_is_rejected ... ok
+test fitness::tests::the_composite_matches_the_reference_weights ... ok
+test fitness::tests::an_unparseable_judgement_is_neutral_not_fatal ... ok
+test fitness::tests::the_length_penalty_reduces_the_composite ... ok
+test fitness::tests::an_out_of_range_score_is_clamped ... ok
+test fitness::tests::a_judgement_is_parsed ... ok
+test fitness::tests::the_length_penalty_starts_above_ninety_percent ... ok
+test generator::tests::a_candidate_is_parsed ... ok
+test generator::tests::a_candidate_without_a_body_is_discarded ... ok
+test generator::tests::the_prompt_carries_the_failures_and_not_the_examples ... ok
+test promotion::tests::a_candidate_that_fails_a_constraint_is_not_promoted ... ok
+test promotion::tests::a_candidate_that_does_not_improve_is_not_promoted ... ok
+test promotion::tests::a_regressing_candidate_is_not_promoted ... ok
+test promotion::tests::a_minimum_improvement_can_be_required ... ok
+test promotion::tests::an_improving_candidate_still_needs_approval_by_default ... ok
+test promotion::tests::automatic_promotion_is_allowed_for_a_tool_description ... ok
+test promotion::tests::a_rollback_restores_an_earlier_version_without_deleting_history ... ok
+test promotion::tests::rolling_back_to_a_missing_version_is_refused ... ok
+test promotion::tests::automatic_promotion_is_refused_for_a_skill ... ok
+test reflection::tests::a_reflection_with_no_failures_produces_nothing ... ok
+test reflection::tests::a_reflection_without_evidence_is_not_grounded ... ok
+test evaluator::tests::an_evaluation_scores_every_example ... ok
+test evaluator::tests::an_empty_evaluation_set_is_refused ... ok
+test fitness::tests::the_heuristic_judge_is_deterministic ... ok
+test evaluator::tests::a_length_penalty_is_applied ... ok
+test engine::tests::the_session_history_source_needs_authorization ... ok
+test engine::tests::a_synthetic_dataset_is_built_when_none_is_supplied ... ok
+test engine::tests::an_empty_dataset_is_refused ... ok
+test evaluator::tests::the_metrics_report_a_success_rate ... ok
+test reflection::tests::a_reflection_is_parsed_and_grounded ... ok
+test engine::tests::a_skill_keeps_its_frontmatter_when_reassembled ... ok
+test reflection::tests::the_deterministic_reflection_cites_the_repeated_error ... ok
+test engine::tests::a_candidate_that_breaks_a_constraint_is_rejected_without_evaluation ... ok
+test engine::tests::a_run_evaluates_the_baseline_and_reports_no_candidate_without_one ... ok
+test engine::tests::a_run_is_bounded_by_its_iteration_limit ... ok
+test engine::tests::a_candidate_that_scores_higher_is_selected ... ok
+test skill::tests::a_control_character_in_a_skill_name_is_refused ... ok
+test skill::tests::a_frontmatter_is_split_from_the_body ... ok
+test skill::tests::a_plain_skill_name_is_accepted ... ok
+test skill::tests::a_quoted_description_is_unquoted ... ok
+test skill::tests::a_skill_without_frontmatter_is_rejected ... ok
+test skill::tests::a_skill_without_a_name_is_rejected ... ok
+test skill::tests::a_traversing_skill_name_is_refused ... ok
+test skill::tests::reassembly_preserves_the_frontmatter ... ok
+test trace::tests::a_successful_trace_is_not_a_failure ... ok
+test trace::tests::the_collector_clusters_failures_by_error ... ok
+test trace::tests::a_trace_records_its_errors_and_tools ... ok
+test trace::tests::the_summary_mentions_the_failure ... ok
+test scheduler::tests::a_different_target_is_allowed ... ok
+test scheduler::tests::finishing_a_job_releases_its_target ... ok
+test scheduler::tests::a_target_can_only_be_held_by_one_job ... ok
+test scheduler::tests::the_concurrency_limit_is_enforced ... ok
+test scheduler::tests::a_job_can_be_cancelled_while_it_runs ... ok
+test scheduler::tests::cancelling_a_finished_job_is_refused ... ok
+test registry::tests::rolling_back_to_a_missing_version_is_refused ... ok
+test registry::tests::a_decision_is_recorded ... ok
+test registry::tests::an_experiment_round_trips_through_the_registry ... ok
+test registry::tests::an_experiment_survives_a_restart ... ok
+test registry::tests::a_candidate_round_trips_through_the_registry ... ok
+test registry::tests::a_candidate_state_can_be_moved_forward ... ok
+test registry::tests::a_version_is_pushed_and_rolled_back ... ok
+test registry::tests::examples_and_traces_are_stored ... ok
+
+test result: ok. 92 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.15s
+
+     Running tests\end_to_end.rs (target\debug\deps\end_to_end-a52fcfc5cd0b8078.exe)
+
+running 12 tests
+test the_session_history_source_needs_an_explicit_authorization ... ok
+test a_malformed_golden_dataset_is_refused ... ok
+test a_golden_dataset_is_used_when_one_is_supplied ... ok
+test a_synthetic_dataset_detects_a_candidate_that_drops_content ... ok
+test a_run_evaluates_the_baseline_and_produces_a_candidate ... ok
+test a_rejected_candidate_is_never_approved ... ok
+test the_run_history_is_persisted ... ok
+test a_candidate_that_does_not_improve_is_not_promoted ... ok
+test the_run_survives_a_restart ... ok
+test a_candidate_must_be_approved_before_it_can_be_promoted ... ok
+test a_promotion_keeps_the_previous_version_so_it_can_be_restored ... ok
+test two_runs_of_the_same_target_do_not_overwrite_one_another ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.97s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_execpolicy-789a3009151b3b91.exe)
+
+running 49 tests
+test decision::tests::decisions_parse_from_their_literals ... ok
+test decision::tests::strictest_decision_is_the_maximum ... ok
+test layers::tests::discovery_includes_project_rules_under_the_workspace ... ok
+test layers::tests::selected_skips_user_and_project_layers_only ... ok
+test decision::tests::invalid_decisions_report_the_codex_message ... ok
+test error::tests::unlocated_errors_render_only_the_message ... ok
+test error::tests::located_errors_render_the_file_position ... ok
+test decision::tests::decisions_render_lowercase_in_json ... ok
+test check::tests::matched_rules_render_with_the_effective_decision ... ok
+test check::tests::resolved_programs_and_justifications_are_included_when_present ... ok
+test parser::tests::justifications_must_not_be_blank ... ok
+test parser::tests::invalid_decisions_and_protocols_report_located_errors ... ok
+test parser::tests::examples_must_be_non_empty ... ok
+test parser::tests::malformed_patterns_are_rejected ... ok
+test parser::tests::shell_split_handles_quotes_and_escapes ... ok
+test parser::tests::host_executables_require_absolute_matching_basenames ... ok
+test parser::tests::structural_errors_carry_positions ... ok
+test parser::tests::unknown_functions_and_arguments_fail_loudly ... ok
+test policy::tests::empty_prefixes_and_empty_commands_are_handled ... ok
+test check::tests::no_matches_omit_the_decision ... ok
+test policy::tests::multiple_commands_aggregate_to_the_strictest_decision ... ok
+test parser::tests::multiple_files_and_statements_accumulate ... ok
+test policy::tests::identical_host_executable_names_replace_each_other ... ok
+test policy::tests::absolute_paths_resolve_basename_rules_when_enabled ... ok
+test parser::tests::match_and_not_match_examples_are_validated_at_parse_time ... ok
+test policy::tests::a_policy_match_overrides_the_heuristics_fallback ... ok
+test policy::tests::host_executable_paths_gate_basename_resolution ... ok
+test policy::tests::allowed_prefixes_are_sorted_and_deduplicated ... ok
+test policy::tests::unmatched_commands_use_the_heuristics_fallback ... ok
+test policy::tests::strictest_decision_wins_across_matched_rules ... ok
+test reasons::tests::forbidden_reasons_choose_the_longest_matching_prefix ... ok
+test layers::tests::parse_failures_degrade_to_an_empty_policy_with_warnings ... ok
+test reasons::tests::forbidden_reasons_prefer_justification_then_prefix_then_policy ... ok
+test reasons::tests::plain_commands_render_without_quotes ... ok
+test policy::tests::network_rules_reject_empty_justifications ... ok
+test parser::tests::decisions_default_to_allow_and_deny_maps_to_forbidden ... ok
+test parser::tests::documented_policy_shapes_parse ... ok
+test policy::tests::network_rules_compile_with_last_wins_ordering ... ok
+test reasons::tests::prompt_reasons_are_none_without_a_prompt_rule ... ok
+test parser::tests::load_policy_files_reports_read_and_parse_failures ... ok
+test reasons::tests::prompt_reasons_use_the_justification_of_the_most_specific_rule ... ok
+test reasons::tests::prompt_reasons_without_justification_say_by_policy ... ok
+test rule::tests::network_hosts_are_normalized_like_codex ... ok
+test rule::tests::network_hosts_reject_schemes_wildcards_and_whitespace ... ok
+test rule::tests::pattern_tokens_accept_alternatives ... ok
+test rule::tests::prefix_patterns_match_the_documented_shapes ... ok
+test rule::tests::protocols_parse_aliases_and_render_policy_strings ... ok
+test layers::tests::loading_merges_directories_and_ignores_other_files ... ok
+test rule::tests::rule_matches_serialize_with_codex_field_names ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_gateway-d85a02cee3ef6a4a.exe)
+
+running 16 tests
+test adapter::tests::an_unknown_chat_is_reported ... ok
+test adapter::tests::the_interaction_shapes_expose_their_text_and_options ... ok
+test adapter::tests::a_platform_that_cannot_render_an_interaction_says_so ... ok
+test adapter::tests::an_interaction_is_sent_when_the_platform_supports_it ... ok
+test adapter::tests::a_message_is_delivered_to_a_connected_platform ... ok
+test adapter::tests::a_disconnected_platform_refuses_a_message ... ok
+test pairing::tests::a_request_without_a_code_is_refused ... ok
+test pairing::tests::an_expired_code_is_refused ... ok
+test pairing::tests::an_expired_request_is_pruned ... ok
+test pairing::tests::a_second_request_reuses_the_pending_code ... ok
+test pairing::tests::a_declined_user_is_not_asked_again ... ok
+test pairing::tests::a_code_is_issued_and_approves_the_user ... ok
+test pairing::tests::a_wrong_code_is_refused ... ok
+test pairing::tests::the_pending_count_is_per_platform ... ok
+test pairing::tests::repeated_failures_lock_the_user_out ... ok
+test pairing::tests::a_code_uses_only_unambiguous_characters ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_hooks-e7eb344e957b310c.exe)
+
+running 2 tests
+test tests::a_command_outside_the_allowlist_is_refused ... ok
+test tests::a_failing_hook_is_reported_but_never_fatal ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_identity-448ca9adc9ff4092.exe)
+
+running 25 tests
+test password::tests::malformed_hash_verifies_false ... ok
+test principal::tests::anonymous_principal_has_no_roles ... ok
+test password::tests::short_passwords_are_rejected ... ok
+test password::tests::overlong_passwords_are_rejected ... ok
+test principal::tests::ids_reject_garbage ... ok
+test permission::tests::anonymous_is_denied_everything ... ok
+test permission::tests::owner_may_administer_users ... ok
+test permission::tests::viewer_is_read_only ... ok
+test permission::tests::operator_may_run_tasks_but_not_administer_users ... ok
+test principal::tests::ids_round_trip_through_strings ... ok
+test permission::tests::scope_can_only_narrow ... ok
+test permission::tests::unknown_permission_is_rejected_at_compile_time ... ok
+test permission::tests::unknown_role_is_rejected_at_compile_time ... ok
+test permission::tests::wildcard_permission_parses ... ok
+test principal::tests::service_principal_cannot_own_user_data ... ok
+test token::tests::empty_key_is_rejected ... ok
+test token::tests::malformed_tokens_are_rejected ... ok
+test token::tests::token_hash_is_stable_and_not_the_token ... ok
+test token::tests::wrong_key_is_rejected ... ok
+test token::tests::tampered_payload_is_rejected ... ok
+test token::tests::expired_token_is_rejected ... ok
+test token::tests::sign_and_verify_round_trip ... ok
+test password::tests::hash_is_never_the_plaintext ... ok
+test password::tests::hashes_are_salted_and_unique ... ok
+test password::tests::hash_and_verify_round_trip ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_learning-3e64aa3180ef5360.exe)
+
+running 48 tests
+test graph::tests::an_empty_graph_reports_zeroes ... ok
+test graph::tests::an_unused_bundled_skill_is_not_a_learning_signal ... ok
+test learn::tests::the_prompt_asks_for_no_new_tool ... ok
+test learn::tests::the_prompt_carries_the_authoring_standard ... ok
+test learn::tests::the_prompt_carries_the_knowledge_layout ... ok
+test learn::tests::the_prompt_carries_the_request ... ok
+test learn::tests::the_prompt_carries_the_review_checklist ... ok
+test learn::tests::the_prompt_carries_the_source_hygiene_rule ... ok
+test graph::tests::an_agent_created_skill_is_a_node ... ok
+test ledger::tests::a_missing_ledger_reads_as_empty ... ok
+test graph::tests::a_declared_relation_is_an_edge ... ok
+test graph::tests::a_long_memory_is_summarised ... ok
+test ledger::tests::the_content_hash_is_stable ... ok
+test graph::tests::a_memory_is_a_node_with_a_text_identity ... ok
+test graph::tests::a_memory_identity_survives_a_removal_before_it ... ok
+test nudge::tests::a_disabled_nudge_never_fires ... ok
+test nudge::tests::a_hydrated_counter_does_not_fire_immediately ... ok
+test nudge::tests::a_nudge_fires_exactly_once_per_interval ... ok
+test nudge::tests::a_nudge_fires_on_the_configured_turn ... ok
+test nudge::tests::hydration_is_idempotent_for_a_fresh_conversation ... ok
+test nudge::tests::the_nudge_texts_mention_the_boundary ... ok
+test nudge::tests::the_two_nudges_fire_independently ... ok
+test graph::tests::the_stats_report_the_shape_of_the_graph ... ok
+test graph::tests::a_memory_that_names_a_skill_links_to_it ... ok
+test store::tests::a_duplicate_entry_is_rendered_once ... ok
+test store::tests::a_byte_order_mark_is_tolerated ... ok
+test ledger::tests::an_entry_round_trips ... ok
+test ledger::tests::a_truncated_last_line_is_skipped_not_fatal ... ok
+test store::tests::a_missing_file_is_an_empty_store ... ok
+test store::tests::an_empty_store_renders_nothing ... ok
+test ledger::tests::an_entry_can_be_found_by_id ... ok
+test curator::tests::a_run_records_its_time_and_is_not_due_again_immediately ... ok
+test ledger::tests::the_entries_are_appended_in_order ... ok
+test store::tests::a_multiline_entry_survives_a_round_trip ... ok
+test store::tests::the_character_cap_is_enforced_on_write ... ok
+test store::tests::removing_a_missing_entry_is_an_error ... ok
+test curator::tests::a_hand_written_skill_is_never_archived ... ok
+test store::tests::the_render_fences_the_block_and_labels_it ... ok
+test store::tests::an_entry_round_trips ... ok
+test store::tests::an_entry_is_replaced_in_place ... ok
+test store::tests::an_entry_is_removed ... ok
+test ledger::tests::the_entries_for_one_skill_are_filtered ... ok
+test store::tests::the_two_targets_are_separate_files ... ok
+test curator::tests::a_fresh_skill_is_stale_but_not_archived ... ok
+test curator::tests::a_pinned_skill_is_never_archived ... ok
+test curator::tests::the_ledger_records_the_archive ... ok
+test curator::tests::an_agent_created_skill_is_archived_after_the_threshold ... ok
+test curator::tests::a_backup_is_taken_and_can_be_restored ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_mcp-3e7b188d284b2f8e.exe)
+
+running 4 tests
+test server::tests::the_server_tool_list_comes_from_the_catalog ... ok
+test server::tests::the_server_lists_and_calls_its_tools ... ok
+test tests::client_structs_roundtrip ... ok
+test tests::the_catalog_is_cached_until_it_is_invalidated ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_memory-9df122836cf97a5e.exe)
+
+running 9 tests
+test tests::cosine_rejects_non_finite_or_oversized_vectors ... ok
+test tests::rejects_invalid_memory_values_before_persistence ... ok
+test tests::forget_removes_item ... ok
+test tests::configured_retention_assigns_expiry_to_new_records ... ok
+test tests::add_and_search_keyword ... ok
+test tests::search_uses_multiple_terms_and_respects_scope ... ok
+test tests::context_for_assembles_prompt ... ok
+test tests::retrieved_context_is_source_attributed_bounded_and_marked_untrusted ... ok
+test tests::staged_memory_is_invisible_until_approved_and_rejection_discards_it ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.19s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_models-75cf867af7b848d8.exe)
+
+running 36 tests
+test images::tests::a_generation_has_no_source_and_an_edit_needs_one ... ok
+test auxiliary::tests::a_route_is_not_repeated ... ok
+test auxiliary::tests::the_main_model_is_the_last_resort ... ok
+test auxiliary::tests::the_configured_routes_come_first ... ok
+test metadata::tests::a_known_model_is_found ... ok
+test metadata::tests::a_local_model_has_no_price ... ok
+test metadata::tests::an_unknown_model_is_unknown_rather_than_guessed ... ok
+test metadata::tests::every_row_has_a_sane_context_window ... ok
+test auxiliary::tests::the_fallback_model_is_tried_after_the_routes ... ok
+test metadata::tests::the_provider_disambiguates_the_same_upstream_name ... ok
+test credentials::tests::a_secret_is_never_printed ... ok
+test metadata::tests::the_token_estimate_is_about_four_characters_each ... ok
+test metadata::tests::a_model_is_found_by_its_name_alone ... ok
+test auxiliary::tests::a_route_that_failed_is_not_tried_again ... ok
+test mixture::tests::the_report_names_the_models_that_failed ... ok
+test metadata::tests::the_table_has_no_duplicate_provider_and_model_pairs ... ok
+test credentials::tests::the_pool_reports_its_size ... ok
+test images::tests::the_request_body_carries_the_prompt_and_the_count ... ok
+test credentials::tests::an_empty_pool_has_nothing ... ok
+test credentials::tests::the_credentials_are_used_in_priority_order ... ok
+test mixture::tests::a_secret_is_redacted_and_only_its_kind_is_reported ... ok
+test mixture::tests::an_answer_without_a_secret_is_untouched ... ok
+test images::tests::a_response_is_parsed_into_images ... ok
+test images::tests::an_edit_request_builds_a_multipart_body ... ok
+test credentials::tests::a_pool_with_every_credential_cooling_down_has_nothing_to_offer ... ok
+test credentials::tests::a_failed_credential_is_stepped_over ... ok
+test credentials::tests::a_success_clears_the_cooldown ... ok
+test registry::tests::an_unknown_model_keeps_its_context_window_unknown ... ok
+test registry::tests::configured_capabilities_override_curated ... ok
+test registry::tests::a_configured_context_window_beats_the_curated_one ... ok
+test registry::tests::aliases_resolve_to_their_model_id ... ok
+test registry::tests::an_unset_context_window_is_filled_in_from_the_curated_metadata ... ok
+test registry::tests::curated_knowledge_applied_without_override ... ok
+test router::tests::router_records_failure_on_error ... ok
+test router::tests::router_resolves_and_calls_provider ... ok
+test circuit::tests::breaker_trips_after_threshold_then_recovers ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_observability-45ca239e75843f91.exe)
+
+running 9 tests
+test metrics::tests::unknown_names_report_zero ... ok
+test metrics::tests::counters_and_gauges_accumulate ... ok
+test metrics::tests::snapshot_is_sorted_and_stable ... ok
+test otlp::tests::the_payload_is_otlp_shaped_and_bounded ... ok
+test metrics::tests::prometheus_render_is_parseable ... ok
+test tests::metrics_count_emitted_events ... ok
+test tests::history_can_be_filtered_by_run ... ok
+test tests::subscribers_receive_events ... ok
+test tests::events_are_buffered_with_a_cap ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_orchestrator-97a7e24c5405a2aa.exe)
+
+running 30 tests
+test collaboration::tests::only_the_pair_mode_needs_a_reviewer ... ok
+test collaboration::tests::modes_round_trip_and_reject_unknown_names ... ok
+test acceptance::tests::versioned_criteria_parse_without_interpreting_their_prose ... ok
+test flow::tests::rejects_empty_duplicate_unknown_and_unused_entries ... ok
+test flow::tests::enforces_stage_task_title_and_priority_bounds ... ok
+test acceptance::tests::duplicate_or_unmatched_evidence_cannot_decide_a_criterion ... ok
+test guardian::tests::an_unusable_answer_rejects ... ok
+test guardian::tests::a_valid_answer_is_honoured ... ok
+test acceptance::tests::empty_missing_duplicate_and_failed_criteria_never_pass ... ok
+test flow::tests::accepts_parallel_only_flow_and_normalizes_keys ... ok
+test flow::tests::compiles_parallel_and_sequential_stages_to_join_dependencies ... ok
+test flow::tests::graph_analysis_rejects_cycles_and_caps_path_enumeration ... ok
+test flow::tests::graph_analysis_reports_layers_paths_roots_and_terminals ... ok
+test flow::tests::enforces_expression_task_fan_in_role_and_metadata_bounds ... ok
+test flow::tests::compiler_output_is_deterministic ... ok
+test guardian::tests::the_model_reviewer_routes_approval_requests ... ok
+test guardian::tests::the_approval_cache_only_reuses_the_same_call ... ok
+test acceptance::tests::test_exit_report_collector_requires_integer_exit_code ... ok
+test acceptance::tests::artifact_collector_is_rooted_bounded_and_hashes_bytes ... ok
+test acceptance::tests::a_recipe_cannot_escape_the_workspace_or_skip_validation ... ok
+test acceptance::tests::acceptance_verifier_completes_only_when_criterion_has_measured_evidence ... ok
+test acceptance::tests::acceptance_verifier_parks_unsupported_or_unmeasured_criteria ... ok
+test tests::scheduler_rejects_unbounded_or_too_short_lease_configuration ... ok
+test acceptance::tests::a_command_recipe_measures_the_real_exit_code ... ok
+test tests::autonomous_worker_retries_rejected_task_within_attempt_budget ... ok
+test tests::unverified_task_is_parked_without_spending_retries_or_claiming_success ... ok
+test tests::autonomous_worker_polls_executes_verifies_and_completes_sqlite_task ... ok
+test tests::live_swarm_budget_is_shared_with_the_agent_loop_and_stops_further_model_calls ... ok
+test tests::task_cancel_request_stops_active_executor_without_retrying ... ok
+test tests::agent_execution_renews_task_lease_past_its_initial_expiry ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.96s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_pipeline-a09b41555f7b3e9d.exe)
+
+running 17 tests
+test hooks::tests::control_characters_are_stripped_but_newlines_survive ... ok
+test hooks::tests::output_budget_keeps_short_output_untouched ... ok
+test hooks::tests::output_budget_truncates_and_marks ... ok
+test hooks::tests::circuit_breaker_opens_after_the_threshold ... ok
+test hooks::tests::circuit_breaker_recovers_after_the_cooldown ... ok
+test tests::hook_order_is_registration_order ... ok
+test tests::the_abort_marker_is_exported_for_the_runtime ... ok
+test hooks::tests::read_before_write_vetoes_an_unread_target ... ok
+test tests::the_first_veto_wins_and_stops_the_remaining_hooks ... ok
+test hooks::tests::budget_hook_vetoes_an_exhausted_turn ... ok
+test tests::a_model_hook_runs_exactly_once_per_call ... ok
+test tests::a_failing_hook_does_not_stop_the_pipeline ... ok
+test hooks::tests::abort_guard_vetoes_after_an_interrupted_turn ... ok
+test hooks::tests::memory_context_is_marked_untrusted ... ok
+test hooks::tests::context_window_hook_drops_old_messages ... ok
+test hooks::tests::loop_detection_vetoes_a_repeated_call ... ok
+test hooks::tests::trajectory_hook_records_calls_without_arguments ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_plugins-3c46b614e340dd12.exe)
+
+running 43 tests
+test host::tests::a_plugin_that_fails_to_negotiate_is_reported ... ok
+test host::tests::an_unknown_tool_is_refused ... ok
+test host::tests::a_plugin_tool_carries_the_plugin_id_in_its_name ... ok
+test host::tests::the_host_qualifies_the_tool_names ... ok
+test host::tests::a_tool_is_called_through_the_plugin ... ok
+test host::tests::the_host_routes_a_call_to_the_owning_plugin ... ok
+test host::tests::a_failing_tool_reports_its_error ... ok
+test host::tests::a_plugin_is_started_and_its_tools_are_learned ... ok
+test manifest::tests::a_malformed_pin_is_refused ... ok
+test manifest::tests::a_catalog_entry_must_be_pinned ... ok
+test catalog::tests::an_entry_without_an_id_is_refused ... ok
+test catalog::tests::a_malformed_catalog_is_reported ... ok
+test manifest::tests::a_well_formed_pin_is_accepted ... ok
+test catalog::tests::a_catalog_with_an_unpinned_entry_does_not_validate ... ok
+test manifest::tests::a_directory_hash_changes_with_the_content ... ok
+test catalog::tests::a_catalog_whose_entries_are_all_pinned_validates ... ok
+test catalog::tests::a_catalog_is_read ... ok
+test registry::tests::a_named_provider_is_selected ... ok
+test registry::tests::a_provider_replaced_keeps_its_place ... ok
+test catalog::tests::an_entry_that_is_not_checked_out_is_not_a_problem ... ok
+test registry::tests::an_unknown_name_is_an_error ... ok
+test registry::tests::an_empty_registry_has_nothing_to_offer ... ok
+test registry::tests::an_explicit_selection_of_an_unavailable_provider_reports_why ... ok
+test registry::tests::the_first_available_provider_is_the_fallback ... ok
+test registry::tests::the_fallback_order_is_the_registration_order ... ok
+test manifest::tests::a_directory_hash_changes_with_a_file_name ... ok
+test manifest::tests::a_known_permission_is_accepted ... ok
+test manifest::tests::a_malformed_manifest_is_reported ... ok
+test catalog::tests::a_tree_that_matches_its_pin_is_not_reported ... ok
+test manifest::tests::a_broken_plugin_is_reported_rather_than_skipped ... ok
+test host::tests::a_plugin_that_cannot_be_started_is_reported ... ok
+test manifest::tests::a_valid_manifest_is_read ... ok
+test catalog::tests::a_tree_that_does_not_match_its_pin_is_reported ... ok
+test manifest::tests::an_id_that_does_not_match_the_directory_is_refused ... ok
+test manifest::tests::a_missing_command_is_refused ... ok
+test manifest::tests::an_unknown_permission_is_refused ... ok
+test manifest::tests::an_unknown_api_version_is_refused ... ok
+test manifest::tests::the_plugins_in_a_directory_are_discovered ... ok
+test tests::plugins_can_contribute_policy_described_tools_and_host_unloads_them ... ok
+test tests::activation_failure_rolls_back_prior_plugins_and_services ... ok
+test tests::dependencies_mount_first_services_are_scoped_and_unmount_reverses_order ... ok
+test tests::unknown_plugin_configuration_is_rejected ... ok
+test tests::refuses_ungranted_permissions_and_dependency_cycles_before_activation ... ok
+
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_python-ec56c2a55cba31e7.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_research-b909d28e44b9efb2.exe)
+
+running 4 tests
+test tests::an_empty_question_is_refused ... ok
+test tests::the_pipeline_runs_every_stage_and_reports_the_gaps ... ok
+test tests::a_claim_without_a_known_anchor_is_not_supported ... ok
+test tests::the_report_carries_deterministic_anchors_and_a_digest ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_runtime-baf81e0b6eaef485.exe)
+
+running 39 tests
+test apply::tests::recognizes_a_clean_three_way_apply ... ok
+test apply::tests::recognizes_three_way_conflicts ... ok
+test apply::tests::unescapes_quoted_paths ... ok
+test apply::tests::recognizes_patch_failed_reports_as_skipped ... ok
+test apply::tests::recognizes_index_failures_as_skipped ... ok
+test review::tests::custom_review_requires_non_empty_instructions ... ok
+test turn_diff::tests::accumulates_delete ... ok
+test turn_diff::tests::accumulates_add_then_update_as_single_add ... ok
+test lifecycle_tests::service_completion_before_signal_returns_normally ... ok
+test lifecycle_tests::shutdown_cancels_then_allows_service_to_drain ... ok
+test turn_diff::tests::adding_an_empty_file_has_no_hunks ... ok
+test turn_diff::tests::add_over_existing_file_becomes_update ... ok
+test turn_diff::tests::blob_oid_matches_known_git_answers ... ok
+test turn_diff::tests::accumulates_move_and_update ... ok
+test turn_diff::tests::invalidated_tracker_suppresses_existing_diff ... ok
+test turn_diff::tests::first_inexact_delta_publishes_nothing ... ok
+test turn_diff::tests::first_delta_publishes_and_inexact_delta_after_a_diff_publishes_invalidation ... ok
+test turn_diff::tests::delete_then_readd_same_path_becomes_update ... ok
+test turn_diff::tests::move_over_existing_destination_with_content_change_deletes_source_and_updates_destination ... ok
+test turn_diff::tests::move_over_existing_destination_without_content_change_deletes_source_only ... ok
+test lifecycle_tests::shutdown_timeout_is_reported_if_service_does_not_drain ... ok
+test turn_diff::tests::preserves_committed_change_order_with_delete_then_move_overwrite ... ok
+test turn_diff::tests::pure_rename_yields_no_diff ... ok
+test turn_diff::tests::reuses_rendered_diffs_for_unchanged_paths ... ok
+test turn_diff::tests::repeated_updates_only_rerender_the_touched_path ... ok
+test apply::tests::rejects_a_directory_without_a_repository ... ok
+test turn_diff::tests::no_trailing_newline_markers_match_git ... ok
+test review::tests::non_repositories_fail_with_a_clear_error ... ok
+test turn_diff::tests::merged_and_split_hunks_match_git ... ok
+test review::tests::uncommitted_review_works_before_the_first_commit ... ok
+test turn_diff::tests::large_rewrite_renders_promptly_and_applies_exactly ... ok
+test apply::tests::reports_unappliable_patches_as_skipped ... ok
+test apply::tests::applies_an_add_file_diff_into_a_repository ... ok
+test review::tests::oversized_contexts_are_truncated_on_a_char_boundary ... ok
+test apply::tests::applies_a_fixture_diff_into_a_repository ... ok
+test review::tests::uncommitted_review_includes_worktree_diff_and_untracked_files ... ok
+test review::tests::commit_review_includes_sha_title_and_patch ... ok
+test review::tests::base_review_uses_the_merge_base ... ok
+test apply::tests::reports_conflicts_with_gits_output ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.53s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_sandbox-c5ec5913d5eab0eb.exe)
+
+running 36 tests
+test policy::tests::workspace_write_deduplicates_roots ... ok
+test linux::tests::read_only_policy_has_no_write_binds ... ok
+test macos::tests::args_place_the_profile_before_the_command ... ok
+test linux::tests::the_syscall_filter_is_applied_unless_it_is_turned_off ... ok
+test linux::tests::relative_writable_roots_are_rejected ... ok
+test linux::tests::missing_writable_roots_are_rejected ... ok
+test denial::tests::classifies_common_denials ... ok
+test macos::tests::read_only_grants_no_writes ... ok
+test linux::tests::workspace_write_binds_roots_and_isolates_network ... ok
+test macos::tests::workspace_write_grants_only_the_roots ... ok
+test denial::tests::quick_reject_codes_are_not_denials ... ok
+test linux::tests::deny_read_files_are_masked_with_dev_null ... ok
+test policy::tests::validate_rejects_weakened_policies ... ok
+test macos::tests::deny_read_and_proxy_ports_render ... ok
+test policy::tests::scope_round_trips_through_kebab_case ... ok
+test proxy::matcher::tests::empty_allowlist_matches_nothing ... ok
+test proxy::env::tests::local_binding_restores_no_proxy_defaults ... ok
+test proxy::server::tests::authority_parsing_handles_brackets_and_defaults ... ok
+test state::tests::phoenix_home_honors_the_override ... ok
+test windows::tests::quoting_matches_msvc_rules ... ok
+test windows::tests::root_keys_are_lowercase_and_stripped ... ok
+test wrap::tests::deny_read_is_refused_on_windows ... ok
+test wrap::tests::full_access_policies_are_never_wrapped ... ok
+test proxy::env::tests::every_key_points_at_the_proxy ... ok
+test windows::tests::random_sids_are_distinct_and_well_formed ... ok
+test wrap::tests::windows_wrap_targets_the_helper_and_ships_the_policy ... ok
+test windows::tests::an_executable_inside_a_writable_root_is_refused ... ok
+test windows::tests::the_executable_is_resolved_on_the_path ... ok
+test proxy::server::tests::disabled_proxy_answers_503 ... ok
+test proxy::matcher::tests::exact_hosts_ignore_case_and_port ... ok
+test proxy::matcher::tests::ipv6_literals_work ... ok
+test proxy::server::tests::loopback_is_blocked_without_local_binding ... ok
+test proxy::server::tests::tunnels_flow_when_allowed ... ok
+test proxy::server::tests::socks5_denials_use_the_socks_reply_code ... ok
+test proxy::matcher::tests::wildcard_levels_follow_the_grammar ... ok
+test proxy::server::tests::connect_denials_carry_the_codex_shape ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.19s
+
+     Running unittests src\bin\phoenix-sandbox-run.rs (target\debug\deps\phoenix_sandbox_run-268715a0baf538ac.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\windows_containment.rs (target\debug\deps\windows_containment-bff4bcf06774c7b3.exe)
+
+running 1 test
+test restricted_token_containment_is_enforced ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_scheduler-0edbbe6571e9dd70.exe)
+
+running 24 tests
+test schedule::tests::a_one_shot_never_fires_twice ... ok
+test schedule::tests::a_duration_advances_by_its_interval ... ok
+test schedule::tests::an_every_phrase_with_an_interval_is_parsed ... ok
+test schedule::tests::the_stored_form_round_trips_the_interval ... ok
+test schedule::tests::a_duration_is_parsed ... ok
+test schedule::tests::a_one_shot_instant_is_parsed ... ok
+test schedule::tests::a_clock_time_is_parsed_in_several_shapes ... ok
+test schedule::tests::an_unrecognised_schedule_is_refused ... ok
+test schedule::tests::a_cron_field_out_of_range_is_refused ... ok
+test schedule::tests::a_cron_list_is_parsed ... ok
+test schedule::tests::a_cron_expression_is_parsed ... ok
+test schedule::tests::an_every_phrase_with_a_weekday_and_a_time_is_parsed ... ok
+test schedule::tests::a_cron_does_not_fire_in_the_same_minute ... ok
+test schedule::tests::a_daily_cron_fires_at_the_next_nine ... ok
+test schedule::tests::a_weekly_cron_fires_on_the_named_weekday ... ok
+test tests::a_job_without_a_prompt_is_refused ... ok
+test tests::an_unrecognised_schedule_is_refused_at_creation ... ok
+test tests::a_job_without_a_predecessor_uses_its_own_prompt ... ok
+test tests::a_job_is_created_with_a_parsed_schedule ... ok
+test tests::a_paused_job_is_not_due ... ok
+test tests::a_removed_job_is_gone ... ok
+test tests::a_job_can_be_paused_and_resumed ... ok
+test tests::a_due_job_is_claimed_once ... ok
+test tests::a_chained_job_quotes_the_previous_output_as_untrusted_data ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.49s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_security-373757bc2bfd89e3.exe)
+
+running 40 tests
+test path::tests::requires_at_least_one_root ... ok
+test path::tests::rejects_nul_bytes ... ok
+test policy::tests::network_disabled_blocks_external_tools ... ok
+test policy::tests::low_risk_is_auto_allowed_by_default ... ok
+test policy::tests::destructive_tool_requires_ask ... ok
+test policy::tests::denied_tool_overrides_risk ... ok
+test policy::tests::read_only_mode_blocks_mutating_tools ... ok
+test policy::tests::per_tool_allow_rule_cannot_override_read_only_safety_gate ... ok
+test path::tests::rejects_absolute_outside_root ... ok
+test path::tests::rejects_write_outside_root ... ok
+test path::tests::rejects_parent_traversal ... ok
+test secret::tests::debug_and_display_never_leak ... ok
+test secret::tests::env_reference_resolution ... ok
+test secret::tests::hint_exposes_at_most_four_characters ... ok
+test secret::tests::missing_env_is_an_error_not_an_empty_secret ... ok
+test path::tests::allows_new_file_inside_root ... ok
+test path::tests::dot_segments_are_normalised ... ok
+test secret::tests::literal_values_pass_through ... ok
+test path::tests::resolves_relative_inside_root ... ok
+test ssrf::tests::blocks_loopback_and_private ... ok
+test secret::tests::serialization_is_redacted ... ok
+test ssrf::tests::allows_public_addresses ... ok
+test ssrf::tests::allow_list_is_enforced ... ok
+test path::tests::capability_reads_are_bounded_and_accept_absolute_paths_inside_a_root ... ok
+test secret::tests::placeholder_deserializes_to_empty ... ok
+test path::tests::capability_directory_listing_is_bounded ... ok
+test ssrf::tests::resolved_address_check_catches_rebinding ... ok
+test ssrf::tests::rejects_non_http_schemes ... ok
+test path::tests::verbatim_and_surface_forms_of_a_root_are_interchangeable ... ok
+test ssrf::tests::rejects_embedded_credentials ... ok
+test ssrf::tests::rejects_localhost_url_by_default ... ok
+test ssrf::tests::local_policy_allows_localhost ... ok
+test redact::tests::short_secrets_are_not_registered ... ok
+test redact::tests::json_object_keys_are_masked ... ok
+test redact::tests::registered_secrets_are_removed_verbatim ... ok
+test redact::tests::ordinary_text_is_untouched ... ok
+test redact::tests::pem_blocks_are_collapsed ... ok
+test redact::tests::key_value_pairs_are_masked ... ok
+test redact::tests::bearer_tokens_are_masked ... ok
+test redact::tests::openai_style_keys_are_masked ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_skills-c60bcdd971521dce.exe)
+
+running 4 tests
+test tests::discovers_and_loads_skills ... ok
+test library::tests::pending_skill_changes_require_explicit_approval_or_can_be_rejected ... ok
+test library::tests::create_update_checks_version_and_tracks_usage ... ok
+test library::tests::pin_archive_restore_and_stale_curation_respect_ownership ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_storage-4b6d8ef8a219e389.exe)
+
+running 103 tests
+test board::tests::board_messages_need_a_target_and_content ... ok
+test effects::tests::an_effect_without_a_tool_is_refused ... ok
+test artifacts::tests::an_artifact_without_a_path_is_refused ... ok
+test goals::tests::a_command_criterion_that_did_not_pass_is_unmet ... ok
+test goals::tests::a_criterion_that_names_no_command_is_left_to_the_judge ... ok
+test goals::tests::a_command_criterion_that_passed_is_met ... ok
+test goals::tests::a_continue_verdict_is_parsed ... ok
+test goals::tests::a_done_verdict_is_parsed ... ok
+test evolution::tests::rolling_back_to_a_missing_version_reports_nothing ... ok
+test goals::tests::a_failed_verdict_is_parsed ... ok
+test evolution::tests::the_data_survives_a_restart ... ok
+test evolution::tests::examples_round_trip ... ok
+test goals::tests::a_verdict_wrapped_in_prose_is_still_parsed ... ok
+test goals::tests::an_empty_verdict_continues_the_loop ... ok
+test evolution::tests::an_experiment_round_trips ... ok
+test goals::tests::an_unparseable_verdict_continues_the_loop ... ok
+test goals::tests::the_continuation_prompt_is_a_user_message ... ok
+test goals::tests::the_judge_prompt_carries_the_goal_and_the_criteria ... ok
+test evolution::tests::a_candidate_state_can_be_updated ... ok
+test evolution::tests::experiments_are_listed_newest_first_and_filtered_by_target ... ok
+test effects::tests::an_effect_is_recorded_accounted_and_reconciled ... ok
+test effects::tests::an_interrupted_call_becomes_unknown_and_waits_for_a_verdict ... ok
+test board::tests::board_messages_round_trip_and_are_listed_newest_first ... ok
+test evolution::tests::candidates_round_trip_and_keep_their_order ... ok
+test artifacts::tests::every_write_is_linked_to_the_one_before_it ... ok
+test evolution::tests::versions_are_append_only_and_a_rollback_keeps_the_history ... ok
+test evolution::tests::evaluations_traces_and_decisions_round_trip ... ok
+test goals::tests::a_done_verdict_with_its_criteria_met_satisfies_the_goal ... ok
+test goals::tests::a_failed_verdict_ends_the_goal ... ok
+test goals::tests::a_done_verdict_without_its_criteria_met_does_not_satisfy_the_goal ... ok
+test goals::tests::a_goal_loop_is_created_and_read_back ... ok
+test goals::tests::a_loop_that_keeps_continuing_is_exhausted_not_satisfied ... ok
+test goals::tests::the_turns_of_a_goal_are_recorded ... ok
+test queue::tests::queued_messages_are_delivered_in_order_and_then_removed ... ok
+test queue::tests::an_empty_queued_message_is_rejected ... ok
+test goals::tests::an_ended_goal_is_not_active ... ok
+test identity::tests::user_round_trip_and_email_uniqueness ... ok
+test identity::tests::ownership_distinguishes_owned_foreign_and_missing ... ok
+test search::tests::a_quote_in_the_query_cannot_escape_its_term ... ok
+test identity::tests::sessions_are_found_by_hash_and_can_be_revoked ... ok
+test identity::tests::password_and_roles_can_be_updated ... ok
+test identity::tests::personal_access_tokens_are_listed_and_revoked_per_owner ... ok
+test scheduled::tests::a_due_job_is_claimed_and_advanced ... ok
+test search::tests::a_user_query_cannot_reach_the_fts_parser ... ok
+test search::tests::an_empty_query_escapes_to_nothing ... ok
+test identity::tests::legacy_rows_are_claimed_by_the_first_owner ... ok
+test search::tests::the_mode_is_inferred_from_the_arguments ... ok
+test scheduled::tests::a_job_is_created_and_read_back ... ok
+test scheduled::tests::a_job_that_is_not_due_is_not_claimed ... ok
+test scheduled::tests::a_paused_job_is_not_claimed ... ok
+test scheduled::tests::a_one_shot_job_is_completed_after_it_fires ... ok
+test scheduled::tests::a_removed_job_is_gone_with_its_ledger ... ok
+test scheduled::tests::an_occurrence_is_claimed_at_most_once ... ok
+test scheduled::tests::the_outcome_of_an_occurrence_is_recorded ... ok
+test search::tests::a_query_that_matches_nothing_returns_nothing ... ok
+test search::tests::a_message_is_indexed_as_it_is_written ... ok
+test search::tests::a_query_finds_the_matching_message ... ok
+test search::tests::a_session_id_reads_the_whole_session ... ok
+test search::tests::browsing_lists_the_sessions ... ok
+test search::tests::a_tool_row_is_not_indexed ... ok
+test search::tests::a_session_is_reported_once ... ok
+test search::tests::a_rebuild_restores_the_index ... ok
+test store::tests::agent_progress_is_validated_rate_limited_and_capped ... ok
+test store::tests::approval_is_call_bound_one_shot_and_erases_arguments ... ok
+test store::tests::health_check_runs_a_sqlite_read_query ... ok
+test store::tests::event_cursor_is_exclusive_bounded_and_run_scoped ... ok
+test store::tests::expired_approval_fails_parked_run_and_cancellation_clears_pending_args ... ok
+test store::tests::kv_round_trip ... ok
+test store::tests::memory_search_by_keyword ... ok
+test store::tests::kanban_lists_cards_and_assigns_an_owner ... ok
+test store::tests::goals_own_tasks_and_task_transitions_are_validated ... ok
+test store::tests::list_messages_returns_most_recent_in_chronological_order ... ok
+test store::tests::concurrent_event_appends_receive_unique_ordered_sequences ... ok
+test store::tests::memory_search_ignores_expired_superseded_and_like_wildcards ... ok
+test store::tests::dependencies_reject_cycles_and_gate_ready_state_until_success ... ok
+test store::tests::conditional_routes_select_one_branch_and_skip_the_other ... ok
+test store::tests::linked_runs_and_turn_diffs_read_latest_first ... ok
+test store::tests::operator_review_accepts_or_returns_parked_tasks_with_audit_events ... ok
+test store::tests::migration_repairs_legacy_duplicate_event_sequences_without_dropping_events ... ok
+test store::tests::provider_usage_is_included_once_in_every_ancestor_run_aggregate ... ok
+test store::tests::run_state_lifecycle ... ok
+test store::tests::scheduler_does_not_claim_tasks_until_goal_is_active ... ok
+test store::tests::session_scoped_decisions_round_trip_and_invalid_scopes_are_rejected ... ok
+test store::tests::thread_round_trip ... ok
+test store::tests::task_plan_is_atomic_and_persists_dag ... ok
+test store::tests::task_cancellation_is_immediate_before_claim_and_fenced_after_claim ... ok
+test store::tests::startup_recovery_finalizes_in_flight_runs_and_preserves_terminal_runs ... ok
+test store::tests::threads_can_be_archived_restored_and_deleted ... ok
+test store::tests::successful_task_completion_is_fenced_and_records_evidence ... ok
+test store::tests::task_claims_enforce_capacity_worker_fencing_and_retry_budget ... ok
+test store::tests::usage_observations_fold_into_run_aggregates_atomically ... ok
+test workforce::tests::bot_lifecycle_patch_and_audit_trail ... ok
+test workforce::tests::assigned_tasks_gate_on_bot_and_swarm_state ... ok
+test workforce::tests::bot_profile_proposals_are_reviewed_versioned_and_rollback_is_a_new_revision ... ok
+test store::tests::task_goal_relation_migration_preserves_existing_tasks_and_dependencies ... ok
+test workforce::tests::bot_usage_is_attributed_through_runs ... ok
+test workforce::tests::direct_messages_inbox_ack_and_blackboard_posts ... ok
+test workforce::tests::kill_switch_freezes_claims_until_disengaged ... ok
+test workforce::tests::exact_swarm_assignment_tracks_durable_usage_and_blocks_future_dispatch ... ok
+test workforce::tests::swarm_strategy_validates_and_runs_sequential_or_concurrent_plans ... ok
+test workforce::tests::role_matching_prefers_specialists_and_wakes_sleeping_bots ... ok
+test workforce::tests::swarm_concurrency_cap_and_task_budget_stop_dispatch ... ok
+test workforce::tests::settlement_classifies_completed_partial_failed_and_cancelled ... ok
+
+test result: ok. 103 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 146.66s
+
+     Running unittests src\lib.rs (target\debug\deps\phoenix_tools-935262005a8af812.exe)
+
+running 170 tests
+test browser::tests::a_real_browser_navigates_clicks_and_screenshots ... ignored, requires an installed Chrome or Edge
+test audio::tests::an_audio_extension_names_the_media_type ... ok
+test code_exec::tests::a_language_alias_is_accepted ... ok
+test browser::tests::only_a_bounded_selector_and_safe_url_are_accepted ... ok
+test audio::tests::the_tts_body_asks_for_wav ... ok
+test audio::tests::a_multipart_body_carries_the_file_bytes ... ok
+test code_exec::tests::the_spec_is_opt_in_and_destructive ... ok
+test audio::tests::a_missing_endpoint_is_refused_before_any_request ... ok
+test code_exec::tests::empty_code_is_refused ... ok
+test code_index::tests::a_python_symbol_is_found ... ok
+test code_index::tests::a_query_matches_the_name_the_path_and_the_documentation ... ok
+test code_index::tests::a_typescript_symbol_is_found ... ok
+test code_index::tests::a_rust_symbol_carries_its_documentation_and_position ... ok
+test handlers::tests::an_unknown_name_has_no_handler ... ok
+test code_index::tests::a_canonical_root_is_indexed ... ok
+test code_exec::tests::an_unknown_cwd_is_refused ... ok
+test sandbox::tests::unavailable_backend_fails_closed ... ok
+test browser::tests::the_websocket_client_speaks_cdp ... ok
+test code_index::tests::the_index_skips_the_build_directories ... ok
+test code_exec::tests::python_code_runs_when_the_interpreter_is_present ... ok
+test code_exec::tests::a_missing_interpreter_is_reported_by_name ... ok
+test spill::tests::a_large_result_is_spilled_and_the_window_keeps_both_ends ... ok
+test search::tests::finds_nothing_for_a_query_that_does_not_match ... ok
+test search::tests::finds_files_by_name_and_skips_the_build_directories ... ok
+test spill::tests::a_small_result_is_returned_unchanged ... ok
+test handlers::tests::the_table_serves_every_builtin_name_once ... ok
+test spill::tests::a_multibyte_result_is_cut_on_a_character_boundary ... ok
+test spill::tests::two_calls_write_two_files ... ok
+test spill::tests::the_window_never_exceeds_the_budget_by_much ... ok
+test spill::tests::the_spilled_bytes_are_recoverable_from_the_file ... ok
+test syntax_guard::tests::a_format_that_is_not_checked_is_never_reported_as_valid ... ok
+test syntax_guard::tests::a_valid_json_file_passes ... ok
+test spill::tests::the_spill_path_is_inside_the_workspace ... ok
+test syntax_guard::tests::a_broken_json_file_is_refused_with_its_reason ... ok
+test search::tests::an_invalid_pattern_is_reported ... ok
+test tests::a_tool_in_two_toolsets_survives_disabling_one_of_them ... ok
+test handlers::tests::every_advertised_workspace_tool_has_a_handler ... ok
+test tests::a_toolset_selection_narrows_the_model_visible_catalogue ... ok
+test tests::a_disabled_toolset_hides_its_tools ... ok
+test syntax_guard::tests::a_valid_toml_file_passes ... ok
+test tests::an_external_plugin_tool_is_in_the_catalogue ... ok
+test tests::an_operator_defined_toolset_narrows_the_catalogue ... ok
+test tests::an_unknown_toolset_in_the_selection_is_refused_at_build_time ... ok
+test audio::tests::a_speech_request_posts_the_text_and_returns_the_audio ... ok
+test audio::tests::an_error_response_is_reported_with_its_status ... ok
+test audio::tests::an_empty_transcript_is_refused ... ok
+test audio::tests::a_transcription_request_posts_multipart_and_returns_text ... ok
+test tests::an_enabled_network_tool_is_offered_and_a_disabled_one_is_not ... ok
+test tests::an_external_plugin_tool_is_called_through_the_host ... ok
+test tests::an_unknown_external_tool_is_not_routed_to_a_plugin ... ok
+test tests::cancelled_invocation_aborts_a_running_tool ... ok
+test tests::cancelled_invocation_before_dispatch_returns_the_aborted_output ... ok
+test tests::apply_patch_tool_reports_parse_errors_and_environment_ids ... ok
+test tests::apply_patch_tool_is_hidden_when_read_only ... ok
+test tests::cancelled_exec_command_reports_the_codex_wall_time_abort ... ok
+test tests::configured_deny_list_wins_over_read_only_risk ... ok
+test tests::escalation_requests_are_read_from_shell_arguments ... ok
+test search::tests::greps_the_file_contents ... ok
+test tests::deep_research_without_a_model_router_is_refused ... ok
+test tests::apply_patch_tool_rejects_paths_outside_the_workspace ... ok
+test tests::apply_patch_tool_reports_partial_progress_on_failure ... ok
+test tests::apply_patch_tool_preserves_crlf_endings ... ok
+test tests::execpolicy_rules_apply_to_exec_command ... ok
+test tests::linked_filesystem_plugin_mounts_into_the_policy_registry ... ok
+test tests::apply_patch_tool_applies_add_update_delete_and_move ... ok
+test code_exec::tests::a_program_that_runs_too_long_is_killed ... ok
+test tests::no_roots_means_no_filesystem_tools ... ok
+test tests::no_selection_leaves_the_catalogue_un_narrowed ... ok
+test tests::exec_command_returns_output_and_the_exit_code ... ok
+test tests::os_enforced_refuses_policies_the_windows_backend_cannot_enforce ... ok
+test tests::patch_delta_channel_is_absent_for_other_tools_and_rejections ... ok
+test tests::patch_delta_channel_reports_display_normalized_changes ... ok
+test tests::execpolicy_prompt_rule_parks_and_approved_calls_still_run ... ok
+test tests::plugin_host_shares_the_operator_policy_for_granted_tools ... ok
+test tests::plugin_tools_use_the_same_policy_timeout_and_output_limits ... ok
+test tests::patch_delta_channel_reports_partial_progress ... ok
+test tests::permission_arguments_are_validated_against_the_catalog ... ok
+test tests::read_only_mode_hides_write_and_shell_tools_from_discovery ... ok
+test tests::read_tool_rejects_parent_escape_and_unexpected_arguments ... ok
+test tests::read_only_tools_are_discovered_and_read_scoped_file ... ok
+test tests::request_permissions_requires_approval_and_reports_the_grant ... ok
+test tests::registry_validates_plugin_arguments_before_dispatch ... ok
+test tests::execpolicy_forbidden_rule_denies_a_shell_command_before_it_runs ... ok
+test tests::exec_command_can_allocate_a_tty ... ok
+test tests::shell_tool_requires_explicit_enablement_and_an_allowlist ... ok
+test tests::shell_tool_kills_a_timed_out_process ... ok
+test tests::skill_writes_are_held_for_approval_while_listing_is_read_only ... ok
+test tests::standalone_schema_validation_accepts_non_object_roots ... ok
+test tests::the_bridge_does_not_change_a_read_only_inner_tool ... ok
+test tests::the_bridge_inherits_the_inner_tools_risk ... ok
+test tests::the_bridge_keeps_the_deferred_tool_in_the_registry ... ok
+test tests::the_bridge_replaces_the_deferrable_tools ... ok
+test tests::the_capability_tool_reports_what_the_runtime_holds ... ok
+test tests::the_checkpoint_tool_is_only_advertised_when_it_is_enabled ... ok
+test tests::the_code_index_tool_points_at_a_definition_without_its_body ... ok
+test tests::the_deep_research_tool_is_only_advertised_when_it_is_enabled ... ok
+test tests::the_mixture_tool_needs_at_least_two_models ... ok
+test tests::the_search_tools_find_files_and_content ... ok
+test tests::the_syntax_guard_refuses_a_write_that_would_break_the_file ... ok
+test tests::tool_call_refuses_a_bridge_tool ... ok
+test tests::tool_call_refuses_an_unknown_tool ... ok
+test tests::tool_call_runs_a_deferred_tool ... ok
+test tests::tool_describe_refuses_an_unknown_tool ... ok
+test tests::tool_describe_returns_the_schema ... ok
+test tests::tool_search_finds_a_deferred_tool ... ok
+test tests::typed_invocation_allows_and_reports_bounded_output ... ok
+test tests::typed_invocation_denies_without_running_the_tool ... ok
+test tests::typed_invocation_waits_for_approval_then_runs_once ... ok
+test tests::update_plan_validates_its_steps ... ok
+test tests::view_image_loads_a_picture_and_refuses_other_files ... ok
+test tests::write_tool_stays_inside_the_workspace_and_bounds_content ... ok
+test tool_search::tests::an_empty_query_matches_nothing ... ok
+test tool_search::tests::an_explicit_defer_list_is_honoured ... ok
+test tool_search::tests::auto_defers_a_large_catalogue ... ok
+test tool_search::tests::auto_keeps_a_small_catalogue_visible ... ok
+test tool_search::tests::describe_carries_the_schema ... ok
+test tool_search::tests::off_keeps_every_tool_visible ... ok
+test tool_search::tests::on_defers_the_non_core_tools_and_adds_the_bridge ... ok
+test tool_search::tests::search_matches_a_description ... ok
+test tool_search::tests::search_ranks_an_exact_name_first ... ok
+test tool_search::tests::search_respects_the_limit ... ok
+test toolsets::tests::a_cycle_is_reported_not_hung ... ok
+test toolsets::tests::a_disabled_toolset_stays_disabled_inside_a_selection ... ok
+test toolsets::tests::an_enabled_selection_narrows_the_active_set ... ok
+test toolsets::tests::an_unknown_include_is_reported ... ok
+test toolsets::tests::every_builtin_toolset_resolves ... ok
+test toolsets::tests::resolves_a_flat_toolset ... ok
+test toolsets::tests::resolves_includes_transitively ... ok
+test toolsets::tests::the_active_summary_reports_the_resolved_tools ... ok
+test utility::tests::deleting_a_workspace_root_is_refused ... ok
+test utility::tests::every_advertised_utility_has_a_handler ... ok
+test tests::shell_tool_runs_an_allowlisted_program_without_a_shell_and_bounds_time ... ok
+test utility::tests::the_group_is_advertised_only_with_a_workspace ... ok
+test utility::tests::the_small_tools_are_bounded_and_offline ... ok
+test utility::tests::the_text_tools_are_deterministic ... ok
+test vision::tests::an_empty_image_is_refused_before_the_model_is_called ... ok
+test vision::tests::the_extension_names_the_media_type ... ok
+test vision::tests::the_model_receives_the_image_and_its_answer_is_returned ... ok
+test vision::tests::the_request_carries_the_image_inline ... ok
+test vision::tests::the_spec_takes_a_path_and_an_optional_question ... ok
+test web_extract::tests::a_document_without_a_title_has_none ... ok
+test web_extract::tests::a_long_page_is_trimmed ... ok
+test web_extract::tests::a_non_http_scheme_is_refused ... ok
+test web_extract::tests::a_page_becomes_readable_text ... ok
+test web_extract::tests::a_private_address_is_refused ... ok
+test web_extract::tests::a_script_is_dropped_entirely ... ok
+test web_extract::tests::a_short_page_is_untouched ... ok
+test web_extract::tests::a_style_is_dropped_entirely ... ok
+test web_extract::tests::an_empty_url_is_refused ... ok
+test web_extract::tests::an_https_url_is_allowed ... ok
+test web_extract::tests::blank_lines_are_collapsed ... ok
+test web_extract::tests::the_title_is_not_part_of_the_text ... ok
+test web_search::tests::backends_parse_and_reject_unknown_names ... ok
+test web_search::tests::the_html_answer_is_parsed_into_results ... ok
+test web_search::tests::the_result_limit_is_respected ... ok
+test utility::tests::filesystem_utilities_round_trip_inside_the_jail ... ok
+test code_exec::tests::the_output_is_bounded ... ok
+test code_exec::tests::node_code_runs_and_its_output_comes_back ... ok
+test code_exec::tests::a_non_zero_exit_is_reported ... ok
+test code_exec::tests::the_program_file_is_removed ... ok
+test tests::exec_command_keeps_a_live_session_until_write_stdin_ends_it ... FAILED
+test tests::cronjob_manage_creates_and_lists_a_job ... ok
+test tests::a_write_is_recorded_in_the_artifact_lineage ... ok
+test tests::cronjob_manage_refuses_a_schedule_it_cannot_parse ... ok
+test tests::cronjob_manage_is_advertised_only_when_a_scheduler_is_configured ... ok
+test tests::session_search_is_advertised_only_when_a_store_is_configured ... ok
+test tests::session_search_browses_the_sessions ... ok
+test tests::session_search_finds_a_past_message ... ok
+test tests::memory_tools_round_trip_a_stored_memory ... ok
+test tests::message_agent_delivers_between_real_bots_and_fails_closed ... ok
+
+failures:
+
+---- tests::exec_command_keeps_a_live_session_until_write_stdin_ends_it stdout ----
+
+thread 'tests::exec_command_keeps_a_live_session_until_write_stdin_ends_it' (19708) panicked at crates\phoenix-tools\src\lib.rs:6208:17:
+the interrupted session no longer runs: {"chunk_id":"db144d","exit_code":null,"omitted_bytes":0,"original_token_count":null,"session_id":90720,"wall_time_seconds":0.2581558}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::exec_command_keeps_a_live_session_until_write_stdin_ends_it
+
+test result: FAILED. 168 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 19.58s
+
+error: test failed, to rerun pass `-p phoenix-tools --lib`
+WS_DONE 

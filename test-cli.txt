@@ -1,0 +1,369 @@
+"=== cli ===" 
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+warning: variable does not need to be mutable
+   --> crates\phoenix-mcp\src\server.rs:185:9
+    |
+185 |     let mut stdin = child.stdin.take().context("no stdin")?;
+    |         ----^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates\phoenix-mcp\src\server.rs:186:9
+    |
+186 |     let mut stdout = child.stdout.take().context("no stdout")?;
+    |         ----^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\phoenix-mcp\src\server.rs:198:23
+    |
+198 |     let (response_tx, mut response_rx) = oneshot::channel::<()>();
+    |                       ----^^^^^^^^^^^
+    |                       |
+    |                       help: remove this `mut`
+
+warning: unused import: `BufRead`
+ --> crates\phoenix-mcp\src\server.rs:9:15
+  |
+9 | use std::io::{BufRead, Write};
+  |               ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Write`
+ --> crates\phoenix-mcp\src\server.rs:9:24
+  |
+9 | use std::io::{BufRead, Write};
+  |                        ^^^^^
+
+warning: unused variable: `stdin`
+   --> crates\phoenix-mcp\src\server.rs:185:9
+    |
+185 |     let mut stdin = child.stdin.take().context("no stdin")?;
+    |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_stdin`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `config`
+   --> crates\phoenix-mcp\src\lib.rs:603:18
+    |
+603 |         for (id, config) in configs.iter() {
+    |                  ^^^^^^ help: if this is intentional, prefix it with an underscore: `_config`
+
+warning: `phoenix-mcp` (lib) generated 7 warnings (run `cargo fix --lib -p phoenix-mcp` to apply 5 suggestions)
+warning: unused variable: `state`
+   --> crates\phoenix-storage\src\goals.rs:403:22
+    |
+403 |                 let (state, max_turns, turns_used) = conn
+    |                      ^^^^^ help: if this is intentional, prefix it with an underscore: `_state`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused `Result` that must be used
+   --> crates\phoenix-storage\src\goals.rs:280:9
+    |
+280 | /         tokio::task::spawn_blocking(move || {
+281 | |             pool.with_conn(|conn| {
+282 | |                 let now = chrono::Utc::now().to_rfc3339();
+283 | |                 conn.execute(
+...   |
+293 | |         .await
+294 | |         .map_err(|e| PhoenixError::Internal(e.to_string()))?;
+    | |____________________________________________________________^
+    |
+    = note: this `Result` may be an `Err` variant, which should be handled
+    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+    |
+280 |         let _ = tokio::task::spawn_blocking(move || {
+    |         +++++++
+
+warning: unused `Result` that must be used
+   --> crates\phoenix-storage\src\queue.rs:110:9
+    |
+110 | /         tokio::task::spawn_blocking(move || {
+111 | |             pool.with_conn(|connection| {
+112 | |                 connection
+113 | |                     .execute(
+...   |
+121 | |         .await
+122 | |         .map_err(|error| PhoenixError::Internal(error.to_string()))?;
+    | |____________________________________________________________________^
+    |
+    = note: this `Result` may be an `Err` variant, which should be handled
+help: use `let _ = ...` to ignore the resulting value
+    |
+110 |         let _ = tokio::task::spawn_blocking(move || {
+    |         +++++++
+
+warning: `phoenix-storage` (lib) generated 3 warnings (run `cargo fix --lib -p phoenix-storage` to apply 1 suggestion)
+warning: unused import: `std::sync::Arc`
+  --> crates\phoenix-scheduler\src\lib.rs:17:5
+   |
+17 | use std::sync::Arc;
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-scheduler` (lib) generated 1 warning (run `cargo fix --lib -p phoenix-scheduler` to apply 1 suggestion)
+   Compiling phoenix-tools v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-tools)
+warning: unused import: `sha2::Digest`
+  --> crates\phoenix-tools\src\utility.rs:13:5
+   |
+13 | use sha2::Digest as _;
+   |     ^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `image_model` is never read
+   --> crates\phoenix-tools\src\lib.rs:543:5
+    |
+505 | pub struct ToolRegistry {
+    |            ------------ field in this struct
+...
+543 |     image_model: Option<String>,
+    |     ^^^^^^^^^^^
+    |
+    = note: `ToolRegistry` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-tools` (lib) generated 2 warnings
+   Compiling phoenix-runtime v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-runtime)
+warning: unused variable: `heading`
+   --> crates\phoenix-learning\src\store.rs:267:9
+    |
+267 |     let heading = match target {
+    |         ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_heading`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `phoenix-learning` (lib) generated 1 warning (run `cargo fix --lib -p phoenix-learning` to apply 1 suggestion)
+   Compiling phoenix-agent v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-agent)
+warning: unused variable: `run_id`
+    --> crates\phoenix-agent\src\lib.rs:1456:9
+     |
+1456 |         run_id: RunId,
+     |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_run_id`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `thread_id`
+    --> crates\phoenix-agent\src\lib.rs:1613:27
+     |
+1613 |     fn nudge_state(&self, thread_id: ThreadId, prior_turns: u64) -> phoenix_learning::NudgeState {
+     |                           ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_thread_id`
+
+warning: method `as_str` is never used
+  --> crates\phoenix-agent\src\lib.rs:96:8
+   |
+86 | impl DelegationMode {
+   | ------------------- method in this implementation
+...
+96 |     fn as_str(self) -> &'static str {
+   |        ^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `summarize_history` is never used
+    --> crates\phoenix-agent\src\lib.rs:3427:4
+     |
+3427 | fn summarize_history(messages: &[Message]) -> String {
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: field `group` is never read
+    --> crates\phoenix-agent\src\lib.rs:3566:5
+     |
+3562 | struct DelegationResult {
+     |        ---------------- field in this struct
+...
+3566 |     group: Option<String>,
+     |     ^^^^^
+     |
+     = note: `DelegationResult` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: `phoenix-agent` (lib) generated 5 warnings (run `cargo fix --lib -p phoenix-agent` to apply 2 suggestions)
+   Compiling phoenix-orchestrator v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-orchestrator)
+   Compiling phoenix-api v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-api)
+   Compiling phoenix-cli v0.1.0 (C:\Users\PREM KUMAR\.local\share\opencode\worktree\9efa85\hermes-parity\crates\phoenix-cli)
+warning: unused import: `phoenix_storage::Store`
+  --> crates\phoenix-cli\src\acp.rs:18:5
+   |
+18 | use phoenix_storage::Store;
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Context`
+ --> crates\phoenix-cli\src\artifacts.rs:6:14
+  |
+6 | use anyhow::{Context, Result};
+  |              ^^^^^^^
+
+warning: unused variable: `args`
+   --> crates\phoenix-cli\src\exec.rs:178:23
+    |
+178 | fn reject_unsupported(args: &ExecArgs) -> Result<()> {
+    |                       ^^^^ help: if this is intentional, prefix it with an underscore: `_args`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `model`
+   --> crates\phoenix-cli\src\features.rs:192:25
+    |
+192 |             (true, Some(model)) => FeatureState::Enabled,
+    |                         ^^^^^ help: if this is intentional, prefix it with an underscore: `_model`
+
+warning: constant `STOP_REASON_MAX_TURNS` is never used
+  --> crates\phoenix-cli\src\acp.rs:26:7
+   |
+26 | const STOP_REASON_MAX_TURNS: &str = "max_turns";
+   |       ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `dynamic_tool_specs` is never used
+   --> crates\phoenix-cli\src\app_server.rs:611:12
+    |
+449 | impl AppServer {
+    | -------------- method in this implementation
+...
+611 |     pub fn dynamic_tool_specs(&self) -> Vec<phoenix_core::ToolSpec> {
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: struct `Notification` is never constructed
+  --> crates\phoenix-cli\src\app_server_client.rs:55:12
+   |
+55 | pub struct Notification {
+   |            ^^^^^^^^^^^^
+
+warning: methods `next_notification`, `send_user_turn`, and `interrupt` are never used
+   --> crates\phoenix-cli\src\app_server_client.rs:123:12
+    |
+ 70 | impl AppServerClient {
+    | -------------------- methods in this implementation
+...
+123 |     pub fn next_notification(&mut self) -> Result<Option<Notification>> {
+    |            ^^^^^^^^^^^^^^^^^
+...
+146 |     pub fn send_user_turn(&mut self, thread_id: &str, text: &str) -> Result<Value> {
+    |            ^^^^^^^^^^^^^^
+...
+154 |     pub fn interrupt(&mut self, thread_id: &str) -> Result<Value> {
+    |            ^^^^^^^^^
+
+warning: variant `NotApplicable` is never constructed
+  --> crates\phoenix-cli\src\features.rs:20:5
+   |
+12 | pub enum FeatureState {
+   |          ------------ variant in this enum
+...
+20 |     NotApplicable,
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `FeatureState` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: associated function `names` is never used
+   --> crates\phoenix-cli\src\tui.rs:138:12
+    |
+ 91 | impl Theme {
+    | ---------- associated function in this implementation
+...
+138 |     pub fn names() -> Vec<&'static str> {
+    |            ^^^^^
+
+warning: `phoenix-cli` (bin "phoenix" test) generated 10 warnings (run `cargo fix --bin "phoenix" -p phoenix-cli --tests` to apply 4 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 15m 26s
+     Running unittests src\lib.rs (target\debug\deps\phoenix_cli-ac34b670df738808.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\phoenix-50fc67242c3726f2.exe)
+
+running 68 tests
+test app_server_client::tests::a_request_is_written_as_one_json_line ... ok
+test app_server::tests::the_contracts_name_every_dispatched_method ... ok
+test cli::tests::execpolicy_is_a_hidden_command ... ok
+test cli::tests::no_subcommand_means_server_default ... ok
+test cli::tests::apply_parses_a_task_id_and_working_directory ... ok
+test cli::tests::exec_alias_and_dangerous_alias_resolve ... ok
+test cli::tests::exec_accepts_the_codex_compatibility_flags ... ok
+test cli::tests::experimental_json_alias_is_accepted ... ok
+test cli::tests::prompts_that_look_like_subcommands_still_parse_as_prompts_after_double_dash ... ok
+test cli::tests::fork_requires_a_session_id ... ok
+test cli::tests::kanban_parses_its_board_verbs ... ok
+test cli::tests::approve_for_me_conflicts_with_sandbox_and_bypass_flags ... ok
+test cli::tests::resume_parses_ids_prompts_and_last_all ... ok
+test cli::tests::execpolicy_check_parses_rules_flags_and_a_trailing_command ... ok
+test cli::tests::sandbox_modes_use_kebab_case_values ... ok
+test cli::tests::interop_and_config_flags_parse ... ok
+test cli::tests::completion_and_doctor_parse ... ok
+test cli::tests::sandbox_subcommands_parse ... ok
+test cli::tests::review_parses_modes_and_rejects_conflicts ... ok
+test exec::tests::prompt_bytes_follow_codex_bom_handling ... ok
+test exec::tests::resume_positionals_follow_codex_reinterpretation ... ok
+test exec::tests::exec_events_serialize_with_codex_field_names ... ok
+test exec::tests::review_targets_follow_the_cli_modes ... ok
+test exec::tests::security_overrides_are_listed_for_audit ... ok
+test exec::tests::stdin_context_appends_block_and_preserves_trailing_newline ... ok
+test exec::tests::sandbox_flags_only_tighten_or_warn ... ok
+test exec::tests::thread_titles_are_bounded_single_lines ... ok
+test exec::tests::unsupported_flags_fail_loudly ... ok
+test doctor::tests::missing_configuration_fails_the_report ... ok
+test exec::tests::message_text_joins_text_parts_like_the_core_message ... ok
+test exec::tests::output_schema_validation_and_prompt_annotation ... ok
+test exec::tests::image_attachments_are_loaded_and_validated ... ok
+test ide_context::tests::a_selection_is_bounded ... ok
+test ide_context::tests::an_empty_context_renders_to_nothing ... ok
+test ide_context::tests::the_context_is_rendered_as_untrusted_reference_data ... ok
+test exec::tests::tool_items_follow_codex_shapes ... ok
+test execpolicy::tests::check_without_a_match_omits_the_decision ... ok
+test insights::tests::an_empty_journal_says_so ... ok
+test execpolicy::tests::check_prints_matched_rules_and_the_strictest_decision ... ok
+test doctor::tests::non_loopback_server_bind_warns ... ok
+test doctor::tests::json_report_is_camel_cased_and_schema_versioned ... ok
+test doctor::tests::human_output_lists_checks_and_overall_counts ... ok
+test execpolicy::tests::check_reports_read_and_parse_failures ... ok
+test insights::tests::the_percentile_uses_the_nearest_rank ... ok
+test insights::tests::totals_are_summed ... ok
+test insights::tests::a_failed_call_counts_but_contributes_no_latency ... ok
+test insights::tests::calls_are_grouped_by_provider_and_model ... ok
+test tui::tests::slash_commands_do_not_reach_the_model ... ok
+test tui::tests::the_model_command_switches_only_to_a_known_model ... ok
+test tui::tests::the_insights_command_requests_a_report_without_a_turn ... ok
+test tui::tests::the_theme_and_keymap_are_configurable ... ok
+test features::tests::the_report_reflects_the_configuration ... ok
+test insights::tests::an_unpriced_journal_says_na ... ok
+test tui::tests::the_diff_viewer_keeps_every_turn ... ok
+test insights::tests::the_slowest_calls_are_capped_and_sorted ... ok
+test watch::tests::the_watcher_skips_the_build_directories ... ok
+test watch::tests::a_snapshot_reports_new_changed_and_removed_files ... ok
+test tui::tests::renders_transcript_and_composer ... ok
+test tui::tests::the_diff_pane_shows_the_recorded_diff ... ok
+test tui::tests::a_pending_approval_is_reported_in_the_status_line ... ok
+test doctor::tests::healthy_environment_reports_no_failures ... ok
+test exec::tests::forked_threads_copy_messages_without_mutating_the_original ... ok
+test usage::tests::sink_persists_observations_and_folds_them_into_the_run ... ok
+test apply::tests::rejects_unknown_tasks_and_tasks_without_a_linked_run ... ok
+test exec::tests::resolve_thread_supports_ids_titles_and_last ... ok
+test apply::tests::rejects_an_empty_or_invalidated_stored_diff ... ok
+test apply::tests::reports_git_apply_failures_with_counts ... ok
+test apply::tests::applies_the_stored_turn_diff_to_a_repository ... ok
+
+test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.65s
+
+   Doc-tests phoenix_cli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+CLI_DONE 
+"=== ALL DONE ===" 
