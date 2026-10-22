@@ -3568,6 +3568,68 @@ impl AgentRunner {
                 .with_categories(&["agents", "delegation"]),
             );
         }
+        // The clarification tool asks the user a question. It belongs to the agent
+        // rather than to the registry: it is only meaningful in a live turn, where the
+        // run can park and wait for the answer.
+        //
+        // It is advertised only when the runner has tools at all. A tool-less runner
+        // — a planner decomposing a goal — has no conversation to ask a question in,
+        // and a tool it cannot use is a tool the model will try to use.
+        if !tool_specs.is_empty() {
+            tool_specs.push(
+                ToolSpec::new(
+                    "clarify",
+                    "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
+                    json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(8 * 1024)
+                .with_categories(&["conversation"])
+                .with_idempotent(true),
+            );
+        }
+        // The context window archive. It is advertised only when the archive is on and
+        // the operator allows the model to read it back: an archive the model cannot
+        // consult is a record, not a tool.
+        if archive_settings.enabled && archive_settings.retrieve_enabled {
+            tool_specs.push(
+                ToolSpec::new(
+                    "context_history",
+                    "List the context windows this conversation has been through, oldest first. Each window is a checkpoint of the conversation: the request that opened it, the summary of the work it did, and how big it was. Use it to find out what has already happened in a long task.",
+                    json!({"type":"object","properties":{"limit":{"type":"integer","description":"How many windows to list; defaults to 20"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(16 * 1024)
+                .with_categories(&["conversation", "memory"])
+                .with_idempotent(true),
+            );
+            tool_specs.push(
+                ToolSpec::new(
+                    "context_window_read",
+                    "Read one archived context window back, message by message, exactly as it was. Give the window number (`window`) or its id (`window_id`). Use it when the summary of a window is not enough and you need the exact text of what the agent saw.",
+                    json!({"type":"object","properties":{"window":{"type":"integer","description":"Which window of this conversation to read, counting from 1"},"window_id":{"type":"string","description":"The id of the window to read"},"offset":{"type":"integer","description":"Where to start reading, counting from 0; defaults to 0"},"limit":{"type":"integer","description":"How many messages to read; defaults to 40"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(16 * 1024)
+                .with_categories(&["conversation", "memory"])
+                .with_idempotent(true),
+            );
+            tool_specs.push(
+                ToolSpec::new(
+                    "context_history_search",
+                    "Search every archived context window of this conversation for a term. It returns the matching messages with the window they came from. Use it when you need a fact that an earlier window held and the summaries no longer carry.",
+                    json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for"},"limit":{"type":"integer","description":"How many matches to return; defaults to 20"}},"required":["query"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(10_000)
+                .with_max_output_bytes(16 * 1024)
+                .with_categories(&["conversation", "memory"])
+                .with_idempotent(true),
+            );
+        }
         // `max_steps` is validated to 1..=100 by the configuration layer. Clamp again here
         // so a hand-built Config in an embedding cannot make an unbounded loop.
         let step_limit = self.config.agent.max_steps.clamp(1, 100) as usize;
@@ -3649,70 +3711,8 @@ impl AgentRunner {
                 system_text.push_str("\n\n");
                 system_text.push_str(&ide_context);
             }
-            // The clarification tool asks the user a question. It belongs to the agent
-            // rather than to the registry: it is only meaningful in a live turn, where the
-            // run can park and wait for the answer.
-            //
-            // It is advertised only when the runner has tools at all. A tool-less runner
-            // — a planner decomposing a goal — has no conversation to ask a question in,
-            // and a tool it cannot use is a tool the model will try to use.
-            if !tool_specs.is_empty() {
-                tool_specs.push(
-                    ToolSpec::new(
-                        "clarify",
-                        "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
-                        json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(5_000)
-                    .with_max_output_bytes(8 * 1024)
-                    .with_categories(&["conversation"])
-                    .with_idempotent(true),
-                );
-            }
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
-            }
-            // The context window archive. It is advertised only when the archive is on and
-            // the operator allows the model to read it back: an archive the model cannot
-            // consult is a record, not a tool.
-            if archive_settings.enabled && archive_settings.retrieve_enabled {
-                tool_specs.push(
-                    ToolSpec::new(
-                        "context_history",
-                        "List the context windows this conversation has been through, oldest first. Each window is a checkpoint of the conversation: the request that opened it, the summary of the work it did, and how big it was. Use it to find out what has already happened in a long task.",
-                        json!({"type":"object","properties":{"limit":{"type":"integer","description":"How many windows to list; defaults to 20"}},"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(5_000)
-                    .with_max_output_bytes(16 * 1024)
-                    .with_categories(&["conversation", "memory"])
-                    .with_idempotent(true),
-                );
-                tool_specs.push(
-                    ToolSpec::new(
-                        "context_window_read",
-                        "Read one archived context window back, message by message, exactly as it was. Give the window number (`window`) or its id (`window_id`). Use it when the summary of a window is not enough and you need the exact text of what the agent saw.",
-                        json!({"type":"object","properties":{"window":{"type":"integer","description":"Which window of this conversation to read, counting from 1"},"window_id":{"type":"string","description":"The id of the window to read"},"offset":{"type":"integer","description":"Where to start reading, counting from 0; defaults to 0"},"limit":{"type":"integer","description":"How many messages to read; defaults to 40"}},"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(5_000)
-                    .with_max_output_bytes(16 * 1024)
-                    .with_categories(&["conversation", "memory"])
-                    .with_idempotent(true),
-                );
-                tool_specs.push(
-                    ToolSpec::new(
-                        "context_history_search",
-                        "Search every archived context window of this conversation for a term. It returns the matching messages with the window they came from. Use it when you need a fact that an earlier window held and the summaries no longer carry.",
-                        json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for"},"limit":{"type":"integer","description":"How many matches to return; defaults to 20"}},"required":["query"],"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(10_000)
-                    .with_max_output_bytes(16 * 1024)
-                    .with_categories(&["conversation", "memory"])
-                    .with_idempotent(true),
-                );
             }
             request_messages.push(Message::system(system_text.clone()));
             request_messages.extend(history.iter().cloned());
@@ -9350,6 +9350,60 @@ mod tests {
             common >= first.len().min(second.len()) - 64,
             "the system prompt prefix changed between steps"
         );
+    }
+
+    #[tokio::test]
+    async fn the_tool_catalogue_is_the_same_on_every_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&db_dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = config_with_root(dir.path());
+        config.agent.max_steps = 3;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        // Two steps: the first asks for a tool call, the second answers.
+        let provider = Arc::new(ScriptedProvider {
+        delay: std::time::Duration::ZERO,
+            responses: Mutex::new(VecDeque::from([
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "call-1".into(),
+                        name: "fs_list_dir".into(),
+                        arguments: json!({"path": "."}),
+                    }],
+                ),
+                mock_response("All done.", Vec::new()),
+            ])),
+            requests: Some(requests.clone()),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        runner.execute_turn(thread, "list the files").await.unwrap();
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests.len() >= 2,
+            "the turn should have made two model calls"
+        );
+        for (index, request) in requests.iter().enumerate() {
+            let names = request
+                .tools
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect::<Vec<_>>();
+            let mut unique = names.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(
+                names.len(),
+                unique.len(),
+                "step {index} advertised a duplicate tool: {names:?}"
+            );
+        }
     }
 
     #[tokio::test]

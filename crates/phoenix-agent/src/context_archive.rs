@@ -127,9 +127,10 @@ pub fn capture(history: &[Message], reason: WindowReason) -> CapturedWindow {
 
 /// The user prompt that opened a window.
 ///
-/// The *first* user message is the one that opened the window. It is the anchor a later
-/// turn looks for when it needs to know what the task actually was — "the user asked for
-/// X" is the fact that survives every compaction.
+/// It is the *first* user request in the window, which for a thread that began with one
+/// request is the request that started the task. It is the anchor a later turn looks for
+/// when it needs to know what the task actually was — "the user asked for X" is the fact
+/// that survives every compaction.
 pub fn opening_prompt(history: &[Message]) -> String {
     history
         .iter()
