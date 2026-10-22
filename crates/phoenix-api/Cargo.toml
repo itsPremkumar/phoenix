@@ -31,6 +31,7 @@ phoenix-security.workspace = true
 phoenix-storage.workspace = true
 phoenix-trust.workspace = true
 phoenix-tools.workspace = true
+phoenix-vitals.workspace = true
 axum.workspace = true
 hex.workspace = true
 hmac.workspace = true

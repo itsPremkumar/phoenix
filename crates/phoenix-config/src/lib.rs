@@ -113,6 +113,9 @@ pub struct Config {
     /// Settings for the automation scheduler.
     #[serde(default)]
     pub automations: AutomationsSettings,
+    /// Settings for the always-on service: the supervisor that keeps the server alive.
+    #[serde(default)]
+    pub service: ServiceConfig,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
@@ -333,6 +336,391 @@ impl Default for AutomationsSettings {
             enabled: true,
             tick_seconds: default_automations_tick_seconds(),
         }
+    }
+}
+
+/// What the supervisor does when the process it watches dies.
+///
+/// The distinction between the policies is the difference between a service that comes
+/// back and a service that stays down. `Never` is for an operator who wants to decide
+/// every restart by hand. `OnFailure` is for a process that exits cleanly when it has
+/// nothing to do. `Always` is for an agent that must answer at any hour.
+///
+/// The configuration spells them `never`, `on_failure` and `always`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestartPolicy {
+    /// Never restart. The service stays down until an operator starts it again.
+    Never,
+    /// Restart only after a failure. A clean exit is treated as a deliberate stop.
+    OnFailure,
+    /// Always restart, including after a clean exit.
+    Always,
+}
+
+impl RestartPolicy {
+    /// The stable label used in reports and in the generated service unit.
+    pub fn as_str(&self) -> &'static str {        match self {
+            RestartPolicy::Never => "never",
+            RestartPolicy::OnFailure => "on-failure",
+            RestartPolicy::Always => "always",
+        }
+    }
+
+    /// Parse the label.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "never" | "no" | "off" => Some(RestartPolicy::Never),
+            "on-failure" | "on_failure" | "onfailure" | "failure" => Some(RestartPolicy::OnFailure),
+            "always" | "yes" | "on" => Some(RestartPolicy::Always),
+            _ => None,
+        }
+    }
+}
+
+impl Default for RestartPolicy {
+    /// The always-on default: an agent that must answer at any hour comes back.
+    fn default() -> Self {
+        RestartPolicy::Always
+    }
+}
+
+/// Where the service is registered with the operating system.
+///
+/// A per-user registration starts when the operator logs in and needs no privileges. A
+/// machine-wide registration starts when the machine boots and needs an administrator to
+/// install it, but it is the only kind that survives a reboot nobody is around for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceScope {
+    /// A per-user registration.
+    User,
+    /// A machine-wide registration.
+    System,
+}
+
+impl ServiceScope {
+    /// The stable label used in reports and in the generated service unit.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ServiceScope::User => "user",
+            ServiceScope::System => "system",
+        }
+    }
+
+    /// Parse the label.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "user" | "per-user" | "login" => Some(ServiceScope::User),
+            "system" | "machine" | "system-wide" => Some(ServiceScope::System),
+            _ => None,
+        }
+    }
+}
+
+impl Default for ServiceScope {
+    /// The default is the scope that needs no privileges to install.
+    fn default() -> Self {
+        ServiceScope::User
+    }
+}
+
+/// Settings for the always-on service.
+///
+/// The service is a supervisor: it owns the Phoenix server process, restarts it when it
+/// dies, probes it while it lives, and repairs the state it leaves behind. Every bound
+/// here is a bound on how long the service may keep trying, because a service that
+/// retries forever without telling anybody is not self-healing, it is a loop that
+/// outlives the operator's attention.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceConfig {
+    /// Whether the always-on supervisor is enabled.
+    ///
+    /// The supervisor is opt-in: it runs a second process, and a second process is a
+    /// second thing to understand. `phoenix service install` turns it on.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether the registration starts the service by itself.
+    ///
+    /// This is the auto-start switch. It is on by default because a service that has to
+    /// be started by hand after a reboot is not an always-on service.
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    /// Where the service is registered.
+    #[serde(default)]
+    pub scope: ServiceScope,
+    /// What the supervisor does when the process it watches dies.
+    #[serde(default)]
+    pub restart_policy: RestartPolicy,
+    /// How many restarts are allowed inside the restart window.
+    ///
+    /// Reaching the bound is a crash loop, and a crash loop is reported rather than
+    /// retried: the condition is surfaced to the operator instead of being hidden
+    /// behind an endless restart.
+    #[serde(default = "default_service_max_restarts")]
+    pub max_restarts: u32,
+    /// The window the restarts are counted in, in seconds.
+    #[serde(default = "default_service_restart_window_seconds")]
+    pub restart_window_seconds: u64,
+    /// The first restart delay, in milliseconds.
+    #[serde(default = "default_service_backoff_base_ms")]
+    pub backoff_base_ms: u64,
+    /// The longest restart delay, in milliseconds.
+    #[serde(default = "default_service_backoff_max_ms")]
+    pub backoff_max_ms: u64,
+    /// How much the delay grows after each failure.
+    #[serde(default = "default_service_backoff_multiplier")]
+    pub backoff_multiplier: f64,
+    /// How much of the delay is randomised, between `0.0` and `1.0`.
+    ///
+    /// Jitter is what keeps two instances that failed at the same moment from failing
+    /// at the same moment again.
+    #[serde(default = "default_service_backoff_jitter")]
+    pub backoff_jitter: f64,
+    /// How often the supervisor probes the server, in seconds.
+    #[serde(default = "default_service_health_interval_seconds")]
+    pub health_check_interval_seconds: u64,
+    /// How long one probe may take, in seconds.
+    #[serde(default = "default_service_health_timeout_seconds")]
+    pub health_check_timeout_seconds: u64,
+    /// How many probes in a row must fail before the server is restarted.
+    #[serde(default = "default_service_health_failure_threshold")]
+    pub health_check_failure_threshold: u32,
+    /// How long the server may take to become ready before it is considered failed, in seconds.
+    #[serde(default = "default_service_startup_grace_seconds")]
+    pub startup_grace_seconds: u64,
+    /// How long the server may take to stop before it is killed, in seconds.
+    #[serde(default = "default_service_shutdown_grace_seconds")]
+    pub shutdown_grace_seconds: u64,
+    /// How much free disk the service insists on, in megabytes.
+    ///
+    /// Below this the service refuses to start, because a database that cannot be
+    /// written is a service that cannot answer.
+    #[serde(default = "default_service_min_free_disk_mb")]
+    pub min_free_disk_mb: u64,
+    /// Where the supervisor writes its logs.
+    ///
+    /// Empty means the log directory inside the Phoenix state directory.
+    #[serde(default)]
+    pub log_dir: String,
+    /// How large one log file may grow before it is rotated, in bytes.
+    #[serde(default = "default_service_log_max_bytes")]
+    pub log_max_bytes: u64,
+    /// How many rotated log files are kept.
+    #[serde(default = "default_service_log_max_files")]
+    pub log_max_files: u32,
+    /// How often the recovery pass runs, in seconds. Zero disables the pass.
+    #[serde(default = "default_service_recovery_interval_seconds")]
+    pub recovery_interval_seconds: u64,
+    /// How often the database is checkpointed, in seconds. Zero disables the pass.
+    #[serde(default = "default_service_vacuum_interval_seconds")]
+    pub vacuum_interval_seconds: u64,
+}
+
+fn default_service_max_restarts() -> u32 {
+    10
+}
+
+fn default_service_restart_window_seconds() -> u64 {
+    300
+}
+
+fn default_service_backoff_base_ms() -> u64 {
+    1_000
+}
+
+fn default_service_backoff_max_ms() -> u64 {
+    60_000
+}
+
+fn default_service_backoff_multiplier() -> f64 {
+    2.0
+}
+
+fn default_service_backoff_jitter() -> f64 {
+    0.5
+}
+
+fn default_service_health_interval_seconds() -> u64 {
+    15
+}
+
+fn default_service_health_timeout_seconds() -> u64 {
+    5
+}
+
+fn default_service_health_failure_threshold() -> u32 {
+    3
+}
+
+fn default_service_startup_grace_seconds() -> u64 {
+    30
+}
+
+fn default_service_shutdown_grace_seconds() -> u64 {
+    30
+}
+
+fn default_service_min_free_disk_mb() -> u64 {
+    512
+}
+
+fn default_service_log_max_bytes() -> u64 {
+    64 * 1024 * 1024
+}
+
+fn default_service_log_max_files() -> u32 {
+    10
+}
+
+fn default_service_recovery_interval_seconds() -> u64 {
+    300
+}
+
+fn default_service_vacuum_interval_seconds() -> u64 {
+    3_600
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            autostart: true,
+            scope: ServiceScope::User,
+            restart_policy: RestartPolicy::Always,
+            max_restarts: default_service_max_restarts(),
+            restart_window_seconds: default_service_restart_window_seconds(),
+            backoff_base_ms: default_service_backoff_base_ms(),
+            backoff_max_ms: default_service_backoff_max_ms(),
+            backoff_multiplier: default_service_backoff_multiplier(),
+            backoff_jitter: default_service_backoff_jitter(),
+            health_check_interval_seconds: default_service_health_interval_seconds(),
+            health_check_timeout_seconds: default_service_health_timeout_seconds(),
+            health_check_failure_threshold: default_service_health_failure_threshold(),
+            startup_grace_seconds: default_service_startup_grace_seconds(),
+            shutdown_grace_seconds: default_service_shutdown_grace_seconds(),
+            min_free_disk_mb: default_service_min_free_disk_mb(),
+            log_dir: String::new(),
+            log_max_bytes: default_service_log_max_bytes(),
+            log_max_files: default_service_log_max_files(),
+            recovery_interval_seconds: default_service_recovery_interval_seconds(),
+            vacuum_interval_seconds: default_service_vacuum_interval_seconds(),
+        }
+    }
+}
+
+impl ServiceConfig {
+    /// Validate the service bounds.
+    ///
+    /// Every bound is checked here, at load time, so an unbounded service is refused
+    /// before it can run rather than discovered when it is looping at three in the
+    /// morning.
+    pub fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        if self.max_restarts > 1_000 {
+            errors.push(ValidationError {
+                path: "service.max_restarts".into(),
+                message: "must be between 0 and 1000".into(),
+            });
+        }
+        if !(1..=86_400).contains(&self.restart_window_seconds) {
+            errors.push(ValidationError {
+                path: "service.restart_window_seconds".into(),
+                message: "must be between 1 and 86400 seconds".into(),
+            });
+        }
+        if !(1..=600_000).contains(&self.backoff_base_ms) {
+            errors.push(ValidationError {
+                path: "service.backoff_base_ms".into(),
+                message: "must be between 1 and 600000 milliseconds".into(),
+            });
+        }
+        if !(1..=3_600_000).contains(&self.backoff_max_ms) {
+            errors.push(ValidationError {
+                path: "service.backoff_max_ms".into(),
+                message: "must be between 1 and 3600000 milliseconds".into(),
+            });
+        }
+        if self.backoff_max_ms < self.backoff_base_ms {
+            errors.push(ValidationError {
+                path: "service.backoff_max_ms".into(),
+                message: "must not be smaller than service.backoff_base_ms".into(),
+            });
+        }
+        if !(1.0..=10.0).contains(&self.backoff_multiplier) {
+            errors.push(ValidationError {
+                path: "service.backoff_multiplier".into(),
+                message: "must be between 1.0 and 10.0".into(),
+            });
+        }
+        if !(0.0..=1.0).contains(&self.backoff_jitter) {
+            errors.push(ValidationError {
+                path: "service.backoff_jitter".into(),
+                message: "must be between 0.0 and 1.0".into(),
+            });
+        }
+        if !(1..=3_600).contains(&self.health_check_interval_seconds) {
+            errors.push(ValidationError {
+                path: "service.health_check_interval_seconds".into(),
+                message: "must be between 1 and 3600 seconds".into(),
+            });
+        }
+        if !(1..=600).contains(&self.health_check_timeout_seconds) {
+            errors.push(ValidationError {
+                path: "service.health_check_timeout_seconds".into(),
+                message: "must be between 1 and 600 seconds".into(),
+            });
+        }
+        if !(1..=100).contains(&self.health_check_failure_threshold) {
+            errors.push(ValidationError {
+                path: "service.health_check_failure_threshold".into(),
+                message: "must be between 1 and 100".into(),
+            });
+        }
+        if self.startup_grace_seconds > 3_600 {
+            errors.push(ValidationError {
+                path: "service.startup_grace_seconds".into(),
+                message: "must be between 0 and 3600 seconds".into(),
+            });
+        }
+        if !(1..=600).contains(&self.shutdown_grace_seconds) {
+            errors.push(ValidationError {
+                path: "service.shutdown_grace_seconds".into(),
+                message: "must be between 1 and 600 seconds".into(),
+            });
+        }
+        if self.min_free_disk_mb > 1_048_576 {
+            errors.push(ValidationError {
+                path: "service.min_free_disk_mb".into(),
+                message: "must be between 0 and 1048576 megabytes".into(),
+            });
+        }
+        if self.log_max_bytes > 1024 * 1024 * 1024 {
+            errors.push(ValidationError {
+                path: "service.log_max_bytes".into(),
+                message: "must be between 0 and 1073741824 bytes".into(),
+            });
+        }
+        if self.log_max_files > 1_000 {
+            errors.push(ValidationError {
+                path: "service.log_max_files".into(),
+                message: "must be between 0 and 1000 files".into(),
+            });
+        }
+        if self.recovery_interval_seconds > 86_400 {
+            errors.push(ValidationError {
+                path: "service.recovery_interval_seconds".into(),
+                message: "must be between 0 and 86400 seconds".into(),
+            });
+        }
+        if self.vacuum_interval_seconds > 86_400 {
+            errors.push(ValidationError {
+                path: "service.vacuum_interval_seconds".into(),
+                message: "must be between 0 and 86400 seconds".into(),
+            });
+        }
+        errors
     }
 }
 
@@ -1043,7 +1431,12 @@ impl Config {
         path.is_file().then_some(path)
     }
 
-    fn discover_path() -> Result<PathBuf, ConfigError> {
+    /// Find the configuration file this build would load.
+    ///
+    /// The path is public because the always-on service has to hand it to the server
+    /// it supervises: a supervisor that runs from a different working directory would
+    /// otherwise start a server that reads a different configuration.
+    pub fn discover_path() -> Result<PathBuf, ConfigError> {
         if let Ok(env) = std::env::var("PHOENIX_CONFIG") {
             return Ok(env.into());
         }
@@ -1101,6 +1494,9 @@ impl Config {
         // Recursive agent harnessing settings. A run that cannot be bounded is refused at
         // load time, exactly like the evolution subsystem's.
         errs.extend(self.harness.validate());
+        // The always-on service settings. A supervisor without bounds is a loop that
+        // outlives the operator, so the bounds are refused at load time.
+        errs.extend(self.service.validate());
         // Tool catalogue settings. An unrecognised tool search mode is refused rather than
         // silently falling back: an operator who asked for the bridge and did not get it
         // would have no way to tell.

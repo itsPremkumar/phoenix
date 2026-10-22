@@ -1,0 +1,54 @@
+# Phoenix, running as a container.
+#
+# The container runs the supervisor, which owns the Phoenix server. The restart
+# policy below is the container runtime's backstop; the supervisor is the
+# in-process backstop, and it is the one that knows how to stop the server
+# cleanly and how to restart it with a growing delay.
+#
+#   docker compose up -d          start it
+#   docker compose logs -f phoenix follow it
+#   docker compose down           stop it
+
+services:
+  phoenix:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: phoenix:latest
+    container_name: phoenix
+    # The supervisor never gives up on a server that fails, so the runtime never
+    # has to. The runtime's policy is here for the case where the supervisor
+    # itself is killed.
+    restart: unless-stopped
+    # The supervisor stops the server it owns before it ends. A container that
+    # is killed too early loses the run it was in the middle of.
+    stop_grace_period: 60s
+    environment:
+      # The provider credential is read from the environment and never written
+      # to disk. The reference in the configuration file names the variable.
+      - PHOENIX_API_KEY=${PHOENIX_API_KEY:-}
+      - RUST_LOG=${RUST_LOG:-phoenix=info}
+    volumes:
+      # The configuration the operator wrote.
+      - ./phoenix.toml:/etc/phoenix/phoenix.toml:ro
+      # The state: the database, the journal, the pid file.
+      - phoenix-state:/var/lib/phoenix
+      # The logs.
+      - phoenix-logs:/var/log/phoenix
+      # The workspace the agent works in.
+      - ${PHOENIX_WORKSPACE:-./workspace}:/workspace
+    ports:
+      # The listener is on loopback inside the container. The published port is
+      # the only way in, so the port mapping is the thing that decides who can
+      # reach the agent.
+      - "127.0.0.1:8181:8181"
+    healthcheck:
+      test: ["CMD", "phoenix", "service", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  phoenix-state:
+  phoenix-logs:

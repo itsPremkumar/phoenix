@@ -503,6 +503,60 @@ enabled = true
 # How often the scheduler looks for due automations, in seconds.
 tick_seconds = 5
 
+# The always-on service.
+#
+# The service is a supervisor: a separate process that owns the Phoenix server, keeps it
+# alive, probes it while it lives, and repairs the state a crash leaves behind. It is
+# what makes Phoenix a service rather than a program that happens to be running.
+#
+# Turn it on with `phoenix service install`, which registers the supervisor with the
+# operating system so it comes back at boot. Every bound here is checked when the
+# configuration is loaded: a service that would retry forever is refused at load time
+# rather than discovered at three in the morning.
+[service]
+enabled = false
+# Start the service by itself. This is the auto-start switch.
+autostart = true
+# Where the registration lives: "user" starts it at every login and needs no
+# privileges; "system" starts it at boot and needs an administrator to install.
+scope = "user"
+# What to do when the server dies: "always" restarts it, "on_failure" restarts it
+# only when it failed, "never" leaves it down for a human to look at.
+restart_policy = "always"
+# How many restarts are allowed inside the restart window. The failure that exceeds
+# the bound is a crash loop: the supervisor stops and says so, rather than hiding
+# the break behind an endless restart.
+max_restarts = 10
+restart_window_seconds = 300
+# The delay before the first restart, how much it grows, and the longest it may get.
+# Half of every delay is randomised, so two instances that failed together do not
+# fail together again.
+backoff_base_ms = 1000
+backoff_max_ms = 60000
+backoff_multiplier = 2.0
+backoff_jitter = 0.5
+# How often the supervisor probes the server, how long a probe may take, and how
+# many probes in a row have to fail before the server is restarted. One failed probe
+# is never enough: a busy server is not a dead server.
+health_check_interval_seconds = 15
+health_check_timeout_seconds = 5
+health_check_failure_threshold = 3
+# How long the server may take to become ready, and how long it may take to stop
+# before it is killed.
+startup_grace_seconds = 30
+shutdown_grace_seconds = 30
+# The free disk the service insists on. A database that cannot be written is a
+# service that cannot answer.
+min_free_disk_mb = 512
+# Where the logs go. Empty means the log directory inside the state directory.
+log_dir = ""
+log_max_bytes = 67108864
+log_max_files = 10
+# How often the recovery pass runs, and how often the database is checkpointed.
+# Zero turns either off.
+recovery_interval_seconds = 300
+vacuum_interval_seconds = 3600
+
 # Self-evolution: measure a skill, a prompt or a tool description against a fixed dataset
 # and promote a candidate only when it measurably beats the current version.
 # The subsystem is inert until a run is launched. Its bounds are always validated at load
