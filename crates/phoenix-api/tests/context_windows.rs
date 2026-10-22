@@ -94,6 +94,17 @@ async fn body_json(response: axum::response::Response) -> Value {
 
 /// Archive a window with two messages in it.
 async fn archive_window(store: &Store, thread: ThreadId, seq: i64) -> String {
+    archive_window_with(store, thread, seq, false, 2).await
+}
+
+/// Archive a window, optionally one that was stored in part.
+async fn archive_window_with(
+    store: &Store,
+    thread: ThreadId,
+    seq: i64,
+    truncated: bool,
+    original_message_count: i64,
+) -> String {
     let id = format!("ctxwin_{seq}");
     let row = ContextWindowRow {
         id: id.clone(),
@@ -102,6 +113,8 @@ async fn archive_window(store: &Store, thread: ThreadId, seq: i64) -> String {
         seq,
         reason: WindowReason::Compaction.as_str().to_string(),
         message_count: 2,
+        truncated,
+        original_message_count,
         thread_message_count: 10 * seq,
         bytes: 64,
         tokens: 16,
@@ -217,6 +230,39 @@ async fn the_archived_windows_are_searchable() {
     assert_eq!(data.len(), 1);
     assert_eq!(data[0]["content"], "the migration is called aurora");
     assert_eq!(data[0]["window_seq"], 1);
+}
+
+#[tokio::test]
+async fn a_window_that_was_stored_in_part_says_so() {
+    let (client, store, _dir) = Client::new().await;
+    let thread = ThreadId::new();
+    store.create_thread(thread, Some("t"), None).await.unwrap();
+    archive_window_with(&store, thread, 1, true, 340).await;
+
+    let response = client
+        .get(&format!("/api/threads/{thread}/context-windows"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = body_json(response).await;
+    let window = &payload["data"][0];
+    assert_eq!(window["truncated"], true);
+    assert_eq!(window["original_message_count"], 340);
+    assert_eq!(window["message_count"], 2);
+}
+
+#[tokio::test]
+async fn a_whole_window_does_not_claim_to_be_truncated() {
+    let (client, store, _dir) = Client::new().await;
+    let thread = ThreadId::new();
+    store.create_thread(thread, Some("t"), None).await.unwrap();
+    archive_window(&store, thread, 1).await;
+
+    let response = client
+        .get(&format!("/api/threads/{thread}/context-windows"))
+        .await;
+    let payload = body_json(response).await;
+    assert_eq!(payload["data"][0]["truncated"], false);
+    assert_eq!(payload["data"][0]["original_message_count"], 2);
 }
 
 #[tokio::test]

@@ -26,6 +26,8 @@ pub async fn list(thread_id: &str, limit: usize, json: bool) -> Result<()> {
                     "seq": window.seq,
                     "reason": window.reason,
                     "message_count": window.message_count,
+                    "truncated": window.truncated,
+                    "original_message_count": window.original_message_count,
                     "thread_message_count": window.thread_message_count,
                     "bytes": window.bytes,
                     "prompt": window.prompt,
@@ -43,8 +45,20 @@ pub async fn list(thread_id: &str, limit: usize, json: bool) -> Result<()> {
     }
     for window in &windows {
         println!(
-            "window {} ({}): {} message(s), {} byte(s), archived {}",
-            window.seq, window.reason, window.message_count, window.bytes, window.created_at
+            "window {} ({}): {} message(s), {} byte(s), archived {}{}",
+            window.seq,
+            window.reason,
+            window.message_count,
+            window.bytes,
+            window.created_at,
+            if window.truncated {
+                format!(
+                    " — stored in part: {} of {} message(s) kept",
+                    window.message_count, window.original_message_count
+                )
+            } else {
+                String::new()
+            }
         );
         if !window.prompt.is_empty() {
             println!("  request: {}", window.prompt);

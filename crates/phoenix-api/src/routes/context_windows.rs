@@ -198,6 +198,8 @@ fn window_json(window: &phoenix_storage::ContextWindowRow) -> serde_json::Value 
         "seq": window.seq,
         "reason": window.reason,
         "message_count": window.message_count,
+        "truncated": window.truncated,
+        "original_message_count": window.original_message_count,
         "thread_message_count": window.thread_message_count,
         "bytes": window.bytes,
         "tokens": window.tokens,

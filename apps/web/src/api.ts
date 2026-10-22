@@ -169,6 +169,8 @@ export interface ContextWindow {
   seq: number;
   reason: string;
   message_count: number;
+  truncated: boolean;
+  original_message_count: number;
   bytes: number;
   prompt: string;
   summary: string;

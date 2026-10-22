@@ -69,6 +69,13 @@ pub struct ContextWindowRow {
     pub reason: String,
     /// The number of messages the window held.
     pub message_count: i64,
+    /// Whether the window was stored in part.
+    ///
+    /// A window over the byte budget keeps its head and its tail and drops the middle.
+    /// The row says so rather than pretending to be complete.
+    pub truncated: bool,
+    /// How many messages the window held before the bound was applied.
+    pub original_message_count: i64,
     /// The number of messages the thread held in total when the window was archived.
     pub thread_message_count: i64,
     /// The number of bytes the window held.
@@ -197,10 +204,10 @@ impl Store {
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 tx.execute(
                     "INSERT INTO context_windows
-                        (id, thread_id, run_id, seq, reason, message_count, thread_message_count,
-                         bytes, tokens, prompt, summary, first_message_id, last_message_id,
-                         created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                        (id, thread_id, run_id, seq, reason, message_count, truncated,
+                         original_message_count, thread_message_count, bytes, tokens,
+                         prompt, summary, first_message_id, last_message_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         window.id,
                         window.thread_id,
@@ -208,6 +215,8 @@ impl Store {
                         window.seq,
                         window.reason,
                         window.message_count,
+                        window.truncated as i64,
+                        window.original_message_count,
                         window.thread_message_count,
                         window.bytes,
                         window.tokens,
@@ -262,8 +271,8 @@ impl Store {
             pool.with_conn(|conn| {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, thread_id, run_id, seq, reason, message_count,
-                                thread_message_count, bytes, tokens,
+                        "SELECT id, thread_id, run_id, seq, reason, message_count, truncated,
+                                original_message_count, thread_message_count, bytes, tokens,
                                 prompt, summary, first_message_id, last_message_id, created_at
                          FROM context_windows
                          WHERE thread_id = ?1
@@ -292,8 +301,8 @@ impl Store {
             pool.with_conn(|conn| {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, thread_id, run_id, seq, reason, message_count,
-                                thread_message_count, bytes, tokens,
+                        "SELECT id, thread_id, run_id, seq, reason, message_count, truncated,
+                                original_message_count, thread_message_count, bytes, tokens,
                                 prompt, summary, first_message_id, last_message_id, created_at
                          FROM context_windows
                          WHERE id = ?1",
@@ -320,8 +329,8 @@ impl Store {
             pool.with_conn(|conn| {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, thread_id, run_id, seq, reason, message_count,
-                                thread_message_count, bytes, tokens,
+                        "SELECT id, thread_id, run_id, seq, reason, message_count, truncated,
+                                original_message_count, thread_message_count, bytes, tokens,
                                 prompt, summary, first_message_id, last_message_id, created_at
                          FROM context_windows
                          WHERE thread_id = ?1 AND seq = ?2",
@@ -553,14 +562,16 @@ fn context_window_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContextW
         seq: row.get(3)?,
         reason: row.get(4)?,
         message_count: row.get(5)?,
-        thread_message_count: row.get(6)?,
-        bytes: row.get(7)?,
-        tokens: row.get(8)?,
-        prompt: row.get(9)?,
-        summary: row.get(10)?,
-        first_message_id: row.get(11)?,
-        last_message_id: row.get(12)?,
-        created_at: row.get(13)?,
+        truncated: row.get::<_, i64>(6)? != 0,
+        original_message_count: row.get(7)?,
+        thread_message_count: row.get(8)?,
+        bytes: row.get(9)?,
+        tokens: row.get(10)?,
+        prompt: row.get(11)?,
+        summary: row.get(12)?,
+        first_message_id: row.get(13)?,
+        last_message_id: row.get(14)?,
+        created_at: row.get(15)?,
     })
 }
 
@@ -609,6 +620,8 @@ mod tests {
             seq,
             reason: "compaction".into(),
             message_count: 2,
+            truncated: false,
+            original_message_count: 2,
             thread_message_count: 2,
             bytes: 42,
             tokens: 10,

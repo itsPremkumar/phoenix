@@ -202,7 +202,12 @@ export function Sessions({ selected, onOpen }: SessionsProps) {
                 >
                   <td className="mono">#{window.seq}</td>
                   <td>{window.prompt || "—"}</td>
-                  <td className="muted mono">{window.message_count}</td>
+                  <td className="muted mono">
+                    {window.message_count}
+                    {window.truncated
+                      ? ` of ${window.original_message_count}`
+                      : ""}
+                  </td>
                   <td className="muted mono">{window.created_at}</td>
                 </tr>
               ))}
@@ -220,6 +225,9 @@ export function Sessions({ selected, onOpen }: SessionsProps) {
             </button>
             <span className="muted">
               {openWindow.message_count} message(s) · {openWindow.reason}
+              {openWindow.truncated
+                ? ` · stored in part: ${openWindow.message_count} of ${openWindow.original_message_count} kept`
+                : ""}
             </span>
           </div>
           {openWindow.summary ? (

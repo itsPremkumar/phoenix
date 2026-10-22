@@ -11,7 +11,7 @@ said except what one summary could carry.
 The archive fixes that. It keeps two things:
 
 1. **The window itself**, whole: every message the model was holding, verbatim, tool
-   output included.
+   output included — up to the byte bound that keeps the archive from filling the disk.
 2. **The lineage**: a numbered list of every window that came before, each with the
    request that opened it and the summary that replaced it. The model sees the whole
    sequence, not just the last link.
@@ -59,6 +59,8 @@ A window is archived as two kinds of row.
 | `prompt` | The user request the window opens with. |
 | `summary` | The summary that replaced the window in the model's context. |
 | `bytes`, `tokens` | The size of the window. |
+| `truncated` | Whether the window was stored in part. |
+| `original_message_count` | How many messages the window held before the byte bound. |
 
 `context_window_messages` — one row per message, in the order it was given. The role,
 the tool name, the text, the size, the original message id.
@@ -94,7 +96,30 @@ The first window of a thread is always archived.
 
 ---
 
-## 4. The lineage
+## 4. The byte bound
+
+The archive is bounded twice: by the number of windows a thread keeps
+(`max_windows`), and by the size of one window (`max_window_bytes`, 4 MiB by default).
+A thread that runs for a week must not fill the disk, and a single window can be
+megabytes of tool output.
+
+The bound is applied in two steps, cheapest loss first:
+
+1. **Whole messages go.** The middle of a window is mostly tool output, and the
+   assistant's own words usually say what the tool said, so the bulkiest middle
+   messages are dropped first. The head and the tail are never dropped.
+2. **Content is cut.** If the head and the tail alone do not fit — one enormous tool
+   output can do that — their *content* is cut and marked, rather than whole messages
+   being lost. The window keeps its shape.
+
+Either way the window records that it was stored in part, the lineage says so, and the
+count of what was kept is kept. Nothing is silently lost.
+
+A budget of `0` disables the bound.
+
+---
+
+## 5. The lineage
 
 The lineage is what the model sees instead of the windows it can no longer hold. It is
 rendered into the system message, after the cached prefix:
@@ -132,7 +157,7 @@ about the first one even though the model can no longer hold it.
 
 ---
 
-## 5. Reading the archive back
+## 6. Reading the archive back
 
 The model can consult the archive through three tools. They are read-only, and they
 never leave the thread they belong to.
@@ -166,7 +191,7 @@ the selected session, and opening one shows its messages, exactly as the agent s
 
 ---
 
-## 6. Configuration
+## 7. Configuration
 
 ```toml
 [agent.context_archive]
@@ -174,6 +199,7 @@ enabled = true
 window_span = 40
 max_windows = 64
 lineage_windows = 20
+max_window_bytes = 4194304
 retrieve_enabled = true
 ```
 
@@ -183,13 +209,14 @@ retrieve_enabled = true
 | `window_span` | How many new messages must accumulate before the next window is archived. |
 | `max_windows` | How many archived windows a thread keeps. The oldest are dropped. |
 | `lineage_windows` | How many of the newest windows the carried lineage names. |
+| `max_window_bytes` | The byte budget of one window. `0` disables the bound. |
 | `retrieve_enabled` | Whether the model may read the archive back. |
 
 `phoenix features` reports the effective setting under `context-archive`.
 
 ---
 
-## 7. What it deliberately does not do
+## 8. What it deliberately does not do
 
 - **It does not rewrite the transcript.** The archive is additive. The `messages` table
   stays the source of truth for what was said.
@@ -199,12 +226,12 @@ retrieve_enabled = true
 - **It does not let one thread read another's windows.** The tools are scoped to the
   thread the run belongs to.
 - **It does not grow without bound.** `max_windows` caps the number of windows per
-  thread, and the oldest are dropped first — the recent ones are the ones a continuing
-  task is still working through.
+  thread, the oldest are dropped first, and `max_window_bytes` caps the size of one
+  window. A window that was cut says so.
 
 ---
 
-## 8. Where the code is
+## 9. Where the code is
 
 | Piece | Where |
 |---|---|

@@ -2240,6 +2240,12 @@ pub struct ContextArchiveConfig {
     /// what lets a continuing task know what it has already done.
     #[serde(default = "default_context_archive_lineage_windows")]
     pub lineage_windows: usize,
+    /// The byte budget of one archived window.
+    ///
+    /// A window over the budget keeps its head and its tail and drops the middle, and
+    /// the row records that it was stored in part. `0` disables the bound.
+    #[serde(default = "default_context_archive_max_window_bytes")]
+    pub max_window_bytes: usize,
     /// Whether the model may read the archive back through the `context_history`,
     /// `context_window_read` and `context_history_search` tools.
     #[serde(default = "default_true")]
@@ -2253,6 +2259,7 @@ impl Default for ContextArchiveConfig {
             window_span: default_context_archive_window_span(),
             max_windows: default_context_archive_max_windows(),
             lineage_windows: default_context_archive_lineage_windows(),
+            max_window_bytes: default_context_archive_max_window_bytes(),
             retrieve_enabled: true,
         }
     }
@@ -2759,6 +2766,10 @@ fn default_context_archive_max_windows() -> usize {
 
 fn default_context_archive_lineage_windows() -> usize {
     20
+}
+
+fn default_context_archive_max_window_bytes() -> usize {
+    4 * 1024 * 1024
 }
 
 fn default_code_timeout_ms() -> u64 {

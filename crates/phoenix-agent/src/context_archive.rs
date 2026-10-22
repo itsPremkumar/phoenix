@@ -68,6 +68,10 @@ pub struct CapturedWindow {
     pub bytes: usize,
     /// The estimated token count of the window.
     pub tokens: u64,
+    /// How many messages the window held before the byte bound was applied.
+    pub original_message_count: usize,
+    /// Whether the bound dropped part of the window.
+    pub truncated: bool,
 }
 
 /// The digest of one archived window.
@@ -86,6 +90,10 @@ pub struct WindowDigest {
     pub summary: String,
     /// The number of messages the window held.
     pub message_count: i64,
+    /// How many messages the window held before the byte bound was applied.
+    pub original_message_count: i64,
+    /// Whether the window was stored in part.
+    pub truncated: bool,
     /// The number of bytes the window held.
     pub bytes: i64,
     /// When the window was archived.
@@ -121,8 +129,117 @@ pub fn capture(history: &[Message], reason: WindowReason) -> CapturedWindow {
         prompt: opening_prompt(history),
         bytes,
         tokens,
+        original_message_count: messages.len(),
+        truncated: false,
         messages,
     }
+}
+
+/// How many messages of the head a bounded window always keeps.
+///
+/// The head holds the request that started the task. It is the one part of a window that
+/// is worth more after the fact than the bulk of the tool output in the middle.
+pub const BOUNDED_HEAD_MESSAGES: usize = 2;
+
+/// How many messages of the tail a bounded window always keeps.
+///
+/// The tail is the most recent work: the part a continuing task is still working through.
+pub const BOUNDED_TAIL_MESSAGES: usize = 8;
+
+/// The marker that replaces the content a bounded window had to cut.
+///
+/// It is deliberately short: the marker is part of the byte budget, so a verbose one
+/// would eat the very allowance it is reporting on. The window's own row says how much
+/// of it was kept.
+pub const CUT_MARKER: &str = "[cut]";
+
+/// Apply a byte budget to a captured window.
+///
+/// A window is evidence, and evidence is worth keeping whole — but a thread that runs for
+/// a week must not fill the disk. The bound is applied in two steps, cheapest loss first:
+///
+/// 1. **Whole messages go.** The middle of a window is mostly tool output, and the
+///    assistant's own words usually say what the tool said, so the bulkiest middle
+///    messages are dropped first. The head and the tail are never dropped.
+/// 2. **Content is cut.** If the head and the tail alone do not fit — one enormous tool
+///    output can do that — their *content* is cut and marked, rather than whole messages
+///    being lost. The window keeps its shape.
+///
+/// Either way the window records that it was stored in part, and how much of it was
+/// kept. Nothing is silently lost.
+///
+/// A budget of zero means no bound.
+pub fn bound(mut window: CapturedWindow, max_bytes: usize) -> CapturedWindow {
+    if max_bytes == 0 || window.bytes <= max_bytes {
+        return window;
+    }
+    let total = window.messages.len();
+    if total == 0 {
+        return window;
+    }
+    let head = BOUNDED_HEAD_MESSAGES.min(total);
+    let tail = BOUNDED_TAIL_MESSAGES.min(total.saturating_sub(head));
+    // The head and the tail are protected: the head is the request that started the task,
+    // the tail is the work a continuing task is still doing.
+    let protected = |index: usize| index < head || index >= total - tail;
+    let mut kept: Vec<usize> = (0..total).collect();
+    let mut bytes: usize = window.messages.iter().map(|m| m.bytes.max(0) as usize).sum();
+
+    // 1. Drop the bulkiest unprotected messages first.
+    let mut middle: Vec<usize> = (0..total).filter(|index| !protected(*index)).collect();
+    middle.sort_by_key(|index| std::cmp::Reverse(window.messages[*index].bytes));
+    for index in middle {
+        if bytes <= max_bytes {
+            break;
+        }
+        bytes = bytes.saturating_sub(window.messages[index].bytes.max(0) as usize);
+        kept.retain(|candidate| *candidate != index);
+    }
+
+    // 2. Cut the content of what is left, bulkiest first.
+    if bytes > max_bytes {
+        // The allowance is per message, and the marker is part of it: a cut that
+        // overshoots the budget it was given does not bound anything.
+        let allowance = (max_bytes / kept.len().max(1)).max(CUT_MARKER.len());
+        let mut order = kept.clone();
+        order.sort_by_key(|index| std::cmp::Reverse(window.messages[*index].bytes));
+        for index in order {
+            if bytes <= max_bytes {
+                break;
+            }
+            let message = &mut window.messages[index];
+            let content_bytes = message.content.len();
+            if content_bytes == 0 {
+                continue;
+            }
+            let keep = allowance.saturating_sub(CUT_MARKER.len());
+            if keep >= content_bytes {
+                continue;
+            }
+            let new_content = if keep == 0 {
+                CUT_MARKER.to_string()
+            } else {
+                format!("{}{CUT_MARKER}", truncate_bytes(&message.content, keep))
+            };
+            bytes = bytes
+                .saturating_sub(content_bytes)
+                .saturating_add(new_content.len());
+            message.content = new_content;
+            message.bytes = message.content.len() as i64;
+        }
+    }
+
+    let mut messages = Vec::with_capacity(kept.len());
+    for (position, index) in kept.iter().enumerate() {
+        let mut message = window.messages[*index].clone();
+        // The positions are renumbered so the stored window is contiguous.
+        message.position = position as i64;
+        messages.push(message);
+    }
+    window.messages = messages;
+    window.bytes = bytes;
+    window.truncated = true;
+    window
 }
 
 /// The user prompt that opened a window.
@@ -173,6 +290,8 @@ pub fn digest_from_row(row: &ContextWindowRow) -> WindowDigest {
         prompt: row.prompt.clone(),
         summary: row.summary.clone(),
         message_count: row.message_count,
+        original_message_count: row.original_message_count,
+        truncated: row.truncated,
         bytes: row.bytes,
         created_at: row.created_at.clone(),
     }
@@ -191,6 +310,8 @@ pub fn digest(
         prompt: window.prompt.clone(),
         summary: summary.to_string(),
         message_count: window.messages.len() as i64,
+        original_message_count: window.original_message_count as i64,
+        truncated: window.truncated,
         bytes: window.bytes as i64,
         created_at: created_at.to_string(),
     }
@@ -222,6 +343,14 @@ pub fn render_lineage(digests: &[WindowDigest], max_windows: usize) -> String {
             digest.message_count,
             digest.bytes,
         );
+        if digest.truncated {
+            // A truncated window is not a whole window, and the model is told so rather
+            // than left to assume the count is everything there was.
+            line.push_str(&format!(
+                " (stored in part: {} of {} message(s) kept)",
+                digest.message_count, digest.original_message_count
+            ));
+        }
         let prompt = truncate_bytes(digest.prompt.trim(), LINEAGE_PROMPT_BYTES);
         if !prompt.is_empty() {
             line.push_str(&format!("\n  request: {prompt}"));
@@ -336,6 +465,8 @@ mod tests {
                 prompt: "build the runner".into(),
                 summary: "the runner was built".into(),
                 message_count: 120,
+                original_message_count: 120,
+                truncated: false,
                 bytes: 9000,
                 created_at: "t1".into(),
             },
@@ -345,6 +476,8 @@ mod tests {
                 prompt: "fix the test".into(),
                 summary: "the test passes".into(),
                 message_count: 90,
+                original_message_count: 90,
+                truncated: false,
                 bytes: 7000,
                 created_at: "t2".into(),
             },
@@ -367,6 +500,8 @@ mod tests {
                 prompt: format!("request {seq}"),
                 summary: format!("summary {seq}"),
                 message_count: 10,
+                original_message_count: 10,
+                truncated: false,
                 bytes: 100,
                 created_at: "t".into(),
             })
@@ -390,10 +525,104 @@ mod tests {
             prompt: "x".into(),
             summary: "y".into(),
             message_count: 1,
+            original_message_count: 1,
+            truncated: false,
             bytes: 1,
             created_at: "t".into(),
         }];
         assert_eq!(render_lineage(&digests, 0), "");
+    }
+
+    #[test]
+    fn a_window_within_the_budget_is_untouched() {
+        let history: Vec<Message> = (0..20).map(|i| Message::user(format!("message {i}"))).collect();
+        let captured = capture(&history, WindowReason::Compaction);
+        let bytes = captured.bytes;
+        let bounded = bound(captured, 1024 * 1024);
+        assert!(!bounded.truncated);
+        assert_eq!(bounded.messages.len(), 20);
+        assert_eq!(bounded.bytes, bytes);
+    }
+
+    #[test]
+    fn a_zero_budget_means_no_bound() {
+        let history: Vec<Message> = (0..20).map(|i| Message::user(format!("message {i}"))).collect();
+        let captured = capture(&history, WindowReason::Compaction);
+        let bounded = bound(captured, 0);
+        assert!(!bounded.truncated);
+        assert_eq!(bounded.messages.len(), 20);
+    }
+
+    #[test]
+    fn an_oversized_window_keeps_its_head_and_its_tail() {
+        let history: Vec<Message> = (0..40)
+            .map(|i| Message::user(format!("message {i} {}", "x".repeat(200))))
+            .collect();
+        let captured = capture(&history, WindowReason::Compaction);
+        let total = captured.messages.len();
+        let bounded = bound(captured, 4096);
+        assert!(bounded.truncated, "the window should have been bounded");
+        assert!(bounded.messages.len() < total);
+        // The head survives whole: the request that started the task.
+        assert_eq!(bounded.messages[0].content, history[0].text());
+        // The tail survives whole: the most recent work.
+        assert_eq!(
+            bounded.messages.last().unwrap().content,
+            history[total - 1].text()
+        );
+        // And the count of what was lost is kept.
+        assert_eq!(bounded.original_message_count, total);
+    }
+
+    #[test]
+    fn a_bounded_window_never_exceeds_its_budget() {
+        let history: Vec<Message> = (0..40)
+            .map(|i| Message::user(format!("message {i} {}", "x".repeat(200))))
+            .collect();
+        let captured = capture(&history, WindowReason::Compaction);
+        let bounded = bound(captured, 4096);
+        assert!(bounded.bytes <= 4096, "the window is over its budget");
+    }
+
+    #[test]
+    fn a_bounded_window_is_renumbered_without_gaps() {
+        let history: Vec<Message> = (0..40)
+            .map(|i| Message::user(format!("message {i} {}", "x".repeat(200))))
+            .collect();
+        let bounded = bound(capture(&history, WindowReason::Compaction), 4096);
+        for (index, message) in bounded.messages.iter().enumerate() {
+            assert_eq!(message.position, index as i64);
+        }
+    }
+
+    #[test]
+    fn a_head_that_does_not_fit_keeps_its_shape() {
+        // One enormous head message, and a budget it cannot fit into.
+        let history = vec![Message::user("x".repeat(10_000)), Message::user("small")];
+        let bounded = bound(capture(&history, WindowReason::Compaction), 1024);
+        assert!(bounded.truncated);
+        // The messages survive; only their content is cut, and the cut is marked.
+        assert_eq!(bounded.messages.len(), 2);
+        assert!(bounded.messages[0].content.contains(CUT_MARKER), "{:?}", bounded.messages[0]);
+        assert!(bounded.bytes <= 1024, "the window is over its budget");
+    }
+
+    #[test]
+    fn the_lineage_says_when_a_window_was_stored_in_part() {
+        let digests = vec![WindowDigest {
+            seq: 1,
+            reason: "compaction".into(),
+            prompt: "the request".into(),
+            summary: "the summary".into(),
+            message_count: 12,
+            original_message_count: 340,
+            truncated: true,
+            bytes: 1000,
+            created_at: "t".into(),
+        }];
+        let lineage = render_lineage(&digests, 10);
+        assert!(lineage.contains("stored in part"), "{lineage}");
+        assert!(lineage.contains("12 of 340"), "{lineage}");
     }
 
     #[test]

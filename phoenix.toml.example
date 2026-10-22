@@ -465,6 +465,11 @@ max_steps = 6
 # record of the windows it has been through, and it is what lets a continuing task know
 # what it has already done.
 # lineage_windows = 20
+# The byte budget of one archived window. A window over the budget keeps its head and its
+# tail and drops the bulkiest middle messages; if that is still too much, the remaining
+# content is cut and marked. The row records that the window was stored in part, and the
+# lineage says so too. 0 disables the bound.
+# max_window_bytes = 4194304
 # Whether the model may read the archive back. An archive the model cannot consult is a
 # record, not a tool.
 # retrieve_enabled = true

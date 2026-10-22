@@ -4878,6 +4878,10 @@ impl AgentRunner {
             }
         }
         let captured = context_archive::capture(window, phoenix_storage::WindowReason::Compaction);
+        // The archive is bounded by bytes as well as by windows: a week-long thread must
+        // not fill the disk. A window over the budget keeps its head and its tail, and
+        // the row records that it was stored in part.
+        let captured = context_archive::bound(captured, settings.max_window_bytes);
         let seq = self
             .store
             .next_context_window_seq(&thread_id_str)
@@ -4893,6 +4897,8 @@ impl AgentRunner {
             seq,
             reason: captured.reason.as_str().to_string(),
             message_count: captured.messages.len() as i64,
+            truncated: captured.truncated,
+            original_message_count: captured.original_message_count as i64,
             thread_message_count: thread_messages,
             bytes: captured.bytes as i64,
             tokens: captured.tokens as i64,
@@ -9689,6 +9695,68 @@ mod tests {
             )
             .await;
         assert!(missing.output().is_error);
+    }
+
+    #[tokio::test]
+    async fn a_window_over_the_byte_budget_is_stored_in_part() {
+        let (store, thread, mut settings) = archive_fixture().await;
+        // A budget small enough that the window cannot fit whole.
+        settings.max_window_bytes = 256;
+        let runner = runner(store.clone(), Config::default());
+        let window: Vec<Message> = (0..20)
+            .map(|index| Message::user(format!("request {index} {}", "x".repeat(200))))
+            .collect();
+        runner
+            .archive_context_window(
+                thread,
+                RunId::new(),
+                &window,
+                "the summary",
+                &settings,
+            )
+            .await
+            .expect("the window is archived");
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert_eq!(windows.len(), 1);
+        let archived = &windows[0];
+        assert!(archived.truncated, "the window should have been bounded");
+        assert_eq!(archived.original_message_count, 20);
+        assert!(archived.message_count < 20);
+        assert!(archived.bytes <= 256, "the window is over its budget");
+        // The head and the tail survive: the request that started the task and the most
+        // recent work.
+        let messages = store
+            .list_context_window_messages(&archived.id, 0, 500)
+            .await
+            .unwrap();
+        assert_eq!(messages.len() as i64, archived.message_count);
+        assert!(messages[0].content.starts_with("request 0"));
+        assert!(messages
+            .last()
+            .unwrap()
+            .content
+            .starts_with("request 19"));
+    }
+
+    #[tokio::test]
+    async fn a_window_within_the_byte_budget_is_stored_whole() {
+        let (store, thread, settings) = archive_fixture().await;
+        let runner = runner(store.clone(), Config::default());
+        let window = vec![Message::user("the original request")];
+        runner
+            .archive_context_window(
+                thread,
+                RunId::new(),
+                &window,
+                "the summary",
+                &settings,
+            )
+            .await
+            .expect("the window is archived");
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert!(!windows[0].truncated);
+        assert_eq!(windows[0].original_message_count, 1);
+        assert_eq!(windows[0].message_count, 1);
     }
 
     #[tokio::test]
