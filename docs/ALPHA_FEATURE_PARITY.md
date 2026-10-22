@@ -89,11 +89,11 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Teams | PARTIAL | Groups and swarms cover most of it; a team operations surface is not ported. |
 | Companies | NOT_STARTED | No multi-tenant company OS. |
 | Skills workshop | PARTIAL | The skill library, `skill_manage`, proposals and the curator exist; the static scan and the admin approve gate for the workshop are not. |
-| Subagent batches | NOT_STARTED | See the subagent row. |
+| Subagent batches | IMPLEMENTED | See section 14. |
 | Input polish | IMPLEMENTED | `POST /api/input-polish`. |
 | Suggestions | IMPLEMENTED | `GET /api/suggestions/config` and the follow-up suggestion surface. |
 | Ops integration | IMPLEMENTED | `/api/ops/{status,version,runtime,readiness,metrics,resources,advice,network}`. |
-| Deliveries | NOT_STARTED | No idempotent run delivery receipts. |
+| Deliveries | IMPLEMENTED | See section 14. |
 | GitHub webhooks | IMPLEMENTED | POST /api/webhooks/github verifies the payload with the configured shared secret (HMAC-SHA256, constant-time comparison) before reading it, narrows the event to the configured list, and starts a turn in a new thread. The endpoint is closed while no secret is configured. |
 | MCP tasks | PARTIAL | The MCP client and server exist; the durable lease-based task runtime does not. |
 | Agent messages | IMPLEMENTED | `message_agent`, `agent_inbox`, `acknowledge_agent_message` and the durable inbox. |
@@ -125,7 +125,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Agentic Variation Operators (AVO) | NOT_STARTED | The evolution crate mutates candidates, but it is not an operator over prompts. |
 | Mixture of Agents (MoA) | IMPLEMENTED | crates/phoenix-models/src/mixture.rs and the opt-in mixture tool ask the same question of every configured model and report each answer as a perspective. A model that could not answer is reported as a failed perspective with its reason, and secrets and private data are redacted before the answers are reported. |
 | Epistemic belief evaluation | IMPLEMENTED | POST /api/memory/beliefs/check checks claims against a ground truth the operator provides. A claim the ground truth does not cover is unknown: the check never turns silence into a verdict. |
-| Dreaming consolidation | NOT_STARTED | No idle consolidation of episodic traces into a semantic graph. |
+| Dreaming consolidation | PARTIAL | See section 12. |
 | Strategic discipline council | IMPLEMENTED | The council is the multi-perspective review: the same judgement is asked of every configured model and the report keeps the perspectives apart, so a disagreement is visible instead of averaged away. |
 | Quality council & evidence matrix | IMPLEMENTED | The council tool asks several models to judge a question against the evidence and reports each perspective separately, with the supporting, opposing and unsure counts and whether the perspectives agreed. A perspective that could not answer is reported with its reason. |
 | Consequence simulation | IMPLEMENTED | Before a call is parked for approval, the consequence simulation names the paths it reaches, the protected ones among them and whether the change can be taken back. It is recorded as a 	ool.consequence event; a shell command's effect is reported as unknown rather than guessed. |
@@ -204,7 +204,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Self-knowledge (self-inventory plane) | PARTIAL | `GET /api/intelligence/inventory` and the `capability` tool report the tools, the skills, the MCP servers, the models, the bots, the capabilities, the mounted plugins, the memory and the goals. A registry that could not be read reports `count: null`, never `0`. The eleven-registry protocol and the `list`/`describe`/`health` split for every registry are not complete. |
 | Code index | IMPLEMENTED | The `code_index` tool answers a bounded symbol lookup: name, kind, signature, `path:line` and the one-line documentation above it. A function body is never returned. Rust, TypeScript, JavaScript, Python and Go are covered. |
 | Cognitive memory | PARTIAL | `crates/phoenix-memory/` implements the full taxonomy in one record store: the five CoALA cognitive tiers, the time horizons, Alpha's content classes and the meta classes, each with its own retention, context weight and rules. The five structured tiers write their projection in the same transaction as the record. The owner-scoped filesystem store and its snapshots do not. |
-| L1 capture observability | NOT_STARTED | — |
+| L1 capture observability | PARTIAL | See section 12. |
 | Memory extraction health | PARTIAL | `GET /api/memory/health` and `phoenix memory health` report what the store captured and from where, how much of it has faded, whether the full-text index still matches the records, and whether the contradictions have been settled. The report names the problems it finds. A per-source extraction *rate* against an expected volume is not measured. |
 | Coding-task repository memory | PARTIAL | The scope axis isolates a repository or a task from the workspace, and the record store keeps them apart; the automatic capture of a coding task's repository state is not. |
 | L1 secret protection | PARTIAL | Tool payloads and transcripts are redacted before they are persisted, and a preference carries an explicit sensitivity and consent that are enforced on the read path; there is no dedicated secret-pattern pass over memory records. |
@@ -213,7 +213,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | APEX executive control plane | NOT_STARTED | The evolution subsystem has a bounded decision cycle; there is no executive control plane over it. |
 | Durable runtime | PARTIAL | Run recovery at startup and the queue are durable; connectivity as state and the per-effect `UNKNOWN` ledger are not. |
 | Workflow fork, dry run & templates | PARTIAL | See section 3. |
-| Failure classification | NOT_STARTED | See section 3. |
+| Failure classification | IMPLEMENTED | See section 3. |
 | Company OS | NOT_STARTED | See Companies. |
 | Autonomous AI Software Enterprise | NOT_STARTED | See section 3. |
 | Swarm modes | PARTIAL | Four strategies exist; Alpha's ten topologies are not. |
@@ -319,22 +319,22 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Self-improvement verification | PARTIAL | The evolution gate compares against a baseline dataset. |
 | Self-tuning | NOT_STARTED | See section 9. |
 | Self-repair verification | IMPLEMENTED | See section 9. |
-| Sentinel repair loop | NOT_STARTED | See section 3. |
-| Kibitzer metacognitive supervision | NOT_STARTED | See section 3. |
+| Sentinel repair loop | IMPLEMENTED | See section 3. |
+| Kibitzer metacognitive supervision | IMPLEMENTED | See section 3. |
 
 ## 14. Additional subsystems
 
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
-| Arena tournaments | NOT_STARTED | See section 9. |
+| Arena tournaments | IMPLEMENTED | See section 9. |
 | AVO | NOT_STARTED | See section 4. |
 | Capability mesh | IMPLEMENTED | `crates/phoenix-storage/src/capability.rs`, `routes/capability_mesh.rs`. |
 | Company OS | NOT_STARTED | — |
 | Autonomous AI Software Enterprise | NOT_STARTED | — |
 | Mod kernel | IMPLEMENTED | The chain is ordered and the order is the policy: the first rule that holds or denies a command decides, and the rules after it are still read and recorded so a reader of the ledger can see what the chain would have said. A hold goes into a durable queue rather than being refused, `POST /api/mods/holds/{id}/resolve` acts on one, and every decision is written to the ledger with the actor that made it. |
 | Multimodal | PARTIAL | See section 3. |
-| Execution modes | PARTIAL | See section 3. |
-| War rooms | NOT_STARTED | — |
+| Execution modes | IMPLEMENTED | See section 3. |
+| War rooms | IMPLEMENTED | See section 3. |
 | Teams | PARTIAL | See section 3. |
 | Companies | NOT_STARTED | — |
 | Skills workshop | PARTIAL | See section 3. |
@@ -347,12 +347,12 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | MCP tasks | PARTIAL | See section 3. |
 | Agent messages | IMPLEMENTED | The message plane and the inbox. |
 | Assistants compat | NOT_STARTED | — |
-| Goal contracts | PARTIAL | See section 3. |
-| Goal integrity | NOT_STARTED | — |
+| Goal contracts | IMPLEMENTED | See section 3. |
+| Goal integrity | IMPLEMENTED | See section 3. |
 | Group coordination | PARTIAL | See section 3. |
-| Jobs | PARTIAL | See section 3. |
+| Jobs | IMPLEMENTED | See section 3. |
 | Features | IMPLEMENTED | `phoenix features`. |
-| Predictive RSI | NOT_STARTED | — |
+| Predictive RSI | IMPLEMENTED | See section 3. |
 | Capabilities | IMPLEMENTED | The capability mesh. |
 | Dashboard | PARTIAL | See section 9. |
 | Vitals & reliability | IMPLEMENTED | `/api/system/vitals`, `/api/ops/reliability`. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 95 |
-| PARTIAL | 118 |
-| NOT_STARTED | 80 |
+| IMPLEMENTED | 107 |
+| PARTIAL | 120 |
+| NOT_STARTED | 66 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
