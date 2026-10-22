@@ -149,12 +149,24 @@ pub struct App {
     thread_id: ThreadId,
     pending_approval: Option<PendingApproval>,
     should_quit: bool,
+    /// A model the operator asked for with `/model`; the turn loop applies it to the runner
+    /// before the next turn. The TUI cannot specialise the runner itself.
+    requested_model: Option<String>,
+    /// Whether `/insights` asked for a usage report, optionally scoped to one run id. The
+    /// event loop owns the store, so it renders the report instead of the App.
+    insights_request: Option<Option<String>>,
+    /// The model ids and aliases `/model` accepts. An empty list accepts any name, which is
+    /// only the case in tests and in a configuration with no `[[models]]`.
+    known_models: Vec<String>,
     /// The text of the assistant row that is currently streaming.
     streaming: Option<String>,
     /// How far the transcript is scrolled back from the tail (`0` is the tail).
     scroll: usize,
     /// The last turn's diff, shown in the diff pane.
     diff: Option<String>,
+    /// Every turn's diff, oldest first. The pane shows all of them with a turn header, so a
+    /// review after several turns does not lose the earlier changes.
+    diff_history: Vec<String>,
     /// Whether the diff pane is visible.
     show_diff: bool,
     /// The colours in use.
@@ -224,9 +236,13 @@ impl App {
             thread_id: ThreadId::new(),
             pending_approval: None,
             should_quit: false,
+            requested_model: None,
+            insights_request: None,
+            known_models: Vec::new(),
             streaming: None,
             scroll: 0,
             diff: None,
+            diff_history: Vec::new(),
             show_diff: false,
             theme: Theme::by_name("default").expect("the default theme exists"),
             keymap: Keymap::default(),
@@ -243,269 +259,53 @@ impl App {
         self.keymap.apply(keymap);
     }
 
-    /// Answer a slash command that reads the local state.
-    ///
-    /// The answer is a notice, never a turn: a command asks the installation about itself
-    /// and the model is not involved. A command that has no answer says so instead of
-    /// guessing.
-    pub async fn answer_stateful_command(
-        &mut self,
-        line: &str,
-        store: &phoenix_storage::Store,
-        config: &Config,
-    ) -> Option<String> {
-        let line = line.trim();
-        if !line.starts_with('/') {
-            return None;
+    /// The model ids and aliases `/model` accepts.
+    pub fn set_known_models(&mut self, models: Vec<String>) {
+        self.known_models = models;
+    }
+
+    /// Take the model the operator asked for, if any. The turn loop applies it to the agent
+    /// before the next turn.
+    pub fn take_requested_model(&mut self) -> Option<String> {
+        self.requested_model.take()
+    }
+
+    /// Take the `/insights` request, if any. The event loop has the store. `Some(None)` means
+    /// the whole journal; `Some(Some(run))` scopes the report to one run.
+    pub fn take_insights_request(&mut self) -> Option<Option<String>> {
+        self.insights_request.take()
+    }
+
+    /// Append a turn's diff. The combined view is what the pane and `/diff` report.
+    fn record_diff(&mut self, diff: String) {
+        if diff.trim().is_empty() {
+            return;
         }
-        let (name, argument) = match line[1..].split_once(char::is_whitespace) {
-            Some((name, rest)) => (name.trim(), rest.trim()),
-            None => (line[1..].trim(), ""),
-        };
-        let answer = match name {
-            "goal" => {
-                let goals = store.list_goals(20).await.unwrap_or_default();
-                if goals.is_empty() {
-                    "no goal is recorded".to_string()
-                } else {
-                    goals
-                        .iter()
-                        .map(|goal| format!("{} [{}]", goal.title, goal.state))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "jobs" => {
-                let jobs = store.list_jobs(None, 20).await.unwrap_or_default();
-                if jobs.is_empty() {
-                    "no job is recorded".to_string()
-                } else {
-                    jobs.iter()
-                        .map(|job| format!("{} [{}] {}", job.kind, job.state, job.id))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "memory" => {
-                let memories = store.search_memory_terms(&[], None, 20).await.unwrap_or_default();
-                format!("{} memory record(s)", memories.len())
-            }
-            "reminders" => {
-                let reminders = store.list_prospective("workspace").await.unwrap_or_default();
-                if reminders.is_empty() {
-                    "no reminder is waiting".to_string()
-                } else {
-                    reminders
-                        .iter()
-                        .map(|reminder| {
-                            format!(
-                                "{} [{}] {}",
-                                reminder.id,
-                                reminder.state,
-                                reminder.intent
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "procedures" => {
-                let procedures = store.list_procedural("workspace").await.unwrap_or_default();
-                if procedures.is_empty() {
-                    "no procedure is recorded".to_string()
-                } else {
-                    procedures
-                        .iter()
-                        .map(|procedure| {
-                            format!(
-                                "{} ({} won, {} lost)",
-                                procedure.title, procedure.success_count, procedure.failure_count
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "utility" => {
-                let utility = store.list_memory_utility(10).await.unwrap_or_default();
-                if utility.is_empty() {
-                    "no memory has been marked".to_string()
-                } else {
-                    utility
-                        .iter()
-                        .map(|row| {
-                            format!(
-                                "{} hits={} helpful={} unhelpful={}",
-                                row.memory_id, row.hits, row.helpful, row.unhelpful
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "bots" => {
-                let bots = store.list_bots(None, None, 20).await.unwrap_or_default();
-                if bots.is_empty() {
-                    "no bot is registered".to_string()
-                } else {
-                    bots.iter()
-                        .map(|bot| format!("{} [{}] {}", bot.name, bot.state, bot.role))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "swarm" => {
-                let swarms = store.list_swarms(None, None, 20).await.unwrap_or_default();
-                if swarms.is_empty() {
-                    "no swarm is recorded".to_string()
-                } else {
-                    swarms
-                        .iter()
-                        .map(|swarm| {
-                            format!(
-                                "{} [{}]",
-                                swarm.name.clone().unwrap_or_default(),
-                                swarm.state
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "board" => {
-                let messages = store
-                    .list_board_messages(None, None, 20)
-                    .await
-                    .unwrap_or_default();
-                if messages.is_empty() {
-                    "the board is empty".to_string()
-                } else {
-                    messages
-                        .iter()
-                        .map(|message| {
-                            format!("{}: {}", message.topic, message.content)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "effects" => {
-                let effects = store.list_unaccounted_side_effects(20).await.unwrap_or_default();
-                if effects.is_empty() {
-                    "every side effect is accounted for".to_string()
-                } else {
-                    effects
-                        .iter()
-                        .map(|effect| {
-                            format!(
-                                "{} [{}] {} {}",
-                                effect.id, effect.status, effect.level, effect.tool
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "threads" => {
-                let threads = store.list_threads(20).await.unwrap_or_default();
-                if threads.is_empty() {
-                    "no thread is recorded".to_string()
-                } else {
-                    threads
-                        .iter()
-                        .map(|thread| {
-                            format!("{} {}", thread.id, thread.title.clone().unwrap_or_default())
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "runs" => {
-                let runs = store.list_runs_for_thread(self.thread_id, 20).await.unwrap_or_default();
-                if runs.is_empty() {
-                    "this thread has no run".to_string()
-                } else {
-                    runs.iter()
-                        .map(|run| format!("{} [{}]", run.id, run.state))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "skills" => {
-                let directories = phoenix_skills::default_skill_dirs(
-                    config
-                        .security
-                        .workspace_roots
-                        .first()
-                        .map(|root| root.as_path()),
-                );
-                let skills = phoenix_skills::discover_skills(&directories);
-                if skills.is_empty() {
-                    "no skill is installed".to_string()
-                } else {
-                    skills
-                        .iter()
-                        .map(|skill| format!("{} — {}", skill.name, skill.description))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "mcp" => {
-                let servers = &config.tools.mcp_servers;
-                if servers.is_empty() {
-                    "no MCP server is configured".to_string()
-                } else {
-                    servers
-                        .iter()
-                        .map(|server| {
-                            format!(
-                                "{} [{}]",
-                                server.id,
-                                if server.enabled { "enabled" } else { "disabled" }
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            }
-            "tools" => {
-                let names = phoenix_tools::ToolRegistry::new(
-                    &config.security.workspace_roots,
-                    config.security.read_only,
-                    &config.security.denied_tools,
-                )
-                .map(|registry| {
-                    registry
-                        .specs()
-                        .into_iter()
-                        .map(|spec| spec.name)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-                format!("{} tool(s): {}", names.len(), names.join(", "))
-            }
-            "context" => format!(
-                "the turn may take {} step(s) at most; the model is {}",
-                config.agent.max_steps, self.model
-            ),
-            "runtime" => format!(
-                "the runtime is a local process with the {} provider(s) configured; the default model is {}",
-                config.providers.len(),
-                self.model
-            ),
-            "failures" => {
-                use phoenix_core::NodeFailureClass;
-                NodeFailureClass::all()
-                    .iter()
-                    .map(|class| format!("{}: {}", class.as_str(), class.rule()))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-            _ => return None,
-        };
-        let _ = argument;
-        self.rows.push(Row::Notice(answer.clone()));
-        Some(answer)
+        self.diff_history.push(diff);
+        self.diff = Some(if self.diff_history.len() == 1 {
+            self.diff_history[0].clone()
+        } else {
+            self.diff_history
+                .iter()
+                .enumerate()
+                .map(|(index, diff)| format!("--- turn {} ---\n{diff}", index + 1))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+    }
+
+    fn switch_model(&mut self, name: &str) -> Result<(), String> {
+        if name.is_empty() {
+            return Err("usage: /model <name>".into());
+        }
+        if !self.known_models.is_empty() && !self.known_models.iter().any(|known| known == name) {
+            return Err(format!(
+                "unknown model `{name}`; `/model` shows the current one"
+            ));
+        }
+        self.model = name.to_string();
+        self.requested_model = Some(name.to_string());
+        Ok(())
     }
 
     /// Handle a submitted composer line. Slash commands never reach the model.
@@ -525,11 +325,24 @@ impl App {
                 return None;
             }
             "/help" => {
-                self.rows.push(Row::Notice(crate::commands::help()));
+                self.rows.push(Row::Notice(
+                    "commands: /help, /clear, /model [name], /insights [run], /approvals, /diff, \
+                     /quit. Ctrl-C interrupts the active turn; y/n answers a pending approval."
+                        .into(),
+                ));
                 return None;
             }
-            "/commands" => {
-                self.rows.push(Row::Notice(crate::commands::listing()));
+            "/insights" => {
+                self.insights_request = Some(None);
+                return None;
+            }
+            other if other.starts_with("/insights ") => {
+                let run = other.trim_start_matches("/insights ").trim();
+                self.insights_request = Some(if run.is_empty() {
+                    None
+                } else {
+                    Some(run.to_string())
+                });
                 return None;
             }
             "/model" => {
@@ -537,12 +350,24 @@ impl App {
                     .push(Row::Notice(format!("model: {}", self.model)));
                 return None;
             }
+            other if other.starts_with("/model ") => {
+                let name = other.trim_start_matches("/model ").trim();
+                match self.switch_model(name) {
+                    Ok(()) => self
+                        .rows
+                        .push(Row::Notice(format!("model: {}", self.model))),
+                    Err(error) => self.rows.push(Row::Error(error)),
+                }
+                return None;
+            }
             "/diff" => {
                 self.rows.push(Row::Notice(match &self.diff {
-                    Some(diff) if !diff.trim().is_empty() => {
-                        format!("the last turn changed {} line(s)", diff.lines().count())
-                    }
-                    _ => "no diff recorded for the last turn; the diff pane is empty".into(),
+                    Some(diff) if !diff.trim().is_empty() => format!(
+                        "{} turn(s) recorded; {} line(s) in the diff pane",
+                        self.diff_history.len().max(1),
+                        diff.lines().count()
+                    ),
+                    _ => "no diff recorded yet; the diff pane is empty".into(),
                 }));
                 self.show_diff = true;
                 return None;
@@ -595,6 +420,12 @@ async fn run_async(config: Config) -> Result<()> {
         .clone()
         .unwrap_or_else(|| "<none>".into());
     let mut app = App::new(model);
+    let mut known_models = Vec::new();
+    for model in &config.models {
+        known_models.push(model.id.clone());
+        known_models.extend(model.aliases.iter().cloned());
+    }
+    app.set_known_models(known_models);
     app.configure(
         Some(&config.orchestrator.tui.theme),
         &config
@@ -606,7 +437,7 @@ async fn run_async(config: Config) -> Result<()> {
             .collect::<Vec<_>>(),
     );
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, &mut app, &agent, &store, &config).await;
+    let result = event_loop(&mut terminal, &mut app, &mut agent, &store).await;
     ratatui::restore();
     result
 }
@@ -614,9 +445,8 @@ async fn run_async(config: Config) -> Result<()> {
 async fn event_loop(
     terminal: &mut DefaultTerminal,
     app: &mut App,
-    agent: &AgentRunner,
+    agent: &mut AgentRunner,
     store: &phoenix_storage::Store,
-    config: &Config,
 ) -> Result<()> {
     // The agent turn runs in the background; the UI polls its events.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<phoenix_agent::AgentStreamEvent>();
@@ -679,25 +509,39 @@ async fn event_loop(
                         (KeyCode::Enter, _) if !running => {
                             let line = app.composer.clone();
                             app.composer.clear();
-                            // A command that reads the local state is answered before the
-                            // line reaches the model.
-                            if app
-                                .answer_stateful_command(&line, &store, &config)
-                                .await
-                                .is_some()
-                            {
-                                continue;
+                            let prompt = app.submit(&line);
+                            // `/insights` is rendered here because the App does not own the
+                            // store; a report never reaches the model.
+                            if let Some(run) = app.take_insights_request() {
+                                match store.list_usage_records(run, 200).await {
+                                    Ok(records) => {
+                                        let report = crate::insights::build(&records);
+                                        for line in crate::insights::render(&report).lines() {
+                                            app.rows.push(Row::Notice(line.to_string()));
+                                        }
+                                    }
+                                    Err(error) => app.rows.push(Row::Error(format!(
+                                        "insights: {}",
+                                        error.public_message()
+                                    ))),
+                                }
                             }
-                            if let Some(prompt) = app.submit(&line) {
+                            // `/model <name>` records a request; the runner is specialised here,
+                            // before the next turn, because the App cannot own the runner.
+                            if let Some(model) = app.take_requested_model() {
+                                *agent = agent.specialize(None, Some(model.clone()), None);
+                                app.status = format!("model: {model}");
+                            }
+                            if let Some(prompt) = prompt {
                                 let thread_id = app.thread_id;
-                                let agent = agent.clone();
+                                let turn_agent = agent.clone();
                                 let tx = tx.clone();
                                 let token = tokio_util::sync::CancellationToken::new();
                                 cancel = Some(token.clone());
                                 running = true;
                                 app.status = "running…".into();
                                 tokio::spawn(async move {
-                                    let mut stream = agent
+                                    let mut stream = turn_agent
                                         .execute_turn_stream_cancellable(thread_id, prompt, token);
                                     while let Some(event) = stream.recv().await {
                                         if tx.send(event).is_err() {
@@ -758,7 +602,7 @@ async fn event_loop(
                     app.rows.push(Row::Error(message));
                 }
                 phoenix_agent::AgentStreamEvent::TurnDiff { unified_diff, .. } => {
-                    app.diff = Some(unified_diff.clone());
+                    app.record_diff(unified_diff);
                     app.rows.push(Row::Notice("workspace diff recorded".into()));
                 }
                 _ => {}
@@ -923,6 +767,37 @@ mod tests {
     }
 
     #[test]
+    fn the_model_command_switches_only_to_a_known_model() {
+        let mut app = App::new("m".into());
+        app.set_known_models(vec!["m".into(), "other".into()]);
+        assert_eq!(app.submit("/model other"), None);
+        assert_eq!(app.take_requested_model(), Some("other".into()));
+        assert_eq!(app.model, "other");
+        // An unknown name is refused and does not queue a switch.
+        assert_eq!(app.submit("/model nope"), None);
+        assert_eq!(app.take_requested_model(), None);
+        assert_eq!(app.model, "other");
+    }
+
+    #[test]
+    fn the_insights_command_requests_a_report_without_a_turn() {
+        let mut app = App::new("m".into());
+        assert!(app.submit("/help").is_none());
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights"))));
+        assert_eq!(app.submit("/insights"), None);
+        assert_eq!(app.take_insights_request(), Some(None));
+        assert_eq!(app.take_insights_request(), None);
+        assert_eq!(app.submit("/insights run_123"), None);
+        assert_eq!(app.take_insights_request(), Some(Some("run_123".into())));
+        // The command never becomes a model turn.
+        assert_eq!(app.submit("/insights"), None);
+        assert!(app.take_insights_request().is_some());
+    }
+
+    #[test]
     fn a_pending_approval_is_reported_in_the_status_line() {
         let mut app = App::new("m".into());
         assert!(app.pending_approval.is_none());
@@ -969,6 +844,21 @@ mod tests {
     }
 
     #[test]
+    fn the_diff_viewer_keeps_every_turn() {
+        let mut app = App::new("m".into());
+        app.record_diff("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n".into());
+        app.record_diff("--- c/file\n+++ d/file\n@@ -1 +1 @@\n-old\n+later\n".into());
+        let combined = app.diff.as_deref().unwrap();
+        assert!(combined.contains("--- turn 1 ---"));
+        assert!(combined.contains("--- turn 2 ---"));
+        assert!(combined.contains("+new"));
+        assert!(combined.contains("+later"));
+        // An empty diff is not a turn.
+        app.record_diff("   ".into());
+        assert_eq!(app.diff_history.len(), 2);
+    }
+
+    #[test]
     fn renders_transcript_and_composer() {
         let backend = TestBackend::new(40, 10);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -981,29 +871,5 @@ mod tests {
         assert!(rendered.contains("Phoenix"));
         assert!(rendered.contains("hello"));
         assert!(rendered.contains("hi"));
-    }
-
-    #[tokio::test]
-    async fn a_stateful_command_answers_from_the_local_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
-        let config = Config::default();
-        let mut app = App::new("test-model".into());
-
-        let answer = app
-            .answer_stateful_command("/goal", &store, &config)
-            .await
-            .expect("the goal command answers");
-        assert_eq!(answer, "no goal is recorded");
-
-        // A command that is not stateful is left to the plain handler.
-        assert!(app
-            .answer_stateful_command("/help", &store, &config)
-            .await
-            .is_none());
-        assert!(app
-            .answer_stateful_command("hello", &store, &config)
-            .await
-            .is_none());
     }
 }

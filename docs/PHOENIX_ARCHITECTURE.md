@@ -17,6 +17,8 @@ Axum API ── auth / admission / observability
 
 Crate ownership is declared in `Cargo.toml`: `phoenix-core` owns domain contracts; config, security, storage, models, memory and observability are separate foundations; agent/runtime/API/CLI and protocol crates own the remaining vertical slices. Avoid dependency cycles; core knows no HTTP, SQL or provider implementation.
 
+`phoenix-harness` owns the recursive agent harnessing slice: it optimises the *harness* around a model — the system prompt, the standing rules, the durable memory, the tool guidance, the skills, the sub-agents, the helper scripts and the hooks — with the model weights fixed. It owns the editable component tree, the evidence layout, the prompt packs, the budget ledger, the per-domain experience library, the parallel and sequential recursion, the blind selection and the reflection. It depends on the model router, the tool registry, the agent runtime and the store, and it adds no dependency of its own. The accounting is in [`HARNESS2_PARITY.md`](HARNESS2_PARITY.md).
+
 `phoenix-plugins` supplies the reusable in-process extension kernel: versioned manifests, dependency-ordered activation, explicit permission grants, typed named services, per-plugin service visibility, lifecycle status and rollback. Native plugin implementations are trusted code linked into the local process. Tool/model/memory/UI implementations are not all migrated to independent plugin contributions yet; arbitrary native libraries are not loaded. Third-party plugins require a capability-limited WASM boundary before execution.
 
 ## Delivery boundaries
@@ -55,6 +57,18 @@ Structured-output callers can build a JSON-schema `ResponseFormat` and parse a t
 with `phoenix_models::structured`; one Markdown code fence is tolerated, invalid JSON is
 reported as a validation error, and nothing is silently repaired or replaced by another
 model/provider.
+
+## The context window archive
+
+`phoenix-agent` owns the context window archive: when a conversation is compacted, the
+complete set of messages the model was holding is written to the store, verbatim, and a
+*lineage* — the numbered list of the windows that came before, each with the request
+that opened it and the summary that replaced it — is carried into the system prompt. A
+task that spans ten windows can therefore see the first one, and the model can read any
+window back through `context_history`, `context_window_read` and
+`context_history_search`. The archive is read-only from the model's side, is scoped to
+its own thread, and is bounded by `agent.context_archive.max_windows`. The design is in
+[`CONTEXT_WINDOW_ARCHIVE.md`](CONTEXT_WINDOW_ARCHIVE.md).
 
 The design rationale, upstream research and verification record are in
 [`docs/research/rig/`](research/rig/).

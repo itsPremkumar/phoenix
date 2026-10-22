@@ -20,7 +20,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/side-effects", get(list_side_effects))
         .route("/api/side-effects/summary", get(side_effect_summary))
-        .route("/api/side-effects/{id}/reconcile", post(reconcile_side_effect))
+        .route(
+            "/api/side-effects/{id}/reconcile",
+            post(reconcile_side_effect),
+        )
 }
 
 /// The query for the side-effect list.
@@ -70,10 +73,7 @@ async fn list_side_effects(
             "data": effects.iter().map(effect_json).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(error) => crate::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }
 
@@ -96,10 +96,7 @@ async fn side_effect_summary(State(state): State<AppState>) -> Response {
             "oldest_unaccounted_seconds": summary.oldest_unaccounted_seconds,
         }))
         .into_response(),
-        Err(error) => crate::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }
 
@@ -133,9 +130,6 @@ async fn reconcile_side_effect(
             StatusCode::NOT_FOUND,
             "no effect with that identifier is waiting for a verdict",
         ),
-        Err(error) => crate::api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &error.public_message(),
-        ),
+        Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }

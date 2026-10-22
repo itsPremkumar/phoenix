@@ -156,9 +156,11 @@ impl crate::Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 connection
-                    .query_row("SELECT COALESCE(MAX(seq), 0) FROM audit_events", [], |row| {
-                        row.get::<_, i64>(0)
-                    })
+                    .query_row(
+                        "SELECT COALESCE(MAX(seq), 0) FROM audit_events",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
             })
         })

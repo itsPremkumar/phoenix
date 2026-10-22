@@ -1504,6 +1504,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-execpolicy",
  "phoenix-hooks",
+ "phoenix-learning",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-pipeline",
@@ -1514,6 +1515,7 @@ dependencies = [
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
@@ -1522,6 +1524,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1538,12 +1541,15 @@ dependencies = [
  "http",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-apply-patch",
  "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-evals",
  "phoenix-evolution",
  "phoenix-identity",
+ "phoenix-learning",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-orchestrator",
@@ -1552,10 +1558,12 @@ dependencies = [
  "phoenix-research",
  "phoenix-runtime",
  "phoenix-sandbox",
+ "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "phoenix-trust",
  "serde",
  "serde_json",
  "sha2",
@@ -1575,6 +1583,22 @@ dependencies = [
 [[package]]
 name = "phoenix-apply-patch"
 version = "0.1.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "phoenix-arch-tests"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+ "walkdir",
+]
 
 [[package]]
 name = "phoenix-automations"
@@ -1619,6 +1643,7 @@ dependencies = [
  "clap_complete",
  "crossterm",
  "futures-util",
+ "phoenix-a2a",
  "phoenix-acp",
  "phoenix-agent",
  "phoenix-api",
@@ -1629,8 +1654,10 @@ dependencies = [
  "phoenix-core",
  "phoenix-evolution",
  "phoenix-execpolicy",
+ "phoenix-harness",
  "phoenix-hooks",
  "phoenix-identity",
+ "phoenix-learning",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
@@ -1640,11 +1667,13 @@ dependencies = [
  "phoenix-recipes",
  "phoenix-runtime",
  "phoenix-sandbox",
+ "phoenix-scheduler",
  "phoenix-secrets",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
  "phoenix-tools",
+ "phoenix-trust",
  "ratatui",
  "reqwest",
  "serde",
@@ -1662,6 +1691,7 @@ name = "phoenix-config"
 version = "0.1.0"
 dependencies = [
  "phoenix-core",
+ "phoenix-environments",
  "phoenix-hooks",
  "phoenix-mcp",
  "phoenix-plugins",
@@ -1684,6 +1714,41 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "phoenix-environments"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-evals"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-events"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1711,6 +1776,56 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "phoenix-extensions"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-gateway"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "rand",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "phoenix-harness"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "phoenix-agent",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-hooks",
+ "phoenix-models",
+ "phoenix-skills",
+ "phoenix-storage",
+ "phoenix-tools",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "walkdir",
 ]
 
 [[package]]
@@ -1743,6 +1858,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-learning"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-skills",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "phoenix-mcp"
 version = "0.1.0"
 dependencies = [
@@ -1764,6 +1896,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "phoenix-config",
  "phoenix-core",
  "phoenix-models",
  "phoenix-storage",
@@ -1798,6 +1931,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "url",
  "uuid",
@@ -1815,6 +1949,19 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "phoenix-office"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -1862,14 +2009,17 @@ name = "phoenix-plugins"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hex",
  "phoenix-core",
  "phoenix-security",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "url",
 ]
 
@@ -1964,6 +2114,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-scheduler"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "phoenix-secrets"
 version = "0.1.0"
 dependencies = [
@@ -1991,6 +2156,32 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "phoenix-skill-evolution"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "hex",
+ "phoenix-agent",
+ "phoenix-config",
+ "phoenix-core",
+ "phoenix-models",
+ "phoenix-skills",
+ "phoenix-storage",
+ "phoenix-tools",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -2038,28 +2229,34 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hex",
  "phoenix-apply-patch",
  "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-environments",
  "phoenix-execpolicy",
  "phoenix-hooks",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
+ "phoenix-office",
  "phoenix-plugins",
  "phoenix-python",
  "phoenix-research",
  "phoenix-sandbox",
+ "phoenix-scheduler",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
+ "phoenix-trust",
  "phoenix-unified-exec",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
@@ -2068,7 +2265,19 @@ dependencies = [
  "toml",
  "tracing",
  "url",
+ "uuid",
  "walkdir",
+]
+
+[[package]]
+name = "phoenix-trust"
+version = "0.1.0"
+dependencies = [
+ "phoenix-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

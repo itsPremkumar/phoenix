@@ -12,6 +12,32 @@ use serde_json::Value;
 /// The protocol version Phoenix implements.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// The methods the server answers.
+///
+/// An editor that wants to spawn Phoenix reads this to learn what it can ask for, so the
+/// list is the dispatch table and not a description of it.
+pub const SUPPORTED_METHODS: &[&str] = &[
+    method::INITIALIZE,
+    method::AUTHENTICATE,
+    method::SESSION_NEW,
+    method::SESSION_LOAD,
+    method::SESSION_LIST,
+    method::SESSION_DELETE,
+    method::SESSION_FORK,
+    method::SESSION_CLOSE,
+    method::SESSION_PROMPT,
+    method::SESSION_CANCEL,
+    method::SESSION_SET_MODE,
+    method::FS_READ_TEXT_FILE,
+    method::FS_WRITE_TEXT_FILE,
+    method::TERMINAL_CREATE,
+    method::TERMINAL_OUTPUT,
+    method::TERMINAL_WAIT_FOR_EXIT,
+    method::TERMINAL_KILL,
+    method::TERMINAL_RELEASE,
+    method::ELICITATION_CREATE,
+];
+
 /// The agent's name, reported in `initialize`.
 pub const AGENT_NAME: &str = "phoenix";
 

@@ -2,6 +2,31 @@
 //!
 //! Plugins are trusted Rust code linked into the application. Untrusted plugins must use a
 //! separately sandboxed transport; this crate deliberately does not load native libraries.
+//!
+//! The `manifest` module holds the *external* plugin contract: a plugin that runs as its
+//! own process, declares what it provides in a `plugin.toml`, and is pinned by SHA-256 when
+//! it comes from a catalog. The `host` module starts those processes and proxies their tool
+//! calls; the `catalog` module holds the pinned list.
+
+pub mod catalog;
+pub mod capability_registry;
+pub mod host;
+pub mod manifest;
+
+pub use catalog::{load_catalog, Catalog, CatalogError, CATALOG_FILE};
+// The capability registry has its own error type. It is reached through the module path so
+// that the crate root's `RegistryError` stays the declarative package registry's.
+pub use capability_registry::{CapabilityRegistry, Provider};
+pub use host::{
+    default_plugin_directory, ExternalPluginHost, HostError, HostedPlugin, HostedTool,
+    PluginTransport, StdioTransport, HOST_PROTOCOL_VERSION,
+};
+pub use manifest::{
+    check_pin, discover, hash_directory, load_manifest,
+    validate_manifest as validate_external_manifest, CatalogEntry, ExternalPluginManifest,
+    ExternalTool, ManifestError, KNOWN_PERMISSIONS, MANIFEST_FILE,
+    SUPPORTED_API_VERSION as EXTERNAL_API_VERSION,
+};
 
 use std::{
     any::{Any, TypeId},

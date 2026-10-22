@@ -26,7 +26,7 @@ const ACTOR: &str = "operator";
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots", get(list_bots).post(create_bot))
-    .route("/api/bots/doctor", get(bot_doctor))
+        .route("/api/bots/doctor", get(bot_doctor))
         .route(
             "/api/bots/kill-switch",
             get(get_kill_switch).post(set_kill_switch),
@@ -37,8 +37,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/resume", post(resume_bot))
         .route("/api/bots/{bot_id}/heartbeat", post(bot_heartbeat))
         .route("/api/bots/{bot_id}/events", get(bot_events))
-    .route("/api/bots/{bot_id}/template", get(export_bot_template))
-    .route("/api/bots/template/import", post(import_bot_template))
+        .route("/api/bots/{bot_id}/template", get(export_bot_template))
+        .route("/api/bots/template/import", post(import_bot_template))
         .route(
             "/api/bots/{bot_id}/profile/revisions",
             get(bot_profile_revisions),
@@ -867,7 +867,10 @@ async fn create_swarm(
 }
 
 /// The plan of a goal, in the shape the projection and the lint read it.
-async fn plan_of(state: &AppState, goal_id: GoalId) -> Vec<phoenix_orchestrator::projection::PlanTask> {
+async fn plan_of(
+    state: &AppState,
+    goal_id: GoalId,
+) -> Vec<phoenix_orchestrator::projection::PlanTask> {
     let Ok(tasks) = state.store.list_tasks_by_goal(goal_id).await else {
         return Vec::new();
     };
@@ -884,10 +887,7 @@ async fn plan_of(state: &AppState, goal_id: GoalId) -> Vec<phoenix_orchestrator:
         plan.push(phoenix_orchestrator::projection::PlanTask {
             id: task.id.clone(),
             title: task.title.clone(),
-            depends_on: dependencies
-                .into_iter()
-                .map(|id| id.to_string())
-                .collect(),
+            depends_on: dependencies.into_iter().map(|id| id.to_string()).collect(),
             role: task.role.clone(),
             acceptance: task.acceptance.clone(),
         });
@@ -907,7 +907,9 @@ async fn lint_refuses(state: &AppState, goal_id: GoalId) -> Option<String> {
     let findings = phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref());
     let refusals = findings
         .iter()
-        .filter(|finding| finding.severity == phoenix_orchestrator::projection::LintSeverity::Refuse)
+        .filter(|finding| {
+            finding.severity == phoenix_orchestrator::projection::LintSeverity::Refuse
+        })
         .map(|finding| format!("{}: {}", finding.task, finding.message))
         .collect::<Vec<_>>();
     if refusals.is_empty() {
@@ -1075,11 +1077,7 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
             }));
         }
         // A missing journal: the bot has never recorded an event.
-        let events = state
-            .store
-            .bot_events(&bot.id, 1)
-            .await
-            .unwrap_or_default();
+        let events = state.store.bot_events(&bot.id, 1).await.unwrap_or_default();
         if events.is_empty() {
             findings.push(json!({
                 "bot": bot.name,
@@ -1456,6 +1454,7 @@ async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::router;
     use axum::body::{to_bytes, Body};
     use http::Request;
     use phoenix_config::Config;
@@ -1464,7 +1463,6 @@ mod tests {
     use phoenix_tools::ToolRegistry;
     use tempfile::tempdir;
     use tower::ServiceExt;
-    use crate::router;
 
     #[tokio::test]
     async fn the_bot_doctor_and_the_template_scanner_report_what_is_wrong() {
@@ -1498,14 +1496,17 @@ mod tests {
 
         let response = app
             .clone()
-            .oneshot(Request::get("/api/bots/doctor").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/bots/doctor")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         let findings = body["data"].as_array().expect("the findings are listed");
         assert!(findings
             .iter()
@@ -1526,10 +1527,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["imported"], false);
         assert_eq!(body["scan"]["clean"], false);
         let rendered = serde_json::to_string(&body).unwrap();
@@ -1545,10 +1545,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["exported"], true);
         assert_eq!(body["template"]["name"], "shell-worker");
     }

@@ -15,6 +15,7 @@ use phoenix_core::{ErrorClass, PhoenixError, ProviderKind, Result as PResult, Us
 use phoenix_observability::Metrics;
 
 use crate::adapters::{AdapterConfig, ProviderAdapter};
+use crate::auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 use crate::capabilities;
 use crate::circuit::CircuitBreaker;
 use crate::provider::{ChatProvider, UsageRecord, UsageSink};
@@ -69,7 +70,90 @@ pub struct ModelRouter {
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
     default_model: Option<String>,
+    /// Which model each complexity tier uses.
+    ///
+    /// Optional: without it the router uses the default model for everything, which is
+    /// the behaviour Phoenix has always had.
+    tier_selection: Option<crate::smart_routing::TierSelection>,
     strict_capabilities: bool,
+    /// The chain an auxiliary request walks.
+    auxiliary: AuxiliaryRouter,
+}
+
+impl ModelRouter {
+    /// The auxiliary router.
+    pub fn auxiliary(&self) -> &AuxiliaryRouter {
+        &self.auxiliary
+    }
+
+    /// Ask an auxiliary model, walking the chain in order.
+    ///
+    /// A side task — compaction, the approval reviewer, the goal judge — is not the
+    /// conversation. It gets its own route, so a cheap model can answer it, and a route
+    /// that fails does not fail the turn: the chain simply moves on. The main model is
+    /// the last resort, so a side task is answered even when nothing cheaper works.
+    pub async fn complete_auxiliary(
+        &self,
+        request: &crate::types::ChatRequest,
+        primary_model: Option<&str>,
+    ) -> PResult<crate::types::ChatResponse> {
+        let mut failed: Vec<String> = Vec::new();
+        for route in self.auxiliary.chain_without(primary_model, &failed) {
+            // The model this hop asks. A named provider route names its own model; the
+            // `main` pseudo-route asks for the model the caller wanted.
+            let asked_model = if route.model.is_empty() {
+                request.model.clone()
+            } else {
+                route.model.clone()
+            };
+            let adapter = match self.providers.get(&route.provider) {
+                Some(entry) => entry.adapter.clone(),
+                None if route.provider == "main" || route.provider == "fallback" => {
+                    // The pseudo-provider means "the provider that serves this model".
+                    match self.provider_for(&asked_model) {
+                        Some(adapter) => adapter,
+                        None => {
+                            failed.push(route.provider.clone());
+                            continue;
+                        }
+                    }
+                }
+                None => {
+                    // A route whose provider is not configured is skipped, not failed: the
+                    // operator's route may name a provider they have not set up yet.
+                    failed.push(route.provider.clone());
+                    continue;
+                }
+            };
+            let mut attempt = request.clone();
+            attempt.model = asked_model;
+            match adapter.complete(&attempt).await {
+                Ok(response) => return Ok(response),
+                Err(error) => {
+                    tracing::warn!(%error, provider = %route.provider, "an auxiliary route failed");
+                    failed.push(route.provider.clone());
+                }
+            }
+        }
+        Err(PhoenixError::provider(
+            "auxiliary",
+            "no auxiliary route answered".to_string(),
+        ))
+    }
+
+    /// The provider that serves a model.
+    ///
+    /// The model is looked up in the registry, so the provider that answers a model is the
+    /// one the operator configured for it.
+    fn provider_for(&self, model: &str) -> Option<Arc<dyn ChatProvider>> {
+        if model.is_empty() {
+            return None;
+        }
+        let provider_id = self.registry.providers_for(model)?;
+        self.providers
+            .get(&provider_id)
+            .map(|entry| entry.adapter.clone())
+    }
 }
 
 impl ModelRouter {
@@ -96,9 +180,17 @@ impl ModelRouter {
             phoenix_security::redact::Redactor,
         )>,
     ) -> PResult<Self> {
+        // The provider profiles are resolved first: a provider that names a profile takes
+        // its base URL and wire protocol from it.
+        let resolved = config
+            .resolve_providers()
+            .map_err(|error| PhoenixError::Config(error))?;
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
-        for provider in config.providers.iter().filter(|provider| provider.enabled) {
+        // The resolved providers are the ones that run: a provider that names a profile
+        // takes its base URL, wire protocol and credentials from it, and a disabled
+        // provider is never registered.
+        for provider in resolved.iter().filter(|provider| provider.enabled) {
             let adapter_config = AdapterConfig::from_parts(
                 provider.id.clone(),
                 provider.kind,
@@ -123,7 +215,7 @@ impl ModelRouter {
             );
             breakers.insert(id, CircuitBreaker::new(3, Duration::from_secs(30)));
         }
-        let registry = Arc::new(ModelRegistry::build(&config.models, &config.providers));
+        let registry = Arc::new(ModelRegistry::build(&config.models, &resolved));
         Ok(Self {
             providers: Arc::new(providers),
             registry,
@@ -131,7 +223,22 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: config.default_model.clone(),
+            tier_selection: None,
             strict_capabilities: config.agent.strict_capabilities,
+            auxiliary: AuxiliaryRouter::new(AuxiliaryConfig {
+                routes: config
+                    .auxiliary
+                    .routes
+                    .iter()
+                    .map(|route| AuxiliaryRoute {
+                        provider: route.provider.clone(),
+                        model: route.model.clone(),
+                        base_url: route.base_url.clone(),
+                    })
+                    .collect(),
+                free_only: config.auxiliary.free_only,
+                fallback_model: config.auxiliary.fallback_model.clone(),
+            }),
         })
     }
 
@@ -169,7 +276,9 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: None,
+            tier_selection: None,
             strict_capabilities: false,
+            auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
         }
     }
 
@@ -181,6 +290,39 @@ impl ModelRouter {
 
     pub fn registry(&self) -> &ModelRegistry {
         &self.registry
+    }
+
+    /// Use a tier selection when a request names no model.
+    ///
+    /// The tier is chosen by how hard the request is, so a simple request goes to a
+    /// cheap model and a reasoning request goes to the strongest one. A request that
+    /// names its model is never overridden: an explicit choice is an explicit choice.
+    pub fn with_tier_selection(mut self, selection: crate::smart_routing::TierSelection) -> Self {
+        self.tier_selection = Some(selection);
+        self
+    }
+
+    /// The model a request would use, and why.
+    ///
+    /// The reason is returned so the choice can be explained. A routing decision that
+    /// cannot be explained is a routing decision nobody can debug when the bill
+    /// arrives.
+    pub fn resolve_model(
+        &self,
+        req: &ChatRequest,
+    ) -> (String, Option<crate::smart_routing::ComplexityTier>) {
+        if !req.model.is_empty() {
+            return (req.model.clone(), None);
+        }
+        if let Some(selection) = &self.tier_selection {
+            let shape = crate::smart_routing::shape_of(req);
+            let score = crate::smart_routing::score(&shape);
+            let tier = score.tier();
+            if let Some(model) = selection.model_for_score(&score) {
+                return (model.to_string(), Some(tier));
+            }
+        }
+        (self.default_model.clone().unwrap_or_default(), None)
     }
 
     pub fn default_model(&self) -> Option<&str> {
@@ -326,12 +468,15 @@ impl ModelRouter {
     }
 
     fn resolve_requested_model(&self, req: &ChatRequest) -> PResult<String> {
-        if !req.model.is_empty() {
-            return Ok(req.model.clone());
+        // The tier selection picks the model when the request names none, so a request
+        // that names a model is still answered by exactly that model.
+        let (model_id, _tier) = self.resolve_model(req);
+        if model_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "no model specified and no default configured".into(),
+            ));
         }
-        self.default_model.clone().ok_or_else(|| {
-            PhoenixError::Invalid("no model specified and no default configured".into())
-        })
+        Ok(model_id)
     }
 
     async fn try_model(
@@ -480,6 +625,12 @@ impl ModelRouter {
         req: ChatRequest,
         run_id: Option<String>,
     ) -> PResult<ChatStream> {
+        let (model_id, _tier) = self.resolve_model(&req);
+        if model_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "no model specified and no default configured".into(),
+            ));
+        }
         self.stream_traced(req, run_id)
             .await
             .map(|(stream, _)| stream)
@@ -767,6 +918,8 @@ mod tests {
     use phoenix_core::{Capabilities, CapabilityState, FinishReason, Message, ProviderKind};
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    use crate::types::ChatChunk;
+
     struct EchoProvider {
         id: String,
         should_fail: std::sync::atomic::AtomicBool,
@@ -952,6 +1105,92 @@ mod tests {
         let req = ChatRequest::new("m1", vec![]);
         assert!(router.complete(&req).await.is_err());
         assert_eq!(backup.complete_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// A provider whose stream can be made to fail, so the streaming fallback path can
+    /// be exercised without a network.
+    struct StreamProvider {
+        id: String,
+        stream_calls: AtomicU32,
+        fail_stream: std::sync::atomic::AtomicBool,
+    }
+
+    impl StreamProvider {
+        fn new(id: &str) -> Self {
+            Self {
+                id: id.into(),
+                stream_calls: AtomicU32::new(0),
+                fail_stream: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ChatProvider for StreamProvider {
+        fn id(&self) -> &str {
+            &self.id
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+        async fn complete(&self, _req: &ChatRequest) -> PResult<ChatResponse> {
+            Err(PhoenixError::Internal("the stream path must not be used".into()))
+        }
+        async fn stream(&self, _req: ChatRequest) -> PResult<ChatStream> {
+            self.stream_calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_stream.load(Ordering::SeqCst) {
+                return Err(PhoenixError::provider(&self.id, "the stream could not be opened"));
+            }
+            Ok(Box::pin(futures_util::stream::iter(vec![
+                Ok(ChatChunk {
+                    delta_text: format!("streamed by {}", self.id),
+                    ..Default::default()
+                }),
+            ])))
+        }
+        async fn list_models(&self) -> PResult<Vec<UpstreamModel>> {
+            Ok(vec![])
+        }
+        async fn embeddings(&self, _model: &str, _texts: &[String]) -> PResult<Vec<Vec<f32>>> {
+            Ok(vec![])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_configured_fallback_serves_a_stream_when_the_primary_cannot_open_it() {
+        let mut cfg = test_config();
+        cfg.providers.push(ProviderConfig {
+            id: "backup".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        cfg.models.push(ModelConfig {
+            id: "m2".into(),
+            provider: "backup".into(),
+            model: "upstream-m2".into(),
+            ..Default::default()
+        });
+        cfg.models[0].fallbacks = vec!["m2".into()];
+        let reg = ModelRegistry::build(&cfg.models, &cfg.providers);
+        let primary = Arc::new(StreamProvider::new("echo"));
+        primary.fail_stream.store(true, Ordering::SeqCst);
+        let backup = Arc::new(StreamProvider::new("backup"));
+        let router = ModelRouter::new(vec![primary.clone(), backup.clone()], reg, None, None);
+
+        let (mut stream, trace) = router
+            .stream_traced(ChatRequest::new("m1", vec![]), None)
+            .await
+            .expect("the configured fallback opens the stream");
+        assert!(trace.fallback_used);
+        assert_eq!(trace.served_model.as_deref(), Some("m2"));
+        assert_eq!(primary.stream_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backup.stream_calls.load(Ordering::SeqCst), 1);
+        let mut text = String::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.expect("the fallback stream must not fail");
+            text.push_str(&chunk.delta_text);
+        }
+        assert_eq!(text, "streamed by backup");
     }
 
     #[tokio::test]

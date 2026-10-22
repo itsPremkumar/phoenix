@@ -13,6 +13,32 @@ pub fn run(args: SkillsArgs) -> Result<()> {
     let library = SkillLibrary::new(user_root, project_root);
     match args.command {
         SkillsSubcommand::List => println!("{}", serde_json::to_string_pretty(&library.list()?)?),
+        SkillsSubcommand::Catalogue => {
+            // The bundled catalogue is shipped with the binary, so it is listed
+            // separately from the managed library: a managed skill is the operator's
+            // own, and a bundled one is Phoenix's.
+            let catalogue: Vec<serde_json::Value> = phoenix_skills::bundled_skills()
+                .into_iter()
+                .map(|skill| {
+                    serde_json::json!({
+                        "name": skill.name,
+                        "description": skill.description,
+                        "version": skill.version,
+                        "source": skill.source.as_str(),
+                        "trust": skill.trust.as_str(),
+                        "activation": {
+                            "keywords": skill.activation.keywords,
+                            "exclude_keywords": skill.activation.exclude_keywords,
+                            "patterns": skill.activation.patterns,
+                            "tags": skill.activation.tags,
+                            "max_context_tokens": skill.activation.effective_max_context_tokens(),
+                        },
+                        "tools": skill.required_tools,
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::to_string_pretty(&catalogue)?);
+        }
         SkillsSubcommand::Pending => {
             println!("{}", serde_json::to_string_pretty(&library.pending()?)?)
         }

@@ -1325,13 +1325,27 @@ fn thread_json(thread: phoenix_storage::ThreadRow) -> Value {
     })
 }
 
+/// One stored message, as the conversation surface publishes it.
+///
+/// The stored content and the stored tool calls are JSON documents held as
+/// text, and a reader of the transcript needs them as documents. This is the
+/// same shape `crate::message_json` publishes, so a message reads the same
+/// whether it came from the thread's message list or from one of its pages.
 fn message_json(message: &phoenix_storage::MessageRow) -> Value {
+    let parts: Value = serde_json::from_str(&message.parts).unwrap_or(Value::Null);
+    let tool_calls: Value = message
+        .tool_calls
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     json!({
         "id": message.id,
+        "thread_id": message.thread_id,
         "role": message.role,
-        "parts": message.parts,
-        "tool_calls": message.tool_calls,
+        "parts": parts,
+        "tool_calls": tool_calls,
         "created_at": message.created_at,
+        "run_id": message.run_id,
     })
 }
 

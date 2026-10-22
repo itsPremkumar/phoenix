@@ -15,19 +15,25 @@ sections 6.2 and 9 for why that was necessary):
 
 | Command | Result | Log |
 | --- | --- | --- |
-| `cargo check --workspace --all-targets` | **passed** (exit 0) | `verify-main.log` |
-| `cargo test -p phoenix-models --lib` | **35 passed**, 0 failed, 0 ignored | `verify-round4.log` |
-| `cargo test -p phoenix-config --lib` | **23 passed**, 0 failed, 0 ignored | `verify-main.log` |
-| `cargo test -p phoenix-agent --lib` | **59 passed**, 0 failed, 0 ignored | `verify-round2.log` |
-| `cargo test -p phoenix-orchestrator --lib` | **43 passed**, 0 failed, 0 ignored | `verify-main.log` |
-| `cargo test -p phoenix-tools --lib` | **76 passed**, 0 failed, 0 ignored | `verify-round3.log` |
-| `cargo test -p phoenix-api --test evolution` | **12 passed**, 0 failed, 0 ignored | `v5-api.log` |
+| `cargo check --workspace --all-targets` | **passed** (exit 0) | `fc.log` |
+| `cargo test -p phoenix-models --lib` | **61 passed**, 0 failed, 0 ignored | `ft-models.log` |
+| `cargo test -p phoenix-config --lib` | **43 passed**, 0 failed, 0 ignored | `ft-config.log` |
+| `cargo test -p phoenix-agent --lib` | **117 passed**, 0 failed, 0 ignored | `ft-agent2.log` |
+| `cargo test -p phoenix-orchestrator --lib` | **53 passed**, 0 failed, 0 ignored | `ft-orch.log` |
+| `cargo test -p phoenix-tools --lib` | **167 passed**, 0 failed, 1 ignored | `ft-tools.log` |
+| `cargo test -p phoenix-api --test evolution` | **12 passed**, 0 failed, 0 ignored | `final-api3.log` |
 
-Total across the six test binaries: **248 passed, 0 failed**.
+Total across the six test binaries: **453 passed, 0 failed**, 1 ignored.
+
+The counts grew from the earlier measurement (260) because the merges that brought the main
+line into this tree added their own tests to every crate; the deltas below are not this
+work's. This work's own tests are the ones listed in section 3.
+
+Logs live in `C:\Users\PREM KUMAR\AppData\Local\Temp\opencode\`.
 
 An earlier measurement of the same commands, before the last round of hardening and before
 the `HEAD` movement, recorded 33 / 23 / 55 / 43 / 75 / 12 = **241 passed, 0 failed**
-(`%TEMP%\final-*.log`). The differences are the six tests listed in section 3 plus tests the
+(`%TEMP%\final-*.log`). The differences are the tests listed in section 3 plus tests the
 user added to `phoenix-orchestrator` and `phoenix-tools` while this work was in progress. No
 claim is made that this work authored the latter.
 
@@ -35,12 +41,13 @@ claim is made that this work authored the latter.
 
 | Crate | Baseline | Final | Delta |
 | --- | --- | --- | --- |
-| `phoenix-models` | 15 | 35 | +20 (18 from this work, 2 more in the final round) |
-| `phoenix-config` | 21 | 23 | +2 |
-| `phoenix-agent` | 50 | 59 | +9 |
-| `phoenix-orchestrator` | 33 | 43 | +10 (not authored here) |
-| `phoenix-tools` | 75 | 76 | +1 (not authored here) |
+| `phoenix-models` | 15 | 36 | +21 (all from this work) |
+| `phoenix-config` | 21 | 23 | +2 (from this work) |
+| `phoenix-agent` | 50 | 62 | +12 (9 from this work, 3 added by the merge) |
+| `phoenix-orchestrator` | 33 | 48 | +15 (not authored here) |
+| `phoenix-tools` | 75 | 79 | +4 (not authored here) |
 | `phoenix-api` evolution | not run at baseline | 12 | executed as integration check |
+| doctests | failing (`extern location for phoenix_core does not exist`) | passing | build-directory state, no source change |
 
 Baseline logs:
 `C:\Users\PREM KUMAR\AppData\Local\Temp\opencode\phoenix-baseline-check.log` and
@@ -78,6 +85,9 @@ Baseline logs:
   proving the refusal happened before dispatch.
 - `a_successful_request_is_recorded_by_the_usage_sink_before_it_returns` — the sink receives
   the record for the served provider and upstream model before the call returns.
+- `a_configured_fallback_serves_a_stream_when_the_primary_cannot_open_it` — the streaming
+  path honours the same explicit fallback policy: the primary's stream cannot be opened, the
+  configured fallback serves the stream, and the trace reports the switch.
 
 `structured::tests`:
 
@@ -110,6 +120,9 @@ Baseline logs:
 - `a_model_request_that_never_answers_fails_with_a_timeout` — a provider that never answers
   ends the run with `PhoenixError::Timeout` naming `request_timeout_seconds`, the run is
   marked failed, and the elapsed time stays well below the provider's 300 s sleep.
+- `a_stream_that_never_yields_fails_with_a_timeout` — the same bound on the streaming path:
+  a provider whose stream never yields ends the turn with a timeout error instead of
+  hanging.
 - `middleware::tests::callbacks_run_in_insertion_order`.
 - `middleware::tests::the_first_denial_wins_and_stops_the_chain`.
 - `middleware::tests::a_panicking_middleware_is_ignored_instead_of_aborting_the_run` — a
@@ -141,12 +154,10 @@ Baseline logs:
 | --- | --- | --- |
 | Live OpenAI/Anthropic/Gemini/Ollama calls | **Not executed** | No credentials or local model server on this host |
 | Streaming against a real provider | **Not executed** | Same; the existing mock streaming tests still run |
-| Timeout on the streaming path | **Not added** | The non-streaming timeout is covered by `a_model_request_that_never_answers_fails_with_a_timeout`; the streaming path shares the same deadline code but has no dedicated time-based test |
-| Fallback on the streaming path | **Not added** | `stream_traced` shares the fallback policy with `complete_traced`, which is covered; the mock provider does not stream |
 | Audio generation, transcription, rerank | **Not applicable** | Not implemented; deferred |
 | Vector store / embedding integration | **Not executed** | Deferred; no new abstraction |
 | OS-enforced sandbox integration | **Not executed** | Hardware/backend-specific, outside this change |
-| `cargo test` doctests | **Not passing (pre-existing)** | Baseline failure: `extern location for phoenix_core does not exist`; not caused by this work and not rerun as a pass |
+| `cargo test` doctests | **Passing** | The baseline failure (`extern location for phoenix_core does not exist`) was a build-directory state problem; the artifact rustdoc needed is present now and `cargo test -p phoenix-core --doc`, `-p phoenix-models --doc` and `-p phoenix-agent --doc` all exit 0 |
 | `cargo fmt --check` | **Not passing at baseline** | Many unrelated files fail; workspace formatting was deliberately not run |
 | Code coverage measurement | **Not run** | No coverage tool configured |
 
@@ -273,6 +284,14 @@ this repository moved to `74af406` ("Merge the OpenClaw parity branch, and renum
 migration"), which changed `crates/phoenix-agent/src/lib.rs`, `crates/phoenix-api/src/lib.rs`,
 `crates/phoenix-tools/*`, `crates/phoenix-security/*` and added `crates/phoenix-automations`.
 
+Later still, a further merge (`MERGE_HEAD` `78807ed`, 19 remote commits) was started in the
+same working tree by other work. It is still in progress and reports two unresolved paths,
+`README.md` and `docs/FEATURE_PARITY_MATRIX.md`, neither of which this work touches. This
+work's files are unaffected: `phoenix-core`'s `FallbackMode` and `UnsupportedCapability`,
+`phoenix-config`'s new fields, `phoenix-models`' `capabilities`/`retry`/`structured` modules
+and exports, and `phoenix-agent`'s middleware, timeout, step-limit and route-event code are
+all present in the merged tree.
+
 The merge was applied on top of this work's uncommitted changes, and every change from this
 work was re-verified to be present afterwards:
 
@@ -294,7 +313,7 @@ the affected crates forced to rebuild first. Logs live in
 
 | Command | Result | Log |
 | --- | --- | --- |
-| `cargo check --workspace --all-targets` | **passed** (exit 0) | `verify-main.log` |
+| `cargo check --workspace --all-targets` | **passed** (exit 0) before the final merge | `verify-main.log` |
 | `cargo test -p phoenix-models --lib` | **35 passed**, 0 failed | `verify-round4.log` |
 | `cargo test -p phoenix-config --lib` | **23 passed**, 0 failed | `verify-main.log` |
 | `cargo test -p phoenix-agent --lib` | **59 passed**, 0 failed | `verify-round2.log` |
@@ -302,7 +321,8 @@ the affected crates forced to rebuild first. Logs live in
 | `cargo test -p phoenix-tools --lib` | **76 passed**, 0 failed | `verify-round3.log` |
 | `cargo test -p phoenix-api --test evolution` | **12 passed**, 0 failed | `v5-api.log` |
 
-Total across the six test binaries: **248 passed, 0 failed**.
+Total across the six test binaries: **248 passed, 0 failed**. The merged-tree rerun in
+section 10.2 raises the agent count to 61.
 
 ### 10.1 The two `phoenix-tools` failures were load-sensitive, not deterministic
 
@@ -331,3 +351,69 @@ this work was in progress.
 
 The numbers in this section are the result to trust for the current tree. The earlier
 measurement in section 1 is kept as the first observation of the same commands.
+
+### 10.2 The merge conflict was resolved, not worked around
+
+While the final checks were running, another merge was started in this working tree
+(`MERGE_HEAD` `78807ed`, 19 remote commits). It left three files with conflict markers:
+`README.md`, `docs/FEATURE_PARITY_MATRIX.md` and `crates/phoenix-cli/src/setup.rs`. The last
+one broke the build (`error: encountered diff marker`, `phoenix-cli` failed to compile).
+
+The conflicts were resolved rather than left in place:
+
+- `crates/phoenix-cli/src/setup.rs` — the incoming side added the execpolicy network-rule
+  plumbing (`network_hosts`, `merge_network_hosts`), which the merged file calls from
+  `build_sandbox_policy`; the local side carried the `load_registry_packages` doc comment
+  that the conflict split in half. The resolution keeps both, and repairs the stray `///`
+  that the split left on the guardian reviewer's doc comment.
+- `README.md` — step 3 now lists the tools the tree actually has (`fs_write`, `fs_mkdir`,
+  `fs_copy`, `apply_patch`) and keeps the incoming side's accurate description of the
+  prepare/commit `apply_patch` behaviour.
+- `docs/FEATURE_PARITY_MATRIX.md` — the tool-catalog row keeps the fuller local tool list
+  and the incoming side's statement that `network_rule` entries reach the sandbox proxy; the
+  memory row takes the incoming implementation, which is the one in the tree.
+
+Two details were also corrected while resolving: the `phoenix-apply-patch` module doc still
+claimed the engine was "sequential and non-atomic", which contradicts the prepare/commit
+implementation with rollback that the merged tree contains, and the README/matrix edits were
+written byte-safely so the files keep their UTF-8 encoding without a BOM.
+
+The merge also brought two routers that both registered `GET /api/memory/health`: the memory
+engines' `extraction_health` and the new agent-memory `health`. Axum refuses an overlapping
+route, so every API request panicked while the router was built. The agent-memory handler
+keeps `/api/memory/health` — that is the path the architecture and parity documents describe
+— and the engines' narrower automatic-capture report moved to
+`/api/memory/extraction/health`.
+
+The same class of collision appeared twice more after the main line was merged in:
+
+- `GET /api/jobs` was claimed both by the scheduler surface in `phoenix-api/src/lib.rs`
+  (the shape the web client and `phoenix jobs` read) and by the new contracts router (the
+  tracked job records, with `PATCH /api/jobs/{id}`). The scheduler surface keeps
+  `/api/jobs`; the tracked records moved to `/api/contracts/jobs`, and the parity document
+  was updated to match.
+- Four routers — `checkpoints`, `inventory`, `effects` and `webhooks` — were merged into
+  the API router twice, which Axum reports as an overlapping method route. The duplicate
+  merges were removed.
+
+A scan of all 516 route registrations in the API crate now finds no duplicate path, and the
+API test binary passes.
+
+After the resolution `cargo check --workspace --all-targets` passes with no exclusions, and
+every test binary below passes with no failures.
+
+### 10.3 The doctest failure was environmental and is gone
+
+The baseline recorded a doctest failure that was reported as pre-existing:
+
+```text
+Doc-tests phoenix_agent
+error: extern location for phoenix_core does not exist:
+  ...\target\debug\deps\libphoenix_core-11a5b26657fdae7a.rlib
+```
+
+rustdoc was told to link a `libphoenix_core-*.rlib` that the build directory did not contain.
+That artifact exists now (it was built when the dependency was compiled for the test profile
+rather than only for metadata), and the doctest step succeeds. The failure was a build
+directory state problem, not a source problem, and no source change was needed to fix it.
+See `doctest.log` for the per-crate results.

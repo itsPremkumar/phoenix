@@ -44,7 +44,7 @@ pub use protocol::{
     RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionInfo,
     SessionListResponse, SessionMode, SessionModes, SessionRequest, SessionResponse, SessionUpdate,
     SessionUpdateNotification, StopReason, ToolCall, ToolCallContent, ToolCallStatus,
-    ToolCallUpdate, ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION,
+    ToolCallUpdate, ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION, SUPPORTED_METHODS,
 };
 pub use rpc::{Incoming, Notification, Outbound, Request, Response, ResponseError};
 pub use server::{

@@ -222,6 +222,7 @@ impl AutomationManageTool {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 owner_id: None,
+                spec: None,
             })
             .await
             .map_err(|error| error.to_string())?;

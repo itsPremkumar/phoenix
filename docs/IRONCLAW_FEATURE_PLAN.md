@@ -10,6 +10,69 @@ Clone location: `C:\Users\PREM KUMAR\AppData\Local\Temp\opencode\ironclaw` (68 c
 
 ---
 
+## Part 0 — Delivery status
+
+This plan is being implemented on the branch `feature/ironclaw-parity`, in a worktree
+cut from `main` at `1fc83c6`. Six of the eight waves have landed. The table is the
+honest state: a wave is only "landed" when its code, its tests and the engineering
+gates are green.
+
+| Wave | Scope | State |
+|---|---|---|
+| 0 | Repository hygiene | **landed** — the committed syntax error in `phoenix-storage/src/store.rs` is fixed, so `main` compiles again |
+| 1 | Office domain + skill activation | **landed** — the activation engine, the trust ladder, the sixteen bundled skills, the office crate, `memory_tree`/`memory_search`, the write-before-claim postcondition |
+| 2 | Trust perimeter | **landed** — trust classes, the origin gate matrix, the approval lease, sealed evidence, actor binding, and the gate folded into the tool dispatch path |
+| 4 | Cost, budgets, structured automations | **landed** — the shared cost table, daily budgets with warn/pause thresholds, the structured execution contract with its fail-closed preflight, the nothing-to-report sentinel |
+| 7 | Engineering gates | **landed** — the boundary matrix, the composition budget, the panic ratchet, the affected-area planner, the source-level invariants, and the CI workflow |
+| 3 | Extensions and channels | **landed at the contract level** — the manifest v3, the credential declarations, the channel surface contract. The runtimes and the adapters are not |
+| 5 | Events, streams, trace | **landed at the log and stream level** — the durable log with replay-gap detection, the stream contract, the security audit trail, the coalescing sink. The trace credit ledger is not |
+| 6 | Providers and routing | **landed at the routing level** — the complexity scorer, the tier selection, the per-user model preference. The new provider adapters are not |
+| 8 | Product surfaces | **landed at the permissions level** — the per-user tool permission surface. The operator plane, the `/v1/responses` API and the artifact export formats are not |
+
+### What is deliberately *not* built yet, and why
+
+* **The WASM lane (F-22) and the container sandbox (F-64)** are the two most expensive
+  items and the two most likely to be superseded. Both need a runtime, and a runtime
+  with nothing to run is a cost with no product. They are deferred until the extension
+  manifest (F-21) — which *has* landed — has an implementation behind it.
+* **The channel adapters (F-23, F-66)** are deferred behind the *contract* rather than
+  the adapters. Worktree 5 owns a Telegram adapter; building a second one here would
+  duplicate it. The contract — the orthogonal `reply`/`delivery` axes, the one
+  `ReplySink`, the ingress verification recipe — is the part worth owning, and it is
+  what makes worktree 5's adapter rewriteable rather than throwaway.
+* **The trace contribution capture (F-40)** is deferred with the event log, for the
+  same reason: the credit ledger is only meaningful over a durable event log, and
+  building the ledger first would mean inventing a log to fit it. The log has landed;
+  the ledger is the next piece, not the first.
+* **The new provider adapters (F-41)** are content, not architecture. Once the cost
+  table and the routing exist, a provider is a configuration entry.
+
+### The rule the landed waves follow
+
+Every default is the restrictive one. An unclassified capability is **forbidden** at
+every origin. A skill manifest cannot declare itself trusted. A manifest that breaks an
+activation limit does not load. A contract that cannot be satisfied is refused at
+creation rather than at 3am. A failure is never suppressed. A user override can only
+narrow. The cost of forgetting to configure something is a refusal, not a hole.
+
+### A note on the CI gates
+
+The repository carried pre-existing formatting and lint debt before this work. The
+formatting check and the workspace lint are therefore **advisory** in the workflow,
+with the reason recorded in the file: a required check that fails on every pull request
+trains people to ignore it. The gates that *are* enforced today are the ones that
+describe the shape of the code rather than its style — the dependency boundaries, the
+composition budget, the panic ratchet, the affected-area planner, the source-level
+invariants — plus a strict clippy job over the crates this work added.
+
+Formatting the crates this work touched took the workspace from 241 `rustfmt`
+differences to 94. The debt is shrinking, and the advisory check becomes a required one
+when it reaches zero.
+
+
+
+---
+
 ## Part 1 — The twelve load-bearing IronClaw ideas
 
 IronClaw is not "more features than Phoenix". It is **12 architectural ideas** Phoenix does not have, expressed at a much larger scale.
