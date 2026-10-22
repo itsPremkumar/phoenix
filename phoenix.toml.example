@@ -288,6 +288,34 @@ process_sandbox = "disabled"
 # last line of defence when a namespace is escaped or a bind is misconfigured.
 # sandbox_seccomp = true
 
+# Code Mode. Off by default.
+#
+# In Code Mode the model writes a JavaScript program that calls the tools, instead of asking
+# for one tool call at a time. The program runs in a sandbox with no filesystem, shell or
+# network of its own: `tools.call` is the only way it reaches anything, and every call goes
+# through the normal policy, approval and timeout pipeline.
+#
+# `off`    — the model calls tools the ordinary way. The default.
+# `bridge` — the program tool is offered beside the ordinary tools. Nothing is taken away.
+# `full`   — the program tool replaces the ordinary listing. The model reaches the catalogue
+#            through the program, which is where the context saving is real.
+#
+# A program that names a tool the policy would ask about is held for an approval, and an
+# approval covers exactly the tools the program names in plain sight. A program that
+# computes a tool's name at run time earns no approval.
+#
+# When `[security] gate.enabled` is on, `code_mode` must be classified in the gate matrix
+# like every other capability: an unclassified capability is refused at every origin.
+[code_mode]
+mode = "off"
+# How long one program may run. `[tools] default_timeout_ms` is still an upper bound.
+# timeout_ms = 120000
+# The largest output one program may produce, and the largest program the model may submit.
+# max_output_bytes = 1048576
+# max_code_bytes = 131072
+# How many programs may run at once.
+# worker_slots = 4
+
 [tools]
 # Global upper bounds applied to every built-in tool.
 default_timeout_ms = 60000
@@ -299,7 +327,7 @@ shell_allowlist = []
 
 # The toolsets the model may see. Leave this unset to show every tool. A list narrows the
 # catalogue to the union of the named toolsets. The built-in groups are `core`, `filesystem`,
-# `read`, `write`, `shell`, `memory`, `skills`, `web`, `research`, `planning` and
+# `read`, `write`, `shell`, `memory`, `skills`, `web`, `research`, `planning`, `code` and
 # `orchestration`.
 # enabled_toolsets = ["core", "read", "shell"]
 # Toolsets that stay inactive even when `enabled_toolsets` is unset.

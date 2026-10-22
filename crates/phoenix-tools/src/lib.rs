@@ -1,11 +1,12 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
-pub mod automations;
 pub mod audio;
+pub mod automations;
 pub mod browser;
 pub mod capability;
 pub mod code_exec;
 pub mod code_index;
+pub mod code_mode;
 pub mod deep_research;
 pub mod handlers;
 pub mod lifecycle;
@@ -20,9 +21,11 @@ pub mod utility;
 pub mod vision;
 pub mod web_extract;
 pub mod web_search;
+pub use code_mode::CODE_MODE_TOOL;
 pub use lifecycle::{
     ApprovalState, InvocationContext, Origin, ToolCallResult, ToolInvocation, ToolOutcome,
 };
+pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode};
 pub use sandbox::{SandboxBackend, SandboxCapability, SandboxRequest};
 pub use tool_search::{ToolSearchConfig, ToolSearchMode, ToolSearchPlan};
 pub use toolsets::{Toolset, ToolsetError, ToolsetRegistry};
@@ -38,6 +41,7 @@ use phoenix_plugins::{PhoenixPlugin, PhoenixTool, PluginContext, PluginManifest}
 use phoenix_security::{CopyLimits, PathJail, PermissionPolicy, PolicyAction, Rule};
 use serde_json::{json, Value};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 const MAX_READ_BYTES: usize = 256 * 1024;
 /// The largest image the `view_image` tool will load.
@@ -196,6 +200,11 @@ pub struct ToolPolicyConfig {
     pub node_program: Option<String>,
     /// The default timeout for one `execute_code` program.
     pub code_timeout_ms: u64,
+    /// The Code Mode settings.
+    ///
+    /// Code Mode is off by default: it hands the model a program to write, and a program
+    /// is a wider surface than a tool call.
+    pub code_mode: phoenix_code_mode::CodeModeConfig,
     /// Whether the browser toolset is advertised. Off by default: it launches a browser
     /// process and reaches the network.
     pub browser_enabled: bool,
@@ -273,6 +282,28 @@ pub fn is_bridge_tool(name: &str) -> bool {
             | tool_search::TOOL_DESCRIBE_NAME
             | tool_search::TOOL_CALL_NAME
     )
+}
+
+/// Combine two decisions into the strictest one.
+///
+/// A denial anywhere is a denial and a request for approval anywhere is a request for
+/// approval. Nothing here ever widens a decision.
+fn strictest_decision(left: ToolDecision, right: ToolDecision) -> ToolDecision {
+    match (&left, &right) {
+        (ToolDecision::Deny { reason }, _) => ToolDecision::Deny {
+            reason: reason.clone(),
+        },
+        (_, ToolDecision::Deny { reason }) => ToolDecision::Deny {
+            reason: reason.clone(),
+        },
+        (ToolDecision::Ask { reason }, _) => ToolDecision::Ask {
+            reason: reason.clone(),
+        },
+        (_, ToolDecision::Ask { reason }) => ToolDecision::Ask {
+            reason: reason.clone(),
+        },
+        (ToolDecision::Allow, ToolDecision::Allow) => ToolDecision::Allow,
+    }
 }
 
 /// Resolve the audio endpoint settings.
@@ -599,6 +630,8 @@ pub struct ToolRegistry {
     research_model: Option<String>,
     research_output_root: Option<PathBuf>,
     skill_write_approval: bool,
+    /// The Code Mode settings in effect.
+    code_mode: phoenix_code_mode::CodeModeConfig,
     specs: Vec<ToolSpec>,
     plugins: std::collections::HashMap<String, std::sync::Arc<dyn PhoenixTool>>,
     /// The toolsets that narrow what the model may see.
@@ -687,6 +720,7 @@ impl ToolRegistry {
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
+            code_mode: config.code_mode.clone(),
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
             toolsets: build_toolsets(config),
@@ -1049,14 +1083,25 @@ impl ToolRegistry {
         if config.tool_search.mode != ToolSearchMode::Off {
             specs.extend(tool_search::bridge_specs());
         }
+        // Code Mode is registered the same way. Its timeout is the operator's default
+        // timeout when that is the tighter of the two, so the global bound still applies to
+        // a program.
+        let mut code_mode = config.code_mode.clone();
+        if config.default_timeout_ms > 0 {
+            code_mode.timeout_ms = code_mode.timeout_ms.min(config.default_timeout_ms);
+        }
+        if code_mode.mode.is_enabled() {
+            specs.push(code_mode::spec(&code_mode));
+        }
         // `[tools] default_timeout_ms` and `default_max_output_bytes` are hard upper bounds on
         // every built-in, so operators can tighten budgets without editing tool code.
         //
         // The bridge tools are exempt: `tool_call` is only a pass-through, and the real bound
         // is the timeout of the tool it dispatches. Clamping the wrapper to the default would
-        // silently shorten a long-running inner tool.
+        // silently shorten a long-running inner tool. The Code Mode tool is exempt for the
+        // same reason: its own timeout already respects the default.
         for spec in &mut specs {
-            if is_bridge_tool(&spec.name) {
+            if is_bridge_tool(&spec.name) || code_mode::is_code_mode_tool(&spec.name) {
                 continue;
             }
             if config.default_timeout_ms > 0 {
@@ -1099,6 +1144,7 @@ impl ToolRegistry {
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
+            code_mode,
             specs,
             plugins: std::collections::HashMap::new(),
             toolsets: build_toolsets(config),
@@ -1343,6 +1389,16 @@ impl ToolRegistry {
     /// discovery tools.
     pub fn visible_specs(&self) -> Vec<ToolSpec> {
         let narrowed = self.narrowed_specs();
+        // In `full` mode the model reaches the catalogue through the program tool, so the
+        // catalogue is not sent with the request at all. The tools that stay are the ones
+        // that belong to the turn rather than to the work: the program tool itself, the
+        // plan, and the skill loader.
+        if code_mode::replaces_catalogue(&self.code_mode) {
+            return narrowed
+                .into_iter()
+                .filter(|spec| code_mode::DIRECTLY_CALLABLE.contains(&spec.name.as_str()))
+                .collect();
+        }
         let plan = tool_search::plan(&narrowed, &self.tool_search);
         let active = plan.is_active();
         let mut visible = plan.visible;
@@ -1414,23 +1470,8 @@ impl ToolRegistry {
             }
             phoenix_trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
         };
-        match (&base, &gated) {
-            (ToolDecision::Deny { reason }, _) => ToolDecision::Deny {
-                reason: reason.clone(),
-            },
-            (_, ToolDecision::Deny { reason }) => ToolDecision::Deny {
-                reason: reason.clone(),
-            },
-            (ToolDecision::Ask { reason }, _) => ToolDecision::Ask {
-                reason: reason.clone(),
-            },
-            (_, ToolDecision::Ask { reason }) => ToolDecision::Ask {
-                reason: reason.clone(),
-            },
-            (ToolDecision::Allow, ToolDecision::Allow) => ToolDecision::Allow,
-        }
+        strictest_decision(base, gated)
     }
-
     fn decision_for(
         &self,
         spec: &ToolSpec,
@@ -1468,6 +1509,15 @@ impl ToolRegistry {
         // one decision per call and the strictest answer wins. A gate that runs beside
         // the policy can disagree with it, and two disagreeing answers is one too many.
         let base = self.fold_gate(base, spec, arguments, origin);
+        // A Code Mode program is decided by the tools it names, so a program that only
+        // reads is a read and a program that writes is a write. The gate still applies,
+        // and the strictest of the two answers is the answer.
+        if code_mode::is_code_mode_tool(&spec.name)
+            && arguments.get("operation").and_then(Value::as_str)
+                == Some(code_mode::OPERATION_EXECUTE)
+        {
+            return strictest_decision(self.code_mode_decision(arguments), base);
+        }
         if spec.name == "skill_manage"
             && self.skill_write_approval
             && arguments.get("action").and_then(Value::as_str) != Some("list")
@@ -1680,8 +1730,16 @@ impl ToolRegistry {
                 if let Some(plugin) = plugin {
                     plugin.execute(&arguments).await
                 } else {
-                    self.execute_inner(&tool, &arguments, &mut patch_delta, approval, context)
-                        .await
+                    self.execute_inner(
+                        &tool,
+                        &arguments,
+                        &mut patch_delta,
+                        approval,
+                        context,
+                        cancellation.clone(),
+                        origin,
+                    )
+                    .await
                 }
             };
             // Cancellation before dispatch never starts the body (Codex parity); once it is
@@ -1740,6 +1798,8 @@ impl ToolRegistry {
         patch_delta: &mut Option<AppliedPatch>,
         approval: ApprovalState,
         context: InvocationContext,
+        cancellation: CancellationToken,
+        origin: Origin,
     ) -> ToolOutput {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
@@ -1756,6 +1816,8 @@ impl ToolRegistry {
                     patch_delta,
                     approval,
                     invocation: context,
+                    cancellation,
+                    origin,
                 })
                 .await;
         }
@@ -1930,6 +1992,91 @@ impl ToolRegistry {
         )
         .await;
         outcome.into_parts().0
+    }
+
+    /// The catalogue a Code Mode program may reach.
+    ///
+    /// The catalogue is built from the live registry, so it holds exactly the tools the
+    /// operator has enabled and no tool the policy denies. It is a snapshot: a program
+    /// cannot reach a tool that was removed after the program started.
+    pub fn code_mode_catalog(&self) -> Vec<phoenix_code_mode::CallableTool> {
+        let mut specs: Vec<ToolSpec> = self
+            .specs
+            .iter()
+            .filter(|spec| !matches!(self.policy.evaluate(spec), ToolDecision::Deny { .. }))
+            .cloned()
+            .collect();
+        specs.extend(self.external_tool_specs());
+        code_mode::catalog(&specs)
+    }
+
+    /// The Code Mode settings in effect.
+    pub fn code_mode_config(&self) -> &phoenix_code_mode::CodeModeConfig {
+        &self.code_mode
+    }
+
+    /// Run the Code Mode tool.
+    pub(crate) async fn execute_code_mode(
+        &self,
+        arguments: &Value,
+        approval: ApprovalState,
+        cancellation: CancellationToken,
+        origin: Origin,
+        context: InvocationContext,
+    ) -> ToolOutput {
+        code_mode::execute(
+            self,
+            arguments,
+            approval,
+            cancellation,
+            origin,
+            context,
+            &self.code_mode,
+        )
+        .await
+    }
+
+    /// The decision for a Code Mode program.
+    ///
+    /// A program is decided by the tools it names: a program that only reads is a read, and
+    /// a program that writes is a write. A program that computes a tool's name at run time
+    /// cannot be decided by reading it, so it is held for an approval instead — and each of
+    /// its calls is then judged on its own, with nothing carried over.
+    fn code_mode_decision(&self, arguments: &Value) -> ToolDecision {
+        let Some(code) = arguments.get("code").and_then(Value::as_str) else {
+            return ToolDecision::Allow;
+        };
+        let scan = phoenix_code_mode::scan_script(code);
+        if scan.dynamic_calls {
+            return ToolDecision::Ask {
+                reason: "the program computes a tool name at run time, so it cannot be reviewed before it runs".into(),
+            };
+        }
+        let mut asked: Vec<String> = Vec::new();
+        for name in &scan.named_tools {
+            let Some(spec) = self.find_spec(name) else {
+                // A name that does not exist cannot be called, so it constrains nothing.
+                continue;
+            };
+            let decision = self.policy.evaluate(&spec);
+            if matches!(decision, ToolDecision::Deny { .. }) {
+                return decision;
+            }
+            if spec.risk.requires_approval_by_default()
+                || matches!(decision, ToolDecision::Ask { .. })
+            {
+                asked.push(name.clone());
+            }
+        }
+        if asked.is_empty() {
+            return ToolDecision::Allow;
+        }
+        ToolDecision::Ask {
+            reason: format!(
+                "the program calls {} which needs approval before it runs",
+                asked.join(", ")
+            ),
+        }
     }
 
     async fn execute_fs_read(&self, name: &str, arguments: &Value) -> ToolOutput {
@@ -3740,7 +3887,13 @@ impl ToolRegistry {
                     _ => return ToolOutput::error("`id` must be a non-empty string"),
                 };
                 match service
-                    .retract(&id, object.get("reason").and_then(Value::as_str).map(str::to_string))
+                    .retract(
+                        &id,
+                        object
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                    )
                     .await
                 {
                     Ok(true) => ToolOutput::ok(format!("belief {id} withdrawn")),
@@ -3850,9 +4003,7 @@ impl ToolRegistry {
                         if success { "successful" } else { "failed" }
                     )),
                     Ok(false) => ToolOutput::error(format!("experience {id} was not found")),
-                    Err(error) => {
-                        ToolOutput::error(format!("cannot record the outcome: {error}"))
-                    }
+                    Err(error) => ToolOutput::error(format!("cannot record the outcome: {error}")),
                 }
             }
             other => ToolOutput::error(format!(
@@ -6059,12 +6210,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store =
             std::sync::Arc::new(phoenix_storage::Store::new(&dir.path().join("m.db")).unwrap());
-        let memory = std::sync::Arc::new(
-            phoenix_memory::MemoryService::new(store)
-                .with_embedder(std::sync::Arc::new(
-                    phoenix_memory::HashingEmbedder::default(),
-                )),
-        );
+        let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store).with_embedder(
+            std::sync::Arc::new(phoenix_memory::HashingEmbedder::default()),
+        ));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             memory: Some(memory),
@@ -6082,7 +6230,10 @@ mod tests {
             "memory_forget",
             "memory_preference",
         ] {
-            assert!(names.iter().any(|name| name == expected), "{expected} is missing");
+            assert!(
+                names.iter().any(|name| name == expected),
+                "{expected} is missing"
+            );
         }
 
         // A typed write reports the type it stored.
@@ -6180,14 +6331,16 @@ mod tests {
             .nth(2)
             .unwrap()
             .to_string();
-        let forgotten = registry
-            .execute("memory_forget", &json!({"id": id}))
-            .await;
+        let forgotten = registry.execute("memory_forget", &json!({"id": id})).await;
         assert!(!forgotten.is_error, "{forgotten:?}");
         let read = registry
             .execute("memory_read", &json!({"query": "a note to forget"}))
             .await;
-        assert!(read.content.contains("no matching memories"), "{}", read.content);
+        assert!(
+            read.content.contains("no matching memories"),
+            "{}",
+            read.content
+        );
     }
 
     #[tokio::test]

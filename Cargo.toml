@@ -21,6 +21,7 @@ members = [
     "crates/phoenix-execpolicy",
     "crates/phoenix-unified-exec",
     "crates/phoenix-sandbox",
+    "crates/phoenix-code-mode",
     "crates/phoenix-tools",
     "crates/phoenix-skills",
     "crates/phoenix-office",
@@ -55,6 +56,7 @@ repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
 
 [workspace.dependencies]
+phoenix-code-mode = { path = "crates/phoenix-code-mode" }
 phoenix-core = { path = "crates/phoenix-core" }
 phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
 phoenix-trust = { path = "crates/phoenix-trust" }
@@ -101,6 +103,7 @@ anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.22"
+boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
 bytes = "1"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"

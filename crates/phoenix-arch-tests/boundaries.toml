@@ -134,11 +134,17 @@ depends_on = [
     "phoenix-tools",
 ]
 
+[crates.phoenix-code-mode]
+depends_on = [
+    "phoenix-core",
+]
+
 [crates.phoenix-tools]
 depends_on = [
     "phoenix-apply-patch",
     "phoenix-automations",
     "phoenix-checkpoint",
+    "phoenix-code-mode",
     "phoenix-config",
     "phoenix-core",
     "phoenix-execpolicy",

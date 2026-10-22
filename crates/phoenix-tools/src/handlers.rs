@@ -16,8 +16,9 @@ use std::sync::OnceLock;
 use phoenix_apply_patch::AppliedPatch;
 use phoenix_core::ToolOutput;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
-use crate::{ApprovalState, InvocationContext, ToolRegistry};
+use crate::{ApprovalState, InvocationContext, Origin, ToolRegistry};
 
 /// The future a handler returns.
 pub type HandlerFuture<'a> = Pin<Box<dyn Future<Output = ToolOutput> + Send + 'a>>;
@@ -37,6 +38,13 @@ pub struct HandlerRequest<'a> {
     pub approval: ApprovalState,
     /// The thread and run the call belongs to.
     pub invocation: InvocationContext,
+    /// Cancelling this token stops the call.
+    ///
+    /// A handler that reaches other tools passes a child of it on, so that cancelling the
+    /// outer call stops the inner ones too.
+    pub cancellation: CancellationToken,
+    /// Where the call came from. It decides how the capability is gated.
+    pub origin: Origin,
 }
 
 /// One built-in tool implementation.
@@ -475,6 +483,21 @@ async fn tool_call(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_tool_call(arguments, approval).await
 }
 
+async fn code_mode(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        approval,
+        invocation,
+        cancellation,
+        origin,
+        ..
+    } = request;
+    registry
+        .execute_code_mode(arguments, approval, cancellation, origin, invocation)
+        .await
+}
+
 builtin_handler!(FsRead, ["fs_read", "fs_list_dir"], read_files);
 builtin_handler!(FsWrite, ["fs_write"], write_file);
 builtin_handler!(FsMkdir, ["fs_mkdir"], make_directory);
@@ -563,6 +586,7 @@ builtin_handler!(
     tool_describe
 );
 builtin_handler!(ToolCall, [crate::tool_search::TOOL_CALL_NAME], tool_call);
+builtin_handler!(CodeMode, [crate::code_mode::CODE_MODE_TOOL], code_mode);
 
 /// Every built-in handler, in table order.
 fn all() -> Vec<Box<dyn ToolHandler>> {
@@ -611,6 +635,7 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         ToolSearch::instance(),
         ToolDescribe::instance(),
         ToolCall::instance(),
+        CodeMode::instance(),
     ]
 }
 
