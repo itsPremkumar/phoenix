@@ -1,0 +1,18 @@
+﻿[package]
+name = "phoenix-turso-bench"
+description = "The Phase 1 spike: measure Turso against SQLite on Phoenix's own write workload"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+phoenix-core.workspace = true
+rusqlite.workspace = true
+turso = "=0.8.3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -26,7 +26,8 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Adversarial source juxtaposition | PARTIAL | The pipeline runs a dedicated contradiction stage and keeps contradicting sources; it does not yet pair them into explicit supporting/falsifying pairs. |
 | Explicit citation contract | IMPLEMENTED | `Citation` anchors are deterministic (`S1`, `S2`, …) and every source carries `verified`/`unsupported`/`unverified`/`not_checked`; an anchor that no source carries is dropped and the claim is reported as unsupported. |
 | `deep_research` tool | IMPLEMENTED | `crates/phoenix-tools/src/deep_research.rs`; opt-in through `[tools] deep_research`, writes the report under `.phoenix/outputs/<thread>/`. |
-| AgentEye live-source plane | NOT_STARTED | Phoenix has one search backend; the curated multi-provider catalogue with allowlists is not ported. |
+| AgentEye live-source plane | IMPLEMENTED | `crates/phoenix-web` is the plane: 24 keyless backends (a community index, the encyclopaedia, the code hosts, the paper archives, the news feeds, the search engines' machine formats) behind one search chain, a page reader, a bounded crawler, `robots.txt` and sitemap handling, the Internet Archive and the Common Crawl, and a local headless browser. `crates/phoenix-web/src/providers.rs` is the curated catalogue; every entry is free and none needs a key. |
+| Research reads the pages it cites | IMPLEMENTED | `phoenix-research` gained a `Reader` trait: the pipeline opens each source before it checks a claim against it, and a source that could not be read stays in the report marked `not read` rather than being treated as evidence. |
 | `deep-research` subagent preset | NOT_STARTED | The research pipeline is a tool, not a subagent preset with its own turn budget. |
 
 ## 2. Swarm orchestration & multi-agent workforce

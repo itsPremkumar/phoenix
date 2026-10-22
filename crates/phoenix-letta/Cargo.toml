@@ -1,0 +1,33 @@
+[package]
+name = "phoenix-letta"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The Letta Code ecosystem layer for Phoenix: memory blocks, MemFS, subagents, custom commands, message search, dreaming and mods."
+
+[dependencies]
+phoenix-core = { workspace = true }
+phoenix-config = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+surrealdb = { version = "3.3.4", default-features = false, features = [
+    "kv-surrealkv",
+    "kv-mem",
+    "protocol-ws",
+    "rustls",
+    "parse",
+    "cjk",
+] }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

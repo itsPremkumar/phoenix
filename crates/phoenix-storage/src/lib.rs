@@ -9,6 +9,7 @@ pub mod board;
 pub mod capability;
 pub mod cognitive;
 pub mod contracts;
+pub mod cross_session;
 pub mod effects;
 pub mod engines;
 pub mod epistemic;
@@ -45,6 +46,7 @@ pub use board::BoardMessage;
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,

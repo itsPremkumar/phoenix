@@ -1,0 +1,303 @@
+//! The SurrealDB engine: opening the database, keeping the schema current, and
+//! running statements.
+//!
+//! # Why this layer exists at all
+//!
+//! SurrealDB is a *different query language* from SQL, so a generic "run this SQL
+//! string" abstraction would be a lie. What Phoenix needs is narrower and honest:
+//!
+//! * a way to open the datastore and select the namespace and database;
+//! * a way to apply the schema, idempotently, on every open;
+//! * a way to run a statement and get typed records back;
+//! * a way to run several statements in one transaction;
+//! * a way to export and import the whole database.
+//!
+//! That is what this module provides. The domain code above it never touches a
+//! SurrealQL string except through the functions here.
+//!
+//! # Two rules
+//!
+//! 1. **A record id is never written into a query string.** Phoenix's identifiers are
+//!    UUIDs, and a UUID contains hyphens, which SurrealQL reads as the start of a
+//!    graph arrow. The SDK's typed entry points escape them correctly, so they are
+//!    used everywhere.
+//! 2. **A per-statement failure is a failure.** SurrealDB reports a bad statement in
+//!    the result set rather than in the outer `Result`, so every query here is checked
+//!    with `check()` before its value is read.
+
+use std::sync::Arc;
+
+use surrealdb::engine::any::Any;
+use surrealdb::opt::auth::Root;
+use surrealdb::Surreal;
+
+use crate::config::SurrealConfig;
+use crate::error::{SurrealError, SurrealResult};
+use crate::schema;
+
+/// The shared handle to a SurrealDB datastore.
+pub type Db = Surreal<Any>;
+
+/// A bound parameter.
+///
+/// Every bound value is the same type, because the SDK's parameter tuples are
+/// homogeneous: a tuple of `(&'static str, &str)` and a tuple of
+/// `(&'static str, i64)` cannot be mixed in one call. Using the native value type
+/// everywhere keeps one binding list uniform and removes a class of type error that
+/// would otherwise appear only at the call site.
+pub type Param = (&'static str, surrealdb::types::Value);
+
+/// Turn a Rust value into a bound value.
+///
+/// The SDK has no blanket `From<T> for Value`, so `Value::from_t` is the one way a
+/// Rust value becomes a SurrealDB value. This is the short form of it.
+pub fn value<T>(item: T) -> surrealdb::types::Value
+where
+    T: surrealdb::types::SurrealValue,
+{
+    surrealdb::types::Value::from_t(item)
+}
+
+/// Turn an optional Rust value into a bound value.
+///
+/// An absent value is `NONE`, which is what SurrealDB reads as "this field was not
+/// set" — the same thing SQLite's `NULL` means to a query.
+pub fn optional<T>(item: Option<T>) -> surrealdb::types::Value
+where
+    T: surrealdb::types::SurrealValue,
+{
+    match item {
+        Some(item) => surrealdb::types::Value::from_t(item),
+        None => surrealdb::types::Value::None,
+    }
+}
+
+/// A SurrealDB datastore with Phoenix's schema applied.
+#[derive(Clone)]
+pub struct SurrealEngine {
+    db: Arc<Db>,
+}
+
+impl SurrealEngine {
+    /// Open the datastore described by `config` and bring the schema up to date.
+    ///
+    /// The schema is applied on every open. Every statement in it is idempotent, so
+    /// this is cheap on an existing database and never destroys data.
+    pub async fn open(config: &SurrealConfig) -> SurrealResult<Self> {
+        let db = connect(&config.endpoint).await?;
+
+        if let (Some(username), Some(password)) = (&config.username, &config.password) {
+            db.signin(Root {
+                username: username.clone(),
+                password: password.clone(),
+            })
+            .await
+            .map_err(|error| SurrealError::Connect(format!("sign-in failed: {error}")))?;
+        }
+
+        db.use_ns(&config.namespace)
+            .use_db(&config.database)
+            .await
+            .map_err(|error| SurrealError::Connect(format!("cannot select the database: {error}")))?;
+
+        let engine = Self { db: Arc::new(db) };
+        engine.apply_schema().await?;
+        engine.write_marker().await?;
+        Ok(engine)
+    }
+
+    /// Open an in-memory datastore. Used by the tests and by the ephemeral mode.
+    pub async fn open_in_memory() -> SurrealResult<Self> {
+        Self::open(&SurrealConfig {
+            endpoint: crate::config::SurrealEndpoint::Memory,
+            ..SurrealConfig::default()
+        })
+        .await
+    }
+
+    /// The underlying handle, for the code that needs the SDK directly.
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    /// Apply the schema.
+    ///
+    /// Every statement is idempotent, so this runs on every open. A statement that
+    /// fails is an error: a half-applied schema is worse than none, because the next
+    /// write would fail against a table that does not exist yet.
+    pub async fn apply_schema(&self) -> SurrealResult<()> {
+        for statement in schema::all_statements() {
+            self.db
+                .query(statement)
+                .await
+                .map_err(|error| {
+                    SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
+                })?
+                .check()
+                .map_err(|error| {
+                    SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Record that this datastore is Phoenix's, and which engine owns it.
+    ///
+    /// The marker is what lets Phoenix refuse to open a datastore with the wrong
+    /// engine, rather than discovering the mismatch halfway through a write.
+    pub async fn write_marker(&self) -> SurrealResult<()> {
+        self.db
+            .query(
+                "UPSERT phoenix_meta:engine SET key = 'engine', value = 'surrealdb', \
+                 updated_at = time::now() RETURN NONE;",
+            )
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot write the engine marker: {error}")))?
+            .check()
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot write the engine marker: {error}"))
+            })?;
+        Ok(())
+    }
+
+    /// Read the engine marker.
+    pub async fn read_marker(&self) -> SurrealResult<Option<String>> {
+        let mut response = self
+            .db
+            .query("SELECT value FROM phoenix_meta:engine;")
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot read the engine marker: {error}")))?;
+        response = response
+            .check()
+            .map_err(|error| SurrealError::Query(format!("cannot read the engine marker: {error}")))?;
+        let value: Option<String> = response
+            .take(0)
+            .map_err(|error| SurrealError::Query(format!("cannot read the engine marker: {error}")))?;
+        Ok(value)
+    }
+
+    /// Run a statement and return the records it produced.
+    ///
+    /// The statement is checked before the records are read, so a per-statement
+    /// failure is reported as an error rather than as an empty result.
+    pub async fn query<T>(&self, statement: &str) -> SurrealResult<Vec<T>>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        let mut response = self
+            .db
+            .query(statement)
+            .await
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        response = response
+            .check()
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        let records = response
+            .take(0)
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        Ok(records)
+    }
+
+    /// Run a statement with bound parameters and return the records it produced.
+    pub async fn query_with<T>(
+        &self,
+        statement: &str,
+        params: Vec<Param>,
+    ) -> SurrealResult<Vec<T>>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        let mut query = self.db.query(statement);
+        for (key, value) in params {
+            query = query.bind((key, value));
+        }
+        let mut response = query
+            .await
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        response = response
+            .check()
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        let records = response
+            .take(0)
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        Ok(records)
+    }
+
+    /// Run a statement with bound parameters, for its effect.
+    pub async fn execute_with(&self, statement: &str, params: Vec<Param>) -> SurrealResult<()> {
+        let mut query = self.db.query(statement);
+        for (key, value) in params {
+            query = query.bind((key, value));
+        }
+        let mut response = query
+            .await
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        let _ = response
+            .check()
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        Ok(())
+    }
+
+    /// Run a statement for its effect, and ignore the records.
+    pub async fn execute(&self, statement: &str) -> SurrealResult<()> {
+        let response = self
+            .db
+            .query(statement)
+            .await
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        let _ = response
+            .check()
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        Ok(())
+    }
+
+    /// Run a statement inside a transaction, and commit it.
+    ///
+    /// The transaction is committed when the closure returns, and cancelled when the
+    /// closure fails, so a failed transaction leaves nothing behind.
+    pub async fn transaction<F, T>(&self, body: F) -> SurrealResult<T>
+    where
+        F: for<'a> FnOnce(
+            &'a mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = SurrealResult<T>> + Send + 'a>,
+        >,
+    {
+        // `begin` takes the client by value, so the shared handle is cloned first. The
+        // clone is cheap: the engine itself lives behind an `Arc` inside the client.
+        let client: Db = (*self.db).clone();
+        let mut transaction = client
+            .begin()
+            .await
+            .map_err(|error| SurrealError::Transaction(format!("cannot begin: {error}")))?;
+        match body(&mut transaction).await {
+            Ok(value) => {
+                transaction.commit().await.map_err(|error| {
+                    SurrealError::Transaction(format!("cannot commit: {error}"))
+                })?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _ = transaction.cancel().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Check that the datastore answers.
+    pub async fn health_check(&self) -> SurrealResult<()> {
+        self.query::<i64>("RETURN 1;")
+            .await
+            .map(|_| ())
+            .map_err(|error| SurrealError::Health(error.to_string()))
+    }
+}
+
+/// Open a datastore without selecting a namespace or applying the schema.
+async fn connect(endpoint: &crate::config::SurrealEndpoint) -> SurrealResult<Db> {
+    use surrealdb::engine::any::connect;
+
+    connect(endpoint.as_url())
+        .await
+        .map_err(|error| SurrealError::Connect(format!("cannot open the datastore: {error}")))
+}

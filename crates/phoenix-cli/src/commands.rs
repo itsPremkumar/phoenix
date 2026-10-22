@@ -63,6 +63,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "tools", category: "extensions", summary: "the tools the model may call" },
     // Session.
     Command { name: "threads", category: "session", summary: "the persisted threads" },
+    Command { name: "sessions", category: "session", summary: "the reachable sessions and the notes between them" },
     Command { name: "runs", category: "session", summary: "the runs of this thread" },
     Command { name: "context", category: "session", summary: "what this turn may read" },
 ];

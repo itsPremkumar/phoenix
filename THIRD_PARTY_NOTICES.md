@@ -1,5 +1,31 @@
 # Third-party notices
 
+## SurrealDB
+
+SurrealDB is **Phoenix's primary database**. The Rust crate `surrealdb` is a direct
+Cargo dependency of `crates/phoenix-storage-surrealdb/`, pinned to `3.3.4`. The
+decision is recorded in
+[`docs/adr/ADR-012-surrealdb-primary-database.md`](docs/adr/ADR-012-surrealdb-primary-database.md).
+
+SurrealDB is licensed under the **Business Source License 1.1**, copyright SurrealDB Ltd.
+2025. The licence text is retained at
+[`licenses/BSL-1.1-SurrealDB.txt`](licenses/BSL-1.1-SurrealDB.txt).
+
+The terms that matter for Phoenix:
+
+- The **Additional Use Grant** permits use of the Licensed Work, provided it is **not
+  used as a Database Service**. Phoenix is an application, not a database product: it
+  uses SurrealDB as the store for its own records and does not offer database
+  functionality to third parties. Phoenix therefore operates within the grant.
+- The **Change Date is 2030-01-01**, on which the Licensed Work becomes available under
+  the **Apache License, Version 2.0**.
+- The licence applies separately to each version, and the Change Date may vary per
+  version.
+
+Phoenix pins the exact version and keeps SQLite available as the migration source and
+as the store for the repositories that have not been ported yet, so a change in the
+licence terms of a future version is a dependency bump rather than a rewrite.
+
 ## Harness² (google-research/harness2)
 
 Phoenix's recursive agent harnessing subsystem (`crates/phoenix-harness/`) is a Rust port of

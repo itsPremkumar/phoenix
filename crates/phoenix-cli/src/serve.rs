@@ -66,6 +66,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
             .await
             .map_err(|error| error.to_string())?;
+    // The stateful-agent layer is opt-in. When it is off, the routes that need it
+    // answer "unavailable" and the agent is not offered the memory tools.
+    let letta = match phoenix_letta::service_from_config(&config).await {
+        Ok(service) => service,
+        Err(error) => {
+            tracing::warn!(%error, "the stateful-agent layer could not be opened; it stays unavailable");
+            None
+        }
+    };
+    if let Some(service) = letta.as_ref() {
+        tracing::info!(root = %service.memory_root().display(), "the stateful-agent layer is on");
+    }
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
@@ -121,6 +133,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             models.clone(),
             tools.clone(),
         );
+        let agent = match letta.clone() {
+            Some(service) => agent.with_letta(service),
+            None => agent,
+        };
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
@@ -156,6 +172,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             phoenix_api::Extras {
                 automations: Some(automations),
                 capture: capture_sink,
+                letta,
             },
         ),
     )

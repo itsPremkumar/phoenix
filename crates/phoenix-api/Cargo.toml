@@ -16,6 +16,7 @@ phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
 phoenix-evolution.workspace = true
 phoenix-identity.workspace = true
+phoenix-letta.workspace = true
 phoenix-models.workspace = true
 phoenix-plugins.workspace = true
 phoenix-skills.workspace = true

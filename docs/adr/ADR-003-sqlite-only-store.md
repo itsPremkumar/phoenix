@@ -1,8 +1,19 @@
 # ADR-003: SQLite is the only durable store; Postgres is deferred behind a trait
 
-- Status: accepted
+- Status: **superseded in part** by `docs/adr/ADR-012-surrealdb-primary-database.md`
 - Date: 2026-10-19
 - Scope: `crates/phoenix-storage`
+
+> **Superseded in part (2026-10-22).** SurrealDB is now Phoenix's **primary** database,
+> and the reasoning in this record — one engine, one failure mode, one backup story, a
+> local-only install with no service to run — still holds, but it is now satisfied by
+> SurrealDB rather than by SQLite. This record is **not withdrawn** until the last
+> repository has been ported: SQLite remains the migration source, and it still holds
+> the repositories that have not been ported yet.
+>
+> The decision Postgres is deferred behind a trait is unchanged, and is now stronger:
+> the trait is the asynchronous `Engine` seam that
+> `docs/adr/ADR-012-surrealdb-primary-database.md` defines.
 
 ## Context
 

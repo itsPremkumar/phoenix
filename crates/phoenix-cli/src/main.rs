@@ -32,6 +32,7 @@ mod insights;
 mod jobs;
 mod kanban;
 mod learn;
+mod letta;
 mod login;
 mod mcp;
 mod memory;
@@ -43,6 +44,7 @@ mod repair;
 mod sandbox;
 mod serve;
 mod secrets;
+mod sessions;
 mod setup;
 mod skills;
 mod threads;
@@ -408,6 +410,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Sessions(args)) => {
+            let result =
+                match args
+                    .command
+                    .unwrap_or(cli::SessionsSubcommand::List(cli::SessionsListArgs {
+                        json: false,
+                    })) {
+                    cli::SessionsSubcommand::List(a) => sessions::list(a.json).await,
+                    cli::SessionsSubcommand::Messages(a) => sessions::messages(a.json).await,
+                    cli::SessionsSubcommand::Mode(a) => sessions::mode(a.json).await,
+                };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(cli::Command::Worktree(args)) => {
             let result = match args.command {
                 cli::WorktreeSubcommand::Create(a) => worktree::create(&a.name, a.path),
@@ -695,6 +716,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Letta(args)) => match letta::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

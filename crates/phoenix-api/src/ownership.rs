@@ -58,7 +58,11 @@ pub fn ownership_target(path: &str) -> Option<OwnershipTarget> {
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     match segments.as_slice() {
         // /api/threads/{id} and deeper sub-resources.
-        ["api", "threads", id] => Some(OwnershipTarget {
+        //
+        // The sub-resources carry the same ownership as the thread: a session's mode, its
+        // name and its fork are the session's own, and a stranger may not widen the
+        // permissions of somebody else's session.
+        ["api", "threads", id, ..] => Some(OwnershipTarget {
             resource: OwnedResource::Threads,
             id: (*id).to_string(),
         }),
@@ -157,6 +161,21 @@ mod tests {
         let target = ownership_target("/api/threads/thr_1").unwrap();
         assert_eq!(target.resource, OwnedResource::Threads);
         assert_eq!(target.id, "thr_1");
+    }
+
+    #[test]
+    fn a_thread_sub_resource_carries_the_thread_ownership() {
+        // A session's mode and its name are the session's own: a stranger may not widen
+        // the permissions of somebody else's session.
+        for path in [
+            "/api/threads/thr_1/mode",
+            "/api/threads/thr_1/name",
+            "/api/threads/thr_1/fork",
+        ] {
+            let target = ownership_target(path).unwrap();
+            assert_eq!(target.resource, OwnedResource::Threads, "{path}");
+            assert_eq!(target.id, "thr_1", "{path}");
+        }
     }
 
     #[test]

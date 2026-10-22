@@ -37,7 +37,27 @@ owner_role = "owner"
 # viewer = ["threads:read", "runs:read", "goals:read"]
 
 [database]
+# The path of the SQLite file. SQLite is the migration source, and the store for the
+# repositories that have not been ported to the primary engine yet.
 url = "phoenix.db"
+# Which engine opens the database. "surreal" is the primary store; "sqlite" is the
+# legacy store.
+engine = "surreal"
+
+[database.surreal]
+# The namespace and the database inside it. One of each per installation.
+namespace = "phoenix"
+database = "phoenix"
+# The directory the local datastore lives in. When this is set, Phoenix owns the data
+# and the datastore is a directory rather than a file.
+path = "phoenix.surrealdb"
+# The SurrealDB server, when the data is owned by a server rather than by Phoenix.
+# Set this and leave `path` unset to connect over WebSocket instead.
+# endpoint = "ws://127.0.0.1:8000"
+# The user to sign in as. `root` owns the schema.
+# username = "root"
+# The password to sign in with. Prefer an environment reference over a literal.
+# password = "env:PHOENIX_SURREAL_PASSWORD"
 
 [memory]
 retrieval_enabled = true
@@ -85,6 +105,73 @@ consolidation_enabled = false
 consolidation_interval_hours = 24
 # The maximum number of live records of one type in one scope. Zero is unbounded.
 max_items_per_type = 0
+
+# The stateful-agent layer.
+#
+# This is the part that gives an agent a memory it *owns*: named memory blocks it
+# can rewrite, a filesystem of memories with a git history, subagents with their
+# own identity, custom commands, a searchable transcript, a background dreaming
+# pass and declarative mods.
+#
+# It is off by default because it opens its own store and its own memory
+# repository, and an installation that did not ask for those should not get them.
+[letta]
+enabled = false
+# The memory filesystem layout: "root_marker" (a MEMORY.md index at the root and
+# one per directory) or "legacy_only".
+memory_layout = "root_marker"
+# Where the memory repository lives. Leave unset for "$PHOENIX_HOME/memory".
+# memory_root = "C:/Users/you/.phoenix/memory"
+
+[letta.memory_constraints]
+# The deepest a memory file may sit. Two levels keeps the tree navigable.
+max_depth = 2
+# The most characters one memory file may hold.
+max_file_characters = 20000
+# The most characters the always-resident memory may hold together.
+max_core_memory_characters = 65536
+# The paths the agent may not change. Repo-relative globs.
+read_only_files = []
+
+[letta.dreaming]
+# Whether the background consolidation pass runs.
+enabled = false
+# What makes it run: "steps", "compaction", "scheduled" or "manual".
+trigger = "steps"
+# How many completed assistant steps trigger a dream.
+interval_steps = 20
+# Whether a compaction triggers a dream. The moment the agent loses its own
+# recent detail is the moment it is most likely to have learned something.
+on_compaction = true
+# Whether a second pass reviews the proposals before they are offered.
+review_before_apply = true
+# The most proposals one dream may produce.
+max_proposals = 16
+
+[letta.subagents]
+# The most subagents that may run at once.
+max_concurrent = 4
+# The most steps a subagent may take.
+max_steps = 64
+# The most depth a chain of subagents may reach.
+max_depth = 2
+# Whether a subagent may be started in the background.
+background = true
+
+[letta.search]
+# Whether messages are indexed for search.
+enabled = true
+# How many results a search returns.
+limit = 20
+# Which halves a search runs: "lexical", "vector" or "hybrid".
+mode = "hybrid"
+
+[letta.mods]
+# Whether declarative mods are loaded.
+enabled = true
+# The capabilities a mod may hold. Leave empty: a mod holds only what its own
+# manifest names, and a manifest that names nothing gets nothing.
+allowed_capabilities = []
 
 [skills]
 # Require an explicit operator approval before a runtime skill mutation is applied.
@@ -288,6 +375,46 @@ process_sandbox = "disabled"
 # last line of defence when a namespace is escaped or a bind is misconfigured.
 # sandbox_seccomp = true
 
+# The permission posture sessions run under.
+#
+# A mode is the baseline a session runs under: it decides what happens to a call the
+# rules above did not already decide. The names are the same ones Claude Code uses.
+#
+#   default            ask before every gated call
+#   acceptEdits        auto-approve file edits; commands still ask
+#   plan               the session is read-only
+#   auto               a risk ceiling decides what runs unattended
+#   dontAsk            only pre-approved calls run; nothing prompts
+#   bypassPermissions  everything is approved; deny rules still apply
+[permissions]
+# The mode a session starts in.
+#
+# `auto` and `bypassPermissions` widen what the rules above allow, so they are refused
+# here and need an explicit `--permission-mode` flag. The refusal is reported at
+# startup rather than ignored silently.
+# default_mode = "default"
+# The risk ceiling the `auto` mode approves unattended: read_only | mutating |
+# destructive | external | privileged. This is deliberately not
+# `security.max_auto_risk`: that one is the base policy's ceiling and applies in every
+# mode, while this one is the ceiling of the `auto` posture alone. Unset means the
+# `auto` mode widens nothing.
+# auto_max_risk = "mutating"
+
+# Cross-session messaging.
+#
+# Two sessions that both run Phoenix can talk to each other. A session discovers the
+# others with `list_agents` and delivers a short note with `send_message`.
+[messaging]
+# What a session does with a message it did not ask for: accept | ask | refuse.
+# cross_session_inbound = "accept"
+# Whether a message that leaves this machine needs an explicit approval.
+# isolate_peer_machines = false
+# How many minutes a held message waits for a human before it is dropped.
+# dialog_expiry_minutes = 5
+# This host's identifier. Two sessions on the same machine are not isolated from each
+# other; two on different machines are. An empty value means "this machine".
+# machine_id = ""
+
 [tools]
 # Global upper bounds applied to every built-in tool.
 default_timeout_ms = 60000
@@ -296,6 +423,43 @@ default_max_output_bytes = 262144
 # are satisfied.
 # Paths, whitespace and duplicate entries are rejected at startup.
 shell_allowlist = []
+
+# The keyless live web. Every source this reaches is free: no account, no API key and no
+# payment. Turning it on gives the run `web_search` (a chain of free backends), `web_extract`
+# (read a page), `web_sources` (the catalogue of free sources) and `deep_research` (a staged
+# pipeline that opens the pages it cites).
+# web = true
+# The older switch, kept so a configuration written before the stack existed keeps working.
+# web_search = true
+# The one backend the older switch uses, when the stack is off.
+# web_search_backend = "duckduckgo"
+# Whether a site may be crawled. The site's `robots.txt` is read first and obeyed, and the
+# crawl stays on the host and inside the page budget.
+# web_crawl = true
+# web_crawl_max_pages = 10
+# Whether the Internet Archive and the Common Crawl may be searched, for a page that is gone
+# or has changed.
+# web_archive = true
+# Whether a page may be rendered in a local browser, for a page that builds itself with
+# JavaScript. Nothing leaves the machine.
+# web_render = true
+# The backends a search may use. Leave this unset: the chain stops as soon as it has enough
+# results, so a search that names no backend costs one round trip instead of twenty.
+# The names are the `id` of each entry in `web_sources`: mwmbl, marginalia, wiby,
+# duckduckgo_instant, wikipedia, hackernews, stackexchange, github, gitlab, openalex,
+# crossref, arxiv, europepmc, semantic_scholar, bing_rss, google_news, bing_news,
+# hackernews_rss, reddit_rss, duckduckgo_html, duckduckgo_lite, mojeek, brave_html, searxng.
+# web_providers = []
+# How hard a search tries: `fast` uses one backend, `standard` runs the chain and stops when
+# it has enough, `exhaustive` runs every backend that suits the question.
+# web_search_mode = "standard"
+# The base URL of a self-hosted metasearch instance. A self-hosted instance removes the
+# rate limits the public instances impose and reaches a hundred engines at once.
+# web_searxng_url = "http://localhost:8080"
+# The user agent the stack identifies itself as. The default names Phoenix and gives a
+# contact address, which the large public APIs require: Wikimedia answers `403` to an
+# anonymous agent.
+# web_user_agent = "phoenix/0.1 (+https://github.com/itsPremkumar/phoenix; you@example.org)"
 
 # The toolsets the model may see. Leave this unset to show every tool. A list narrows the
 # catalogue to the union of the named toolsets. The built-in groups are `core`, `filesystem`,

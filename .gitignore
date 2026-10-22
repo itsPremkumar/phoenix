@@ -22,3 +22,9 @@ phoenix.toml
 test-*.txt
 run-workspace.cmd
 run-tests*.cmd
+history.txt
+
+# Local git worktrees and upstream reference checkouts
+/.worktrees/
+/goose-reference/
+/letta-reference/

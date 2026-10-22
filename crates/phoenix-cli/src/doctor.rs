@@ -578,6 +578,7 @@ mod tests {
             default_model: Some("test-model".into()),
             database: phoenix_config::DatabaseConfig {
                 url: dir.join("phoenix.db").display().to_string(),
+                ..Default::default()
             },
             server: phoenix_config::ServerConfig {
                 bind: "127.0.0.1".into(),

@@ -9,6 +9,23 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+/// Parse a permission mode name from the command line.
+///
+/// The names are the ones the modes are known by everywhere else, so a mode written on
+/// the command line, in a settings file and in the API is the same word everywhere.
+fn parse_permission_mode(value: &str) -> Result<phoenix_trust::SessionMode, String> {
+    phoenix_trust::SessionMode::parse(value).ok_or_else(|| {
+        format!(
+            "`{value}` is not a permission mode; use one of: {}",
+            phoenix_trust::SessionMode::all()
+                .iter()
+                .map(|mode| mode.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "phoenix",
@@ -75,6 +92,8 @@ pub enum Command {
     Failures(FailuresArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
+    /// Inspect the sessions this runtime can reach, and the notes between them.
+    Sessions(SessionsArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
     /// Take, inspect and restore git shadow checkpoints.
@@ -89,6 +108,9 @@ pub enum Command {
     Skills(SkillsArgs),
     /// Review background-learned memory proposals.
     Memory(MemoryArgs),
+    /// Inspect the stateful-agent layer: memory blocks, the memory filesystem,
+    /// subagents, custom commands, transcript search, dreaming and mods.
+    Letta(LettaArgs),
     /// Back up the whole local database.
     Backup(DatabaseBackupArgs),
     /// Restore the whole local database from a backup.
@@ -817,6 +839,127 @@ pub enum MemorySubcommand {
     /// Read or record what worked, with the evidence behind it.
     #[command(subcommand)]
     Experience(MemoryExperienceSubcommand),
+}
+
+/// Arguments for `phoenix letta`.
+#[derive(Debug, Args)]
+pub struct LettaArgs {
+    #[command(subcommand)]
+    pub command: LettaSubcommand,
+}
+
+/// The subcommands of `phoenix letta`.
+#[derive(Debug, Subcommand)]
+pub enum LettaSubcommand {
+    /// Report the state of the stateful-agent layer.
+    Status,
+    /// List the memory blocks of a scope.
+    Blocks(LettaScopeArgs),
+    /// Read one memory block.
+    Block(LettaLabelArgs),
+    /// Write a memory block. The operator's write: it may set the rules too.
+    Set(LettaSetArgs),
+    /// Print the revision history of a memory block.
+    Revisions(LettaLabelArgs),
+    /// Print the memory filesystem.
+    Memfs(LettaScopeArgs),
+    /// Project the memory blocks into the memory filesystem and commit the change.
+    Sync(LettaScopeArgs),
+    /// Print the commit history of the memory repository.
+    Commits(LettaScopeArgs),
+    /// Print the subagents this installation can use.
+    Subagents,
+    /// Print the custom commands this installation can use.
+    Commands,
+    /// Expand a custom command and print the prompt it produces.
+    Expand(LettaExpandArgs),
+    /// Search the transcript of every conversation.
+    Search(LettaSearchArgs),
+    /// Start a dreaming pass.
+    Dream(LettaScopeArgs),
+    /// Print the memory proposals a dream produced.
+    Proposals(LettaScopeArgs),
+    /// Apply or refuse a memory proposal.
+    Decide(LettaDecideArgs),
+    /// Print the mod registry.
+    Mods,
+}
+
+/// The scope an operation works in.
+#[derive(Debug, Args)]
+pub struct LettaScopeArgs {
+    /// The scope to work in.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The memory block an operation names.
+#[derive(Debug, Args)]
+pub struct LettaLabelArgs {
+    /// The block's label.
+    pub label: String,
+    /// The scope the block lives in.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The write of a memory block.
+#[derive(Debug, Args)]
+pub struct LettaSetArgs {
+    /// The block's label.
+    pub label: String,
+    /// The block's text.
+    pub value: String,
+    /// What the block is for.
+    #[arg(long)]
+    pub description: Option<String>,
+    /// The block's character limit.
+    #[arg(long)]
+    pub limit: Option<usize>,
+    /// Whether the block belongs to the operator and the agent may not write it.
+    #[arg(long)]
+    pub read_only: bool,
+    /// The scope the block lives in.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The expansion of a custom command.
+#[derive(Debug, Args)]
+pub struct LettaExpandArgs {
+    /// The command's name.
+    pub name: String,
+    /// The arguments to substitute.
+    #[arg(trailing_var_arg = true)]
+    pub arguments: Vec<String>,
+}
+
+/// A transcript search.
+#[derive(Debug, Args)]
+pub struct LettaSearchArgs {
+    /// What to search for.
+    pub query: String,
+    /// Which halves to run: `lexical`, `vector` or `hybrid`.
+    #[arg(long, default_value = "lexical")]
+    pub mode: String,
+    /// The most results to return.
+    #[arg(long, default_value_t = 20)]
+    pub limit: usize,
+    /// The scope to search in.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The decision on a memory proposal.
+#[derive(Debug, Args)]
+pub struct LettaDecideArgs {
+    /// The proposal's identifier.
+    pub id: String,
+    /// The decision: `applied` or `rejected`.
+    pub decision: String,
+    /// The scope the proposal lives in.
+    #[arg(long)]
+    pub scope: Option<String>,
 }
 
 /// The arguments of a database backup or restore.
@@ -1776,6 +1919,29 @@ pub struct ThreadsListArgs {
     pub json: bool,
 }
 
+/// The session-plane commands.
+#[derive(Debug, Args)]
+pub struct SessionsArgs {
+    #[command(subcommand)]
+    pub command: Option<SessionsSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionsSubcommand {
+    /// List the sessions this runtime can reach.
+    List(SessionsListArgs),
+    /// Read the notes that travelled between sessions.
+    Messages(SessionsListArgs),
+    /// Show the permission modes, and what the configuration asks for.
+    Mode(SessionsListArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SessionsListArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
 #[derive(Debug, Args)]
 pub struct ThreadsShowArgs {
     pub thread_id: String,
@@ -2050,6 +2216,29 @@ pub struct ExecArgs {
         conflicts_with_all = ["sandbox", "bypass_approvals_and_sandbox"]
     )]
     pub approve_for_me: bool,
+
+    /// The permission mode the session runs under.
+    ///
+    /// `default` asks before every gated call, `acceptEdits` auto-approves file edits,
+    /// `plan` makes the session read-only, `auto` approves up to the configured risk
+    /// ceiling, `dontAsk` runs only what was pre-approved, and `bypassPermissions`
+    /// approves everything the operator's rules did not refuse.
+    ///
+    /// The flag wins over `permissions.default_mode` in the configuration file.
+    #[arg(
+        long = "permission-mode",
+        value_name = "MODE",
+        global = true,
+        value_parser = parse_permission_mode
+    )]
+    pub permission_mode: Option<phoenix_trust::SessionMode>,
+
+    /// The name other sessions address this one by.
+    ///
+    /// A name must address exactly one session, so a name that is already taken is
+    /// refused. An unnamed session can still be reached by its id.
+    #[arg(long = "session-name", value_name = "NAME", global = true)]
+    pub session_name: Option<String>,
 
     /// Image attachment(s) for the prompt (not supported yet).
     #[arg(short = 'i', long = "image", value_name = "FILE", global = true)]

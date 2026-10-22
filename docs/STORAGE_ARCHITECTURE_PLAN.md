@@ -2,33 +2,62 @@
 
 **Status:** proposed target architecture, grounded in the Phoenix schema and Alpha audit as of 2026-10-18. Phoenix is a local-only application and SQLite is its only database. This plan does not claim that every listed storage capability is implemented.
 
+> **Revised 2026-10-22.** The executive decision below has changed. **SurrealDB is now
+> Phoenix's primary database**, and this plan records what that means for the storage
+> inventory, the deployment profile and the rollout. See
+> [`docs/adr/ADR-012-surrealdb-primary-database.md`](docs/adr/ADR-012-surrealdb-primary-database.md)
+> for the decision, its evidence and its staged port.
+>
+> The **shape** of this plan is unchanged and is the reason the change was safe to make:
+> one engine, one owner, one backup story, a local-only install with no service to run.
+> Only the engine changed. The two "hand-rolled" workarounds in the executive decision
+> — the vector index and the rank fusion — are now the engine's job.
+
 ## Executive decision
 
-Use **SQLite as Phoenix's only database**. Phoenix is scoped to a local installation, so no PostgreSQL, MySQL, Redis, MongoDB, external vector database, or remote database service is part of the target. Keep durable conversations, runs, goals, tasks, events, memory metadata, usage, and audit state in one transactional SQLite database. Keep large binary artifacts in app-managed local directories and store metadata/references in SQLite. Use SQLite FTS5 for full-text search. For future semantic retrieval, store embedding values in SQLite and compute/search them in Rust until local measurements justify an SQLite-compatible extension.
+Use **SurrealDB as Phoenix's only database**, with SQLite retained as the migration source and as the store for the repositories that have not been ported yet. Phoenix is scoped to a local installation, so no PostgreSQL, MySQL, Redis, MongoDB, external vector database, or remote database service is part of the target. Keep durable conversations, runs, goals, tasks, events, memory metadata, usage, and audit state in one transactional SurrealDB datastore. Keep large binary artifacts in app-managed local directories and store metadata/references in the database.
 
-SQLite is embedded and keeps the local install self-contained. Its guidance describes it as a fit for local application storage, including desktop application file formats ([SQLite appropriate uses](https://www.sqlite.org/whentouse.html)).
+SurrealDB is embedded, and its `SurrealKV` engine is pure Rust, so the install stays self-contained and needs no C compiler. It is also the only one of the three candidates that closes the gaps this plan used to accept:
+
+| Capability | The old plan | SurrealDB |
+|---|---|---|
+| Keyword search | SQLite FTS5 | A `FULLTEXT` index with BM25 and a `phoenix_prose` analyzer — a superset of FTS5 for this use |
+| Semantic retrieval | Store embeddings in SQLite and rank in Rust "until local measurements justify an SQLite-compatible extension" | An **HNSW** index, maintained by the engine, with **DISKANN** available for corpora too large for RAM |
+| Hybrid ranking | Fuse the two rankings in Rust | `search::rrf()` inside the database, so only the fused result crosses the wire |
+| The knowledge graph | A relation table and a join | Record links and `RELATE`, so a walk is a traversal |
+| Referential integrity | Hand-written cascades | `DEFINE FIELD … REFERENCE … ON DELETE CASCADE`, enforced by the engine |
+| Retrieval audit | A log of the query and the hits | A trace of the candidates, the per-signal contributions and the duration |
+| Change replay | A hand-rolled event journal | `CHANGEFEED` and `SHOW CHANGES`, with versionstamps |
+
+**What changes about the install.** The datastore is a **directory**, not a file, so a backup is SurrealDB's export format beside a checksummed manifest rather than a `VACUUM INTO` snapshot. And a datastore is owned by **one process**: SurrealKV locks its directory, and Phoenix's CLI commands each open the database in their own process. Phoenix therefore either owns the datastore outright, or talks to a SurrealDB server over the loopback interface. The second is the recommended shape, because it is what the CLI already assumes, and it keeps the install local and unserved.
+
+**What does not change.** No network exposure, no external service, no second consistency story, one backup to reason about, and one place a record lives.
+
+The original reasoning is retained below, with the SQLite-specific parts marked, so the change is legible rather than a rewrite.
 
 ## Storage systems and their purpose
 
 | Store / format | Phoenix purpose | Recommendation | Source of truth? |
 |---|---|---|---|
-| SQLite | Local threads, messages, runs, events, goals, tasks, dependencies, memory metadata, usage, audits, approvals, artifact/checkpoint metadata, skills, key/value settings | The one and only database. Keep it in the application data directory, configure WAL/busy timeout, and do not place the live DB on a network share. | Yes |
-| Local filesystem | Large generated files, imported documents, local exports, SQLite backups, checkpoints and development fixtures | Store blobs outside SQLite under an application-controlled data directory; use opaque IDs, atomic temp-file writes/rename, size limits, checksums, and a metadata record in SQLite. | Blob bytes are authoritative; SQLite owns metadata/access policy |
-| SQLite FTS5 | Search conversation text, memories, artifact text and indexed documents | Add only when search workflows are implemented. Keep source text in normal tables/blob store and make FTS rows rebuildable from it. ([SQLite FTS5](https://www.sqlite.org/fts5.html)) | No; rebuildable index in same SQLite DB |
-| SQLite embedding table (future, optional) | Semantic retrieval over memory/document chunks | First measure lexical retrieval. If semantic search proves useful, persist vectors/model/version in SQLite and do bounded similarity ranking in Rust. Evaluate a vetted SQLite extension only with local build, licensing and migration evidence. | No; regenerate from source content and recorded embedding model/version |
-| Local logs/metrics | Operational logs, traces, latency/resource metrics and diagnostics | Bounded structured logs and metrics in local log files or the console. Keep user-visible run/task events in SQLite; operational telemetry is not the workflow journal. | No for application business state |
-| Windows secret storage | Provider API keys and other sensitive credentials | Prefer Windows Credential Manager or DPAPI-protected local secrets; environment variables are an operator-provided fallback. Store references/metadata in config, never plaintext credentials in SQLite, TOML, logs, or unencrypted backups. | Windows OS credential facility |
-| Browser IndexedDB (optional frontend cache) | Offline drafts, cached UI state or local history for the browser | Add only for explicit offline behavior. SQLite-backed API state remains canonical; cache must be invalidatable and scoped to the local profile. | No |
-| TOML / JSON / SQL migration files | Operator config, API/event payloads, schema evolution | Files, not database engines. TOML config is validated into typed Rust config; JSON contracts are versioned; SQL migrations are reviewed, additive where possible, and tested from older database snapshots. | Config is user/operator-owned; migrations define schema |
+| SurrealDB (`SurrealKV`) | Local threads, messages, runs, events, goals, tasks, dependencies, memory metadata, usage, audits, approvals, artifact/checkpoint metadata, skills, key/value settings | The one and only database. Keep it in the application data directory, apply the schema on every open, and do not place the live datastore on a network share. **One process owns it**: either Phoenix, or a SurrealDB server on the loopback interface that Phoenix and its CLI both connect to | Yes |
+| SQLite | The migration source, and the store for the repositories that have not been ported yet | Read it once, migrate, then stop writing to it. It is a fallback, not a second store | No, after the migration |
+| Local filesystem | Large generated files, imported documents, local exports, database backups, checkpoints and development fixtures | Store blobs outside the database under an application-controlled data directory; use opaque IDs, atomic temp-file writes/rename, size limits, checksums, and a metadata record in the database | Blob bytes are authoritative; the database owns metadata/access policy |
+| SurrealDB full-text index | Search conversation text, memories, artifact text and indexed documents | A `FULLTEXT` index with BM25 and the `phoenix_prose` analyzer. Keep the source text in normal tables and make the index rebuildable from it | No; a rebuildable index in the same database |
+| SurrealDB vector index | Semantic retrieval over memory and document chunks | An **HNSW** index on a derived table, `memory_vector`, carrying the embeddings and the embedding model/version. The record itself never holds a vector, so the model can be changed without touching a record | No; regenerate from the source content and the recorded embedding model/version |
+| Local logs/metrics | Operational logs, traces, latency/resource metrics and diagnostics | Bounded structured logs and metrics in local log files or the console. Keep user-visible run/task events in the database; operational telemetry is not the workflow journal | No for application business state |
+| Windows secret storage | Provider API keys and other sensitive credentials | Prefer Windows Credential Manager or DPAPI-protected local secrets; environment variables are an operator-provided fallback. Store references/metadata in config, never plaintext credentials in the database, TOML, logs, or unencrypted backups | Windows OS credential facility |
+| Browser IndexedDB (optional frontend cache) | Offline drafts, cached UI state or local history for the browser | Add only for explicit offline behavior. Database-backed API state remains canonical; cache must be invalidatable and scoped to the local profile | No |
+| TOML / JSON / SurrealQL schema files | Operator config, API/event payloads, schema evolution | Files, not database engines. TOML config is validated into typed Rust config; JSON contracts are versioned; the SurrealQL schema is reviewed, additive where possible, and tested from older database snapshots | Config is user/operator-owned; the schema defines the data |
 
 ### Database services Phoenix will not use
 
-- **PostgreSQL/MySQL/MariaDB/SQL Server:** out of scope for this local-only build. The app uses its SQLite file as the sole relational database.
-- **MongoDB/document DB:** out of scope; SQLite is the only database and structured records stay relational.
-- **Elasticsearch/OpenSearch:** out of scope; use SQLite FTS5 for local full-text search.
-- **Dedicated vector DB (Qdrant/Weaviate/etc.):** out of scope; semantic vectors, if approved by retrieval evaluation, stay in SQLite.
-- **Redis/RabbitMQ/Kafka/NATS:** out of scope; SQLite owns durable task claims, retries, leases and events. In-process Tokio channels may carry ephemeral notifications but never canonical state.
-- **Separate time-series/analytics database:** out of scope; use bounded local logs/metrics and SQLite usage records.
+- **PostgreSQL/MySQL/MariaDB/SQL Server:** out of scope for this local-only build. The app uses its SurrealDB datastore as the sole relational database.
+- **MongoDB/document DB:** out of scope; SurrealDB is the one database and structured records stay relational.
+- **Elasticsearch/OpenSearch:** out of scope; use the SurrealDB full-text index with BM25 for local full-text search.
+- **Dedicated vector DB (Qdrant/Weaviate/etc.):** out of scope. The semantic half of the memory store lives in the same database, in an HNSW index on a derived table, and the fusion with the lexical half happens inside the database.
+- **Redis/RabbitMQ/Kafka/NATS:** out of scope; SurrealDB owns durable task claims, retries, leases and events. In-process Tokio channels may carry ephemeral notifications but never canonical state.
+- **Separate time-series/analytics database:** out of scope; use bounded local logs/metrics and the database's usage records.
+- **A separate vector or memory service:** out of scope. SurrealDB's *Agent Memory* product is an application tier that runs as an HTTP service with no supported in-process API; Phoenix's own memory crate is a peer of it rather than a subset, and it works offline with no API key.
 
 ## Data inventory and intended placement
 
@@ -53,43 +82,64 @@ The current migrations contain operational tables for threads, messages, runs, r
 
 ## Local profile — sole supported deployment target
 
-- One SQLite database file in Phoenix's application data directory, never in the source checkout by default.
-- App-managed local directories for artifacts, attachments, exports and large checkpoints, with SQLite metadata/checksums.
-- SQLite FTS5 when full-text search is implemented; embeddings, if added, are stored in SQLite.
-- No database server, Redis, remote object service, or external search/vector service.
+- One SurrealDB datastore in Phoenix's application data directory, never in the source checkout by default. It is a **directory**, not a file, and **one process owns it**.
+- App-managed local directories for artifacts, attachments, exports and large checkpoints, with database metadata/checksums.
+- The `phoenix_prose` analyzer and a BM25 full-text index when full-text search is implemented; embeddings live in an HNSW index on a derived table.
+- No database server, Redis, remote object service, or external search/vector service. A SurrealDB server on the **loopback interface** is permitted, because it is the same engine on the same machine and it is what lets Phoenix's CLI and the server share one datastore; it must never be exposed to a network.
 - Loopback-only API until local operator identity and authorization controls are implemented and tested.
 - A supported backup/restore command and restore drill before claiming data durability.
 
 ## Rust storage interfaces
 
-Keep application behavior behind narrow Rust traits so the agent and API do not know which database or object store is active:
+Keep application behavior behind narrow Rust traits so the agent and API do not know which database is active:
 
-- `WorkflowStore`: SQLite-backed threads, messages, runs, goals, tasks, leases, events and transactional state changes.
-- `MemoryStore`: SQLite-backed source metadata, provenance, retention, FTS and optional embeddings.
+- `WorkflowStore`: the transactional core — threads, messages, runs, goals, tasks, leases, events.
+- `MemoryStore`: the memory source metadata, provenance, retention, full-text and vector indexes.
 - `ArtifactStore`: local bytes, bounded read/write, checksum, atomic publication, delete and object metadata.
 - `SecretProvider`: resolve a named secret from Windows OS storage; never return it in debug output.
 - `TelemetrySink`: structured local logs, counters and histograms with bounded labels.
 
-Traits should expose domain operations, not raw SQL. Use transaction methods for invariants such as run+event append, task claim+lease+event, and task completion+evidence+event. There is one SQLite adapter and its contract tests prove state-transition, ownership, ordering and failure behavior. Do not build database portability abstractions for unsupported server databases.
+Traits should expose domain operations, not raw SQL. Use transaction methods for invariants such as run+event append, task claim+lease+event, and task completion+evidence+event. There is one adapter per engine and its contract tests prove state-transition, ownership, ordering and failure behavior.
+
+**The seam is asynchronous.** SurrealDB's Rust API is asynchronous only, so the trait must be asynchronous too, or every one of the storage layer's public functions would have to change signature at the port. The SQLite adapter wraps `rusqlite` in `spawn_blocking`, which the code already does. Do not build database portability abstractions for unsupported server databases.
 
 ## Migration and rollout sequence
 
-1. **Document and harden SQLite:** add owner IDs before multi-user features; add missing foreign keys and indexes; define content and event limits; implement deletion semantics; validate additive migration/rollback policy.
-2. **Define storage contracts:** move run/task/goal repository operations behind traits and centralize transactions. Keep existing API DTOs independent from storage row structs.
-3. **Artifacts and backups:** implement local object/file storage with checksums and atomic publication; provide export/backup and an automated restore acceptance check.
-4. **Search:** add SQLite FTS5 as a derived index with rebuild, deletion, ranking and owner-isolation tests; compare retrieval against a fixed query set.
-5. **Memory semantics:** implement source/provenance/expiry/forget workflows. Add embeddings to SQLite only after a quality benchmark demonstrates value over lexical retrieval.
-6. **Local operations acceptance:** publish backup frequency, retention, encryption, restore drill results, supported SQLite schema upgrade range, data deletion verification, and behavior when the local database or filesystem is unavailable.
+The port is staged, and the order follows the data rather than convenience. The full
+decision and its evidence are in
+[`docs/adr/ADR-012-surrealdb-primary-database.md`](docs/adr/ADR-012-surrealdb-primary-database.md).
+
+1. **Build the asynchronous `Engine` seam.** The `WorkflowStore` and `MemoryStore`
+   traits this plan already specifies, with a SQLite adapter that wraps `rusqlite` in
+   `spawn_blocking`. This is the prerequisite for everything below, and it is worth
+   having on its own: it removes the implicit dependency on a single-writer engine and
+   it implements a trait the plan has claimed since 2026-10-18 and no code implements.
+2. **Prove parity before moving anything.** Every existing repository test runs
+   against both engines, so a divergence is found by a test rather than by a user.
+3. **Move the agent memory and retrieval store.** It is the most document-shaped data
+   and the largest gain: HNSW, `search::rrf()` inside the database, the knowledge graph
+   as record links, and the retrieval traces.
+4. **Move the task graph and the workforce.** The dependency graph and the swarm
+   membership become traversals rather than joins.
+5. **Move the event journal and the usage records.** They become a versionstamped
+   changefeed rather than a hand-rolled one.
+6. **Move the relational core last.** Threads, messages, runs, identity and approvals
+   are the highest-risk, lowest-gain part, and they carry the most cross-table
+   invariants.
+7. **Cut over, and keep the SQLite file.** The `[database] engine` setting chooses
+   between the two, so a rollback is a configuration change. SQLite is not deleted
+   until the last repository has moved and a restore drill has passed on both.
 
 ## Acceptance checklist
 
-- [ ] SQLite remains the zero-service local install and its upgrade/backup/restore process is reproducible.
-- [x] SQLite is the only supported database; no server database is introduced for the local-only target.
+- [ ] The SurrealDB datastore is the zero-service local install and its upgrade, backup and restore process is reproducible.
+- [x] SurrealDB is the only supported database; no server database is introduced for the local-only target.
 - [ ] All user-owned rows and object references enforce owner/tenant scoping in Rust and database constraints/policies where supported.
 - [ ] Every task claim, lease renewal, retry, failure, cancellation and success is transactional, fenced, bounded and event-recorded.
 - [ ] Artifacts and checkpoints are streamed with limits, checksums, private access and deletion/retention behavior.
-- [ ] SQLite FTS/vector indexes are rebuildable; vector provenance includes embedding model/version.
-- [ ] Secret values never enter SQL, logs, traces, exports or unencrypted backups.
+- [ ] The full-text and vector indexes are rebuildable; vector provenance includes embedding model/version, and the vector lives in a derived table, not in the record.
+- [ ] Every recall leaves a trace: the query, the candidates, the per-signal contributions and the duration.
+- [ ] Secret values never enter the database, logs, traces, exports or unencrypted backups.
 - [ ] Backup restoration, schema upgrade from supported versions, concurrent worker behavior and dependency outages have acceptance evidence.
 - [x] No extra database services are part of the local-only architecture.
 

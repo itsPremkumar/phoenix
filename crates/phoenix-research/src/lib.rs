@@ -121,6 +121,12 @@ pub struct Source {
     pub pass: ResearchPass,
     /// The verification state of the source.
     pub status: CitationStatus,
+    /// The text that was read from the source.
+    ///
+    /// It is empty when the source was found but not read, which is the difference
+    /// between a citation and a guess.
+    #[serde(default)]
+    pub content: String,
 }
 
 impl Source {
@@ -132,6 +138,11 @@ impl Source {
         hasher.update(self.title.trim().as_bytes());
         let digest = hasher.finalize();
         digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// Whether the source was read.
+    pub fn was_read(&self) -> bool {
+        !self.content.trim().is_empty()
     }
 }
 
@@ -216,12 +227,13 @@ impl ResearchReport {
         }
         for source in &self.sources {
             out.push_str(&format!(
-                "- [{}] {} — {} ({}, {})\n",
+                "- [{}] {} — {} ({}, {}, {})\n",
                 source.anchor,
                 source.title,
                 source.url,
                 source.pass.as_str(),
-                source.status.as_str()
+                source.status.as_str(),
+                if source.was_read() { "read" } else { "not read" }
             ));
         }
         out.push_str("\n## Claims\n\n");
@@ -283,6 +295,34 @@ pub trait Searcher: Send + Sync {
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<Source>, ResearchError>;
 }
 
+/// The reader the pipeline uses to open a source.
+///
+/// A search returns titles and snippets. A research report needs the page itself, so the
+/// pipeline reads the sources it found before it checks any claim against them. A
+/// source that could not be read is kept and reported as unread, never quietly
+/// treated as evidence.
+#[async_trait]
+pub trait Reader: Send + Sync {
+    /// Read the page at a URL.
+    async fn read(&self, url: &str) -> Result<SourceContent, ResearchError>;
+}
+
+/// The text of a page that was read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceContent {
+    /// The page's title, when it has one.
+    pub title: String,
+    /// The page's text.
+    pub text: String,
+}
+
+impl SourceContent {
+    /// The content of a page, trimmed to a size the model can read.
+    pub fn trimmed(&self, limit: usize) -> String {
+        self.text.chars().take(limit).collect()
+    }
+}
+
 /// The model the pipeline uses for verification and synthesis.
 #[async_trait]
 pub trait Completer: Send + Sync {
@@ -308,6 +348,13 @@ pub struct ResearchLimits {
     pub max_claims: usize,
     /// The maximum number of model calls the run may make.
     pub max_model_calls: usize,
+    /// The maximum number of pages the run may read.
+    ///
+    /// A page is a network request, so the read budget is part of the run's bounds
+    /// rather than an accident of how many sources the search returned.
+    pub max_reads: usize,
+    /// The number of characters of a page the verifier is shown.
+    pub read_chars: usize,
 }
 
 impl Default for ResearchLimits {
@@ -317,6 +364,8 @@ impl Default for ResearchLimits {
             max_gap_follow_ups: 1,
             max_claims: 12,
             max_model_calls: 4,
+            max_reads: 8,
+            read_chars: 4_000,
         }
     }
 }
@@ -345,6 +394,7 @@ pub struct ResearchEngine<S: Searcher, C: Completer> {
     searcher: S,
     completer: C,
     model: String,
+    reader: Option<Box<dyn Reader>>,
 }
 
 impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
@@ -354,6 +404,60 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
             searcher,
             completer,
             model: model.into(),
+            reader: None,
+        }
+    }
+
+    /// Build an engine that also reads the pages it finds.
+    ///
+    /// The reader is what turns a list of titles into evidence. Without one, the
+    /// pipeline can only check a claim against a search snippet, and a snippet is not
+    /// evidence.
+    pub fn with_reader(searcher: S, completer: C, reader: Box<dyn Reader>, model: impl Into<String>) -> Self {
+        Self {
+            searcher,
+            completer,
+            model: model.into(),
+            reader: Some(reader),
+        }
+    }
+
+    /// Read the sources the run found.
+    ///
+    /// The reads are bounded, and a page that cannot be read leaves its source in the
+    /// report marked as unread rather than dropping the source: a report that says
+    /// which evidence it could not obtain is more useful than one that quietly
+    /// omits it.
+    async fn read_sources(&self, sources: &mut [Source], limits: &ResearchLimits) {
+        let Some(reader) = self.reader.as_ref() else {
+            return;
+        };
+        let mut budget = limits.max_reads;
+        for source in sources.iter_mut() {
+            if budget == 0 {
+                break;
+            }
+            if source.url.trim().is_empty() {
+                continue;
+            }
+            budget -= 1;
+            match reader.read(&source.url).await {
+                Ok(content) => {
+                    let text = content.trimmed(limits.read_chars);
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    if !content.title.trim().is_empty() {
+                        source.title = content.title;
+                    }
+                    source.excerpt = text.chars().take(400).collect();
+                    source.content = text;
+                }
+                Err(_) => {
+                    // The source stays in the report, and the report says it was not read.
+                    source.content = String::new();
+                }
+            }
         }
     }
 
@@ -421,6 +525,10 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
             source.status = CitationStatus::Unverified;
             push_source(&mut sources, source);
         }
+
+        // The sources are read before any claim is checked: a claim checked against a
+        // search snippet is a claim checked against an advertisement.
+        self.read_sources(&mut sources, limits).await;
 
         let claims = self.verify_claims(question, &sources, limits).await?;
         let mut gaps = detect_gaps(&claims, &sources);
@@ -494,15 +602,22 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         let listing = sources
             .iter()
             .map(|source| {
-                format!(
-                    "[{}] {} — {}",
-                    source.anchor,
-                    source.title,
-                    source.excerpt
-                )
+                if source.was_read() {
+                    format!(
+                        "[{}] {} — {}\n\n{}",
+                        source.anchor, source.title, source.url, source.content
+                    )
+                } else {
+                    // A source that could not be read is shown as a title and a snippet,
+                    // and marked, so the verifier does not mistake a snippet for a page.
+                    format!(
+                        "[{}] {} — {} (not read; only the search snippet is available)\n\n{}",
+                        source.anchor, source.title, source.url, source.excerpt
+                    )
+                }
             })
             .collect::<Vec<_>>()
-            .join("\n");
+            .join("\n\n");
         let response = self
             .completer
             .complete(
@@ -530,9 +645,21 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         }
         let listing = sources
             .iter()
-            .map(|source| format!("[{}] {}", source.anchor, source.title))
+            .map(|source| {
+                if source.was_read() {
+                    format!(
+                        "[{}] {} — {}: {}",
+                        source.anchor,
+                        source.title,
+                        source.url,
+                        source.content.chars().take(600).collect::<String>()
+                    )
+                } else {
+                    format!("[{}] {} — {}", source.anchor, source.title, source.url)
+                }
+            })
             .collect::<Vec<_>>()
-            .join(", ");
+            .join("\n");
         let claim_list = claims
             .iter()
             .map(|claim| {
@@ -723,6 +850,7 @@ mod tests {
                 excerpt: "an excerpt".into(),
                 pass: ResearchPass::Discovery,
                 status: CitationStatus::NotChecked,
+                content: String::new(),
             }]
             .into_iter()
             .take(limit)
@@ -745,6 +873,100 @@ mod tests {
                 content: self.answer.clone(),
             })
         }
+    }
+
+    /// A reader that remembers what it was asked for.
+    struct StubReader {
+        read: Mutex<Vec<String>>,
+        /// Whether every read fails.
+        fails: bool,
+    }
+
+    impl StubReader {
+        fn new() -> Self {
+            Self {
+                read: Mutex::new(Vec::new()),
+                fails: false,
+            }
+        }
+
+        /// A reader whose every read fails.
+        fn failing() -> Self {
+            Self {
+                read: Mutex::new(Vec::new()),
+                fails: true,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Reader for StubReader {
+        async fn read(&self, url: &str) -> Result<SourceContent, ResearchError> {
+            self.read.lock().unwrap().push(url.to_string());
+            if self.fails {
+                return Err(ResearchError::Search("the page is gone".into()));
+            }
+            Ok(SourceContent {
+                title: format!("read title for {url}"),
+                text: format!("the full text of {url}"),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sources_are_read_before_the_claims_are_checked() {
+        let reader = StubReader::new();
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S1\"],\"supported\":true}]}"
+                    .into(),
+            },
+            Box::new(reader),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+        // Every source the search returned was opened.
+        assert!(report.sources.iter().all(|source| source.was_read()));
+        assert!(report.sources[0].content.contains("the full text of"));
+        // The title the page carried replaced the title the search gave.
+        assert!(report.sources[0].title.starts_with("read title for"));
+    }
+
+    #[tokio::test]
+    async fn a_source_that_cannot_be_read_stays_in_the_report() {
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[]}".into(),
+            },
+            Box::new(StubReader::failing()),
+            "test-model",
+        );
+        let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
+        // Every source the search found is still in the report.
+        assert!(report.sources.len() >= 3);
+        assert!(report.sources.iter().all(|source| !source.was_read()));
+        // The report says which evidence it could not obtain.
+        assert!(report.to_markdown().contains("not read"));
+    }
+
+    #[tokio::test]
+    async fn the_read_budget_is_respected() {
+        let reader = StubReader::new();
+        let engine = ResearchEngine::with_reader(
+            StubSearcher::new(),
+            StubCompleter {
+                answer: "{\"claims\":[]}".into(),
+            },
+            Box::new(reader),
+            "test-model",
+        );
+        let mut request = ResearchRequest::new("question");
+        request.limits.max_reads = 1;
+        let report = engine.run(&request).await.unwrap();
+        let read = report.sources.iter().filter(|source| source.was_read()).count();
+        assert_eq!(read, 1);
     }
 
     #[tokio::test]

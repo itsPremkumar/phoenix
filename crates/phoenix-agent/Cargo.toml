@@ -20,6 +20,7 @@ phoenix-security.workspace = true
 phoenix-storage.workspace = true
 phoenix-tools.workspace = true
 phoenix-learning.workspace = true
+phoenix-letta.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true
 chrono.workspace = true

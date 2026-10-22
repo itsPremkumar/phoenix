@@ -1,4 +1,4 @@
-# The dependency boundary matrix.
+﻿# The dependency boundary matrix.
 #
 # This file says which workspace crate may depend on which. The gate in
 # `tests/gates.rs` fails when a crate gains an edge that is not declared here.
@@ -18,92 +18,137 @@
 #   2. add the edge to this file
 # Both halves in one commit, so the diff shows the coupling and the decision together.
 
-[crates.phoenix-core]
+[crates.phoenix-a2a]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-agent]
+depends_on = [
+    "phoenix-apply-patch",
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-hooks",
+    "phoenix-learning",
+    "phoenix-letta",
+    "phoenix-memory",
+    "phoenix-models",
+    "phoenix-pipeline",
+    "phoenix-runtime",
+    "phoenix-security",
+    "phoenix-skills",
+    "phoenix-storage",
+    "phoenix-tools",
+]
+
+[crates.phoenix-api]
+depends_on = [
+    "phoenix-a2a",
+    "phoenix-agent",
+    "phoenix-apply-patch",
+    "phoenix-automations",
+    "phoenix-checkpoint",
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-evals",
+    "phoenix-evolution",
+    "phoenix-identity",
+    "phoenix-learning",
+    "phoenix-letta",
+    "phoenix-memory",
+    "phoenix-models",
+    "phoenix-orchestrator",
+    "phoenix-plugins",
+    "phoenix-research",
+    "phoenix-runtime",
+    "phoenix-sandbox",
+    "phoenix-scheduler",
+    "phoenix-security",
+    "phoenix-skills",
+    "phoenix-storage",
+    "phoenix-tools",
+    "phoenix-trust",
+]
+
+[crates.phoenix-apply-patch]
 depends_on = []
 
 [crates.phoenix-arch-tests]
 depends_on = []
 
-[crates.phoenix-apply-patch]
-depends_on = []
-
-[crates.phoenix-unified-exec]
-depends_on = []
-
-[crates.phoenix-execpolicy]
-depends_on = []
-
-[crates.phoenix-hooks]
-depends_on = []
-
-[crates.phoenix-secrets]
-depends_on = []
-
-[crates.phoenix-sandbox]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-pipeline]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-research]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-python]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-a2a]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-identity]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-mcp]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-skills]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-office]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-observability]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-security]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-trust]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-extensions]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-events]
-depends_on = ["phoenix-core"]
-
-[crates.phoenix-plugins]
-depends_on = ["phoenix-core", "phoenix-security"]
-
 [crates.phoenix-automations]
-depends_on = ["phoenix-config", "phoenix-core", "phoenix-storage"]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-storage",
+]
 
 [crates.phoenix-checkpoint]
 depends_on = []
 
-[crates.phoenix-memory]
-depends_on = ["phoenix-core", "phoenix-models", "phoenix-storage"]
-
-[crates.phoenix-models]
-depends_on = ["phoenix-config", "phoenix-core", "phoenix-observability", "phoenix-security"]
+[crates.phoenix-cli]
+depends_on = [
+    "phoenix-a2a",
+    "phoenix-agent",
+    "phoenix-api",
+    "phoenix-apply-patch",
+    "phoenix-automations",
+    "phoenix-checkpoint",
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-evolution",
+    "phoenix-execpolicy",
+    "phoenix-harness",
+    "phoenix-hooks",
+    "phoenix-identity",
+    "phoenix-learning",
+    "phoenix-letta",
+    "phoenix-mcp",
+    "phoenix-memory",
+    "phoenix-models",
+    "phoenix-observability",
+    "phoenix-orchestrator",
+    "phoenix-plugins",
+    "phoenix-runtime",
+    "phoenix-sandbox",
+    "phoenix-scheduler",
+    "phoenix-secrets",
+    "phoenix-security",
+    "phoenix-skills",
+    "phoenix-storage",
+    "phoenix-tools",
+    "phoenix-trust",
+]
 
 [crates.phoenix-config]
 depends_on = [
     "phoenix-core",
+    "phoenix-environments",
     "phoenix-hooks",
     "phoenix-mcp",
     "phoenix-plugins",
     "phoenix-sandbox",
     "phoenix-security",
+    "phoenix-trust",
+]
+
+[crates.phoenix-core]
+depends_on = []
+
+[crates.phoenix-environments]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-evals]
+depends_on = [
+    "phoenix-core",
+    "phoenix-storage",
+]
+
+[crates.phoenix-events]
+depends_on = [
+    "phoenix-core",
 ]
 
 [crates.phoenix-evolution]
@@ -115,8 +160,113 @@ depends_on = [
     "phoenix-storage",
 ]
 
-[crates.phoenix-storage]
-depends_on = ["phoenix-core", "phoenix-identity"]
+[crates.phoenix-execpolicy]
+depends_on = []
+
+[crates.phoenix-extensions]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-gateway]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-harness]
+depends_on = [
+    "phoenix-agent",
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-hooks",
+    "phoenix-models",
+    "phoenix-skills",
+    "phoenix-storage",
+    "phoenix-tools",
+]
+
+[crates.phoenix-hooks]
+depends_on = []
+
+[crates.phoenix-identity]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-learning]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-skills",
+    "phoenix-storage",
+]
+
+[crates.phoenix-letta]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+]
+
+[crates.phoenix-mcp]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-memory]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-models",
+    "phoenix-storage",
+]
+
+[crates.phoenix-models]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-observability",
+    "phoenix-security",
+]
+
+[crates.phoenix-observability]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-office]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-orchestrator]
+depends_on = [
+    "phoenix-agent",
+    "phoenix-core",
+    "phoenix-models",
+    "phoenix-runtime",
+    "phoenix-storage",
+]
+
+[crates.phoenix-pipeline]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-plugins]
+depends_on = [
+    "phoenix-core",
+    "phoenix-security",
+]
+
+[crates.phoenix-python]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-research]
+depends_on = [
+    "phoenix-core",
+]
 
 [crates.phoenix-runtime]
 depends_on = [
@@ -134,6 +284,54 @@ depends_on = [
     "phoenix-tools",
 ]
 
+[crates.phoenix-sandbox]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-scheduler]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-storage",
+]
+
+[crates.phoenix-secrets]
+depends_on = []
+
+[crates.phoenix-security]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-skill-evolution]
+depends_on = [
+    "phoenix-agent",
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-models",
+    "phoenix-skills",
+    "phoenix-storage",
+    "phoenix-tools",
+]
+
+[crates.phoenix-skills]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-storage]
+depends_on = [
+    "phoenix-core",
+    "phoenix-identity",
+]
+
+[crates.phoenix-storage-surrealdb]
+depends_on = [
+    "phoenix-core",
+    "phoenix-memory",
+]
+
 [crates.phoenix-tools]
 depends_on = [
     "phoenix-apply-patch",
@@ -141,6 +339,7 @@ depends_on = [
     "phoenix-checkpoint",
     "phoenix-config",
     "phoenix-core",
+    "phoenix-environments",
     "phoenix-execpolicy",
     "phoenix-hooks",
     "phoenix-mcp",
@@ -151,87 +350,33 @@ depends_on = [
     "phoenix-python",
     "phoenix-research",
     "phoenix-sandbox",
+    "phoenix-scheduler",
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage",
     "phoenix-trust",
     "phoenix-unified-exec",
+    "phoenix-web",
 ]
 
-[crates.phoenix-orchestrator]
+[crates.phoenix-web]
+# The keyless live web. It depends on no other workspace crate: it is the bottom of
+# the stack, and the tool registry reaches it rather than the other way around.
+depends_on = []
+
+[crates.phoenix-trust]
 depends_on = [
-    "phoenix-agent",
     "phoenix-core",
-    "phoenix-models",
-    "phoenix-runtime",
-    "phoenix-storage",
 ]
 
-[crates.phoenix-agent]
+[crates.phoenix-turso-bench]
 depends_on = [
-    "phoenix-apply-patch",
-    "phoenix-config",
     "phoenix-core",
-    "phoenix-hooks",
-    "phoenix-memory",
-    "phoenix-models",
-    "phoenix-pipeline",
-    "phoenix-runtime",
-    "phoenix-security",
-    "phoenix-skills",
-    "phoenix-storage",
-    "phoenix-tools",
 ]
 
-[crates.phoenix-api]
-depends_on = [
-    "phoenix-a2a",
-    "phoenix-agent",
-    "phoenix-automations",
-    "phoenix-checkpoint",
-    "phoenix-config",
-    "phoenix-core",
-    "phoenix-evolution",
-    "phoenix-identity",
-    "phoenix-memory",
-    "phoenix-models",
-    "phoenix-orchestrator",
-    "phoenix-plugins",
-    "phoenix-research",
-    "phoenix-runtime",
-    "phoenix-sandbox",
-    "phoenix-security",
-    "phoenix-skills",
-    "phoenix-storage",
-    "phoenix-trust",
-    "phoenix-tools",
-]
+[crates.phoenix-unified-exec]
+depends_on = []
 
-[crates.phoenix-cli]
-depends_on = [
-    "phoenix-agent",
-    "phoenix-api",
-    "phoenix-apply-patch",
-    "phoenix-automations",
-    "phoenix-checkpoint",
-    "phoenix-config",
-    "phoenix-core",
-    "phoenix-evolution",
-    "phoenix-execpolicy",
-    "phoenix-hooks",
-    "phoenix-identity",
-    "phoenix-mcp",
-    "phoenix-memory",
-    "phoenix-models",
-    "phoenix-observability",
-    "phoenix-orchestrator",
-    "phoenix-plugins",
-    "phoenix-runtime",
-    "phoenix-sandbox",
-    "phoenix-secrets",
-    "phoenix-security",
-    "phoenix-skills",
-    "phoenix-storage",
-    "phoenix-trust",
-    "phoenix-tools",
-]
+[crates.phoenix-web]
+depends_on = []
+

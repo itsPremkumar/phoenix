@@ -57,6 +57,12 @@ pub struct AppState {
     pub(crate) automations: phoenix_automations::AutomationService,
     /// The provider traffic capture, when one is enabled.
     pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+    /// The stateful-agent layer, when it is enabled.
+    ///
+    /// It is optional because it opens its own store and its own memory
+    /// repository. An installation that did not turn it on does not get one, and
+    /// the routes that need it answer "unavailable" rather than pretending.
+    pub(crate) letta: Option<phoenix_letta::LettaService>,
 }
 
 impl AppState {
@@ -200,6 +206,7 @@ pub fn router_with_automations(
         Extras {
             automations: Some(automations),
             capture: None,
+            letta: None,
         },
     )
 }
@@ -211,6 +218,8 @@ pub struct Extras {
     pub automations: Option<phoenix_automations::AutomationService>,
     /// The provider traffic capture, when one is enabled.
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+    /// The stateful-agent layer, when it is enabled.
+    pub letta: Option<phoenix_letta::LettaService>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -244,8 +253,7 @@ pub fn router_with_extras(
     let auth = AuthService::new(store.clone(), &config)
         .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
-    let app = Router::new()
-        .route("/", get(index))
+    let app = Router::new()        .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
         .route("/api/models", get(models))
@@ -362,6 +370,7 @@ pub fn router_with_extras(
         .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::captures::router())
+        .merge(routes::sessions::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
         .merge(routes::tool_permissions::router())
@@ -369,6 +378,7 @@ pub fn router_with_extras(
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
         .merge(routes::harness::router())
+        .merge(routes::letta::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
@@ -394,7 +404,16 @@ pub fn router_with_extras(
         .with_state(AppState {
             store: store.clone(),
             config: config.clone(),
-            agent: AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone()),
+            agent: {
+                // The stateful-agent layer rides the agent runner, so the agent
+                // sees its own memory blocks and the transcript search tool.
+                let runner =
+                    AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
+                match extras.letta.clone() {
+                    Some(service) => runner.with_letta(service),
+                    None => runner,
+                }
+            },
             tools,
             plugin_statuses,
             memory,
@@ -404,6 +423,7 @@ pub fn router_with_extras(
                 phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
             }),
             capture: extras.capture,
+            letta: extras.letta,
         });
     app
 }
