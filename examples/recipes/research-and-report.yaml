@@ -1,0 +1,43 @@
+title: Research and report
+description: Gathers the evidence in a child recipe, then writes the report.
+
+# The `gather` step runs the `collect` recipe in its own session, so the child's turns,
+# tool calls and output are recorded separately from this recipe's. The child's output is
+# the step's output.
+steps:
+  - id: gather
+    sub_recipe: collect
+
+  - id: write
+    prompt: |
+      Write the report.
+
+      The evidence you need is in the previous step's output. Name a file for every
+      claim, and put the report in `reports/research.md`.
+
+parameters:
+  - key: topic
+    input_type: string
+    requirement: required
+    description: What to research.
+
+settings:
+  max_turns: 20
+
+outputs:
+  - path: reports/research.md
+    description: The written report.
+
+# A `file_exists` check needs no shell, so it works in a workspace where shell execution
+# is disabled. A `shell` check would need the platform shell in the allowlist.
+retry:
+  max_retries: 1
+  checks:
+    - type: file_exists
+      path: reports/research.md
+
+sub_recipes:
+  - name: collect
+    path: ./collect.yaml
+    values:
+      topic: "{{ topic }}"

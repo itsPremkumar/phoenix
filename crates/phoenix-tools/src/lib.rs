@@ -346,6 +346,8 @@ pub struct ToolRegistry {
     mixture_models: Vec<String>,
     /// Whether a write is checked against the format its path names.
     syntax_guard: bool,
+    /// Whether the workspace refuses writes.
+    read_only: bool,
     /// The model used for image generation.
     image_model: Option<String>,
     /// The configured model id used for image generation.
@@ -401,6 +403,7 @@ impl ToolRegistry {
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
+            read_only: config.read_only,
             specs: Vec::new(),
             plugins: std::collections::HashMap::new(),
         })
@@ -652,6 +655,7 @@ impl ToolRegistry {
             research_model: config.research_model.clone(),
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
+            read_only: config.read_only,
             specs,
             plugins: std::collections::HashMap::new(),
         })
@@ -829,6 +833,85 @@ impl ToolRegistry {
         self.plugins.insert(spec.name.clone(), plugin);
         self.specs.push(spec);
         Ok(())
+    }
+
+    /// Read a text file inside a configured workspace root.
+    ///
+    /// This is the same jailed read the `fs_read` tool performs, exposed so a *client* of
+    /// this runtime — the Agent Client Protocol's `fs/read_text_file`, for instance — can
+    /// read a file without reaching around the path jail. A path outside the roots is
+    /// refused, and a workspace with no roots refuses every path.
+    pub async fn read_workspace_text(&self, path: &str) -> Result<String, String> {
+        if path.trim().is_empty() || path.len() > 4096 {
+            return Err("`path` must be non-empty and at most 4096 bytes".into());
+        }
+        let Some(jail) = &self.jail else {
+            return Err("no workspace roots are configured".into());
+        };
+        let jail = jail.clone();
+        let path = path.to_string();
+        let bytes = tokio::task::spawn_blocking(move || jail.read_file(path, MAX_READ_BYTES))
+            .await
+            .map_err(|error| format!("filesystem worker failed: {error}"))?
+            .map_err(|error| format!("could not read file: {error}"))?;
+        String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".to_string())
+    }
+
+    /// Write a text file inside a configured workspace root.
+    ///
+    /// This is the same jailed write the `fs_write` tool performs, exposed for the same
+    /// reason as [`ToolRegistry::read_workspace_text`]. A read-only workspace refuses the
+    /// write, and a path outside the roots is refused.
+    pub async fn write_workspace_text(&self, path: &str, content: &str) -> Result<(), String> {
+        if path.trim().is_empty() || path.len() > 4096 {
+            return Err("`path` must be non-empty and at most 4096 bytes".into());
+        }
+        if content.len() > MAX_WRITE_BYTES {
+            return Err(format!(
+                "the content is larger than the {} byte write limit",
+                MAX_WRITE_BYTES
+            ));
+        }
+        if self.policy_denies_writes() {
+            return Err("the workspace is read-only".into());
+        }
+        let Some(jail) = &self.jail else {
+            return Err("no workspace roots are configured".into());
+        };
+        let jail = jail.clone();
+        let path = path.to_string();
+        let content = content.to_string();
+        tokio::task::spawn_blocking(move || jail.write_file(path, content.as_bytes()))
+            .await
+            .map_err(|error| format!("filesystem worker failed: {error}"))?
+            .map_err(|error| format!("could not write file: {error}"))?;
+        Ok(())
+    }
+
+    /// Whether a file exists inside a configured workspace root.
+    ///
+    /// A path outside the roots does not exist as far as this is concerned: the jail is
+    /// what decides, and a refusal is a "no" rather than an error.
+    pub async fn workspace_file_exists(&self, path: &str) -> bool {
+        self.read_workspace_text(path).await.is_ok()
+    }
+
+    /// Whether a file inside a configured workspace root contains a piece of text.
+    ///
+    /// A file that cannot be read is an error rather than a "no", so a check can tell the
+    /// difference between "the report does not mention it" and "there is no report".
+    pub async fn workspace_file_contains(
+        &self,
+        path: &str,
+        text: &str,
+    ) -> Result<bool, String> {
+        let content = self.read_workspace_text(path).await?;
+        Ok(content.contains(text))
+    }
+
+    /// Whether this registry refuses writes.
+    fn policy_denies_writes(&self) -> bool {
+        self.read_only
     }
 
     /// The tools the model may call.

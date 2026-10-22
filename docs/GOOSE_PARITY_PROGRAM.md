@@ -65,6 +65,19 @@ new crate with five modules:
 * *Steps are first class.* The reference implementation has no step object: a workflow is
   prose with `## Step N:` headings. Phoenix keeps that as a fallback and adds an explicit
   `steps:` list, so a workflow's graph is reviewable before anything runs.
+* *A step may name a child recipe.* The reference implementation composes recipes through
+  a `summon` tool that the *model* chooses. Phoenix composes them declaratively: a step
+  names a child, the child runs in its own session with its own durable record, and the
+  child's output is the step's output. The nesting depth is bounded, and a step that names
+  a child the recipe does not declare is refused at validation time.
+* *A run is durable.* The reference implementation's attempt counter lives in the
+  process. Phoenix writes the progress and the attempt counter to the `recipe_runs`
+  table, so an interrupted run is resumable and a resume cannot turn a bounded retry
+  policy into an unbounded one.
+* *The checks do not need a shell.* The reference implementation's checks are shell
+  commands. Phoenix adds `file_exists` and `file_contains`, which run through the same
+  path jail as the filesystem tools and work in a workspace where shell execution is
+  disabled — the usual case.
 
 **Where it surfaces.** `phoenix recipe list|show|validate|render|plan|run|create`; the
 HTTP routes `/api/recipes`, `/api/recipes/{name}`, `…/validate`, `…/plan` and `…/render`;
@@ -96,6 +109,12 @@ newline-delimited framing), `server` (the dispatch) and `transport` (the stdio l
   `session/request_permission` request; the client's answer resolves the round-trip and
   the run continues. The four option kinds are `allow_once`, `allow_always`, `reject_once`
   and `reject_always`.
+* *Elicitation is a real round-trip too.* `elicitation/create` asks the client to fill
+  something in; the answer's `action` and `content` resolve the round-trip. Phoenix's
+  agent does not yet *originate* an elicitation, and the ledger says so.
+* *The client-driven file methods are jailed.* `fs/read_text_file` and
+  `fs/write_text_file` go through the same path jail as the `fs_read` and `fs_write`
+  tools, so an editor can only reach the configured workspace roots.
 
 **Where it surfaces.** `phoenix acp`.
 
@@ -121,6 +140,11 @@ once in the provider adapter, before dispatch.
   the schema forbade. The report says how many properties lost it.
 * *A dangling `$ref` becomes an empty schema.* It is never left as a pointer, because a
   provider that sees one rejects the whole request.
+* *A union is merged, not truncated.* The reference implementation collapses a
+  `oneOf`/`anyOf` to a single branch, which narrows what the model may pass. Phoenix
+  merges the branches into a permissive union: the properties are unioned, a type the
+  branches agree on is kept, and a type they disagree on is dropped rather than guessed.
+  A property every branch requires stays required.
 
 **Where it surfaces.** Every provider request with tools, and the debug log line that
 names the tool and what changed.
@@ -183,10 +207,14 @@ equivalent, and the Goose review confirmed the gap:
 
 | Check | Result |
 |---|---|
-| `cargo test -p phoenix-recipes` | 70 passed |
-| `cargo test -p phoenix-acp` | 22 passed |
-| `cargo test -p phoenix-models` | 44 passed |
-| `cargo test -p phoenix-storage` | 98 passed |
+| `cargo test -p phoenix-recipes` | 72 passed |
+| `cargo test -p phoenix-acp` | 24 passed |
+| `cargo test -p phoenix-models` | 46 passed |
+| `cargo test -p phoenix-storage` | 105 passed |
+| `cargo test -p phoenix-agent` | 66 passed |
+| `cargo test -p phoenix-tools` | 76 passed |
+| `cargo test -p phoenix-cli` | 73 passed |
+| `cargo test -p phoenix-api` | 39 passed plus the integration suites |
 | `cargo build --workspace` | clean |
 
 The recipe crate's tests cover the template engine (substitution, filters, conditionals,

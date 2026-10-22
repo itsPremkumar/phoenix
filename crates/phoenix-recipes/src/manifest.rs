@@ -106,6 +106,13 @@ pub struct RecipeStep {
     /// The observable criteria that decide whether the step is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<String>,
+    /// The child recipe this step runs, by name.
+    ///
+    /// A step that names a child recipe runs *that recipe* rather than a prompt: the
+    /// child's plan executes in its own session, and the child's output is the step's
+    /// output. The name must be one of the recipe's `sub_recipes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_recipe: Option<String>,
     /// The step's priority, from -100 to 100.
     #[serde(default)]
     pub priority: Option<i64>,
@@ -315,6 +322,14 @@ pub enum SuccessCheck {
     /// Run a shell command; a non-zero exit status means the attempt failed.
     #[serde(alias = "shell")]
     Shell { command: String },
+    /// A file exists inside the workspace.
+    ///
+    /// This check needs no shell, so it works in a workspace where shell execution is
+    /// disabled — which is the usual case, and the case where "did the agent write the
+    /// report?" is the only thing a recipe needs to know.
+    FileExists { path: String },
+    /// A file inside the workspace contains a piece of text.
+    FileContains { path: String, text: String },
 }
 
 /// An extension (an MCP server) a recipe needs.

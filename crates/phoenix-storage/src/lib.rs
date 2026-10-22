@@ -16,6 +16,7 @@ pub mod operations;
 pub mod ownership;
 pub mod projects;
 pub mod queue;
+pub mod recipes;
 pub mod rsi;
 pub mod skills;
 pub mod store;
@@ -49,6 +50,7 @@ pub use projects::{
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
 pub use queue::QueuedMessage;
+pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
     SkillTierRow, SkillUsageRow,

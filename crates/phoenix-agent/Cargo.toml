@@ -31,6 +31,7 @@ tokio-util.workspace = true
 sha2.workspace = true
 hex.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 phoenix-execpolicy.workspace = true

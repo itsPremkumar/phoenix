@@ -212,19 +212,38 @@ fn normalize_node(
                 );
             }
             "oneOf" | "anyOf" => {
-                // A provider that accepts one branch gets the first one; the rest of the
-                // branches are dropped, and the report says so. The branch's contents
-                // replace the `oneOf` key rather than nesting inside it, because a
-                // single-branch `oneOf` is not what the provider understands.
+                // A provider that understands one branch gets the *union* of the branches,
+                // not the first one. Dropping the other branches would narrow the schema
+                // the author wrote: a `oneOf: [string, number]` would become a string
+                // only, and the model could no longer pass a number.
+                //
+                // The union is permissive: the branches' properties are merged, and a
+                // property that every branch requires stays required. A branch-specific
+                // requirement is dropped, because the merged schema accepts any branch.
                 let branches = value.as_array().cloned().unwrap_or_default();
                 if branches.is_empty() {
                     continue;
                 }
-                report.collapsed_branches += branches.len() - 1;
-                let branch =
-                    normalize_node(&branches[0], root, provider, report, budget, depth + 1);
-                if let Some(branch) = branch.as_object() {
-                    merge_into(&mut result, branch);
+                report.collapsed_branches += branches.len().saturating_sub(1);
+                let mut merged: Vec<Map<String, Value>> = Vec::new();
+                for branch in &branches {
+                    let normalized =
+                        normalize_node(branch, root, provider, report, budget, depth + 1);
+                    if let Some(object) = normalized.as_object() {
+                        merged.push(object.clone());
+                    }
+                }
+                if let Some(union) = merge_branches(&merged) {
+                    for (key, value) in union {
+                        // A branch's `type` is merged below; everything else is merged in.
+                        if key == "type" {
+                            continue;
+                        }
+                        result.entry(key).or_insert(value);
+                    }
+                    if let Some(kind) = union_type(&merged) {
+                        result.insert("type".into(), kind);
+                    }
                 }
             }
             "additionalProperties" => {
@@ -309,6 +328,91 @@ fn is_annotation(key: &str) -> bool {
             | "default"
             | "description"
     )
+}
+
+/// Merge the branches of a union into one permissive schema.
+///
+/// The result keeps every property any branch declares, and keeps a property required only
+/// when *every* branch requires it — a union accepts a value that satisfies any one of its
+/// branches, so a requirement that holds for one branch cannot be a requirement of the
+/// whole.
+fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>> {
+    if branches.is_empty() {
+        return None;
+    }
+    if branches.len() == 1 {
+        return Some(branches[0].clone());
+    }
+    let mut merged = Map::new();
+    let mut properties = Map::new();
+    for branch in branches {
+        if let Some(map) = branch.get("properties").and_then(Value::as_object) {
+            for (name, schema) in map {
+                properties
+                    .entry(name.clone())
+                    .or_insert_with(|| schema.clone());
+            }
+        }
+    }
+    if !properties.is_empty() {
+        merged.insert("properties".into(), Value::Object(properties));
+    }
+    // The intersection of the required sets.
+    let mut required: Option<Vec<String>> = None;
+    for branch in branches {
+        let names: Vec<String> = branch
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|name| name.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        required = Some(match required {
+            None => names,
+            Some(current) => current
+                .into_iter()
+                .filter(|name| names.contains(name))
+                .collect(),
+        });
+    }
+    if let Some(required) = required {
+        if !required.is_empty() {
+            merged.insert("required".into(), Value::Array(
+                required.into_iter().map(Value::String).collect(),
+            ));
+        }
+    }
+    // A description from any branch is worth keeping.
+    if let Some(description) = branches
+        .iter()
+        .find_map(|branch| branch.get("description").cloned())
+    {
+        merged.insert("description".into(), description);
+    }
+    Some(merged)
+}
+
+/// The type a union's branches agree on, if they agree.
+///
+/// When the branches disagree there is no single type, so the merged schema carries none
+/// and accepts whatever the branches accept.
+fn union_type(branches: &[Map<String, Value>]) -> Option<Value> {
+    let mut kind: Option<Value> = None;
+    for branch in branches {
+        let Some(candidate) = branch.get("type") else {
+            return None;
+        };
+        match &kind {
+            None => kind = Some(candidate.clone()),
+            Some(existing) if existing == candidate => {}
+            Some(_) => return None,
+        }
+    }
+    kind
 }
 
 /// Merge one schema object into another.
@@ -416,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn one_of_collapses_to_the_first_branch() {
+    fn one_of_merges_into_a_permissive_union() {
         let schema = json!({
             "type": "object",
             "properties": {
@@ -424,8 +528,40 @@ mod tests {
             }
         });
         let (normalized, report) = normalize(&schema, ProviderKind::OpenAiCompatible);
-        assert_eq!(normalized["properties"]["value"]["type"], "string");
+        let value = &normalized["properties"]["value"];
+        // The branches disagree about the type, so the merged schema carries none: the
+        // model can still pass either, which is what the author wrote.
+        assert!(value.get("type").is_none());
         assert_eq!(report.collapsed_branches, 1);
+    }
+
+    #[test]
+    fn a_union_keeps_the_type_the_branches_agree_on() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "value": {"oneOf": [{"type": "string"}, {"type": "string", "maxLength": 8}]}
+            }
+        });
+        let (normalized, _report) = normalize(&schema, ProviderKind::OpenAiCompatible);
+        assert_eq!(normalized["properties"]["value"]["type"], "string");
+    }
+
+    #[test]
+    fn a_union_keeps_every_branchs_properties() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "value": {"oneOf": [
+                    {"type": "object", "properties": {"a": {"type": "string"}}},
+                    {"type": "object", "properties": {"b": {"type": "number"}}}
+                ]}
+            }
+        });
+        let (normalized, _report) = normalize(&schema, ProviderKind::OpenAiCompatible);
+        let value = &normalized["properties"]["value"];
+        assert!(value["properties"]["a"].is_object());
+        assert!(value["properties"]["b"].is_object());
     }
 
     #[test]

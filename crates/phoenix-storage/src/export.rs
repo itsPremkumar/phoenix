@@ -31,6 +31,9 @@ pub const MAX_EXPORT_MESSAGES: usize = 5_000;
 /// The maximum size of one exported message, in bytes.
 pub const MAX_EXPORT_MESSAGE_BYTES: usize = 512 * 1024;
 
+/// The maximum number of runs one export may carry.
+pub const MAX_EXPORT_RUNS: usize = 1_000;
+
 /// The formats an export can take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,6 +93,9 @@ pub struct ThreadExport {
     pub updated_at: String,
     /// The messages, in order.
     pub messages: Vec<ExportedMessage>,
+    /// The runs the thread went through, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<ExportedRun>,
     /// Whether the export was truncated.
     #[serde(default)]
     pub truncated: bool,
@@ -126,6 +132,36 @@ pub struct ExportedToolCall {
     pub arguments: Value,
 }
 
+/// One run of the thread.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportedRun {
+    pub id: String,
+    /// The run this one was delegated from, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_run_id: Option<String>,
+    /// `started`, `completed`, `failed`, `cancelled` and so on.
+    pub state: String,
+    /// The model the run used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The tool rounds the run took.
+    pub steps: i64,
+    /// The tokens the run consumed.
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    /// The estimated cost, in micro-units.
+    pub cost_micros: i64,
+    /// Why the run failed, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The class of the failure, when the run was classified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_class: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+}
+
 /// Export a thread.
 pub async fn export_thread(
     store: &Store,
@@ -157,6 +193,14 @@ pub async fn build_export(store: &Store, thread_id: ThreadId) -> Result<ThreadEx
     let truncated = rows.len() > MAX_EXPORT_MESSAGES;
     let rows: Vec<MessageRow> = rows.into_iter().take(MAX_EXPORT_MESSAGES).collect();
     let messages = rows.iter().map(export_message).collect();
+    // The run lineage travels with the transcript: a reader can see which runs produced
+    // which turns, what they cost and how they ended.
+    let runs = store
+        .list_runs_for_thread(thread_id, MAX_EXPORT_RUNS)
+        .await?
+        .iter()
+        .map(export_run)
+        .collect();
     Ok(ThreadExport {
         version: export_version(),
         thread_id: thread.id.clone(),
@@ -165,8 +209,27 @@ pub async fn build_export(store: &Store, thread_id: ThreadId) -> Result<ThreadEx
         created_at: thread.created_at.clone(),
         updated_at: thread.updated_at.clone(),
         messages,
+        runs,
         truncated,
     })
+}
+
+/// Export one run.
+fn export_run(row: &crate::store::RunRow) -> ExportedRun {
+    ExportedRun {
+        id: row.id.clone(),
+        parent_run_id: row.parent_run_id.clone(),
+        state: row.state.clone(),
+        model: row.model.clone(),
+        steps: row.steps,
+        tokens_in: row.tokens_in,
+        tokens_out: row.tokens_out,
+        cost_micros: row.cost_micros,
+        error: row.error.clone(),
+        failure_class: row.failure_class.clone(),
+        created_at: row.created_at.clone(),
+        ended_at: row.ended_at.clone(),
+    }
 }
 
 /// Export one message.
@@ -279,6 +342,23 @@ pub fn render_markdown(export: &ThreadExport) -> String {
             out.push('\n');
         }
     }
+    if !export.runs.is_empty() {
+        out.push_str("## Runs\n\n");
+        out.push_str("| Run | State | Model | Steps | Tokens | Cost (µ$) |\n");
+        out.push_str("|---|---|---|---|---|---|\n");
+        for run in &export.runs {
+            out.push_str(&format!(
+                "| `{}` | {} | {} | {} | {} in / {} out | {} |\n",
+                run.id,
+                run.state,
+                run.model.as_deref().unwrap_or("-"),
+                run.steps,
+                run.tokens_in,
+                run.tokens_out,
+                run.cost_micros
+            ));
+        }
+    }
     out
 }
 
@@ -311,6 +391,22 @@ pub fn render_html(export: &ThreadExport) -> String {
         }
         body.push_str("</section>");
     }
+    if !export.runs.is_empty() {
+        body.push_str("<section class=\"runs\"><h2>Runs</h2><table><tr><th>Run</th><th>State</th><th>Model</th><th>Steps</th><th>Tokens</th><th>Cost (µ$)</th></tr>");
+        for run in &export.runs {
+            body.push_str(&format!(
+                "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{} / {}</td><td>{}</td></tr>",
+                escape_html(&run.id),
+                escape_html(&run.state),
+                escape_html(run.model.as_deref().unwrap_or("-")),
+                run.steps,
+                run.tokens_in,
+                run.tokens_out,
+                run.cost_micros
+            ));
+        }
+        body.push_str("</table></section>");
+    }
     format!(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
 <title>{title}</title><style>\
@@ -325,6 +421,8 @@ h1{{margin:0 0 .25rem;font-size:1.6rem}}\
 .message h2{{margin:0 0 .5rem;font-size:.85rem;text-transform:uppercase;letter-spacing:.04em;color:#666}}\
 pre{{white-space:pre-wrap;word-wrap:break-word;margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9rem}}\
 .tool{{color:#555;font-size:.85rem;margin:.5rem 0 0}}\
+.runs table{{border-collapse:collapse;width:100%;font-size:.85rem}}\
+.runs th,.runs td{{border-bottom:1px solid #e5e5e5;padding:.35rem .5rem;text-align:left}}\
 </style></head><body>{body}</body></html>\n",
         title = title,
         body = body
@@ -447,6 +545,20 @@ mod tests {
                     created_at: "2026-01-01T00:00:02Z".into(),
                 },
             ],
+            runs: vec![ExportedRun {
+                id: "run_1".into(),
+                parent_run_id: None,
+                state: "completed".into(),
+                model: Some("test-model".into()),
+                steps: 3,
+                tokens_in: 120,
+                tokens_out: 45,
+                cost_micros: 17,
+                error: None,
+                failure_class: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                ended_at: Some("2026-01-01T00:00:05Z".into()),
+            }],
             truncated: false,
         }
     }
@@ -484,6 +596,28 @@ mod tests {
         let back = parse_export(&json).expect("parses");
         assert_eq!(back.messages.len(), 2);
         assert_eq!(back.messages[1].tool_calls[0].name, "fs_read");
+    }
+
+    #[test]
+    fn the_run_lineage_is_in_the_export() {
+        let json = serde_json::to_string(&export()).expect("serializes");
+        let back = parse_export(&json).expect("parses");
+        assert_eq!(back.runs.len(), 1);
+        assert_eq!(back.runs[0].id, "run_1");
+        assert_eq!(back.runs[0].tokens_in, 120);
+    }
+
+    #[test]
+    fn the_markdown_export_lists_the_runs() {
+        let markdown = render_markdown(&export());
+        assert!(markdown.contains("## Runs"));
+        assert!(markdown.contains("run_1"));
+    }
+
+    #[test]
+    fn the_html_export_lists_the_runs() {
+        let html = render_html(&export());
+        assert!(html.contains("run_1"));
     }
 
     #[test]

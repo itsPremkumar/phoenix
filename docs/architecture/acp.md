@@ -35,6 +35,7 @@ sender.
 | `session/set_mode` | client → agent | Set the session's mode. |
 | `session/update` | agent → client | Streamed progress. |
 | `session/request_permission` | agent → client | Ask for a decision. |
+| `elicitation/create` | agent → client | Ask the client to fill something in. |
 | `fs/read_text_file` | client → agent | Read a file. |
 | `fs/write_text_file` | client → agent | Write a file. |
 
@@ -136,6 +137,32 @@ The four option kinds are fixed. The answer resolves the round-trip and the run
 continues; a client that never answers leaves the call parked, exactly as it would in the
 browser surface.
 
+### `elicitation/create`
+
+Elicitation is how an agent asks the client to *fill something in*, as opposed to a
+permission request, which asks the client to *allow* something.
+
+```jsonc
+// request
+{"mode": {"mode": "form", "scope": {"kind": "session", "sessionId": "thr_..."}},
+ "message": "Which environment should this deploy to?",
+ "schema": {"type": "object", "properties": {"env": {"type": "string"}}}}
+
+// response
+{"action": "accept", "content": {"env": "staging"}}
+// or {"action": "decline"}  or  {"action": "cancel"}
+```
+
+The answer's *shape* says which request it answers: a permission answer has an `outcome`,
+and an elicitation answer has an `action`. Phoenix's agent does not yet originate an
+elicitation, but the protocol round-trip is implemented and exercised.
+
+### `fs/read_text_file` and `fs/write_text_file`
+
+These go through the **same path jail** as the `fs_read` and `fs_write` tools, so an
+editor can only reach the configured workspace roots. A path outside them is refused, and
+a read-only workspace refuses the write.
+
 ## The design
 
 The protocol is separated from the work. The seam is the `AcpBackend` trait:
@@ -169,6 +196,6 @@ where the data is.
 * **It does not implement the terminal methods.** `terminal/create` and its siblings
   answer with a named error rather than a silent failure. Phoenix's own terminal is
   `exec_command`/`write_stdin`, which the tool layer exposes to the model.
-* **It does not implement elicitation.** `elicitation/create` answers with a named error.
 * **It does not bypass the policy.** A turn that runs over ACP runs through the same tool
-  registry, the same approvals and the same sandbox as a turn in the browser.
+  registry, the same approvals and the same sandbox as a turn in the browser, and the
+  client-driven file methods go through the same path jail.

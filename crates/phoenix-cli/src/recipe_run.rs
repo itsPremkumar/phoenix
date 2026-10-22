@@ -16,9 +16,10 @@ use crate::exec::open_store;
 /// Run a recipe.
 pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>) -> Result<()> {
     let values = crate::recipe::parse_params(params)?;
-    let recipe = phoenix_recipes::load_recipe(name, &values, None)
+    // The plan carries the recipe's directory, so a sub-recipe's path and an
+    // `{% include %}` resolve against the recipe's own directory.
+    let plan = phoenix_recipes::loader::load_recipe_plan(name, &values)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let plan = RecipePlan::from_recipe(&recipe).map_err(|error| anyhow::anyhow!("{error}"))?;
 
     let config = Config::load().unwrap_or_default();
     let (store, _ephemeral) = open_store(&config, false)?;
@@ -26,13 +27,83 @@ pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>
     let agent = build_agent(&config, store.clone()).await?;
     let runner = RecipeRunner::new(agent);
 
-    let outcome = runner.run(thread_id, &plan).await?;
+    let outcome = runner.run_durable(thread_id, &plan, name).await?;
 
+    report(&outcome, json);
+    if outcome.succeeded {
+        Ok(())
+    } else {
+        std::process::exit(1);
+    }
+}
+
+/// Resume an interrupted recipe run.
+///
+/// The run's durable record says which steps finished, so the resume starts at the first
+/// step that has not — and a step that failed continues from the attempt it reached, so a
+/// resume cannot turn a bounded retry policy into an unbounded one.
+pub async fn resume(run_id: &str, json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _ephemeral) = open_store(&config, false)?;
+    let agent = build_agent(&config, store.clone()).await?;
+    let runner = RecipeRunner::new(agent);
+    let outcome = runner.resume(run_id).await?;
+    report(&outcome, json);
+    if outcome.succeeded {
+        Ok(())
+    } else {
+        std::process::exit(1);
+    }
+}
+
+/// List the recorded recipe runs.
+pub async fn runs(thread: Option<&str>, json: bool) -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    let (store, _ephemeral) = open_store(&config, false)?;
+    let rows = match thread {
+        Some(thread) => store.list_recipe_runs_for_thread(thread, 100).await?,
+        None => store.list_resumable_recipe_runs(100).await?,
+    };
+    if json {
+        let payload: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "id": row.id,
+                    "recipe": row.recipe_name,
+                    "thread_id": row.thread_id,
+                    "state": row.state,
+                    "steps": row.step_states().len(),
+                    "created_at": row.created_at,
+                    "ended_at": row.ended_at,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("no recipe runs were recorded.");
+        return Ok(());
+    }
+    println!("{:<40} {:<24} {:<12} {}", "ID", "RECIPE", "STATE", "THREAD");
+    for row in rows {
+        println!(
+            "{:<40} {:<24} {:<12} {}",
+            row.id, row.recipe_name, row.state, row.thread_id
+        );
+    }
+    Ok(())
+}
+
+/// Print a run's outcome.
+fn report(outcome: &phoenix_agent::RecipeRunOutcome, json: bool) {
     if json {
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
-                "thread_id": thread_id.to_string(),
+                "thread_id": outcome.thread_id.to_string(),
+                "run_id": outcome.run_id,
                 "succeeded": outcome.succeeded,
                 "output": outcome.output,
                 "error": outcome.error,
@@ -47,30 +118,25 @@ pub async fn run(name: &str, params: &[String], json: bool, thread: Option<&str>
                         "output": step.output,
                     }))
                     .collect::<Vec<_>>(),
-            }))?
+            }))
+            .unwrap_or_default()
         );
-    } else {
-        for step in &outcome.steps {
-            let state = if step.succeeded { "ok" } else { "failed" };
-            println!(
-                "[{state}] {} ({} attempt{})",
-                step.id,
-                step.attempts,
-                if step.attempts == 1 { "" } else { "s" }
-            );
-            if let Some(error) = &step.error {
-                println!("    {error}");
-            }
-        }
-        if let Some(output) = &outcome.output {
-            println!("\n{output}");
+        return;
+    }
+    for step in &outcome.steps {
+        let state = if step.succeeded { "ok" } else { "failed" };
+        println!(
+            "[{state}] {} ({} attempt{})",
+            step.id,
+            step.attempts,
+            if step.attempts == 1 { "" } else { "s" }
+        );
+        if let Some(error) = &step.error {
+            println!("    {error}");
         }
     }
-
-    if outcome.succeeded {
-        Ok(())
-    } else {
-        std::process::exit(1);
+    if let Some(output) = &outcome.output {
+        println!("\n{output}");
     }
 }
 

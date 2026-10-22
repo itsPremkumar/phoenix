@@ -361,6 +361,42 @@ pub fn load_recipe_verbatim(name: &str) -> Result<(Recipe, RecipeFile), RecipeEr
     Ok((recipe, file))
 }
 
+/// Load a recipe and compile it into a plan.
+///
+/// The plan carries the directory the recipe came from, so a sub-recipe's path and an
+/// `{% include %}` resolve against the recipe's own directory rather than the process's
+/// working directory.
+pub fn load_recipe_plan(
+    name: &str,
+    supplied: &[(String, String)],
+) -> Result<crate::plan::RecipePlan, RecipeError> {
+    let path = find_recipe_file(name)?;
+    let file = read_recipe_file(&path)?;
+    let recipe = crate::params::build_recipe(&file.content, Some(&file.parent_dir), supplied, None)?;
+    crate::plan::RecipePlan::from_recipe_in(&recipe, Some(file.parent_dir))
+}
+
+/// Load a recipe that another recipe names, by its path.
+///
+/// The path is relative to the *parent* recipe's directory, and the child's own directory
+/// becomes the child's base directory.
+pub fn load_sub_recipe(
+    parent_dir: &std::path::Path,
+    path: &str,
+    values: &[(String, String)],
+) -> Result<crate::plan::RecipePlan, RecipeError> {
+    let candidate = std::path::Path::new(path);
+    let resolved = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        parent_dir.join(candidate)
+    };
+    let file = read_recipe_file(&resolved)?;
+    let recipe =
+        crate::params::build_recipe(&file.content, Some(&file.parent_dir), values, None)?;
+    crate::plan::RecipePlan::from_recipe_in(&recipe, Some(file.parent_dir))
+}
+
 /// The values a caller must supply for a recipe, as a map.
 pub fn parameter_defaults(recipe: &Recipe) -> BTreeMap<String, String> {
     recipe

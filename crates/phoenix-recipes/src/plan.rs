@@ -28,7 +28,7 @@ pub const MAX_PLAN_STEPS: usize = 64;
 pub const MAX_PLAN_EDGES: usize = 512;
 
 /// One step of a compiled plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PlanStep {
     /// The step's identifier, unique within the plan.
     pub id: String,
@@ -42,12 +42,14 @@ pub struct PlanStep {
     pub depends_on: Vec<String>,
     /// The observable criteria that decide whether the step is done.
     pub acceptance: Option<String>,
+    /// The child recipe this step runs, by name.
+    pub sub_recipe: Option<String>,
     /// The step's priority, from -100 to 100.
     pub priority: i64,
 }
 
 /// The model settings a plan runs under.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlanSettings {
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -56,7 +58,7 @@ pub struct PlanSettings {
 }
 
 /// A compiled, executable plan.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RecipePlan {
     /// A one-line summary of what the plan does.
     pub summary: String,
@@ -76,11 +78,27 @@ pub struct RecipePlan {
     pub response: Option<RecipeResponse>,
     /// The child recipes the plan composes.
     pub sub_recipes: Vec<SubRecipe>,
+    /// The directory the recipe was loaded from.
+    ///
+    /// A sub-recipe's path is relative to this directory, and an `{% include %}` is
+    /// sandboxed to it. It is `None` for a recipe that was built in memory.
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 impl RecipePlan {
     /// Compile a recipe into a plan.
     pub fn from_recipe(recipe: &Recipe) -> Result<Self, crate::RecipeError> {
+        Self::from_recipe_in(recipe, None)
+    }
+
+    /// Compile a recipe into a plan, remembering where it came from.
+    ///
+    /// The base directory is what a sub-recipe's path and an `{% include %}` resolve
+    /// against, so a plan loaded from disk carries it and a plan built in memory does not.
+    pub fn from_recipe_in(
+        recipe: &Recipe,
+        base_dir: Option<std::path::PathBuf>,
+    ) -> Result<Self, crate::RecipeError> {
         let mut steps = match &recipe.steps {
             Some(steps) if !steps.is_empty() => steps
                 .iter()
@@ -94,6 +112,7 @@ impl RecipePlan {
                     role: step.role.clone(),
                     depends_on: step.depends_on.clone().unwrap_or_default(),
                     acceptance: step.acceptance.clone(),
+                    sub_recipe: step.sub_recipe.clone(),
                     priority: step.priority.unwrap_or(0),
                 })
                 .collect::<Vec<_>>(),
@@ -109,6 +128,7 @@ impl RecipePlan {
                 role: None,
                 depends_on: Vec::new(),
                 acceptance: None,
+                sub_recipe: None,
                 priority: 0,
             });
         }
@@ -133,7 +153,13 @@ impl RecipePlan {
             retry: recipe.retry.clone(),
             response: recipe.response.clone(),
             sub_recipes: recipe.sub_recipes.clone().unwrap_or_default(),
+            base_dir,
         })
+    }
+
+    /// The child recipe a name refers to.
+    pub fn sub_recipe(&self, name: &str) -> Option<&SubRecipe> {
+        self.sub_recipes.iter().find(|sub| sub.name == name)
     }
 
     /// The steps that can run right now, given the finished steps.
@@ -258,6 +284,7 @@ fn steps_from_instructions(recipe: &Recipe) -> Vec<PlanStep> {
                 role: None,
                 depends_on: Vec::new(),
                 acceptance: None,
+                sub_recipe: None,
                 priority: 0,
             });
         }

@@ -12,12 +12,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::error::{code, AcpError};
 use crate::protocol::{
-    method, ContentBlock, Implementation, InitializeRequest, InitializeResponse, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PromptRequest, PromptResponse, ReadTextFileRequest,
-    RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption,
-    SessionConfigOptionChoice, SessionInfo, SessionListResponse, SessionMode, SessionModes,
-    SessionRequest, SessionResponse, StopReason, ToolCall, ToolCallStatus, ToolCallUpdate,
-    ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION,
+    method, ContentBlock, ElicitationOutcome, Implementation, InitializeRequest, InitializeResponse,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PromptRequest, PromptResponse,
+    ReadTextFileRequest, RequestPermissionRequest, RequestPermissionResponse, ServerAnswer,
+    SessionConfigOption, SessionConfigOptionChoice, SessionInfo, SessionListResponse, SessionMode,
+    SessionModes, SessionRequest, SessionResponse, StopReason, ToolCall, ToolCallStatus,
+    ToolCallUpdate, ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION,
 };
 use crate::rpc::{Outbound, Request, ResponseError};
 
@@ -48,6 +48,13 @@ pub enum AcpEvent {
     Permission {
         request: RequestPermissionRequest,
         respond: oneshot::Sender<crate::protocol::PermissionOutcome>,
+    },
+    /// The agent needs the client to fill something in.
+    ///
+    /// The `respond` channel carries the client's answer back to whoever is waiting.
+    Elicitation {
+        request: crate::protocol::ElicitationRequest,
+        respond: oneshot::Sender<crate::protocol::ElicitationOutcome>,
     },
     /// The context window's usage changed.
     Usage {
@@ -117,8 +124,11 @@ pub trait AcpBackend: Send + Sync + 'static {
 /// The state every connection of one agent shares.
 struct ServerState<B: AcpBackend> {
     backend: Arc<B>,
-    /// The pending permission round-trips, keyed by request id.
-    pending: std::sync::Mutex<HashMap<i64, oneshot::Sender<crate::protocol::PermissionOutcome>>>,
+    /// The pending server-initiated requests, keyed by request id.
+    ///
+    /// A permission request and an elicitation are both round-trips the client answers,
+    /// so they share one table: the id is what the client's answer carries back.
+    pending: std::sync::Mutex<HashMap<i64, oneshot::Sender<ServerAnswer>>>,
     next_request_id: std::sync::atomic::AtomicI64,
     client_capabilities: std::sync::Mutex<crate::protocol::ClientCapabilities>,
 }
@@ -200,15 +210,46 @@ impl<B: AcpBackend> AcpServer<B> {
 
     /// Handle a client's answer to a server-initiated request.
     pub fn handle_response(&self, id: i64, result: Option<Value>, error: Option<ResponseError>) {
-        let outcome = match result {
-            Some(value) => serde_json::from_value(value).unwrap_or(PermissionOutcome::Cancelled),
-            None => {
-                // An error response means the client refused; that is a cancellation.
-                let _ = error;
-                PermissionOutcome::Cancelled
+        // The answer's *shape* says which request it answers: a permission answer has an
+        // `outcome`, and an elicitation answer has an `action`.
+        if let Some(value) = result.as_ref() {
+            if value.get("outcome").is_some() {
+                let outcome =
+                    serde_json::from_value(value.clone()).unwrap_or(PermissionOutcome::Cancelled);
+                self.resolve(id, ServerAnswer::Permission(outcome));
+                return;
             }
-        };
-        self.resolve_permission(id, crate::protocol::RequestPermissionResponse { outcome });
+            if value.get("action").is_some() {
+                let action = value
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("cancel");
+                let content = value.get("content").cloned();
+                let outcome = match action {
+                    "accept" => ElicitationOutcome::Accepted(content.unwrap_or(Value::Null)),
+                    "decline" => ElicitationOutcome::Declined,
+                    _ => ElicitationOutcome::Cancelled,
+                };
+                self.resolve(id, ServerAnswer::Elicitation(outcome));
+                return;
+            }
+        }
+        // An error response means the client refused; that is a cancellation.
+        let _ = error;
+        self.resolve(id, ServerAnswer::Permission(PermissionOutcome::Cancelled));
+    }
+
+    /// Resolve a pending server-initiated request.
+    fn resolve(&self, id: i64, answer: ServerAnswer) {
+        let sender = self
+            .state
+            .pending
+            .lock()
+            .expect("the lock is not poisoned")
+            .remove(&id);
+        if let Some(sender) = sender {
+            let _ = sender.send(answer);
+        }
     }
 
     /// Route one method.
@@ -331,7 +372,7 @@ impl<B: AcpBackend> AcpServer<B> {
             )),
             method::ELICITATION_CREATE => Err(AcpError::new(
                 code::INVALID_PARAMS,
-                "elicitation is not supported by this agent",
+                "elicitation is sent by the agent, not requested by the client",
             )),
             other => Err(AcpError::method_not_found(other)),
         }
@@ -424,6 +465,18 @@ impl<B: AcpBackend> AcpServer<B> {
                         }
                     }
                 }
+                AcpEvent::Elicitation { request, respond } => {
+                    // The client fills the form in; the answer goes back to whoever waits.
+                    match self.request_elicitation(request).await {
+                        Ok(outcome) => {
+                            let _ = respond.send(outcome);
+                        }
+                        Err(error) => {
+                            let _ = respond.send(crate::protocol::ElicitationOutcome::Cancelled);
+                            failure = Some(error.message);
+                        }
+                    }
+                }
                 AcpEvent::Completed {
                     stop_reason: reason,
                     usage: reported,
@@ -460,10 +513,7 @@ impl<B: AcpBackend> AcpServer<B> {
         &self,
         request: RequestPermissionRequest,
     ) -> Result<crate::protocol::PermissionOutcome, AcpError> {
-        let id = self
-            .state
-            .next_request_id
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let id = self.next_id();
         let (tx, rx) = oneshot::channel();
         self.state
             .pending
@@ -479,23 +529,55 @@ impl<B: AcpBackend> AcpServer<B> {
                 params,
             ))
             .map_err(|_| AcpError::internal("the client is gone"))?;
-        let outcome = rx
+        match rx
             .await
-            .map_err(|_| AcpError::internal("the client did not answer the permission request"))?;
-        Ok(outcome)
+            .map_err(|_| AcpError::internal("the client did not answer the permission request"))?
+        {
+            ServerAnswer::Permission(outcome) => Ok(outcome),
+            ServerAnswer::Elicitation(_) => Ok(PermissionOutcome::Cancelled),
+        }
+    }
+
+    /// Ask the client to fill something in and wait for its answer.
+    async fn request_elicitation(
+        &self,
+        request: crate::protocol::ElicitationRequest,
+    ) -> Result<crate::protocol::ElicitationOutcome, AcpError> {
+        let id = self.next_id();
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .pending
+            .lock()
+            .expect("the lock is not poisoned")
+            .insert(id, tx);
+        let params = serde_json::to_value(&request)
+            .map_err(|error| AcpError::internal(error.to_string()))?;
+        self.outbound
+            .send(Outbound::request(
+                json!(id),
+                method::ELICITATION_CREATE,
+                params,
+            ))
+            .map_err(|_| AcpError::internal("the client is gone"))?;
+        match rx
+            .await
+            .map_err(|_| AcpError::internal("the client did not answer the elicitation"))?
+        {
+            ServerAnswer::Elicitation(outcome) => Ok(outcome),
+            ServerAnswer::Permission(_) => Ok(crate::protocol::ElicitationOutcome::Cancelled),
+        }
+    }
+
+    /// The next request id.
+    fn next_id(&self) -> i64 {
+        self.state
+            .next_request_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Resolve a pending permission request from the client.
     pub fn resolve_permission(&self, id: i64, response: RequestPermissionResponse) {
-        let sender = self
-            .state
-            .pending
-            .lock()
-            .expect("the lock is not poisoned")
-            .remove(&id);
-        if let Some(sender) = sender {
-            let _ = sender.send(response.outcome);
-        }
+        self.resolve(id, ServerAnswer::Permission(response.outcome));
     }
 }
 
@@ -861,5 +943,73 @@ mod tests {
                 option_id: "allow_once".into()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn an_elicitation_reaches_the_client_and_comes_back() {
+        let (server, mut rx) = server();
+        let server = Arc::new(server);
+        let request = crate::protocol::ElicitationRequest {
+            mode: crate::protocol::ElicitationMode {
+                mode: "form".into(),
+                scope: crate::protocol::ElicitationScope {
+                    kind: "session".into(),
+                    session_id: Some("s1".into()),
+                },
+            },
+            message: "Which environment?".into(),
+            schema: serde_json::json!({"type": "object"}),
+        };
+        let resolver = server.clone();
+        let handle = tokio::spawn(async move { resolver.request_elicitation(request).await });
+        let message = rx.recv().await.expect("a request");
+        let Outbound::Request { id, method: name, params } = message else {
+            panic!("expected a request");
+        };
+        assert_eq!(name, method::ELICITATION_CREATE);
+        assert_eq!(params["message"], "Which environment?");
+        let id = id.as_i64().expect("an id");
+        server.handle_response(
+            id,
+            Some(serde_json::json!({"action": "accept", "content": {"env": "staging"}})),
+            None,
+        );
+        let outcome = handle.await.expect("joins").expect("an outcome");
+        assert_eq!(
+            outcome,
+            crate::protocol::ElicitationOutcome::Accepted(
+                serde_json::json!({"env": "staging"})
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_declined_elicitation_is_recorded() {
+        let (server, mut rx) = server();
+        let server = Arc::new(server);
+        let request = crate::protocol::ElicitationRequest {
+            mode: crate::protocol::ElicitationMode {
+                mode: "form".into(),
+                scope: crate::protocol::ElicitationScope {
+                    kind: "session".into(),
+                    session_id: Some("s1".into()),
+                },
+            },
+            message: "Which environment?".into(),
+            schema: serde_json::json!({"type": "object"}),
+        };
+        let resolver = server.clone();
+        let handle = tokio::spawn(async move { resolver.request_elicitation(request).await });
+        let message = rx.recv().await.expect("a request");
+        let Outbound::Request { id, .. } = message else {
+            panic!("expected a request");
+        };
+        server.handle_response(
+            id.as_i64().expect("an id"),
+            Some(serde_json::json!({"action": "decline"})),
+            None,
+        );
+        let outcome = handle.await.expect("joins").expect("an outcome");
+        assert_eq!(outcome, crate::protocol::ElicitationOutcome::Declined);
     }
 }

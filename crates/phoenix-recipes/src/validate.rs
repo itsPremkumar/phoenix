@@ -109,7 +109,15 @@ fn validate_prompt_or_instructions(recipe: &Recipe, report: &mut ValidationRepor
         .as_deref()
         .map(|text| !text.trim().is_empty())
         .unwrap_or(false);
-    if !has_instructions && !has_prompt {
+    // A recipe that declares its own steps says what to do in those steps, so it does not
+    // also need a top-level prompt. A recipe with no steps does, because otherwise the
+    // agent would have nothing to do.
+    let has_steps = recipe
+        .steps
+        .as_ref()
+        .map(|steps| !steps.is_empty())
+        .unwrap_or(false);
+    if !has_instructions && !has_prompt && !has_steps {
         report.error("a recipe must specify at least one of `instructions` or `prompt`");
     }
 }
@@ -122,9 +130,25 @@ fn validate_retry(recipe: &Recipe, report: &mut ValidationReport) {
         report.error(format!("invalid retry configuration: {error}"));
     }
     for check in &retry.checks {
-        let crate::manifest::SuccessCheck::Shell { command } = check;
-        if command.trim().is_empty() {
-            report.error("a retry check's shell command cannot be empty");
+        match check {
+            crate::manifest::SuccessCheck::Shell { command } => {
+                if command.trim().is_empty() {
+                    report.error("a retry check's shell command cannot be empty");
+                }
+            }
+            crate::manifest::SuccessCheck::FileExists { path } => {
+                if path.trim().is_empty() {
+                    report.error("a retry check's file path cannot be empty");
+                }
+            }
+            crate::manifest::SuccessCheck::FileContains { path, text } => {
+                if path.trim().is_empty() {
+                    report.error("a retry check's file path cannot be empty");
+                }
+                if text.is_empty() {
+                    report.error("a retry check's text cannot be empty");
+                }
+            }
         }
     }
 }
@@ -284,6 +308,22 @@ fn validate_template_variables(recipe: &Recipe, report: &mut ValidationReport) {
             }
         }
     }
+    // A parameter may also be used only to hand a value to a child recipe, so the
+    // sub-recipes' values count as references too.
+    for sub in recipe.sub_recipes.as_deref().unwrap_or(&[]) {
+        for value in sub.values.as_ref().map(|values| values.values()).unwrap_or_default() {
+            match template::referenced_variables(value) {
+                Ok(names) => referenced.extend(names),
+                Err(error) => {
+                    report.error(format!(
+                        "the sub-recipe `{}` has a value that could not be parsed: {error}",
+                        sub.name
+                    ));
+                    return;
+                }
+            }
+        }
+    }
     // The built-in directory parameter is always available.
     let missing: Vec<&String> = referenced
         .iter()
@@ -354,6 +394,21 @@ fn validate_collections(recipe: &Recipe, report: &mut ValidationReport) {
             }
             if sub.path.trim().is_empty() {
                 report.error(format!("the sub-recipe `{}` needs a `path`", sub.name));
+            }
+        }
+        // A step that names a child recipe must name one the recipe declares. A typo here
+        // would otherwise surface as a missing file at run time, halfway through a workflow.
+        if let Some(steps) = &recipe.steps {
+            for step in steps {
+                let Some(name) = &step.sub_recipe else {
+                    continue;
+                };
+                if !seen.contains(name.as_str()) {
+                    report.error(format!(
+                        "the step `{}` runs the sub-recipe `{name}`, which the recipe does not declare",
+                        step.id
+                    ));
+                }
             }
         }
     }
@@ -484,6 +539,33 @@ mod tests {
         .expect("parses");
         let report = validate_recipe(&recipe);
         assert!(report.error_text().contains("reserved"));
+    }
+
+    #[test]
+    fn a_recipe_with_explicit_steps_needs_no_prompt() {
+        let recipe = Recipe::from_content(&recipe_yaml(
+            "steps:\n  - id: gather\n    prompt: collect the evidence\n",
+        ))
+        .expect("parses");
+        let report = validate_recipe(&recipe);
+        assert!(report.is_valid(), "{}", report.error_text());
+    }
+
+    #[test]
+    fn a_recipe_with_no_steps_and_no_prompt_is_refused() {
+        let recipe = Recipe::from_content("title: T\ndescription: D\n").expect("parses");
+        let report = validate_recipe(&recipe);
+        assert!(report.error_text().contains("`instructions` or `prompt`"));
+    }
+
+    #[test]
+    fn a_parameter_used_only_by_a_sub_recipe_counts_as_used() {
+        let recipe = Recipe::from_content(&recipe_yaml(
+            "steps:\n  - id: gather\n    sub_recipe: child\nsub_recipes:\n  - name: child\n    path: ./child.yaml\n    values:\n      topic: \"{{ topic }}\"\nparameters:\n  - key: topic\n    input_type: string\n    requirement: required\n    description: the topic\n",
+        ))
+        .expect("parses");
+        let report = validate_recipe(&recipe);
+        assert!(report.is_valid(), "{}", report.error_text());
     }
 
     #[test]

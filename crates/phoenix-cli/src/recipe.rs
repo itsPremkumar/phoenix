@@ -24,6 +24,10 @@ pub async fn run(args: RecipeArgs) -> Result<()> {
             json,
             thread,
         } => crate::recipe_run::run(&name, &params, json, thread.as_deref()).await,
+        RecipeSubcommand::Resume { run_id, json } => {
+            crate::recipe_run::resume(&run_id, json).await
+        }
+        RecipeSubcommand::Runs { thread, json } => crate::recipe_run::runs(thread.as_deref(), json).await,
         RecipeSubcommand::Create {
             title,
             description,
@@ -139,8 +143,9 @@ fn render(name: &str, params: &[String], json: bool) -> Result<()> {
 
 /// Compile a recipe into its plan.
 fn plan(name: &str, params: &[String], json: bool) -> Result<()> {
-    let recipe = resolve(name, params)?;
-    let plan = RecipePlan::from_recipe(&recipe).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let values = parse_params(params)?;
+    let plan = phoenix_recipes::loader::load_recipe_plan(name, &values)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
     if json {
         println!("{}", serde_json::to_string_pretty(&plan.to_plan_json())?);
         return Ok(());
