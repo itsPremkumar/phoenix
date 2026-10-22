@@ -6,11 +6,11 @@
 //!
 //! # What is here
 //!
-//! * [`cron`] — a self-contained cron parser with Vixie `OR` day semantics and croner-style
+//! * [`cron`] â€” a self-contained cron parser with Vixie `OR` day semantics and croner-style
 //!   `+` `AND` semantics.
-//! * [`schedule`] — the three time-based schedule kinds: `at`, `every` and `cron`.
-//! * [`job`] — the job, payload, session target, delivery mode and runtime state.
-//! * [`service`] — the decision layer: arming, claiming, running, backoff and auto-disable.
+//! * [`schedule`] â€” the three time-based schedule kinds: `at`, `every` and `cron`.
+//! * [`job`] â€” the job, payload, session target, delivery mode and runtime state.
+//! * [`service`] â€” the decision layer: arming, claiming, running, backoff and auto-disable.
 //!
 //! # What is deliberately not here
 //!
@@ -32,19 +32,27 @@
 
 pub mod cron;
 pub mod job;
+pub mod outcome;
 pub mod schedule;
 pub mod service;
+pub mod spec;
 
 pub use cron::{CronError, CronExpr};
 pub use job::{
-    AutomationJob, AutomationRun, AutomationState, AutoDisableReason, DeliveryMode, PacingBounds,
+    AutoDisableReason, AutomationJob, AutomationRun, AutomationState, DeliveryMode, PacingBounds,
     Payload, RunStatus, SessionTarget,
 };
+pub use outcome::{decide_delivery, DeliveryDecision, DeliveryDisposition, StructuredOutcome};
 pub use schedule::{Schedule, ScheduleError};
 pub use service::{
     local_endpoints, probe_local_endpoint, AutomationError, AutomationExecutor, AutomationService,
     CreateAutomation, ExecutionOutcome, LocalEndpoint, Preflight, MAX_CONSECUTIVE_RUN_FAILURES,
     MAX_CONSECUTIVE_SCHEDULE_ERRORS, PREFLIGHT_CACHE_SECONDS,
+};
+pub use spec::{
+    ExecutionSpec, SpecError, TurnExecutionPolicy, MAX_ALLOWED_CAPABILITIES, MAX_GOAL_BYTES,
+    MAX_NO_RESULT_TEXT_BYTES, MAX_OUTPUT_INSTRUCTIONS_BYTES, MAX_REQUIRED_SKILLS,
+    MAX_SUCCESS_CRITERIA, MAX_SUCCESS_CRITERIA_BYTES, SPEC_VERSION,
 };
 
 tokio::task_local! {
@@ -69,5 +77,8 @@ where
 
 /// The automation whose turn is currently running.
 pub fn current_automation() -> Option<String> {
-    CURRENT_AUTOMATION.try_with(|value| value.clone()).ok().flatten()
+    CURRENT_AUTOMATION
+        .try_with(|value| value.clone())
+        .ok()
+        .flatten()
 }

@@ -31,6 +31,25 @@ use tokio::sync::mpsc;
 
 use crate::exec::open_store;
 
+/// The ACP startup configuration, printed by `phoenix acp --print-startup-config`.
+///
+/// An editor that wants to spawn Phoenix reads this to learn the protocol version, the
+/// methods Phoenix answers and the model and database it will use.
+pub fn startup_config() -> Result<()> {
+    let config = Config::load().unwrap_or_default();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "name": phoenix_acp::AGENT_NAME,
+            "protocolVersion": phoenix_acp::PROTOCOL_VERSION,
+            "methods": phoenix_acp::SUPPORTED_METHODS,
+            "defaultModel": config.default_model,
+            "database": config.database.url,
+        }))?
+    );
+    Ok(())
+}
+
 /// Run the ACP server over stdio.
 pub async fn run() -> Result<()> {
     let config = Config::load().unwrap_or_default();

@@ -134,6 +134,7 @@ impl Client {
             enabled: true,
             kind: ProviderKind::OpenAiCompatible,
             wire_api: phoenix_config::WireApi::ChatCompletions,
+            profile: None,
             base_url: "http://127.0.0.1:1/mock".into(),
             api_key: phoenix_security::secret::Secret::new("test"),
             timeout_ms: 1_000,

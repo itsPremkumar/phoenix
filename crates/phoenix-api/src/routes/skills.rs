@@ -178,6 +178,9 @@ async fn list_skills(State(state): State<AppState>) -> Response {
             "usage": count,
             "source": format!("{:?}", skill.source),
             "installed": installed.iter().any(|row| row.name == skill.name),
+            // The contract's name for the same fact: a skill is enabled when
+            // it is installed and can be used.
+            "enabled": installed.iter().any(|row| row.name == skill.name),
         }));
     }
     // An installed skill that is not on disk is still listed: it is installed but missing.
@@ -196,6 +199,7 @@ async fn list_skills(State(state): State<AppState>) -> Response {
                 "usage": 0,
                 "source": "installed",
                 "installed": true,
+                "enabled": true,
                 "missing": true,
             }));
         }
@@ -287,10 +291,19 @@ async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> 
     // promotes the skills that have been used. The catalogue is the union of the skills on disk
     // and the installed records, so a skill that was installed but is not on disk is curated
     // too.
+    //
+    // A *bundled* skill is excluded. It ships with Phoenix, so it is first-party by
+    // construction and nobody has to earn the right to use it. Curating it would put
+    // sixteen first-party skills into the "observed" tier, which would both be wrong and
+    // make the tier mean nothing.
     let discovered = discover(&state);
     let installed = state.store.list_skills().await.unwrap_or_default();
     let usage = state.store.list_skill_usage().await.unwrap_or_default();
-    let mut names: Vec<String> = discovered.iter().map(|skill| skill.name.clone()).collect();
+    let mut names: Vec<String> = discovered
+        .iter()
+        .filter(|skill| skill.source != phoenix_skills::SkillSource::Bundled)
+        .map(|skill| skill.name.clone())
+        .collect();
     for row in &installed {
         if !names.contains(&row.name) {
             names.push(row.name.clone());
@@ -1022,7 +1035,7 @@ async fn restore_skill(State(state): State<AppState>, Path(skill_name): Path<Str
     }
 }
 
-/// The skills discovered on disk.
+/// The skills discovered on disk, plus the bundled catalogue.
 fn discover(state: &AppState) -> Vec<phoenix_skills::Skill> {
     let dirs = default_skill_dirs(
         state
@@ -1032,7 +1045,7 @@ fn discover(state: &AppState) -> Vec<phoenix_skills::Skill> {
             .first()
             .map(|path| path.as_path()),
     );
-    phoenix_skills::discover_skills(&dirs)
+    phoenix_skills::discover_all(&dirs)
 }
 
 fn tier_json(tier: &SkillTierRow) -> Value {

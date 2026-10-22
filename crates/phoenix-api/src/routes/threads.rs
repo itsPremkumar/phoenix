@@ -1113,7 +1113,34 @@ async fn feedback_stats(
     } else {
         feedback.iter().map(|entry| entry.rating).sum::<i64>() as f64 / feedback.len() as f64
     };
-    Json(json!({"count": feedback.len(), "average_rating": average})).into_response()
+    // The tally the operator's feedback panel shows: the measured counts and
+    // the per-category breakdown. A rating the server did not record is
+    // counted in neither column.
+    let ratings = feedback
+        .iter()
+        .map(|entry| {
+            // An empty category names no category, so the rating is counted
+            // but no category is created for it.
+            let category = entry.category.trim();
+            (
+                entry.rating,
+                if category.is_empty() {
+                    None
+                } else {
+                    Some(category)
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let stats = phoenix_contracts::FeedbackStats::from_ratings(&ratings);
+    Json(json!({
+        "count": feedback.len(),
+        "average_rating": average,
+        "positive": stats.positive,
+        "negative": stats.negative,
+        "by_category": stats.by_category,
+    }))
+    .into_response()
 }
 
 async fn agent_inbox(
@@ -1325,13 +1352,27 @@ fn thread_json(thread: phoenix_storage::ThreadRow) -> Value {
     })
 }
 
+/// One stored message, as the conversation surface publishes it.
+///
+/// The stored content and the stored tool calls are JSON documents held as
+/// text, and a reader of the transcript needs them as documents. This is the
+/// same shape `crate::message_json` publishes, so a message reads the same
+/// whether it came from the thread's message list or from one of its pages.
 fn message_json(message: &phoenix_storage::MessageRow) -> Value {
+    let parts: Value = serde_json::from_str(&message.parts).unwrap_or(Value::Null);
+    let tool_calls: Value = message
+        .tool_calls
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     json!({
         "id": message.id,
+        "thread_id": message.thread_id,
         "role": message.role,
-        "parts": message.parts,
-        "tool_calls": message.tool_calls,
+        "parts": parts,
+        "tool_calls": tool_calls,
         "created_at": message.created_at,
+        "run_id": message.run_id,
     })
 }
 

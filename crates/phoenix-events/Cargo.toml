@@ -1,0 +1,16 @@
+[package]
+name = "phoenix-events"
+description = "The durable event log, the live stream contract and the security audit trail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

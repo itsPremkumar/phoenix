@@ -133,6 +133,63 @@ pub fn report(config: &Config) -> Vec<Feature> {
         ),
     });
 
+    // The hybrid half of memory retrieval.
+    features.push(Feature {
+        name: "memory.hybrid_search",
+        state: if !config.memory.retrieval_enabled {
+            FeatureState::Unavailable
+        } else if config.memory.hybrid_search {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.hybrid_search",
+        note: "the keyword index and the vector index are fused with reciprocal rank fusion"
+            .into(),
+    });
+
+    // The semantic half of memory retrieval.
+    features.push(Feature {
+        name: "memory.embeddings",
+        state: if config.memory.embedding_provider.is_some() {
+            FeatureState::Enabled
+        } else if config.memory.local_embedder {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Unavailable
+        },
+        control: "memory.local_embedder",
+        note: match &config.memory.embedding_provider {
+            Some(provider) => format!("the {provider} embedding provider is configured"),
+            None => "the built-in local embedder is in use".into(),
+        },
+    });
+
+    // The forgetting curve.
+    features.push(Feature {
+        name: "memory.decay",
+        state: if config.memory.decay_enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.decay_enabled",
+        note: "a record fades when it is not used; reinforcement resets the clock".into(),
+    });
+
+    // The consolidation pipeline.
+    features.push(Feature {
+        name: "memory.consolidation",
+        state: if config.memory.consolidation_enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.consolidation_enabled",
+        note: "episodes are distilled into facts, duplicates are merged and old records expire"
+            .into(),
+    });
+
     // The skills loader.
     features.push(Feature {
         name: "skills",
@@ -155,6 +212,26 @@ pub fn report(config: &Config) -> Vec<Feature> {
             format!("{mcp_servers} MCP server(s) configured; Phoenix also serves its own tools")
         } else {
             "no MCP server is configured; Phoenix can still serve its own tools".into()
+        },
+    });
+
+    // Code Mode, where the model writes a program that calls the tools.
+    features.push(Feature {
+        name: "code_mode",
+        state: match config.code_mode.mode.trim() {
+            "full" => FeatureState::Enabled,
+            "off" | "false" | "disabled" => FeatureState::Available,
+            _ => FeatureState::Enabled,
+        },
+        control: "code_mode.mode",
+        note: match config.code_mode.mode.trim() {
+            "full" => "the model reaches the tool catalogue through a JavaScript program".into(),
+            "off" | "false" | "disabled" => {
+                "the model calls tools one at a time; Code Mode can be turned on".into()
+            }
+            other => format!(
+                "Code Mode is `{other}`: the model may write a program that calls the tools"
+            ),
         },
     });
 
@@ -229,6 +306,22 @@ pub fn report(config: &Config) -> Vec<Feature> {
         note: format!(
             "the history is compacted above {} message(s), keeping {}",
             config.agent.compaction_threshold, config.agent.compaction_keep_recent
+        ),
+    });
+    features.push(Feature {
+        name: "context-archive",
+        state: if config.agent.context_archive.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "agent.context_archive.enabled",
+        note: format!(
+            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage; each window is bounded at {} byte(s)",
+            config.agent.context_archive.window_span,
+            config.agent.context_archive.max_windows,
+            config.agent.context_archive.lineage_windows,
+            config.agent.context_archive.max_window_bytes,
         ),
     });
     features.push(Feature {

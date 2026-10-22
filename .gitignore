@@ -21,3 +21,7 @@ phoenix.toml
 # Local git worktrees and reference checkouts — never commit
 /.worktrees/
 /goose-reference/
+# Local test-runner output
+test-*.txt
+run-workspace.cmd
+run-tests*.cmd

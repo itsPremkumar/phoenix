@@ -1,5 +1,70 @@
 # Third-party notices
 
+## Harness² (google-research/harness2)
+
+Phoenix's recursive agent harnessing subsystem (`crates/phoenix-harness/`) is a Rust port of
+[google-research/harness2](https://github.com/google-research/harness2), reviewed at commit
+`74af406` of the Phoenix worktree's upstream clone (the upstream default branch `main`,
+2026-10-21). The upstream project is Copyright 2026 Google LLC and is licensed under the
+Apache License 2.0; the licence text is retained at
+[`licenses/Apache-2.0-Harness2.txt`](licenses/Apache-2.0-Harness2.txt).
+
+The port keeps the upstream **algorithm, prompts, evidence layout and leak guards** and
+replaces the upstream **plumbing** with Phoenix's. The adapted material is:
+
+- `crates/phoenix-harness/src/tree.rs` adapts the editable component tree: the surface
+  specification, the read/validate/write/diff/diversity logic, the skill and sub-agent
+  frontmatter rules, the always-on cap, the auto-trigger rule and the script-reference check.
+- `crates/phoenix-harness/src/prompts.rs` adapts the stage prompts: the `propose`, `aggregate`,
+  `compose_round`, `select` and `experience` prompts, both the `adapt` and the `tts` prompt
+  packs, and the per-substrate surface blocks.
+- `crates/phoenix-harness/src/context.rs` adapts the evidence tree, the answer-key path
+  tripwire and the grader-verdict tripwire.
+- `crates/phoenix-harness/src/ledger.rs` adapts the budget accounting, including the `R = 4k`
+  and `P = 3k` identity and its duplicate-label check.
+- `crates/phoenix-harness/src/library.rs` adapts the per-domain experience library, its
+  `INDEX.md` and the inventory line.
+- `crates/phoenix-harness/src/recursion.rs` adapts the parallel and sequential recursion, the
+  stage retry, the tree acceptance and the diversity measurement.
+- `crates/phoenix-harness/src/selection.rs` adapts the blind selection, the deterministic
+  anonymous-id shuffle and the reflection.
+- `crates/phoenix-harness/src/judge.rs` and `crates/phoenix-harness/src/report.rs` adapt the
+  post-selection measurement, the run namespacing, the seeded stream order and the summary.
+- `crates/phoenix-harness/src/proposer.rs` adapts the improving session, the audit trail and the
+  content-addressed cache.
+
+The upstream's `claude_cli` and `opencode` proposer channels, its third-party benchmark
+runners (JobBench, LAB, WorkBuddy) and its on-disk trial markers are **not** ported: they are
+replaced by Phoenix's model router, by a file-based benchmark adapter over the same seam, and
+by SQLite. The full accounting is in [`docs/HARNESS2_PARITY.md`](docs/HARNESS2_PARITY.md).
+No upstream Python source is executed by Phoenix, and the upstream repository is not a
+dependency.
+
+## Goose (Block, Inc.)
+
+Phoenix's Code Mode runtime is adapted from [block/goose](https://github.com/block/goose),
+reviewed at version `1.55.0` of the vendored reference clone:
+
+- `crates/phoenix-code-mode/src/javascript.rs` adapts the sandboxed JavaScript runtime
+  from `crates/goose/src/agents/platform_extensions/javascript.rs`: the fresh Boa context
+  per program, the context-wide instruction budget, the loop-iteration and recursion
+  limits, the `tools.call` / `console` host surface, the JSON boundary with its depth and
+  item limits, the dedicated worker thread with its semaphore-bounded concurrency, the
+  cancellation drain, and the bounded output buffer.
+- The upstream `code_execution.rs` platform extension — its three operations, its
+  catalogue, its instruction text and its callback contract — was read as the reference
+  design. Phoenix's own implementation is in `crates/phoenix-tools/src/code_mode.rs` and
+  is not a copy: it dispatches inner calls through Phoenix's `ToolRegistry::invoke`, keeps
+  Phoenix's approval semantics, and adds the static read of a program and the
+  name-scoped approval that the upstream does not have.
+
+The upstream is Copyright 2026 Block, Inc. and is licensed under the Apache License 2.0;
+the licence text is retained at
+[`licenses/Apache-2.0-Goose.txt`](licenses/Apache-2.0-Goose.txt). The adaptation is
+marked in the source file's header. Phoenix adds no Goose Cargo dependency; the only new
+third-party dependency is [`boa_engine`](https://crates.io/crates/boa_engine), which is
+itself licensed under the Apache License 2.0.
+
 ## Swarms-RS
 
 Phoenix's orchestration integration adapts source behavior from [The-Swarm-Corporation/swarms-rs](https://github.com/The-Swarm-Corporation/swarms-rs), reviewed at commit `ee1e74cb6e2c94775db88dddb311f2235e3fe9e3`:
@@ -53,3 +118,12 @@ The adaptations, all rewritten for Phoenix's boundaries:
 - `crates/phoenix-models/src/schema.rs` adopts the reference implementation's tool-schema normalization goals — resolving `$ref`, collapsing `oneOf`/`anyOf`, dropping the keywords a provider does not understand — and reports every change it makes, so a tool that lost a constraint is visible.
 
 Phoenix does **not** take Goose's agent loop, its provider stack, its TUI, its extension manager, its local-inference runtime, its live-voice or dictation surfaces, its scheduler, its desktop application, or its gateway. Phoenix already has its own agent loop, provider layer, terminal interface, MCP client, scheduler and self-evolution engine, and those remain authoritative.
+## Hermes Agent
+
+[NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) was inspected at commit `0b10b9f8155a7ecadd8c540b87712c791b5c8ac9` (2026-10-20). Its root `LICENSE` declares MIT, copyright Nous Research; the license text is preserved at [`licenses/Hermes-Agent-MIT.txt`](licenses/Hermes-Agent-MIT.txt).
+
+The earlier self-evolution port is recorded in [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) and [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md).
+
+The broader Hermes Agent port is planned in [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md), with the row-by-row ledger in [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md) and the source analysis in [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md).
+
+No Hermes source file is copied into Phoenix. Phoenix re-derives Hermes's *behavioural contracts* — the learning loop, the toolset and tool-search model, the delegation contract, the compaction contract, the provider-profile contract, the plugin-host boundary and the scheduler's at-most-once invariant — in Rust, against Phoenix's own storage, policy and approval boundaries. Hermes's Python idioms are deliberately not reproduced: its `facade + siblings` file layout is a file-size ratchet rather than an architecture, and its `ContextVar` profile scoping is replaced by an explicit `ProfileScope` value that is threaded through call sites. The upstream project remains the authority for the intended behaviour; Phoenix's own crates remain authoritative for the implementation.

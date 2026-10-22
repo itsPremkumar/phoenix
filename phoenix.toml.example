@@ -44,6 +44,47 @@ retrieval_enabled = true
 retrieval_limit = 4
 context_budget_bytes = 4096
 retention_days = 90
+# Retrieval consults the keyword index and the vector index and fuses the two rankings.
+# Set to false for keyword-only retrieval.
+hybrid_search = true
+# Use the built-in local embedder when no embedding provider is configured. It needs no
+# API key and no network, so hybrid retrieval works out of the box.
+local_embedder = true
+# An embedding provider, for the semantic half of hybrid retrieval. The provider is
+# looked up in the `providers` table, so its base URL and API key are shared with
+# every other model call. `embedding_provider = "openai"` with
+# `embedding_model = "text-embedding-3-small"` is the common case; Ollama and Gemini
+# are supported too.
+# embedding_provider = "openai"
+# embedding_model = "text-embedding-3-small"
+# embedding_base_url = "https://api.openai.com"
+# embedding_timeout_ms = 30000
+# The byte budget of the standing profile that is always in context.
+parametric_budget_bytes = 1024
+# The byte budget of the stated-preferences block. Set to 0 to keep preferences out of
+# the prompt entirely.
+preference_budget_bytes = 512
+# Detect contradictions between records about the same subject.
+conflict_detection = true
+# Record a completed turn as an episodic memory.
+record_episodes = true
+# A memory fades when it is not used. The rate is per memory type: a scratch note
+# fades in days, a durable fact in years. Set to false to keep every record at full
+# strength.
+decay_enabled = true
+# Let a model confirm each conflict candidate. The heuristic detector finds the
+# candidates and the model decides; it costs a model call per candidate, so it is off
+# by default.
+model_conflict_detection = false
+# Let a model write the conversation summary instead of the extractive summarizer.
+model_summarization = false
+# The consolidation pipeline may promote episodes into facts, merge duplicates and
+# expire old records. It is off by default; run it with `phoenix memory consolidate`
+# or let the server run it on the interval below.
+consolidation_enabled = false
+consolidation_interval_hours = 24
+# The maximum number of live records of one type in one scope. Zero is unbounded.
+max_items_per_type = 0
 
 [skills]
 # Require an explicit operator approval before a runtime skill mutation is applied.
@@ -57,16 +98,100 @@ background_review_enabled = false
 # only when background-learned memories may be written directly. Review staged proposals
 # with `phoenix memory pending`, `phoenix memory approve <id>` and `phoenix memory reject <id>`.
 memory_write_approval = true
-# Periodically archive stale, unpinned, agent-managed skills.
+# Periodically archive stale, unpinned, agent-managed skills. The curator never deletes:
+# archiving is the most it does, and every run takes a recoverable backup first. Inspect it
+# with `phoenix learn curator-status`, `phoenix learn curator-run` and `phoenix learn backups`.
 curator_enabled = false
 curator_interval_hours = 24
 curator_stale_after_days = 180
+# After how many days of inactivity a skill is archived rather than merely marked stale.
+curator_archive_after_days = 180
+# How many curator backups to keep.
+curator_backup_keep = 2
+# How many turns pass between the reminders that make the agent consider persisting a
+# memory or saving a skill. Zero disables the reminder. The reminder rides the user
+# message, not the system prompt, so the prompt cache stays valid.
+memory_nudge_interval = 10
+skill_nudge_interval = 10
+# The model the background review uses. Unset means the configured default model.
+# review_model = "default-chat"
+# How many steps a background review may take.
+review_max_turns = 8
+# The curated `MEMORY.md` / `USER.md` files under `.phoenix/memories` are injected
+# into the prompt as a frozen snapshot.
+curated_memory_enabled = true
+
+# The execution environments. The shell tools run in the default one; with nothing
+# configured they run on the local machine, where the process sandbox applies.
+#
+# A container environment is created on the first command and reused afterwards, so a
+# sequence of commands sees the same filesystem. The network is off unless the operator
+# turns it on: a container that can reach the network is a container that can exfiltrate.
+# [environments]
+# default_environment = "build"
+#
+# [[environments.environments]]
+# name = "build"
+# kind = "docker"
+# image = "alpine:3.20"
+# container = "phoenix-build"
+# working_dir = "/workspace"
+# network = false
+# volumes = ["C:/work:/workspace"]
+# env = { RUST_LOG = "info" }
+#
+# [[environments.environments]]
+# name = "remote"
+# kind = "ssh"
+# working_dir = "/srv/work"
+# ssh_host = "build.example.com"
+# ssh_user = "agent"
+# ssh_port = 22
+
+[scheduler]
+# How many scheduled jobs may run at the same time.
+max_parallel_jobs = 2# Whether a job that was due while the scheduler was down is run late. Off by default:
+# running yesterday's report today is worse than not running it.
+catch_up_missed = false
+# The grace period for a missed one-shot, in seconds.
+catch_up_grace_seconds = 120
+# How long a job may sit idle before it is considered stuck, in seconds. Zero means no limit.
+inactivity_timeout_seconds = 600
+# How often the scheduler ticks, in seconds.
+tick_seconds = 30
+
+[auxiliary]
+# The routes a side task walks. Compaction, the approval reviewer and the goal judge are
+# side tasks, not the conversation: they get their own route, so a cheap model can answer
+# them and a failure in one cannot fail the turn. The main model is the last resort.
+# [[auxiliary.routes]]
+# provider = "openai"
+# model = "gpt-4o-mini"
+# The model to use when the chain is empty.
+# fallback_model = "gpt-4o-mini"
+# Only free models may be used.
+free_only = false
+
+[auxiliary.credentials]
+# How long a failed credential is skipped, in seconds.
+cooldown_seconds = 60
+# The extra keys a provider may hold, beyond the configured one. They are tried in order and
+# a failed one is stepped over rather than failing the provider.
+# extra_keys = { openai = ["env:OPENAI_API_KEY_BACKUP"] }
 
 [orchestrator]
 enable_subagents = false
 max_concurrency = 4
 # Nested model-invoked agent calls; 0 disables delegation, maximum supported value is 4.
 max_delegation_depth = 2
+# The model and provider a delegated child uses when its bot has no model of its own. Naming
+# a model is enough (the provider comes with it); naming only a provider selects that
+# provider's first configured model.
+# subagent_model = "gpt-4o-mini"
+# subagent_provider = "openai-compatible"
+# A delegated child writes an `agent.heartbeat` event at this interval while it works.
+# Zero disables heartbeats. Heartbeats have their own budget, separate from progress notes.
+# heartbeat_seconds = 30
 # Collaboration mode: single | pair (worker + reviewer) | swarm (keyed plan DAG).
 # collaboration = "single"
 # Require a guardian review before a task is marked complete. The guardian also decides
@@ -95,6 +220,23 @@ api_key = "env:OPENAI_API_KEY"
 # retry_base_delay_ms = 250
 # retry_max_delay_ms = 30000
 # retry_jitter = true
+
+# A provider profile supplies the base URL and the wire protocol, so a provider entry can
+# be three lines. A profile is a *default*: an explicit `base_url`, `kind` or `wire_api`
+# always wins. List the catalogue with `phoenix models providers`.
+# [[providers]]
+# id = "anthropic"
+# profile = "anthropic"
+# api_key = "env:ANTHROPIC_API_KEY"
+
+# An operator-defined provider profile replaces the built-in of the same name.
+# [provider_profiles.my-gateway]
+# display_name = "My gateway"
+# description = "A local OpenAI-compatible gateway."
+# base_url = "http://127.0.0.1:8080/v1"
+# auth_type = "none"
+# wire_api = "chat_completions"
+# env_vars = []
 
 # Keyless local providers. `phoenix exec --oss` selects Ollama; `--local-provider lmstudio`
 # selects LM Studio. Both synthesize the provider and its default model on demand.
@@ -146,6 +288,34 @@ process_sandbox = "disabled"
 # last line of defence when a namespace is escaped or a bind is misconfigured.
 # sandbox_seccomp = true
 
+# Code Mode. Off by default.
+#
+# In Code Mode the model writes a JavaScript program that calls the tools, instead of asking
+# for one tool call at a time. The program runs in a sandbox with no filesystem, shell or
+# network of its own: `tools.call` is the only way it reaches anything, and every call goes
+# through the normal policy, approval and timeout pipeline.
+#
+# `off`    — the model calls tools the ordinary way. The default.
+# `bridge` — the program tool is offered beside the ordinary tools. Nothing is taken away.
+# `full`   — the program tool replaces the ordinary listing. The model reaches the catalogue
+#            through the program, which is where the context saving is real.
+#
+# A program that names a tool the policy would ask about is held for an approval, and an
+# approval covers exactly the tools the program names in plain sight. A program that
+# computes a tool's name at run time earns no approval.
+#
+# When `[security] gate.enabled` is on, `code_mode` must be classified in the gate matrix
+# like every other capability: an unclassified capability is refused at every origin.
+[code_mode]
+mode = "off"
+# How long one program may run. `[tools] default_timeout_ms` is still an upper bound.
+# timeout_ms = 120000
+# The largest output one program may produce, and the largest program the model may submit.
+# max_output_bytes = 1048576
+# max_code_bytes = 131072
+# How many programs may run at once.
+# worker_slots = 4
+
 [tools]
 # Global upper bounds applied to every built-in tool.
 default_timeout_ms = 60000
@@ -154,6 +324,31 @@ default_max_output_bytes = 262144
 # are satisfied.
 # Paths, whitespace and duplicate entries are rejected at startup.
 shell_allowlist = []
+
+# The toolsets the model may see. Leave this unset to show every tool. A list narrows the
+# catalogue to the union of the named toolsets. The built-in groups are `core`, `filesystem`,
+# `read`, `write`, `shell`, `memory`, `skills`, `web`, `research`, `planning`, `code` and
+# `orchestration`.
+# enabled_toolsets = ["core", "read", "shell"]
+# Toolsets that stay inactive even when `enabled_toolsets` is unset.
+# disabled_toolsets = ["web"]
+
+# Progressive tool disclosure. With `auto`, the deferrable tools are replaced by three
+# discovery tools (`tool_search`, `tool_describe`, `tool_call`) once the catalogue is larger
+# than the threshold. `off` keeps every tool directly visible.
+# tool_search = "auto"
+# tool_search_threshold = 24
+# The tools that may be hidden. An empty list means "every tool that is not core".
+# tool_search_defer = ["web_search", "image_generate"]
+
+# An operator-defined toolset. A toolset names a group of tools so the catalogue can be
+# narrowed to a task's needs. A tool may live in several toolsets and is visible when any
+# active toolset provides it.
+# [toolsets.code_review]
+# description = "Read and search the workspace, but change nothing."
+# tools = ["fs_find", "fs_grep"]
+# includes = ["read"]
+# enabled = true
 
 # Model Context Protocol servers. Each enabled server's tools are exposed as
 # `mcp.<server>.<tool>` and run through the normal policy, approval and timeout pipeline.
@@ -179,6 +374,43 @@ shell_allowlist = []
 # must name a configured [[models]] entry whose provider serves /images/generations.
 # image_generation = true
 # image_model = "dall-e-3"
+
+# Vision. Off by default: the image is sent inline to a provider. The model defaults to the
+# configured default model; name a vision-capable one here.
+# vision = true
+# vision_model = "gpt-4o"
+
+# Speech. Both are off by default: they send text or audio to a provider. The endpoints use
+# the OpenAI audio shape, so a local gateway works too. Keys are resolved like every other
+# secret (`env:NAME`, `file:/path` or a literal).
+# tts = true
+# tts_endpoint = "https://api.openai.com/v1/audio/speech"
+# tts_model = "tts-1"
+# tts_voice = "alloy"
+# tts_api_key = "env:OPENAI_API_KEY"
+# stt = true
+# stt_endpoint = "https://api.openai.com/v1/audio/transcriptions"
+# stt_model = "whisper-1"
+# stt_api_key = "env:OPENAI_API_KEY"
+
+# Code execution. Off by default: the program is arbitrary. Each call is a fresh process,
+# runs inside the workspace, inherits only the shell environment allowlist, and is killed at
+# the timeout. The interpreters are operator configuration, not model input.
+# execute_code = true
+# python_program = "python3"
+# node_program = "node"
+# code_timeout_ms = 30000
+
+# Browser automation. Off by default: it launches Chrome or Edge in headless mode, opens a
+# real page and reaches the network. The process is reused across browser tool calls and
+# killed when the run ends. It refuses `file:` URLs; only http(s) and self-contained
+# `data:text/html` pages are opened. `browser_program` names the executable explicitly;
+# otherwise a known install location and PATH are searched. `browser_headless = false`
+# needs a desktop session.
+# browser = true
+# browser_program = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+# browser_headless = true
+# browser_timeout_ms = 30000
 
 # Deep research. Off by default: it reaches the network and spends model calls. The tool
 # runs a staged search (discovery, specific evidence, adversarial contradiction, fact
@@ -229,9 +461,64 @@ max_steps = 6
 # Refuse a request that needs a capability the model has not verified, instead of trying it.
 # The default (false) allows unverified capabilities and relies on the provider to reject.
 # strict_capabilities = false
+# Full compaction happens once the thread passes this many messages; the older turns are
+# replaced by a model-written summary (with a deterministic fallback).
+# compaction_threshold = 120
+# compaction_keep_recent = 40
+# Micro-compaction prunes old tool results in place once the thread reaches this many
+# messages. It needs no model call and keeps the message count unchanged; 0 disables it.
+# micro_compaction_threshold = 20
+# micro_compaction_keep_recent = 4
+# micro_compaction_min_bytes = 1024
 # The reasoning effort for model requests: minimal | low | medium | high. Unset leaves the
 # provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
 # reasoning_effort = "medium"
+
+# The context window archive. Compaction shortens a conversation so the model can keep
+# working; the archive keeps what compaction throws away. Every window the model held is
+# stored whole — every message, verbatim — together with the request that opened it and
+# the summary that replaced it. A task that spans ten windows can read the first one back
+# through `context_history`, `context_window_read` and `context_history_search`, or from
+# the command line with `phoenix context`.
+# [agent.context_archive]
+# Archive the full context window when the conversation is compacted.
+# enabled = true
+# How many new messages must accumulate before the next window is archived. A window is a
+# checkpoint, not a turn: without this the archive would hold one near-identical window
+# per turn, and the sequence would say nothing.
+# window_span = 40
+# How many archived windows a thread keeps. The oldest are dropped.
+# max_windows = 64
+# How many of the newest windows the carried lineage names. The lineage is the model's own
+# record of the windows it has been through, and it is what lets a continuing task know
+# what it has already done.
+# lineage_windows = 20
+# The byte budget of one archived window. A window over the budget keeps its head and its
+# tail and drops the bulkiest middle messages; if that is still too much, the remaining
+# content is cut and marked. The row records that the window was stored in part, and the
+# lineage says so too. 0 disables the bound.
+# max_window_bytes = 4194304
+# Whether the model may read the archive back. An archive the model cannot consult is a
+# record, not a tool.
+# retrieve_enabled = true
+
+# A personality is a named overlay on the system prompt — a change of tone, not of capability.
+# The built-in names are: helpful, concise, technical, creative, teacher, kawaii, catgirl,
+# pirate, shakespeare, surfer, noir, uwu, philosopher, hype. `none` applies no overlay. An
+# unknown name is a configuration error, not a silent fallback.
+# personality = "concise"
+# Operator-defined personalities. A name that matches a built-in replaces it.
+# [agent.personalities]
+# terse = "Answer in one line."
+
+# Project context files. `AGENTS.md`, `SOUL.md`, `.cursorrules`, `CLAUDE.md` and
+# `.windsurfrules` are read from the working directory only and quoted into the prompt as
+# reference data. A file that tries to install a backdoor, a persistence hook or an
+# exfiltration path is refused rather than loaded.
+# [agent.context_files]# enabled = true
+# max_chars = 16384
+# total_max_chars = 49152
+# read_timeout_ms = 5000
 # Resource budget checked before every model and tool call. Unset limits are unlimited.
 # [agent.budget]
 # max_total_tokens = 400000
@@ -328,3 +615,78 @@ require_approval = true
 # private conversation history must not be used for optimization without an explicit
 # authorization.
 allow_session_history = false
+
+# Recursive agent harnessing: optimise the harness around the model -- the system prompt,
+# the standing rules, the durable memory, the tool guidance, the skills, the sub-agents,
+# the helper scripts and the hooks -- with the model weights fixed.
+#
+# The subsystem is inert until a run is launched with `phoenix harness run`. Its bounds
+# are always validated at load time: a run that cannot be bounded is refused before it
+# starts.
+[harness]
+# The width or the depth of the recursion. k = 1 draws one candidate per dimension and
+# composes one final. Every mode spends exactly 4k rollouts and 3k improvement stages.
+k = 1
+
+# The recursion modes to run: "agg" (parallel -- 2k candidates, then k independent
+# compositions) and "seq" (sequential -- k nested rounds, each editing the previous
+# checkpoint).
+modes = ["agg"]
+
+# The models the run uses. Leave the selector empty to reuse the proposer, and the
+# proposer empty to reuse the default model.
+proposer_model = ""
+selector_model = ""
+
+# The seed that fixes the task-stream order, and a tag that separates this run's
+# namespace from another's. Use the seed rather than the tag for ordering: a tag that
+# spells a seed would let two namespaces collide.
+seed = 0
+tag = ""
+
+# The benchmark split to run.
+split = "all"
+
+# The only domains and the only tasks to run, and the largest number of tasks per
+# domain. Leave them empty to run everything.
+only_domains = []
+only_tasks = []
+# max_tasks = 10
+
+# Where the runs are written, and where the per-domain experience libraries are written.
+# The library is what carries the experience of one task into the next one in the same
+# domain.
+runs_dir = "runs/harness"
+library_dir = "runs/harness/library"
+
+# The harness directory the run starts from. It needs at least a `systemprompt.md`.
+base_harness_dir = "harness/base"
+
+# The task file. A JSON list of tasks, or an object with a "tasks" key. Each task has an
+# id, a domain, a prompt, and optionally the source material the work is done against.
+tasks_file = "harness/tasks.json"
+
+# The solver substrate: "phoenix" runs the Phoenix agent runtime, "oc" runs OpenCode and
+# "cx" runs the Codex CLI. The three carry different surfaces, so the baseline moves with
+# this choice.
+substrate = "phoenix"
+
+# The improving-session channel: "phoenix" drives the same model router the agent runtime
+# uses, "claude_cli" drives the claude binary and "opencode" drives OpenCode.
+channel = "phoenix"
+
+# The runtimes the non-Phoenix substrate and channel need. The preflight reports what is
+# missing before any money is spent.
+opencode_dir = "vendor/opencode"
+bun_path = "bun"
+claude_path = "claude"
+codex_path = "codex"
+codex_home = ".codex"
+
+# The limits on one improving session.
+max_steps = 24
+session_timeout_secs = 3600
+
+# The largest always-on text a harness may carry, in characters. Every token of the
+# always-on text competes with the agent's own output budget on every run.
+always_on_max = 24000

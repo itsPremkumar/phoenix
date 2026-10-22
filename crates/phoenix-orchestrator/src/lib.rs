@@ -14,10 +14,16 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 pub mod acceptance;
+pub mod arena;
+pub mod decisions;
 pub mod collaboration;
 pub mod flow;
 pub mod guardian;
+pub mod mods;
 pub mod projection;
+pub mod quality;
+pub mod repair;
+pub mod rubric;
 pub mod rsi;
 pub mod supervision;
 

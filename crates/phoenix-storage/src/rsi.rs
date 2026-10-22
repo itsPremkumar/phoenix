@@ -5,7 +5,7 @@
 //! never checked is a guess with a decimal point.
 
 use phoenix_core::{PhoenixError, Result, RunId};
-use rusqlite::{params, Row};
+use rusqlite::params;
 
 /// One recorded forecast.
 #[derive(Debug, Clone, PartialEq)]
