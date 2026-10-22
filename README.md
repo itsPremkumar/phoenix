@@ -56,6 +56,13 @@ See [`docs/FEATURE_PARITY_MATRIX.md`](docs/FEATURE_PARITY_MATRIX.md), [`docs/ROO
 
 See [`docs/PHOENIX_FRONTEND_INTEGRATION.md`](docs/PHOENIX_FRONTEND_INTEGRATION.md) for the wiring in detail and [`apps/frontend/scripts/phoenix-coverage.mjs`](apps/frontend/scripts/phoenix-coverage.mjs) for the report of what is connected.
 
+The UI is a client of measured state, and the rules that turn a server row
+into a field the operator reads live in
+[`crates/phoenix-contracts/`](crates/phoenix-contracts/), where the data is.
+The browser keeps the UI, the transport, and the rules that need the local
+clock, the local archive or the DOM. The plan is in
+[`docs/FRONTEND_LOGIC_MIGRATION.md`](docs/FRONTEND_LOGIC_MIGRATION.md).
+
 ## Run locally on Windows
 
 1. Install Rust using rustup and open PowerShell in the Phoenix directory.

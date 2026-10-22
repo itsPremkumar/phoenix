@@ -245,11 +245,6 @@ export const RULES: RouteRule[] = [
     methods: ["GET"],
     response: agentList,
   },
-  {
-    alpha: "/features",
-    methods: ["GET"],
-    handle: features,
-  },
 ];
 
 /** Find the rule that answers a request, if there is one. */
@@ -466,48 +461,6 @@ async function answerOfRun(
     text = partsText(message.parts);
   }
   return text;
-}
-
-/**
- * The capability report the UI's probes read.
- *
- * The runtime reports its capabilities as a list of named features; the UI
- * asks about four specific switches. Each answer here is derived from what
- * the runtime actually reported, and a capability the runtime did not report
- * is answered "off" rather than "on".
- */
-async function features(context: RelayContext, backend: RelayBackend): Promise<Response> {
-  const report = await backend.send("/features", { method: "GET" });
-  if (!report.ok) return report;
-  const body = await report.json();
-  const source = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const list = rows(source, "features");
-  const named = new Map(list.map((entry) => {
-    const feature = entry as Record<string, unknown>;
-    return [String(feature.name ?? ""), feature] as const;
-  }));
-
-  const tools = await backend.send("/tools", { method: "GET" });
-  const toolListBody = tools.ok ? await tools.json() : {};
-  const hasMcp = rows(toolListBody, "data", "tools").some((entry) => {
-    const tool = entry as Record<string, unknown>;
-    return String(tool.name ?? "").startsWith("mcp.");
-  });
-
-  const roles = await backend.send("/agents", { method: "GET" });
-  const roleBody = roles.ok ? await roles.json() : {};
-  const subagents = rows(roleBody, "data", "agents").some((entry) => {
-    const role = entry as Record<string, unknown>;
-    return role.execution_enabled === true;
-  });
-
-  return jsonResponse({
-    ...source,
-    agents_api: { enabled: named.has("threads") || named.has("runs") },
-    browser_control: { enabled: false },
-    mcp_tasks: { enabled: hasMcp },
-    subagent_batches: { worker_running: subagents },
-  });
 }
 
 /** A JSON answer the relay produced itself. */
