@@ -163,6 +163,28 @@ export interface Job {
   last_status: string | null;
 }
 
+/** An archived context window. */
+export interface ContextWindow {
+  id: string;
+  seq: number;
+  reason: string;
+  message_count: number;
+  truncated: boolean;
+  original_message_count: number;
+  bytes: number;
+  prompt: string;
+  summary: string;
+  created_at: string;
+}
+
+/** One message of an archived context window. */
+export interface ContextWindowMessage {
+  position: number;
+  role: string;
+  name: string | null;
+  content: string;
+}
+
 /** A skill in the library. */
 export interface Skill {
   name: string;

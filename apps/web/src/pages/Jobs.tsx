@@ -11,7 +11,7 @@ export function Jobs() {
 
   const load = useCallback(async () => {
     try {
-      const payload = await api.api<{ data: api.Job[] }>("/api/jobs");
+      const payload = await api.api<{ data: api.Job[] }>("/api/scheduled-jobs");
       setJobs(payload.data ?? []);
       setError(null);
     } catch (failure) {
@@ -26,7 +26,7 @@ export function Jobs() {
   const create = useCallback(async () => {
     setBusy(true);
     try {
-      await api.api("/api/jobs", {
+      await api.api("/api/scheduled-jobs", {
         method: "POST",
         json: { name, prompt, schedule },
       });

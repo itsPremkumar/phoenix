@@ -15,6 +15,7 @@ pub mod engines;
 pub mod epistemic;
 pub mod estop;
 pub mod evolution;
+pub mod export;
 pub mod goals;
 pub mod groups;
 pub mod harness;
@@ -47,6 +48,10 @@ pub use board::BoardMessage;
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use export::{
+    build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
+};
 pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
 };

@@ -591,6 +591,17 @@ The check is lexical and honest about being so. It compares the claim with each 
 of evidence and says which ones bear on it; it does not decide whether a claim is
 *true* in the world.
 
+**The run checks its own report.** The grounding is not something the model opts
+into: the agent collects the tool outputs as they happen and grounds the final
+answer against them, recording the verdict as a `memory.grounded` run event. A model
+that omits an inconvenient tool output cannot hide it from this, because the
+evidence is the *run's*, not the model's. The `memory_ground_claim` tool remains
+available for checking a claim *before* reporting it, but the run's own check is the
+authoritative one.
+
+A claim the evidence contradicts is remembered as a reflective note, so the agent
+learns which of its habits are unbacked.
+
 ### 16.5 Failure classification
 
 Every failed run is classified — budget, approval, tool, model, timeout, cancelled,
@@ -610,6 +621,18 @@ The **sentinel** finds that damage and repairs it. It is deliberately conservati
 every repair is either a rebuild of something derived (the index, the vectors) or a
 mark of something that has expired (a record, an experience). It never invents a
 record and it never deletes one that is still live.
+
+Three details make the difference between a repair and a regression:
+
+- **The index repair is targeted.** The records that lost their entry are re-indexed
+  one by one; the whole index is only rebuilt when the targeted repair does not close
+  the gap. A store with one drifted record should not pay to re-index every record.
+- **A foreign vector is reported, not replaced.** A record whose vector came from a
+  model that is no longer configured keeps it: it is very likely better than the
+  local fallback's, and swapping it would lose quality in the name of repairing it.
+  The report says how many are stale.
+- **A conflict is not recorded twice.** A pair of records that is already on the
+  operator's desk stays on the operator's desk.
 
 ```powershell
 phoenix memory repair      # one pass, by hand
@@ -722,6 +745,10 @@ These are the honest gaps. None of them is hidden behind a working-looking API.
   does not write prose. A model-backed summarizer exists behind
   `[memory] model_summarization` and the `Summarizer` seam, but it is off by default
   and untested against a live provider.
+- **The affect is inferred, not understood.** A record that does not state its tone
+  gets one from a small lexical reading of its words. "The build failed" is
+  unpleasant and arousing; a changelog note is neither. It cannot tell a sarcastic
+  failure from a real one.
 - **The graph is mined, but only by overlap.** The dreaming pass links two records
   when their significant words overlap by at least half. It finds the obvious
   neighbours and misses the ones that share a subject but not a wording.

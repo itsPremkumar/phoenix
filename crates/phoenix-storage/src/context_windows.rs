@@ -69,6 +69,13 @@ pub struct ContextWindowRow {
     pub reason: String,
     /// The number of messages the window held.
     pub message_count: i64,
+    /// Whether the window was stored in part.
+    ///
+    /// A window over the byte budget keeps its head and its tail and drops the middle.
+    /// The row says so rather than pretending to be complete.
+    pub truncated: bool,
+    /// How many messages the window held before the bound was applied.
+    pub original_message_count: i64,
     /// The number of messages the thread held in total when the window was archived.
     pub thread_message_count: i64,
     /// The number of bytes the window held.
@@ -197,10 +204,10 @@ impl Store {
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 tx.execute(
                     "INSERT INTO context_windows
-                        (id, thread_id, run_id, seq, reason, message_count, thread_message_count,
-                         bytes, tokens, prompt, summary, first_message_id, last_message_id,
-                         created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                        (id, thread_id, run_id, seq, reason, message_count, truncated,
+                         original_message_count, thread_message_count, bytes, tokens,
+                         prompt, summary, first_message_id, last_message_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         window.id,
                         window.thread_id,
@@ -208,6 +215,8 @@ impl Store {
                         window.seq,
                         window.reason,
                         window.message_count,
+                        window.truncated as i64,
+                        window.original_message_count,
                         window.thread_message_count,
                         window.bytes,
                         window.tokens,
@@ -262,8 +271,8 @@ impl Store {
             pool.with_conn(|conn| {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, thread_id, run_id, seq, reason, message_count,
-                                thread_message_count, bytes, tokens,
+                        "SELECT id, thread_id, run_id, seq, reason, message_count, truncated,
+                                original_message_count, thread_message_count, bytes, tokens,
                                 prompt, summary, first_message_id, last_message_id, created_at
                          FROM context_windows
                          WHERE thread_id = ?1
@@ -292,8 +301,8 @@ impl Store {
             pool.with_conn(|conn| {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, thread_id, run_id, seq, reason, message_count,
-                                thread_message_count, bytes, tokens,
+                        "SELECT id, thread_id, run_id, seq, reason, message_count, truncated,
+                                original_message_count, thread_message_count, bytes, tokens,
                                 prompt, summary, first_message_id, last_message_id, created_at
                          FROM context_windows
                          WHERE id = ?1",
@@ -320,8 +329,8 @@ impl Store {
             pool.with_conn(|conn| {
                 let mut stmt = conn
                     .prepare(
-                        "SELECT id, thread_id, run_id, seq, reason, message_count,
-                                thread_message_count, bytes, tokens,
+                        "SELECT id, thread_id, run_id, seq, reason, message_count, truncated,
+                                original_message_count, thread_message_count, bytes, tokens,
                                 prompt, summary, first_message_id, last_message_id, created_at
                          FROM context_windows
                          WHERE thread_id = ?1 AND seq = ?2",
@@ -413,13 +422,18 @@ impl Store {
                 }
                 // The full-text index. The query is quoted so a user-supplied phrase is
                 // searched for as a phrase, and a stray quote cannot break the statement.
+                //
+                // The MATCH names the table, not its alias: SQLite resolves a MATCH
+                // constraint against the schema and rejects an alias with "no such
+                // column". The join is on the message id, for the same reason the session
+                // search joins on the id rather than on the rowid.
                 let phrase = format!("\"{}\"", trimmed.replace('"', "\"\""));
                 let fts = conn
                     .prepare(
                         "SELECT m.window_id, m.window_seq, m.message_id, m.role, m.position,
                                 m.content, m.bytes
                          FROM context_window_messages_fts f
-                         JOIN context_window_messages m ON m.rowid = f.rowid
+                         JOIN context_window_messages m ON m.message_id = f.message_id
                          WHERE context_window_messages_fts MATCH ?1
                            AND (?2 IS NULL OR m.thread_id = ?2)
                          ORDER BY m.window_seq DESC, m.position ASC
@@ -548,14 +562,16 @@ fn context_window_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContextW
         seq: row.get(3)?,
         reason: row.get(4)?,
         message_count: row.get(5)?,
-        thread_message_count: row.get(6)?,
-        bytes: row.get(7)?,
-        tokens: row.get(8)?,
-        prompt: row.get(9)?,
-        summary: row.get(10)?,
-        first_message_id: row.get(11)?,
-        last_message_id: row.get(12)?,
-        created_at: row.get(13)?,
+        truncated: row.get::<_, i64>(6)? != 0,
+        original_message_count: row.get(7)?,
+        thread_message_count: row.get(8)?,
+        bytes: row.get(9)?,
+        tokens: row.get(10)?,
+        prompt: row.get(11)?,
+        summary: row.get(12)?,
+        first_message_id: row.get(13)?,
+        last_message_id: row.get(14)?,
+        created_at: row.get(15)?,
     })
 }
 
@@ -604,6 +620,8 @@ mod tests {
             seq,
             reason: "compaction".into(),
             message_count: 2,
+            truncated: false,
+            original_message_count: 2,
             thread_message_count: 2,
             bytes: 42,
             tokens: 10,
@@ -719,8 +737,75 @@ mod tests {
             .await
             .expect("a search");
         assert_eq!(hits.len(), 1);
-        assert!(strategy == "fts" || strategy == "scan");
+        // The full-text index answers a plain word; the scan is only the fallback.
+        assert_eq!(strategy, "fts", "the search fell back to the scan");
         assert_eq!(hits[0].content, "the migration is called aurora");
+    }
+
+    #[tokio::test]
+    async fn the_index_holds_the_archived_messages() {
+        let store = store();
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("t"), None)
+            .await
+            .unwrap();
+        let tid = thread.to_string();
+        let mut row = window(&tid, 1);
+        row.thread_id = tid.clone();
+        store
+            .insert_context_window(
+                &row,
+                &[message("win-1", &tid, 1, 0, "the migration is called aurora")],
+            )
+            .await
+            .unwrap();
+        let pool = store.pool.clone();
+        let indexed = pool
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT count(*) FROM context_window_messages_fts",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .expect("the index is readable");
+        assert!(indexed > 0, "the index holds no rows");
+    }
+
+    #[tokio::test]
+    async fn a_search_falls_back_to_a_scan_when_the_index_cannot_answer() {
+        let store = store();
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("t"), None)
+            .await
+            .unwrap();
+        let tid = thread.to_string();
+        let mut row = window(&tid, 1);
+        row.thread_id = tid.clone();
+        store
+            .insert_context_window(
+                &row,
+                &[message(
+                    "win-1",
+                    &tid,
+                    1,
+                    0,
+                    "the path is crates/phoenix-agent/src/lib.rs",
+                )],
+            )
+            .await
+            .unwrap();
+        // A fragment that falls inside a single word is not a term the tokenizer can
+        // match, so the index cannot answer it and the scan does.
+        let (hits, strategy) = store
+            .search_context_window_messages(Some(&tid), "enix-ag", 10)
+            .await
+            .expect("a search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(strategy, "scan");
     }
 
     #[tokio::test]

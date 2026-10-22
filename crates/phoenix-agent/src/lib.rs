@@ -34,12 +34,14 @@ pub mod context_files;
 pub mod lifecycle;
 pub mod micro;
 pub mod middleware;
+pub mod recipes;
 pub mod personality;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
+pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
@@ -263,6 +265,15 @@ impl AgentRunner {
     /// scoped per thread; they are never persisted.
     pub fn approvals(&self) -> &Arc<ApprovalStore> {
         &self.approvals
+    }
+
+    /// The tool registry this runner dispatches through.
+    ///
+    /// A caller that needs to run a command *under this runner's policy* — a recipe's
+    /// success check, for instance — must go through the registry rather than spawn a
+    /// process itself, so the allowlist, the jail and the sandbox still apply.
+    pub fn tool_registry(&self) -> &ToolRegistry {
+        &self.tools
     }
 
     /// Clone this runner for one task assigned to a bot profile. The bot's model overrides the
@@ -2018,6 +2029,85 @@ impl AgentRunner {
         })
     }
 
+    /// Check the turn's report against the turn's own evidence.
+    ///
+    /// This is the authoritative grounding check: it runs on the *run's* evidence —
+    /// the outputs the tools actually produced — not on evidence the model chose to
+    /// offer. A model that omits an inconvenient tool output cannot hide it from
+    /// this.
+    ///
+    /// The result is recorded as a run event, so an operator can see how grounded the
+    /// run's report was, and the ungrounded claims are remembered as a reflective
+    /// note, so the agent learns which of its habits are unbacked.
+    async fn ground_the_report(
+        &self,
+        run_id: RunId,
+        report: &str,
+        evidence: &[phoenix_memory::Evidence],
+    ) {
+        if report.trim().is_empty() || evidence.is_empty() {
+            return;
+        }
+        let claims = extract_claims(report);
+        if claims.is_empty() {
+            return;
+        }
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let grounded = grounder.ground_report(&claims, evidence);
+        let _ = self
+            .store
+            .append_event(&EventRow {
+                id: EventId::new().to_string(),
+                run_id: run_id.to_string(),
+                seq: 0,
+                kind: "memory.grounded".into(),
+                severity: if grounded.contradicted > 0 {
+                    Severity::Warn.as_str().into()
+                } else {
+                    Severity::Info.as_str().into()
+                },
+                message: grounded.summary(),
+                payload: json!({
+                    "total": grounded.total,
+                    "grounded": grounded.grounded,
+                    "ungrounded": grounded.ungrounded,
+                    "contradicted": grounded.contradicted,
+                    "coverage": grounded.coverage(),
+                    "evidence": evidence.len(),
+                    "ungrounded_claims": grounded.ungrounded_claims,
+                    "contradicted_claims": grounded.contradicted_claims,
+                })
+                .to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await;
+
+        // A claim the evidence contradicts is worth remembering: the agent should not
+        // make it again.
+        if grounded.contradicted > 0 {
+            let _ = self
+                .memory
+                .write(phoenix_memory::MemoryWrite {
+                    memory_type: Some(phoenix_memory::MemoryType::Reflective),
+                    scope: Some(MEMORY_SCOPE.to_string()),
+                    content: format!(
+                        "the run's report claimed something the tool output contradicted: {}",
+                        grounded.contradicted_claims.join("; ")
+                    ),
+                    summary: Some("a report claim was contradicted by the evidence".into()),
+                    source_kind: Some("grounding".into()),
+                    salience: Some(0.7),
+                    importance: Some(0.7),
+                    provenance: phoenix_memory::Provenance::single(
+                        phoenix_memory::ProvenanceSource::new("grounding")
+                            .with_reference(run_id.to_string()),
+                    ),
+                    ..phoenix_memory::MemoryWrite::default()
+                })
+                .await;
+        }
+    }
+
     /// Record what this turn did, so a later turn can find it.
     ///
     /// The record is an *episode*: a specific event, with the run that produced it as
@@ -2034,6 +2124,12 @@ impl AgentRunner {
         let record = phoenix_memory::MemoryWrite {
             memory_type: Some(MemoryType::Episodic),
             scope: Some(MEMORY_SCOPE.to_string()),
+            // The agent that wrote the episode. The shared scope uses it to tell the
+            // agents apart when it reports where they disagree.
+            agent_id: self
+                .identity
+                .as_ref()
+                .map(|identity| identity.agent_id.to_string()),
             content: format!("Turn on thread {thread_id} produced: {summary}"),
             summary: Some(summary.to_string()),
             source_kind: Some("agent".to_string()),
@@ -3408,6 +3504,9 @@ impl AgentRunner {
         initial_patch_delta: Option<AppliedPatch>,
     ) -> Result<MessageRow> {
         let mut turn_diff = RunTurnDiff::new(initial_patch_delta);
+        // The evidence this turn produced. The report is grounded against *this*,
+        // not against whatever the model chooses to offer.
+        let mut evidence: Vec<phoenix_memory::Evidence> = Vec::new();
         if let Some(event_tx) = events.as_ref() {
             if event_tx
                 .send(AgentStreamEvent::Started {
@@ -3495,6 +3594,7 @@ impl AgentRunner {
                 // Archive the window before it is replaced by the summary. This is the
                 // whole point of the archive: the summary is the account of the window,
                 // and the window itself is the evidence.
+                let mut archived_window: Option<i64> = None;
                 if archive_settings.enabled {
                     if let Some(window) = full_window.as_deref() {
                         if let Some(digest) = self
@@ -3507,6 +3607,7 @@ impl AgentRunner {
                             )
                             .await
                         {
+                            archived_window = Some(digest.seq);
                             lineage.push(digest);
                             // The new window's summary is the lineage's last entry, so the
                             // separate summary block would say the same thing twice.
@@ -3514,10 +3615,22 @@ impl AgentRunner {
                         }
                     }
                 }
-                let mut compacted = vec![Message::system(format!(
-                    "Summary of {older_count} earlier messages in this conversation:\n{summary}",
-                    older_count = older_count
-                ))];
+                // The head of the compacted history. When the window was archived, the
+                // summary lives in the lineage — one place, named, numbered — so this
+                // message points at it rather than repeating it. Otherwise the summary
+                // is stated here, as it always was.
+                let head = match archived_window {
+                    Some(seq) => Message::system(format!(
+                        "Context window {seq} of this conversation was compacted. Its \
+                         summary is in the context window lineage below; the window itself \
+                         is archived and can be read back in full."
+                    )),
+                    None => Message::system(format!(
+                        "Summary of {older_count} earlier messages in this conversation:\n{summary}",
+                        older_count = older_count
+                    )),
+                };
+                let mut compacted = vec![head];
                 compacted.extend(plan.kept);
                 history = compacted;
             }
@@ -3726,6 +3839,72 @@ impl AgentRunner {
                 .with_categories(&["agents", "delegation"]),
             );
         }
+        // The clarification tool asks the user a question. It belongs to the agent
+        // rather than to the registry: it is only meaningful in a live turn, where the
+        // run can park and wait for the answer.
+        //
+        // It is advertised only when the runner has tools at all. A tool-less runner
+        // — a planner decomposing a goal — has no conversation to ask a question in,
+        // and a tool it cannot use is a tool the model will try to use.
+        if !tool_specs.is_empty() {
+            tool_specs.push(
+                ToolSpec::new(
+                    "clarify",
+                    "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
+                    json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(8 * 1024)
+                .with_categories(&["conversation"])
+                .with_idempotent(true),
+            );
+        }
+        // The context window archive. It is advertised only when the archive is on and
+        // the operator allows the model to read it back: an archive the model cannot
+        // consult is a record, not a tool.
+        //
+        // It is also advertised only when the runner has tools at all, for the same
+        // reason `clarify` is: a tool-less runner is a planner decomposing a goal, and
+        // it has no conversation whose windows it could read back.
+        if !tool_specs.is_empty() && archive_settings.enabled && archive_settings.retrieve_enabled {
+            tool_specs.push(
+                ToolSpec::new(
+                    "context_history",
+                    "List the context windows this conversation has been through, oldest first. Each window is a checkpoint of the conversation: the request that opened it, the summary of the work it did, and how big it was. Use it to find out what has already happened in a long task.",
+                    json!({"type":"object","properties":{"limit":{"type":"integer","description":"How many windows to list; defaults to 20"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(16 * 1024)
+                .with_categories(&["conversation", "memory"])
+                .with_idempotent(true),
+            );
+            tool_specs.push(
+                ToolSpec::new(
+                    "context_window_read",
+                    "Read one archived context window back, message by message, exactly as it was. Give the window number (`window`) or its id (`window_id`). Use it when the summary of a window is not enough and you need the exact text of what the agent saw.",
+                    json!({"type":"object","properties":{"window":{"type":"integer","description":"Which window of this conversation to read, counting from 1"},"window_id":{"type":"string","description":"The id of the window to read"},"offset":{"type":"integer","description":"Where to start reading, counting from 0; defaults to 0"},"limit":{"type":"integer","description":"How many messages to read; defaults to 40"}},"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(5_000)
+                .with_max_output_bytes(16 * 1024)
+                .with_categories(&["conversation", "memory"])
+                .with_idempotent(true),
+            );
+            tool_specs.push(
+                ToolSpec::new(
+                    "context_history_search",
+                    "Search every archived context window of this conversation for a term. It returns the matching messages with the window they came from. Use it when you need a fact that an earlier window held and the summaries no longer carry.",
+                    json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for"},"limit":{"type":"integer","description":"How many matches to return; defaults to 20"}},"required":["query"],"additionalProperties":false}),
+                    RiskLevel::ReadOnly,
+                )
+                .with_timeout_ms(10_000)
+                .with_max_output_bytes(16 * 1024)
+                .with_categories(&["conversation", "memory"])
+                .with_idempotent(true),
+            );
+        }
         // `max_steps` is validated to 1..=100 by the configuration layer. Clamp again here
         // so a hand-built Config in an embedding cannot make an unbounded loop.
         let step_limit = self.config.agent.max_steps.clamp(1, 100) as usize;
@@ -3810,70 +3989,8 @@ impl AgentRunner {
                 system_text.push_str("\n\n");
                 system_text.push_str(&ide_context);
             }
-            // The clarification tool asks the user a question. It belongs to the agent
-            // rather than to the registry: it is only meaningful in a live turn, where the
-            // run can park and wait for the answer.
-            //
-            // It is advertised only when the runner has tools at all. A tool-less runner
-            // — a planner decomposing a goal — has no conversation to ask a question in,
-            // and a tool it cannot use is a tool the model will try to use.
-            if !tool_specs.is_empty() {
-                tool_specs.push(
-                    ToolSpec::new(
-                        "clarify",
-                        "Ask the user a question and wait for the answer. Use it when the request is ambiguous in a way that changes what you should do, when two readings lead to different work, or when a missing detail would make the work wrong. Do not use it for something you can look up, and do not ask a question you can answer yourself.",
-                        json!({"type":"object","properties":{"question":{"type":"string","maxLength":2000,"description":"The question, stated in one or two sentences."},"options":{"type":"array","maxItems":6,"items":{"type":"string","maxLength":200,"description":"One option the user could pick."},"description":"Optional choices, when the answer is a choice between a few known options."}},"required":["question"],"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(5_000)
-                    .with_max_output_bytes(8 * 1024)
-                    .with_categories(&["conversation"])
-                    .with_idempotent(true),
-                );
-            }
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
-            }
-            // The context window archive. It is advertised only when the archive is on and
-            // the operator allows the model to read it back: an archive the model cannot
-            // consult is a record, not a tool.
-            if archive_settings.enabled && archive_settings.retrieve_enabled {
-                tool_specs.push(
-                    ToolSpec::new(
-                        "context_history",
-                        "List the context windows this conversation has been through, oldest first. Each window is a checkpoint of the conversation: the request that opened it, the summary of the work it did, and how big it was. Use it to find out what has already happened in a long task.",
-                        json!({"type":"object","properties":{"limit":{"type":"integer","description":"How many windows to list; defaults to 20"}},"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(5_000)
-                    .with_max_output_bytes(16 * 1024)
-                    .with_categories(&["conversation", "memory"])
-                    .with_idempotent(true),
-                );
-                tool_specs.push(
-                    ToolSpec::new(
-                        "context_window_read",
-                        "Read one archived context window back, message by message, exactly as it was. Give the window number (`window`) or its id (`window_id`). Use it when the summary of a window is not enough and you need the exact text of what the agent saw.",
-                        json!({"type":"object","properties":{"window":{"type":"integer","description":"Which window of this conversation to read, counting from 1"},"window_id":{"type":"string","description":"The id of the window to read"},"offset":{"type":"integer","description":"Where to start reading, counting from 0; defaults to 0"},"limit":{"type":"integer","description":"How many messages to read; defaults to 40"}},"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(5_000)
-                    .with_max_output_bytes(16 * 1024)
-                    .with_categories(&["conversation", "memory"])
-                    .with_idempotent(true),
-                );
-                tool_specs.push(
-                    ToolSpec::new(
-                        "context_history_search",
-                        "Search every archived context window of this conversation for a term. It returns the matching messages with the window they came from. Use it when you need a fact that an earlier window held and the summaries no longer carry.",
-                        json!({"type":"object","properties":{"query":{"type":"string","description":"What to search for"},"limit":{"type":"integer","description":"How many matches to return; defaults to 20"}},"required":["query"],"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(10_000)
-                    .with_max_output_bytes(16 * 1024)
-                    .with_categories(&["conversation", "memory"])
-                    .with_idempotent(true),
-                );
             }
             request_messages.push(Message::system(system_text.clone()));
             request_messages.extend(history.iter().cloned());
@@ -4063,6 +4180,10 @@ impl AgentRunner {
                 let assistant = Message::assistant(response.content.clone());
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;
+                // The turn's own claims are checked against the turn's own evidence,
+                // before the report is trusted.
+                self.ground_the_report(run_id, &response.content, &evidence)
+                    .await;
                 self.remember_turn(thread_id, run_id, &response.content).await;
                 if let Some(unified) = turn_diff.finish() {
                     append_turn_diff_event(&self.store, run_id, &unified).await?;
@@ -4329,6 +4450,13 @@ impl AgentRunner {
                 self.store
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
+                // The tool's own output is the evidence a later claim is checked
+                // against. It is collected here, from the run itself, so the model
+                // cannot choose which evidence counts.
+                evidence.push(
+                    phoenix_memory::Evidence::new(call.name.clone(), output.content.clone())
+                        .with_id(call.id.clone()),
+                );
                 history.push(result_message);
                 if output.is_error {
                     consecutive_tool_errors += 1;
@@ -4521,7 +4649,8 @@ fn delegation_tool_name(prefix: &str, bot: &BotRow) -> String {
     format!("{prefix}{}{suffix}", &slug[..slug.len().min(available)])
 }
 
-fn extract_message_text(parts_json: &str) -> Option<String> {
+/// The concatenated text of a message's parts.
+pub fn extract_message_text(parts_json: &str) -> Option<String> {
     let parts: serde_json::Value = serde_json::from_str(parts_json).ok()?;
     let chunks = parts
         .as_array()?
@@ -4830,6 +4959,44 @@ fn classify_failure(error: &PhoenixError) -> phoenix_storage::FailureKind {
     }
 }
 
+/// The claims a report makes.
+///
+/// A report is a mix of statements, instructions and questions. Only the statements
+/// are claims that can be checked, and only they are worth grounding. The split is
+/// deliberately simple: a line that asks a question or issues an instruction is not a
+/// claim about the world.
+fn extract_claims(report: &str) -> Vec<String> {
+    let mut claims = Vec::new();
+    for line in report.lines() {
+        let text = line.trim();
+        if text.len() < 12 {
+            continue;
+        }
+        if text.ends_with('?') {
+            continue;
+        }
+        let lowered = text.to_lowercase();
+        // A line that tells the reader what to do is not a claim about the world.
+        if lowered.starts_with("let me ")
+            || lowered.starts_with("i'll ")
+            || lowered.starts_with("i will ")
+            || lowered.starts_with("next, ")
+            || lowered.starts_with("now ")
+        {
+            continue;
+        }
+        // A list item or a heading is usually a fragment of a claim above it.
+        if text.starts_with('#') || text.starts_with("```") {
+            continue;
+        }
+        claims.push(text.to_string());
+        if claims.len() >= 24 {
+            break;
+        }
+    }
+    claims
+}
+
 /// The memory context assembled for one turn.
 #[derive(Debug, Clone, Default)]
 struct MemoryRecall {    /// The bounded, untrusted context block.
@@ -5041,6 +5208,10 @@ impl AgentRunner {
             }
         }
         let captured = context_archive::capture(window, phoenix_storage::WindowReason::Compaction);
+        // The archive is bounded by bytes as well as by windows: a week-long thread must
+        // not fill the disk. A window over the budget keeps its head and its tail, and
+        // the row records that it was stored in part.
+        let captured = context_archive::bound(captured, settings.max_window_bytes);
         let seq = self
             .store
             .next_context_window_seq(&thread_id_str)
@@ -5056,6 +5227,8 @@ impl AgentRunner {
             seq,
             reason: captured.reason.as_str().to_string(),
             message_count: captured.messages.len() as i64,
+            truncated: captured.truncated,
+            original_message_count: captured.original_message_count as i64,
             thread_message_count: thread_messages,
             bytes: captured.bytes as i64,
             tokens: captured.tokens as i64,
@@ -8418,6 +8591,52 @@ mod tests {
         assert!(completed[0].3.contains("project fact"));
     }
 
+    #[test]
+    fn the_claims_of_a_report_are_separated_from_its_instructions() {
+        let report = "The test suite passes with 42 tests.\n\
+                       I will run the migration next.\n\
+                       Could you check the changelog?\n\
+                       # Summary\n\
+                       The release is scheduled for friday.";
+        let claims = extract_claims(report);
+        assert_eq!(claims.len(), 2);
+        assert!(claims[0].contains("test suite passes"));
+        assert!(claims[1].contains("release is scheduled"));
+        // A question and an instruction are not claims about the world.
+        assert!(!claims.iter().any(|claim| claim.contains("changelog?")));
+        assert!(!claims.iter().any(|claim| claim.contains("migration next")));
+    }
+
+    #[test]
+    fn a_report_without_claims_grounds_to_nothing() {
+        assert!(extract_claims("").is_empty());
+        assert!(extract_claims("ok").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_report_whose_claim_the_evidence_contradicts_is_remembered() {
+        // The grounder is the authoritative check: it runs on the run's own evidence,
+        // so the model cannot choose which evidence counts.
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let evidence = vec![phoenix_memory::Evidence::new(
+            "test_output",
+            "cargo test: 3 failed; 39 passed",
+        )];
+        let grounding = grounder.ground("the test suite passes", &evidence);
+        assert!(grounding.is_contradicted(), "{grounding:?}");
+    }
+
+    #[tokio::test]
+    async fn a_report_the_evidence_supports_is_grounded() {
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let evidence = vec![phoenix_memory::Evidence::new(
+            "test_output",
+            "cargo test: 42 passed; 0 failed",
+        )];
+        let grounding = grounder.ground("the test suite passes with 42 tests", &evidence);
+        assert!(grounding.is_supported(), "{grounding:?}");
+    }
+
     #[tokio::test]
     async fn executes_scoped_read_tool_and_persists_a_completed_turn() {
         let dir = tempdir().unwrap();
@@ -8486,7 +8705,10 @@ mod tests {
                 "run.state_changed",
                 "tool.requested",
                 "tool.completed",
-                "run.state_changed"
+                // The report is grounded against the run's own evidence, and the
+                // verdict is auditable.
+                "memory.grounded",
+                "run.state_changed",
             ]
         );
 
@@ -9686,6 +9908,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_tool_catalogue_is_the_same_on_every_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let store = Store::new(&db_dir.path().join("phoenix.db")).unwrap();
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = config_with_root(dir.path());
+        config.agent.max_steps = 3;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        // Two steps: the first asks for a tool call, the second answers.
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::from([
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "call-1".into(),
+                        name: "fs_list_dir".into(),
+                        arguments: json!({"path": "."}),
+                    }],
+                ),
+                mock_response("All done.", Vec::new()),
+            ])),
+            requests: Some(requests.clone()),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        runner.execute_turn(thread, "list the files").await.unwrap();
+        let requests = requests.lock().unwrap();
+        assert!(
+            requests.len() >= 2,
+            "the turn should have made two model calls"
+        );
+        for (index, request) in requests.iter().enumerate() {
+            let names = request
+                .tools
+                .iter()
+                .map(|tool| tool.name.clone())
+                .collect::<Vec<_>>();
+            let mut unique = names.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(
+                names.len(),
+                unique.len(),
+                "step {index} advertised a duplicate tool: {names:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_tool_call_is_recorded_in_the_side_effect_journal() {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
@@ -9948,6 +10223,68 @@ mod tests {
             )
             .await;
         assert!(missing.output().is_error);
+    }
+
+    #[tokio::test]
+    async fn a_window_over_the_byte_budget_is_stored_in_part() {
+        let (store, thread, mut settings) = archive_fixture().await;
+        // A budget small enough that the window cannot fit whole.
+        settings.max_window_bytes = 256;
+        let runner = runner(store.clone(), Config::default());
+        let window: Vec<Message> = (0..20)
+            .map(|index| Message::user(format!("request {index} {}", "x".repeat(200))))
+            .collect();
+        runner
+            .archive_context_window(
+                thread,
+                RunId::new(),
+                &window,
+                "the summary",
+                &settings,
+            )
+            .await
+            .expect("the window is archived");
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert_eq!(windows.len(), 1);
+        let archived = &windows[0];
+        assert!(archived.truncated, "the window should have been bounded");
+        assert_eq!(archived.original_message_count, 20);
+        assert!(archived.message_count < 20);
+        assert!(archived.bytes <= 256, "the window is over its budget");
+        // The head and the tail survive: the request that started the task and the most
+        // recent work.
+        let messages = store
+            .list_context_window_messages(&archived.id, 0, 500)
+            .await
+            .unwrap();
+        assert_eq!(messages.len() as i64, archived.message_count);
+        assert!(messages[0].content.starts_with("request 0"));
+        assert!(messages
+            .last()
+            .unwrap()
+            .content
+            .starts_with("request 19"));
+    }
+
+    #[tokio::test]
+    async fn a_window_within_the_byte_budget_is_stored_whole() {
+        let (store, thread, settings) = archive_fixture().await;
+        let runner = runner(store.clone(), Config::default());
+        let window = vec![Message::user("the original request")];
+        runner
+            .archive_context_window(
+                thread,
+                RunId::new(),
+                &window,
+                "the summary",
+                &settings,
+            )
+            .await
+            .expect("the window is archived");
+        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert!(!windows[0].truncated);
+        assert_eq!(windows[0].original_message_count, 1);
+        assert_eq!(windows[0].message_count, 1);
     }
 
     #[tokio::test]

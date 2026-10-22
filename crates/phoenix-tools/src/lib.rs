@@ -3695,9 +3695,12 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
-        match memory.record_procedure_outcome(&id, success).await {
+        // The outcome is filed against the procedure *and* as an experience, so the
+        // experience library is populated by the work itself.
+        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        match service.record_procedure_outcome(&id, success, None).await {
             Ok(true) => ToolOutput::ok(format!(
-                "recorded a {} outcome for {id}",
+                "recorded a {} outcome for procedure {id}",
                 if success { "successful" } else { "failed" }
             )),
             Ok(false) => ToolOutput::error(format!("memory {id} was not found")),

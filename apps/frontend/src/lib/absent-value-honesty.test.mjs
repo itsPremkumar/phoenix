@@ -282,21 +282,23 @@ test("a payload without unread_count yields null, not 0", async () => {
   const m = load("notifications.ts", {
     "@/lib/http": stubHttp({ "/notifications/unread-count": {} }),
   });
-  assert.equal(await m.fetchUnreadNotificationCount(), null);
+  // The count and the badge label travel together, because the label is a
+  // rendering of the count. An absent count is still null, not zero.
+  assert.equal((await m.fetchUnreadNotificationCount()).unread_count, null);
 });
 
 test("a reported count of 0 survives as a measurement", async () => {
   const m = load("notifications.ts", {
-    "@/lib/http": stubHttp({ "/notifications/unread-count": { unread_count: 0 } }),
+    "@/lib/http": stubHttp({ "/notifications/unread-count": { unread_count: 0, badge: "" } }),
   });
-  assert.equal(await m.fetchUnreadNotificationCount(), 0);
+  assert.equal((await m.fetchUnreadNotificationCount()).unread_count, 0);
 });
 
 test("a real count still passes through", async () => {
   const m = load("notifications.ts", {
-    "@/lib/http": stubHttp({ "/notifications/unread-count": { unread_count: 7 } }),
+    "@/lib/http": stubHttp({ "/notifications/unread-count": { unread_count: 7, badge: "7" } }),
   });
-  assert.equal(await m.fetchUnreadNotificationCount(), 7);
+  assert.equal((await m.fetchUnreadNotificationCount()).unread_count, 7);
 });
 
 test("the bell state already admits null, so the fix changes no contract", () => {

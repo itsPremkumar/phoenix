@@ -28,6 +28,7 @@ pub mod mods;
 pub mod operations;
 pub mod project_instructions;
 pub mod projects;
+pub mod recipes;
 pub mod quality;
 pub mod repair;
 pub mod repo_map;

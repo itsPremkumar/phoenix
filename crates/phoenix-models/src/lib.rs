@@ -15,6 +15,7 @@ pub mod provider;
 pub mod registry;
 pub mod retry;
 pub mod router;
+pub mod schema;
 pub mod selection;
 pub mod smart_routing;
 pub mod structured;
@@ -47,6 +48,7 @@ pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use retry::RetryPolicy;
 pub use router::{ModelRouter, RouterAttempt, RouterTrace};
+pub use schema::{normalize as normalize_tool_schema, NormalizationReport};
 pub use selection::{ModelPreferences, ModelSelectionPolicy, SelectionError, UserModelPreference};
 pub use smart_routing::{
     score as score_complexity, ComplexityScore, ComplexityTier, Dimension, DimensionScore,

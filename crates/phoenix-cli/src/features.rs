@@ -297,10 +297,11 @@ pub fn report(config: &Config) -> Vec<Feature> {
         },
         control: "agent.context_archive.enabled",
         note: format!(
-            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage",
+            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage; each window is bounded at {} byte(s)",
             config.agent.context_archive.window_span,
             config.agent.context_archive.max_windows,
             config.agent.context_archive.lineage_windows,
+            config.agent.context_archive.max_window_bytes,
         ),
     });
     features.push(Feature {

@@ -2306,6 +2306,12 @@ pub struct ContextArchiveConfig {
     /// what lets a continuing task know what it has already done.
     #[serde(default = "default_context_archive_lineage_windows")]
     pub lineage_windows: usize,
+    /// The byte budget of one archived window.
+    ///
+    /// A window over the budget keeps its head and its tail and drops the middle, and
+    /// the row records that it was stored in part. `0` disables the bound.
+    #[serde(default = "default_context_archive_max_window_bytes")]
+    pub max_window_bytes: usize,
     /// Whether the model may read the archive back through the `context_history`,
     /// `context_window_read` and `context_history_search` tools.
     #[serde(default = "default_true")]
@@ -2319,6 +2325,7 @@ impl Default for ContextArchiveConfig {
             window_span: default_context_archive_window_span(),
             max_windows: default_context_archive_max_windows(),
             lineage_windows: default_context_archive_lineage_windows(),
+            max_window_bytes: default_context_archive_max_window_bytes(),
             retrieve_enabled: true,
         }
     }
@@ -2860,6 +2867,10 @@ fn default_context_archive_lineage_windows() -> usize {
     20
 }
 
+fn default_context_archive_max_window_bytes() -> usize {
+    4 * 1024 * 1024
+}
+
 fn default_code_timeout_ms() -> u64 {
     30_000
 }
@@ -2914,6 +2925,35 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_context_archive_section_parses_and_defaults_to_the_same_values() {
+        let raw = r#"
+            [agent.context_archive]
+            window_span = 10
+            max_windows = 5
+            lineage_windows = 3
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let archive = &config.agent.context_archive;
+        assert_eq!(archive.window_span, 10);
+        assert_eq!(archive.max_windows, 5);
+        assert_eq!(archive.lineage_windows, 3);
+        // The settings the file did not name keep their defaults.
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+    }
+
+    #[test]
+    fn the_context_archive_defaults_are_bounded() {
+        let archive = Config::default().agent.context_archive;
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+        assert!(archive.window_span > 0);
+        assert!(archive.max_windows > 0);
+        // The lineage cannot name more windows than the archive keeps.
+        assert!(archive.lineage_windows <= archive.max_windows);
+    }
 
     #[test]
     fn the_evolution_section_uses_the_same_defaults_as_a_missing_section() {

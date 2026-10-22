@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS context_windows (
     thread_message_count INTEGER NOT NULL DEFAULT 0,
     bytes INTEGER NOT NULL,
     tokens INTEGER NOT NULL,
+    -- Whether the window was stored in part. A window over the byte budget keeps its
+    -- head and its tail and drops the middle, and says so here rather than pretending to
+    -- be complete.
+    truncated INTEGER NOT NULL DEFAULT 0,
+    -- How many messages the window held before the bound was applied. It equals
+    -- `message_count` for a whole window.
+    original_message_count INTEGER NOT NULL DEFAULT 0,
     -- The user prompt that opened the window. This is the anchor a later turn looks for
     -- when it needs to know what the task actually was.
     prompt TEXT NOT NULL DEFAULT '',

@@ -1893,6 +1893,209 @@ async fn the_sentinel_expires_the_records_that_outlived_their_window() {
     assert_eq!(record.state, MemoryState::Expired);
 }
 
+// ---- the improvements ---------------------------------------------------------
+
+#[tokio::test]
+async fn a_record_infers_its_own_tone_when_the_writer_states_none() {
+    let service = service().await;
+    let unhappy = service
+        .write(
+            MemoryWrite::new(
+                MemoryType::Episodic,
+                "the release pipeline failed again and the build crashed",
+            )
+            .in_scope("workspace"),
+        )
+        .await
+        .unwrap();
+    let calm = service
+        .write(
+            MemoryWrite::new(
+                MemoryType::Episodic,
+                "the changelog lists the version numbers of each release",
+            )
+            .in_scope("workspace"),
+        )
+        .await
+        .unwrap();
+    // The failing memory is unpleasant and strongly felt.
+    assert!(unhappy.affect.valence < 0.0, "{:?}", unhappy.affect);
+    assert!(unhappy.affect.arousal > calm.affect.arousal);
+    // The changelog note is neither.
+    assert_eq!(calm.affect.valence, 0.0);
+}
+
+#[tokio::test]
+async fn a_stated_tone_is_kept_and_not_overwritten_by_the_inference() {
+    let service = service().await;
+    let stated = service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Episodic),
+                scope: Some("workspace".into()),
+                content: "the build failed".into(),
+                affect: crate::policy::Affect::positive(),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(stated.affect.valence, 0.6);
+}
+
+#[tokio::test]
+async fn the_sentinel_leaves_a_foreign_models_vector_alone() {
+    let service = service_with_embedder().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "a note with a vector").in_scope("workspace"))
+        .await
+        .unwrap();
+    // The record's vector came from a model that is no longer configured.
+    service
+        .store()
+        .set_memory_record_embedding(&item.id, &[0.1, 0.2, 0.3], "text-embedding-3-small")
+        .await
+        .unwrap();
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    // The vector is reported, not replaced: the local embedder's would be worse.
+    assert_eq!(report.vectors_stale, 1);
+    assert_eq!(report.vectors_rebuilt, 0);
+    let after = service.get(&item.id).await.unwrap().unwrap();
+    assert!(after.embedded);
+}
+
+#[tokio::test]
+async fn the_sentinel_repairs_only_the_records_that_lost_their_index_entry() {
+    let service = service().await;
+    let kept = service
+        .write(MemoryWrite::new(MemoryType::Note, "a record that kept its entry").in_scope("workspace"))
+        .await
+        .unwrap();
+    let lost = service
+        .write(MemoryWrite::new(MemoryType::Note, "a record that lost its entry").in_scope("workspace"))
+        .await
+        .unwrap();
+    service
+        .store()
+        .delete_memory_fts(&lost.id)
+        .await
+        .unwrap();
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert_eq!(report.records_missing_from_index, 1);
+    // Both records are findable again.
+    let hits = service.search("record kept entry", Some("workspace"), 5).await.unwrap();
+    assert!(hits.iter().any(|hit| hit.item.id == kept.id));
+    let hits = service.search("record lost entry", Some("workspace"), 5).await.unwrap();
+    assert!(hits.iter().any(|hit| hit.item.id == lost.id));
+}
+
+#[tokio::test]
+async fn a_procedure_outcome_also_files_an_experience() {
+    let service = service().await;
+    let procedure = service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Procedural),
+                scope: Some("workspace".into()),
+                content: "run the migration before the deploy".into(),
+                key: Some("release.migration".into()),
+                summary: Some("the release migration".into()),
+                provenance: provenance("runbook"),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    assert!(epistemic
+        .record_procedure_outcome(&procedure.id, true, Some("run_1".into()))
+        .await
+        .unwrap());
+    // The procedure's confidence moved.
+    let after = service.get(&procedure.id).await.unwrap().unwrap();
+    assert_eq!(after.success_count, 1);
+    // And the experience library learned from the same event.
+    let experiences = epistemic.experiences("workspace").await.unwrap();
+    assert_eq!(experiences.len(), 1);
+    assert_eq!(experiences[0].success_count, 1);
+}
+
+#[tokio::test]
+async fn the_consolidation_pass_and_the_plan_agree() {
+    let service = service().await;
+    for outcome in ["timeout after 30 seconds", "timeout after 45 seconds"] {
+        service
+            .write(
+                MemoryWrite::new(MemoryType::Episodic, format!("the integration test failed with {outcome}"))
+                    .in_scope("workspace"),
+            )
+            .await
+            .unwrap();
+    }
+    let consolidation = crate::consolidation::ConsolidationService::new(service.clone())
+        .with_policy(crate::consolidation::ConsolidationPolicy {
+            episode_strength: 0.0,
+            ..Default::default()
+        });
+    // The direct pass and the reviewed pass are the same pass: the direct one goes
+    // through the plan.
+    let proposal = consolidation.plan("workspace").await.unwrap();
+    assert_eq!(proposal.plan.facts.len(), 1);
+    let report = consolidation.consolidate("workspace").await.unwrap();
+    assert_eq!(report.promoted.len(), 1);
+    // And the fact exists exactly once.
+    let facts = service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap();
+    assert_eq!(facts.len(), 1);
+}
+
+#[tokio::test]
+async fn a_pair_that_is_already_a_conflict_is_not_reported_again() {
+    let service = service().await;
+    service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Semantic),
+                scope: Some("workspace".into()),
+                content: "the database engine is sqlite".into(),
+                key: Some("database.engine".into()),
+                provenance: provenance("user"),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Semantic),
+                scope: Some("workspace".into()),
+                content: "the database engine is postgres".into(),
+                key: Some("database.engine".into()),
+                provenance: provenance("user"),
+                ..MemoryWrite::default()
+            },
+        )
+        .await
+        .unwrap();
+    let consolidation = crate::consolidation::ConsolidationService::new(service.clone());
+    let first = consolidation.detect_conflicts("workspace").await.unwrap();
+    assert_eq!(first.len(), 1);
+    // The second pass finds the same disagreement and does not record it twice.
+    let second = consolidation.detect_conflicts("workspace").await.unwrap();
+    assert!(second.is_empty());
+    let stored = service
+        .store()
+        .list_memory_conflicts("workspace", Some("open"), 10)
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+}
+
 // ---- the multi-agent consensus -----------------------------------------------
 
 #[tokio::test]
