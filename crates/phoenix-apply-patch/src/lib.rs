@@ -10,6 +10,7 @@
 //! when a pre-state could not be read or the rollback itself failed — so callers can keep
 //! turn diffs honest.
 
+pub mod hashline;
 pub mod parser;
 
 mod seek;

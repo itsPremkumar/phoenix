@@ -15,8 +15,8 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
 use phoenix_core::redact;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// One model's answer.

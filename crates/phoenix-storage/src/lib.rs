@@ -12,22 +12,29 @@ pub mod context_windows;
 pub mod contracts;
 pub mod effects;
 pub mod engines;
+pub mod epistemic;
+pub mod estop;
 pub mod evolution;
+pub mod export;
 pub mod goals;
 pub mod groups;
 pub mod harness;
 pub mod identity;
 pub mod memory_records;
+pub mod mods;
 pub mod operations;
 pub mod ownership;
+pub mod project_instructions;
 pub mod projects;
 pub mod queue;
+pub mod repair;
 pub mod rsi;
 pub mod scheduled;
 pub mod search;
 pub mod skills;
 pub mod store;
 pub mod threads;
+pub mod tool_permissions;
 pub mod workflow;
 pub mod workforce;
 pub mod war_rooms;
@@ -38,8 +45,13 @@ pub use audit_recorder::AuditRecorder;
 pub use automations::{AutomationRow, AutomationRunRow};
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
+pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use export::{
+    build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
+};
 pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
 };
@@ -82,6 +94,7 @@ pub use threads::{
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
     ThreadSuggestionRow, ThreadUploadRow,
 };
+pub use tool_permissions::ToolPermissionRow;
 pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,

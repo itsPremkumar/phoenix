@@ -1,0 +1,865 @@
+//! The ACP server: dispatch, streaming and permission round-trips.
+
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures_util::Stream;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::error::{code, AcpError};
+use crate::protocol::{
+    method, ContentBlock, Implementation, InitializeRequest, InitializeResponse, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PromptRequest, PromptResponse, ReadTextFileRequest,
+    RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption,
+    SessionConfigOptionChoice, SessionInfo, SessionListResponse, SessionMode, SessionModes,
+    SessionRequest, SessionResponse, StopReason, ToolCall, ToolCallStatus, ToolCallUpdate,
+    ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION,
+};
+use crate::rpc::{Outbound, Request, ResponseError};
+
+/// Who produced a streamed message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpRole {
+    User,
+    Agent,
+}
+
+/// One event of a running prompt.
+#[derive(Debug)]
+pub enum AcpEvent {
+    /// A piece of a message.
+    Message {
+        role: AcpRole,
+        content: ContentBlock,
+    },
+    /// A piece of the agent's reasoning.
+    Thought(String),
+    /// A tool call started.
+    ToolCall(ToolCall),
+    /// A tool call progressed.
+    ToolCallUpdate(ToolCallUpdate),
+    /// The agent needs a decision before it may continue.
+    ///
+    /// The `respond` channel carries the client's answer back to whoever is waiting.
+    Permission {
+        request: RequestPermissionRequest,
+        respond: oneshot::Sender<crate::protocol::PermissionOutcome>,
+    },
+    /// The context window's usage changed.
+    Usage {
+        used: u64,
+        context_limit: Option<u64>,
+    },
+    /// The agent published a plan.
+    Plan(crate::protocol::Plan),
+    /// The prompt ended.
+    Completed {
+        stop_reason: StopReason,
+        usage: Option<Usage>,
+    },
+    /// The prompt failed.
+    Failed(String),
+}
+
+/// The stream a prompt produces.
+pub type AcpEventStream = Pin<Box<dyn Stream<Item = AcpEvent> + Send>>;
+
+/// The operations the ACP layer needs from Phoenix.
+///
+/// The trait exists so the protocol layer can be exercised without a database, a provider
+/// or a sandbox: a test supplies a scripted backend, and the real one is implemented where
+/// Phoenix's threads and runs live.
+#[async_trait]
+pub trait AcpBackend: Send + Sync + 'static {
+    /// Start a new session.
+    async fn create_session(&self, request: &SessionRequest) -> Result<SessionResponse, AcpError>;
+
+    /// Resume an existing session.
+    async fn load_session(
+        &self,
+        session_id: &str,
+        request: &SessionRequest,
+    ) -> Result<SessionResponse, AcpError>;
+
+    /// List the sessions this agent knows about.
+    async fn list_sessions(&self) -> Result<SessionListResponse, AcpError>;
+
+    /// Delete a session.
+    async fn delete_session(&self, session_id: &str) -> Result<(), AcpError>;
+
+    /// Fork a session into a new one.
+    async fn fork_session(&self, session_id: &str) -> Result<String, AcpError>;
+
+    /// Close a session, releasing its resources.
+    async fn close_session(&self, session_id: &str) -> Result<(), AcpError>;
+
+    /// Run a prompt, streaming the turn as it happens.
+    async fn prompt(
+        &self,
+        session_id: &str,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<AcpEventStream, AcpError>;
+
+    /// Cancel the running prompt of a session.
+    async fn cancel(&self, session_id: &str) -> Result<(), AcpError>;
+
+    /// Read a text file for the client.
+    async fn read_text_file(&self, request: &ReadTextFileRequest) -> Result<String, AcpError>;
+
+    /// Write a text file for the client.
+    async fn write_text_file(&self, path: &str, content: &str) -> Result<(), AcpError>;
+}
+
+/// The state every connection of one agent shares.
+struct ServerState<B: AcpBackend> {
+    backend: Arc<B>,
+    /// The pending permission round-trips, keyed by request id.
+    pending: std::sync::Mutex<HashMap<i64, oneshot::Sender<crate::protocol::PermissionOutcome>>>,
+    next_request_id: std::sync::atomic::AtomicI64,
+    client_capabilities: std::sync::Mutex<crate::protocol::ClientCapabilities>,
+}
+
+/// The ACP server.
+///
+/// The server owns the protocol, not the work: every call is forwarded to the [`AcpBackend`],
+/// and the events the backend streams are translated into `session/update` notifications.
+pub struct AcpServer<B: AcpBackend> {
+    state: Arc<ServerState<B>>,
+    outbound: mpsc::UnboundedSender<Outbound>,
+}
+
+impl<B: AcpBackend> AcpServer<B> {
+    /// Build a server that writes to `outbound`.
+    pub fn new(backend: Arc<B>, outbound: mpsc::UnboundedSender<Outbound>) -> Self {
+        Self {
+            state: Arc::new(ServerState {
+                backend,
+                pending: std::sync::Mutex::new(HashMap::new()),
+                next_request_id: std::sync::atomic::AtomicI64::new(1),
+                client_capabilities: std::sync::Mutex::new(
+                    crate::protocol::ClientCapabilities::default(),
+                ),
+            }),
+            outbound,
+        }
+    }
+
+    /// A server that shares this one's state but writes elsewhere.
+    ///
+    /// A transport that owns the write half needs its own sender; the pending permission
+    /// round-trips and the request counter must still be shared, or a permission answer
+    /// would arrive at a server that does not know about it.
+    pub fn with_outbound(&self, outbound: mpsc::UnboundedSender<Outbound>) -> Self {
+        Self {
+            state: self.state.clone(),
+            outbound,
+        }
+    }
+
+    /// The backend, for callers that need it.
+    pub fn backend(&self) -> &Arc<B> {
+        &self.state.backend
+    }
+
+    /// Handle one incoming message.
+    ///
+    /// A request produces exactly one response; a notification produces none. An unknown
+    /// method produces a `method not found` response, so a client is never left waiting.
+    pub async fn handle(&self, request: Request) {
+        let id = request.id.clone();
+        let method_name = request.method.clone();
+        let params = request.params.clone();
+
+        if method_name == method::SESSION_CANCEL {
+            if let Some(session_id) = params.get("sessionId").and_then(Value::as_str) {
+                if let Err(error) = self.state.backend.cancel(session_id).await {
+                    tracing::warn!(%session_id, error = %error, "the session could not be cancelled");
+                }
+            }
+            return;
+        }
+
+        let result = self.dispatch(&method_name, params).await;
+        let Some(id) = id else {
+            // A notification: nothing to answer.
+            return;
+        };
+        match result {
+            Ok(value) => {
+                let _ = self.outbound.send(Outbound::ok(id, value));
+            }
+            Err(error) => {
+                let _ = self.outbound.send(Outbound::err(id, error));
+            }
+        }
+    }
+
+    /// Handle a client's answer to a server-initiated request.
+    pub fn handle_response(&self, id: i64, result: Option<Value>, error: Option<ResponseError>) {
+        let outcome = match result {
+            Some(value) => serde_json::from_value(value).unwrap_or(PermissionOutcome::Cancelled),
+            None => {
+                // An error response means the client refused; that is a cancellation.
+                let _ = error;
+                PermissionOutcome::Cancelled
+            }
+        };
+        self.resolve_permission(id, crate::protocol::RequestPermissionResponse { outcome });
+    }
+
+    /// Route one method.
+    async fn dispatch(&self, method_name: &str, params: Value) -> Result<Value, AcpError> {
+        match method_name {
+            method::INITIALIZE => {
+                let request: InitializeRequest = parse_params(params)?;
+                *self
+                    .state
+                    .client_capabilities
+                    .lock()
+                    .expect("the lock is not poisoned") = request.client_capabilities;
+                Ok(serde_json::to_value(InitializeResponse {
+                    protocol_version: PROTOCOL_VERSION,
+                    agent_capabilities: agent_capabilities(),
+                    auth_methods: vec![crate::protocol::AuthMethod {
+                        id: "phoenix-provider".into(),
+                        name: "Configure a provider".into(),
+                        description: Some(
+                            "Phoenix uses the provider configured in phoenix.toml.".into(),
+                        ),
+                    }],
+                    agent_info: Implementation {
+                        name: AGENT_NAME.to_string(),
+                        version: Some(phoenix_core::VERSION.to_string()),
+                        title: None,
+                    },
+                })
+                .map_err(|error| AcpError::internal(error.to_string()))?)
+            }
+            method::AUTHENTICATE => Ok(json!({})),
+            method::SESSION_NEW => {
+                let request: SessionRequest = parse_params(params)?;
+                let response = self.state.backend.create_session(&request).await?;
+                Ok(serde_json::to_value(response)
+                    .map_err(|error| AcpError::internal(error.to_string()))?)
+            }
+            method::SESSION_LOAD => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AcpError::invalid_params("`sessionId` is required"))?
+                    .to_string();
+                let request: SessionRequest = parse_params(params)?;
+                let response = self
+                    .state
+                    .backend
+                    .load_session(&session_id, &request)
+                    .await?;
+                Ok(serde_json::to_value(response)
+                    .map_err(|error| AcpError::internal(error.to_string()))?)
+            }
+            method::SESSION_LIST => {
+                let response = self.state.backend.list_sessions().await?;
+                Ok(serde_json::to_value(response)
+                    .map_err(|error| AcpError::internal(error.to_string()))?)
+            }
+            method::SESSION_DELETE => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AcpError::invalid_params("`sessionId` is required"))?
+                    .to_string();
+                self.state.backend.delete_session(&session_id).await?;
+                Ok(json!({}))
+            }
+            method::SESSION_FORK => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AcpError::invalid_params("`sessionId` is required"))?
+                    .to_string();
+                let forked = self.state.backend.fork_session(&session_id).await?;
+                Ok(json!({ "sessionId": forked }))
+            }
+            method::SESSION_CLOSE => {
+                let session_id = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AcpError::invalid_params("`sessionId` is required"))?
+                    .to_string();
+                self.state.backend.close_session(&session_id).await?;
+                Ok(json!({}))
+            }
+            method::SESSION_SET_MODE => {
+                // Phoenix has one mode; acknowledging keeps a client that offers more from
+                // waiting for an answer.
+                Ok(json!({}))
+            }
+            method::SESSION_PROMPT => {
+                let request: PromptRequest = parse_params(params)?;
+                self.run_prompt(&request.session_id, request.prompt).await
+            }
+            method::FS_READ_TEXT_FILE => {
+                let request: ReadTextFileRequest = parse_params(params)?;
+                let content = self.state.backend.read_text_file(&request).await?;
+                Ok(json!({ "content": content }))
+            }
+            method::FS_WRITE_TEXT_FILE => {
+                let path = params
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AcpError::invalid_params("`path` is required"))?
+                    .to_string();
+                let content = params
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AcpError::invalid_params("`content` is required"))?
+                    .to_string();
+                self.state.backend.write_text_file(&path, &content).await?;
+                Ok(json!({}))
+            }
+            method::TERMINAL_CREATE
+            | method::TERMINAL_OUTPUT
+            | method::TERMINAL_WAIT_FOR_EXIT
+            | method::TERMINAL_KILL
+            | method::TERMINAL_RELEASE => Err(AcpError::new(
+                code::INVALID_PARAMS,
+                format!("`{method_name}` is not supported by this agent"),
+            )),
+            method::ELICITATION_CREATE => Err(AcpError::new(
+                code::INVALID_PARAMS,
+                "elicitation is not supported by this agent",
+            )),
+            other => Err(AcpError::method_not_found(other)),
+        }
+    }
+
+    /// Run a prompt and stream it.
+    async fn run_prompt(
+        &self,
+        session_id: &str,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Value, AcpError> {
+        let mut stream = self.state.backend.prompt(session_id, blocks).await?;
+        let mut stop_reason = StopReason::EndTurn;
+        let mut usage: Option<Usage> = None;
+        let mut failure: Option<String> = None;
+
+        while let Some(event) = stream.next().await {
+            match event {
+                AcpEvent::Message { role, content } => {
+                    let kind = match role {
+                        AcpRole::User => "user_message_chunk",
+                        AcpRole::Agent => "agent_message_chunk",
+                    };
+                    self.emit_update(
+                        session_id,
+                        serde_json::json!({
+                            "sessionUpdate": kind,
+                            "content": content,
+                        }),
+                    )?;
+                }
+                AcpEvent::Thought(text) => {
+                    self.emit_update(
+                        session_id,
+                        json!({
+                            "sessionUpdate": "agent_thought_chunk",
+                            "content": { "type": "text", "text": text },
+                        }),
+                    )?;
+                }
+                AcpEvent::ToolCall(tool_call) => {
+                    self.emit_update(
+                        session_id,
+                        json!({
+                            "sessionUpdate": "tool_call",
+                            "toolCall": tool_call,
+                        }),
+                    )?;
+                }
+                AcpEvent::ToolCallUpdate(update) => {
+                    self.emit_update(
+                        session_id,
+                        json!({
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallUpdate": update,
+                        }),
+                    )?;
+                }
+                AcpEvent::Plan(plan) => {
+                    self.emit_update(
+                        session_id,
+                        json!({
+                            "sessionUpdate": "plan",
+                            "plan": plan,
+                        }),
+                    )?;
+                }
+                AcpEvent::Usage {
+                    used,
+                    context_limit,
+                } => {
+                    self.emit_update(
+                        session_id,
+                        json!({
+                            "sessionUpdate": "usage_update",
+                            "used": used,
+                            "contextLimit": context_limit,
+                        }),
+                    )?;
+                }
+                AcpEvent::Permission { request, respond } => {
+                    // The client answers; the answer goes back to whoever is waiting.
+                    match self.request_permission(request).await {
+                        Ok(outcome) => {
+                            let _ = respond.send(outcome);
+                        }
+                        Err(error) => {
+                            let _ = respond.send(crate::protocol::PermissionOutcome::Cancelled);
+                            failure = Some(error.message);
+                        }
+                    }
+                }
+                AcpEvent::Completed {
+                    stop_reason: reason,
+                    usage: reported,
+                } => {
+                    stop_reason = reason;
+                    usage = reported;
+                }
+                AcpEvent::Failed(message) => {
+                    failure = Some(message);
+                }
+            }
+        }
+
+        if let Some(message) = failure {
+            return Err(AcpError::internal(message));
+        }
+        Ok(serde_json::to_value(PromptResponse { stop_reason, usage })
+            .map_err(|error| AcpError::internal(error.to_string()))?)
+    }
+
+    /// Send a `session/update` notification.
+    fn emit_update(&self, session_id: &str, update: Value) -> Result<(), AcpError> {
+        let params = json!({
+            "sessionId": session_id,
+            "update": update,
+        });
+        self.outbound
+            .send(Outbound::notify(method::SESSION_UPDATE, params))
+            .map_err(|_| AcpError::internal("the client is gone"))
+    }
+
+    /// Ask the client for a decision and wait for its answer.
+    async fn request_permission(
+        &self,
+        request: RequestPermissionRequest,
+    ) -> Result<crate::protocol::PermissionOutcome, AcpError> {
+        let id = self
+            .state
+            .next_request_id
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.state
+            .pending
+            .lock()
+            .expect("the lock is not poisoned")
+            .insert(id, tx);
+        let params = serde_json::to_value(&request)
+            .map_err(|error| AcpError::internal(error.to_string()))?;
+        self.outbound
+            .send(Outbound::request(
+                json!(id),
+                method::SESSION_REQUEST_PERMISSION,
+                params,
+            ))
+            .map_err(|_| AcpError::internal("the client is gone"))?;
+        let outcome = rx
+            .await
+            .map_err(|_| AcpError::internal("the client did not answer the permission request"))?;
+        Ok(outcome)
+    }
+
+    /// Resolve a pending permission request from the client.
+    pub fn resolve_permission(&self, id: i64, response: RequestPermissionResponse) {
+        let sender = self
+            .state
+            .pending
+            .lock()
+            .expect("the lock is not poisoned")
+            .remove(&id);
+        if let Some(sender) = sender {
+            let _ = sender.send(response.outcome);
+        }
+    }
+}
+
+/// What Phoenix can do, reported in `initialize`.
+fn agent_capabilities() -> crate::protocol::AgentCapabilities {
+    crate::protocol::AgentCapabilities {
+        load_session: Some(true),
+        session_capabilities: Some(crate::protocol::SessionCapabilities {
+            list: Some(json!({})),
+            delete: Some(json!({})),
+            close: Some(json!({})),
+        }),
+        prompt_capabilities: Some(crate::protocol::PromptCapabilities {
+            image: Some(true),
+            audio: Some(false),
+            embedded_context: Some(true),
+        }),
+    }
+}
+
+/// Parse the parameters of a request.
+fn parse_params<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, AcpError> {
+    serde_json::from_value(params)
+        .map_err(|error| AcpError::invalid_params(format!("invalid parameters: {error}")))
+}
+
+/// Parse a line and hand it to the server.
+pub async fn handle_line<B: AcpBackend>(server: &AcpServer<B>, line: &str) {
+    match crate::rpc::parse_message(line) {
+        Ok(crate::rpc::Incoming::Request(request)) => server.handle(request).await,
+        Ok(crate::rpc::Incoming::Response { id, result, error }) => {
+            if let Some(id) = id.as_i64() {
+                server.handle_response(id, result, error);
+            }
+        }
+        Err((id, error)) => {
+            if let Some(id) = id {
+                let _ = server.outbound.send(Outbound::err(id, error));
+            }
+        }
+    }
+}
+
+/// The default permission options, in the order a client should show them.
+pub fn default_permission_options() -> Vec<PermissionOption> {
+    vec![
+        PermissionOption {
+            option_id: "allow_once".into(),
+            name: "Allow once".into(),
+            kind: PermissionOptionKind::AllowOnce,
+        },
+        PermissionOption {
+            option_id: "allow_always".into(),
+            name: "Allow for this session".into(),
+            kind: PermissionOptionKind::AllowAlways,
+        },
+        PermissionOption {
+            option_id: "reject_once".into(),
+            name: "Reject".into(),
+            kind: PermissionOptionKind::RejectOnce,
+        },
+        PermissionOption {
+            option_id: "reject_always".into(),
+            name: "Reject always".into(),
+            kind: PermissionOptionKind::RejectAlways,
+        },
+    ]
+}
+
+/// A tool call that only reports that it started.
+pub fn pending_tool_call(id: &str, title: &str, kind: ToolKind) -> ToolCall {
+    ToolCall {
+        tool_call_id: id.to_string(),
+        title: title.to_string(),
+        kind: Some(kind),
+        status: ToolCallStatus::Pending,
+        content: Vec::new(),
+        locations: Vec::new(),
+        raw_input: None,
+        raw_output: None,
+    }
+}
+
+/// A tool call update that only reports a status.
+pub fn tool_call_status(id: &str, status: ToolCallStatus) -> ToolCallUpdate {
+    ToolCallUpdate {
+        tool_call_id: id.to_string(),
+        title: None,
+        kind: None,
+        status: Some(status),
+        content: Vec::new(),
+        locations: Vec::new(),
+        raw_input: None,
+        raw_output: None,
+    }
+}
+
+/// The configuration options a session offers.
+pub fn default_config_options(current_model: Option<&str>) -> Vec<SessionConfigOption> {
+    vec![SessionConfigOption {
+        id: "model".into(),
+        name: "Model".into(),
+        description: None,
+        category: "model".into(),
+        kind: "select".into(),
+        current_value: current_model.map(|model| json!(model)),
+        options: Some(vec![SessionConfigOptionChoice {
+            id: current_model.unwrap_or("default").into(),
+            name: current_model.unwrap_or("default").into(),
+            description: None,
+        }]),
+    }]
+}
+
+/// The modes a session offers.
+pub fn default_modes() -> SessionModes {
+    SessionModes {
+        current_mode_id: "auto".into(),
+        available_modes: vec![SessionMode {
+            id: "auto".into(),
+            name: "Auto".into(),
+            description: Some("Phoenix runs the turn without asking for confirmation.".into()),
+        }],
+    }
+}
+
+/// The information a session reports.
+pub fn session_info(session_id: &str, title: Option<String>) -> SessionInfo {
+    SessionInfo {
+        session_id: session_id.to_string(),
+        title,
+        updated_at: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::PermissionOutcome;
+    use crate::rpc::parse_request;
+    use futures_util::stream;
+
+    struct Scripted;
+
+    #[async_trait]
+    impl AcpBackend for Scripted {
+        async fn create_session(
+            &self,
+            _request: &SessionRequest,
+        ) -> Result<SessionResponse, AcpError> {
+            Ok(SessionResponse {
+                session_id: "s1".into(),
+                modes: Some(default_modes()),
+                config_options: None,
+            })
+        }
+
+        async fn load_session(
+            &self,
+            session_id: &str,
+            _request: &SessionRequest,
+        ) -> Result<SessionResponse, AcpError> {
+            Ok(SessionResponse {
+                session_id: session_id.to_string(),
+                modes: None,
+                config_options: None,
+            })
+        }
+
+        async fn list_sessions(&self) -> Result<SessionListResponse, AcpError> {
+            Ok(SessionListResponse {
+                sessions: vec![session_info("s1", Some("First".into()))],
+                next_cursor: None,
+            })
+        }
+
+        async fn delete_session(&self, _session_id: &str) -> Result<(), AcpError> {
+            Ok(())
+        }
+
+        async fn fork_session(&self, _session_id: &str) -> Result<String, AcpError> {
+            Ok("s2".into())
+        }
+
+        async fn close_session(&self, _session_id: &str) -> Result<(), AcpError> {
+            Ok(())
+        }
+
+        async fn prompt(
+            &self,
+            _session_id: &str,
+            _blocks: Vec<ContentBlock>,
+        ) -> Result<AcpEventStream, AcpError> {
+            let events = vec![
+                AcpEvent::Message {
+                    role: AcpRole::Agent,
+                    content: ContentBlock::Text { text: "hi".into() },
+                },
+                AcpEvent::Completed {
+                    stop_reason: StopReason::EndTurn,
+                    usage: Some(Usage {
+                        total_tokens: 10,
+                        input_tokens: 6,
+                        output_tokens: 4,
+                        thought_tokens: None,
+                        cached_input_tokens: None,
+                    }),
+                },
+            ];
+            Ok(Box::pin(stream::iter(events)))
+        }
+
+        async fn cancel(&self, _session_id: &str) -> Result<(), AcpError> {
+            Ok(())
+        }
+
+        async fn read_text_file(&self, _request: &ReadTextFileRequest) -> Result<String, AcpError> {
+            Ok("contents".into())
+        }
+
+        async fn write_text_file(&self, _path: &str, _content: &str) -> Result<(), AcpError> {
+            Ok(())
+        }
+    }
+
+    fn server() -> (AcpServer<Scripted>, mpsc::UnboundedReceiver<Outbound>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (AcpServer::new(Arc::new(Scripted), tx), rx)
+    }
+
+    #[tokio::test]
+    async fn initialize_reports_the_protocol_version() {
+        let (server, mut rx) = server();
+        server
+            .handle(
+                parse_request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
+                    .expect("parses"),
+            )
+            .await;
+        let message = rx.recv().await.expect("a response");
+        let Outbound::Response(response) = message else {
+            panic!("expected a response");
+        };
+        let result = response.result.expect("a result");
+        assert_eq!(result["protocolVersion"], PROTOCOL_VERSION);
+        assert_eq!(result["agentInfo"]["name"], AGENT_NAME);
+    }
+
+    #[tokio::test]
+    async fn session_new_returns_a_session_id() {
+        let (server, mut rx) = server();
+        server
+            .handle(
+                parse_request(
+                    r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#,
+                )
+                .expect("parses"),
+            )
+            .await;
+        let message = rx.recv().await.expect("a response");
+        let Outbound::Response(response) = message else {
+            panic!("expected a response");
+        };
+        assert_eq!(response.result.expect("a result")["sessionId"], "s1");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_method_is_reported() {
+        let (server, mut rx) = server();
+        server
+            .handle(parse_request(r#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#).expect("parses"))
+            .await;
+        let message = rx.recv().await.expect("a response");
+        let Outbound::Response(response) = message else {
+            panic!("expected a response");
+        };
+        let error = response.error.expect("an error");
+        assert_eq!(error.code, code::METHOD_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_prompt_streams_updates_and_answers() {
+        let (server, mut rx) = server();
+        server
+            .handle(
+                parse_request(
+                    r#"{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"hi"}]}}"#,
+                )
+                .expect("parses"),
+            )
+            .await;
+        let first = rx.recv().await.expect("an update");
+        let Outbound::Notification(notification) = first else {
+            panic!("expected a notification");
+        };
+        assert_eq!(notification.method, method::SESSION_UPDATE);
+        assert_eq!(
+            notification.params["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+
+        let second = rx.recv().await.expect("a response");
+        let Outbound::Response(response) = second else {
+            panic!("expected a response");
+        };
+        let result = response.result.expect("a result");
+        assert_eq!(result["stopReason"], "end_turn");
+        assert_eq!(result["usage"]["totalTokens"], 10);
+    }
+
+    #[tokio::test]
+    async fn a_notification_is_not_answered() {
+        let (server, mut rx) = server();
+        server
+            .handle(
+                parse_request(r#"{"jsonrpc":"2.0","method":"session/cancel"}"#).expect("parses"),
+            )
+            .await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_permission_request_reaches_the_client() {
+        let (server, mut rx) = server();
+        let server = Arc::new(server);
+        let request = RequestPermissionRequest {
+            session_id: "s1".into(),
+            tool_call: tool_call_status("t1", ToolCallStatus::Pending),
+            options: default_permission_options(),
+        };
+        let (tx, rx_result) = oneshot::channel::<PermissionOutcome>();
+        // The server waits for the answer; answer it from another task.
+        tokio::spawn(async move {
+            let _ = tx;
+            let _ = rx_result;
+        });
+        let resolver = server.clone();
+        let handle = tokio::spawn(async move {
+            let outcome = resolver.request_permission(request).await;
+            outcome
+        });
+        let message = rx.recv().await.expect("a request");
+        let Outbound::Request {
+            id, method: name, ..
+        } = message
+        else {
+            panic!("expected a request");
+        };
+        assert_eq!(name, method::SESSION_REQUEST_PERMISSION);
+        let id = id.as_i64().expect("an id");
+        server.resolve_permission(
+            id,
+            RequestPermissionResponse {
+                outcome: PermissionOutcome::Selected {
+                    option_id: "allow_once".into(),
+                },
+            },
+        );
+        let outcome = handle.await.expect("joins").expect("an outcome");
+        assert_eq!(
+            outcome,
+            PermissionOutcome::Selected {
+                option_id: "allow_once".into()
+            }
+        );
+    }
+}

@@ -48,6 +48,10 @@ pub enum HarnessError {
     #[error("configuration error: {0}")]
     Config(String),
 
+    /// The run record could not be written.
+    #[error("storage error: {0}")]
+    Storage(String),
+
     /// A filesystem operation failed.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -65,6 +69,7 @@ impl From<HarnessError> for PhoenixError {
     fn from(error: HarnessError) -> Self {
         match error {
             HarnessError::Config(message) => PhoenixError::Config(message),
+            HarnessError::Storage(message) => PhoenixError::Storage(message),
             HarnessError::Adapter(message) | HarnessError::Substrate(message) => {
                 PhoenixError::Provider {
                     provider: "harness".to_string(),

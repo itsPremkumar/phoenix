@@ -81,9 +81,10 @@ not a result. `phoenix_harness::report::render` says so in its output.
 | `core/selection.py` | `crates/phoenix-harness/src/selection.rs` | The blind selection, the deterministic id shuffle, the reflection, the rendered evidence. |
 | `core/judge.py` | `crates/phoenix-harness/src/judge.rs` | Measurement after the selection committed. A judge failure is `None`, never a zero. |
 | `core/report.py`, `core/schedule.py` | `crates/phoenix-harness/src/report.rs` | The namespace, the seeded stream order, the drivers, the summary, the resume. |
-| `core/proposer.py` | `crates/phoenix-harness/src/proposer.rs` | The improving session, the audit trail, the content-addressed cache. |
-| `substrate/` | `crates/phoenix-harness/src/substrate.rs` | The Phoenix substrate. The OpenCode and Codex surfaces are carried as data. |
+| `core/proposer.py` | `crates/phoenix-harness/src/proposer.rs` | The improving session, the audit trail, the content-addressed cache, and all three channels: `PhoenixProposer`, `ClaudeCliProposer`, `OpenCodeProposer`. |
+| `substrate/` | `crates/phoenix-harness/src/substrate/` | Three substrates: `PhoenixSubstrate`, `OpenCodeSubstrate` (three install modes, the bun argv, the permission fence, the event renderer), `CodexSubstrate` (the `codex_root` mode, the `codex exec` argv, the thread-item renderer). |
 | `preflight.py`, `cli/check.py` | `crates/phoenix-cli/src/harness.rs` | `phoenix harness check` -- the readiness probe, before any model call. |
+| `benchmarks/tasks.py` | `crates/phoenix-harness/src/benchmarks.rs` | Task discovery for JobBench, LAB and WorkBuddy, and the train/test split. |
 | — | `crates/phoenix-harness/src/benchmark.rs` | The file-based benchmark: tasks from JSON, a base harness from a directory. |
 | — | `crates/phoenix-harness/src/service.rs` | The service the CLI and the API share. |
 
@@ -107,7 +108,37 @@ small adapter only overrides what it actually has:
 
 ---
 
-## 4. The Phoenix surface
+## 4. The substrates and the channels
+
+The method is framework-agnostic: the *harness* is the thing being optimised, and the
+substrate is the framework the solver runs under. Three substrates and three channels are
+implemented.
+
+| substrate | surface | install modes | runtime |
+|---|---|---|---|
+| `phoenix` | the Phoenix surface | `phoenix_native` | the Phoenix agent runtime, through the model router, the tool registry and the SQLite store |
+| `oc` | the OpenCode surface | `workspace_agents_md`, `home_dir_jinja`, `workspace_config` | the OpenCode CLI, run from source through bun |
+| `cx` | the Codex surface | `codex_root` | the `codex` CLI |
+
+| channel | how the improving session runs |
+|---|---|
+| `phoenix` | the Phoenix model router and tool registry, in an isolated session workspace |
+| `claude_cli` | the `claude` binary, with the mission on stdin and the reply in its JSON envelope |
+| `opencode` | the OpenCode CLI, with the mission in `MISSION.md` and the reply in `output/answer.md` |
+
+The install modes are **not interchangeable**: they are different delivery channels for the
+always-on text, and changing the one a benchmark uses moves that benchmark's baseline. The
+`home_dir_jinja` mode composes the always-on text and the component index into one Jinja
+template and enforces the render contract before the run: exactly one `{{ instruction }}`
+placeholder, at the very end, and no other brace pair anywhere -- the container agent renders
+it with `StrictUndefined`, so a literal placeholder would inject the task twice and any other
+brace pair kills the job before the trial starts.
+
+Every substrate renders its own event stream into the **shared trajectory grammar**
+(`[ACTION]`, `[OBSERVATION]`, `[ASSISTANT]`, `[ERROR]`), so the evidence a proposer reads is
+the same shape whichever framework produced it.
+
+### The Phoenix surface
 
 The Phoenix surface is the first-class one. Its always-on text is the same set the agent
 runtime already uses:
@@ -129,8 +160,9 @@ events are Phoenix's own (`pre_tool_use`, `post_tool_use`, `post_turn`, `pre_mod
 `post_model_request`), and the substrate installs the parsed hooks into the tool registry's
 policy, so a harness that adds a hook actually changes the runtime's behaviour.
 
-The OpenCode and Codex surfaces are carried because the method was defined against them and
-their prompt fragments are part of the published method.
+The OpenCode and Codex surfaces are carried because the method was defined against them, and
+they are now backed by their own substrates: the OpenCode surface by the bun-run CLI contract
+and the Codex surface by the `codex exec` flag contract, each with its own trajectory renderer.
 
 ### The validation rules
 
@@ -187,7 +219,9 @@ Both messages say: *find the read path that produced it*, rather than widening t
 ```text
 phoenix harness check    --tasks harness/tasks.json --base harness/base
 phoenix harness run      --task <id> --k 2 --modes agg,seq
+phoenix harness run      --task <id> --substrate oc --channel claude_cli
 phoenix harness sweep    --k 2 --modes agg
+phoenix harness tasks    --benchmark jb --dataset-root vendor/datasets
 phoenix harness report
 phoenix harness library  --domain legal --mode agg
 phoenix harness validate --base harness/base
@@ -197,13 +231,26 @@ phoenix harness demo
 
 A run needs a **task file**, a **base harness directory** and a model.
 
+`--substrate` picks the solver framework (`phoenix`, `oc`, `cx`) and `--channel` picks how the
+improving session runs (`phoenix`, `claude_cli`, `opencode`). Both default to `phoenix` and
+both are validated at load time.
+
 `phoenix harness check` is the readiness probe: it reads the task file, validates the base
-harness against the surface, checks the model access **without calling it**, and reports what
-is missing. It is the command to run before a real run, because everything it reports would
-otherwise fail *after* a model call.
+harness against the surface, checks the model access **without calling it**, and checks the
+substrate and channel runtimes. It is the command to run before a real run, because
+everything it reports would otherwise fail *after* a model call.
+
+A broken `phoenix.toml` is **reported**, not silently defaulted: a harnessing run spends
+real money, and a typo that quietly fell back to the defaults would run against the wrong
+base harness, in the wrong directory, with the wrong model.
 
 `phoenix harness demo` runs the whole loop against a simulated rollout: no model, no
 network, nothing spent. It is how the wiring is checked.
+
+`phoenix harness tasks` lists a benchmark's tasks and their domains from a dataset
+repository, and applies a train/test split. The same discovery feeds a **run**: `--benchmark jb`
+turns the dataset into the task set, so a discovered benchmark can be harnessed without
+copying its task list into a JSON file.
 
 The task file is a JSON list of tasks, or an object with a `tasks` key:
 
@@ -251,7 +298,16 @@ The **harness tree itself is not in the database.** A harness is a tree of files
 wrong shape for it. The database holds the record of *which* tree was adopted and *why*, and
 the tree lives under the run directory, where a reader can open it.
 
-The repository is `crates/phoenix-storage/src/harness.rs`.
+The repository is `crates/phoenix-storage/src/harness.rs`, and the run record is written by
+`HarnessService::persist` after every task -- so the API's `/api/harness/*` routes serve the
+runs the CLI actually made, not an empty table. The chain is verified end to end: a CLI run
+writes the rows, and `GET /api/harness/runs`, `.../selections` and `/api/harness/lessons`
+serve them.
+
+The **harness tree itself is not in the database.** A harness is a tree of files; a row is the
+wrong shape for it. The database holds the record of *which* tree was adopted and *why*, and
+the tree lives under the run directory, where a reader can open it. The lesson row carries
+the adopted tree as JSON, so a reader who has only the database still sees what was adopted.
 
 ---
 
@@ -284,11 +340,13 @@ run is refused before it can spend anything.
 
 | Reference | Status | Why |
 |---|---|---|
-| The JobBench, LAB and WorkBuddy benchmark adapters | not ported | They are third-party benchmark runners under their own licences. The **seam** they plug into is ported in full -- all thirteen adapter hooks, with defaults -- and `crates/phoenix-harness/src/benchmark.rs` is a working adapter of that seam. |
-| The `claude_cli` and `opencode` proposer channels | not ported | Phoenix has its own model layer. The `PhoenixProposer` drives the same model router the agent runtime uses, and the `Substrate` trait is open to another channel. |
-| The OpenCode and Codex **substrates** | not ported | Their *surfaces* are carried -- the prompt blocks, the tree rules, the hooks schema -- because the published method is defined against them. Their *launchers* are not: the delivery channel is Phoenix's. The `InstallMode` enum offers only `phoenix_native`, rather than a token a caller could name that no substrate honours. |
+| The JobBench, LAB and WorkBuddy **runners** | not ported | They are third-party code, in three third-party repositories, under their own licences. The upstream ships them as `third_party/` with patches applied -- it does not own them either. What **is** ported is everything around them: the task discovery (`benchmarks.rs`), the split handling, the prompt profiles, the seam they plug into, and the judges. An adapter that implements `BenchmarkAdapter` can drive a dataset the user has. |
+| The upstream's `benchmarks/{jobbench,lab,workbuddy}.py` adapters | partly ported | Their portable half -- task discovery, domains, the prompt profile, the deliverable extraction and the judge shape -- is here, and the discovery feeds a run directly. Their runner-specific half is not, because it is the third-party code above. |
+| The `claude_cli` and `opencode` proposer channels | ported | Both are implemented: `ClaudeCliProposer` and `OpenCodeProposer`, with the upstream's argv, environment and reply contracts. |
+| The OpenCode and Codex **substrates** | ported | `OpenCodeSubstrate` and `CodexSubstrate`, with their install modes, their CLI contracts and their trajectory renderers. |
 | The reference's `runmark.py` trial markers | ported in part | The harness fingerprint is ported (`report::harness_fingerprint`), and the resume path checks it before reusing a cached selection. The reference's on-disk completion markers are not, because Phoenix's runs are recorded in SQLite instead. |
 | The reference's `demo.py` | ported | `phoenix harness demo` runs the whole loop against a simulated rollout. The end-to-end test in `crates/phoenix-harness/tests/end_to_end.rs` exercises the same loop deterministically. |
+| The reference's `bridge.py` (a Vertex AI Responses endpoint for Codex) | not ported | It is a deployment convenience for one specific cloud setup, not part of the method. Phoenix's own provider layer covers the same ground. |
 
 ---
 
@@ -312,11 +370,12 @@ that already finished is not paid for twice.
 
 ## 10. Evidence
 
-The port is covered by 63 tests, all passing:
+The port is covered by 79 tests, all passing:
 
-- 56 unit tests inside the crate, covering the tree rules, the prompt packs, the ledger
+- 72 unit tests inside the crate, covering the tree rules, the prompt packs, the ledger
   identity, the evidence layout, the leak tripwires, the id shuffle, the library, the surface
-  specifications and the settings.
+  specifications, the three substrates, the three channels, the benchmark discovery and the
+  settings.
 - 7 end-to-end tests in `crates/phoenix-harness/tests/end_to_end.rs`, which run the whole
   method against a deterministic adapter: the base rollouts, the candidates, the compositions,
   the blind selection, the reflection, the library write, and the resume. The adapter's

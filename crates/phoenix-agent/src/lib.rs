@@ -31,14 +31,17 @@ mod interim;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
+pub mod lifecycle;
 pub mod micro;
 pub mod middleware;
+pub mod recipes;
 pub mod personality;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
+pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
@@ -152,6 +155,11 @@ pub struct AgentRunner {
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The durable audit stream.
     audit: phoenix_storage::AuditRecorder,
+    /// Where this runner's calls come from.
+    ///
+    /// An interactive run and a scheduled automation make the same tool calls, and they
+    /// are not the same risk. The origin is what tells the gate matrix the difference.
+    origin: phoenix_tools::Origin,
     /// In-process observers/guards for model and tool calls.
     middleware: MiddlewareStack,
 }
@@ -190,7 +198,17 @@ impl AgentRunner {
             budget_observers: Vec::new(),
             audit,
             middleware: MiddlewareStack::new(),
+            origin: phoenix_tools::Origin::LoopRun,
         }
+    }
+
+    /// Record where this runner's calls come from.
+    ///
+    /// A runner that drives a scheduled automation is an `Automation` origin, and the
+    /// gate matrix treats it more strictly than an interactive run.
+    pub fn with_origin(mut self, origin: phoenix_tools::Origin) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// Install an ordered stack of in-process middleware.
@@ -247,6 +265,15 @@ impl AgentRunner {
     /// scoped per thread; they are never persisted.
     pub fn approvals(&self) -> &Arc<ApprovalStore> {
         &self.approvals
+    }
+
+    /// The tool registry this runner dispatches through.
+    ///
+    /// A caller that needs to run a command *under this runner's policy* — a recipe's
+    /// success check, for instance — must go through the registry rather than spawn a
+    /// process itself, so the allowlist, the jail and the sandbox still apply.
+    pub fn tool_registry(&self) -> &ToolRegistry {
+        &self.tools
     }
 
     /// Clone this runner for one task assigned to a bot profile. The bot's model overrides the
@@ -412,6 +439,7 @@ impl AgentRunner {
                 cancellation: cancellation.child_token(),
                 thread_id: context.thread_id,
                 run_id: context.run_id,
+                origin: self.origin,
             })
             .await;
         if let Some(effect) = effect {
@@ -717,6 +745,20 @@ impl AgentRunner {
         child.delegated_child = true;
         child.budget_observers.push(parent_budget);
         let child_thread_id = ThreadId::new();
+        // A worktree-isolated child keeps the same tools and rules, but its filesystem roots
+        // are the fresh worktree. The worktree is left in place for the parent to inspect.
+        let mut child_worktree = None;
+        if self.config.orchestrator.delegation_worktree {
+            let root = delegation_workspace_root(&self.config)?;
+            let path = create_delegation_worktree(&root, &bot.name, &child_thread_id)?;
+            child.tools = child
+                .tools
+                .with_workspace_roots(vec![path.clone()])
+                .map_err(|error| format!("cannot isolate the child tools: {error}"))?;
+            // The prompt names the workspace root, so it must name the worktree the tools use.
+            child.config.security.workspace_roots = vec![path.clone()];
+            child_worktree = Some(path);
+        }
         let title = format!(
             "Delegated to {}: {}",
             bot.name,
@@ -816,9 +858,15 @@ impl AgentRunner {
                 drop(permit);
             });
             return Ok(DelegationResult {
-                answer: format!(
-                    "Subagent started. Collect its result with run_id `{child_run_id}` or inspect it with list_subagents."
-                ),
+                answer: match &child_worktree {
+                    Some(path) => format!(
+                        "Subagent started. Collect its result with run_id `{child_run_id}` or inspect it with list_subagents. Worktree: {}",
+                        path.display()
+                    ),
+                    None => format!(
+                        "Subagent started. Collect its result with run_id `{child_run_id}` or inspect it with list_subagents."
+                    ),
+                },
                 group: task.group.clone(),
                 schema_valid: None,
                 schema_errors: Vec::new(),
@@ -867,6 +915,10 @@ impl AgentRunner {
             schema_valid = Some(valid);
             schema_errors = errors;
         }
+        let answer = match child_worktree {
+            Some(path) => format!("{answer}\n\n[worktree: {}]", path.display()),
+            None => answer,
+        };
         Ok(DelegationResult {
             answer,
             group: task.group.clone(),
@@ -1672,9 +1724,7 @@ impl AgentRunner {
             .specs()
             .iter()
             .find(|spec| spec.name == call.name)
-            .map(|spec| {
-                phoenix_security::analyze(&call.name, spec.risk, &call.arguments)
-            });
+            .map(|spec| phoenix_security::analyze(&call.name, spec.risk, &call.arguments));
         if let Some(consequence) = &consequence {
             if !consequence.touches.is_empty() || !consequence.reversible {
                 let _ = self
@@ -1953,10 +2003,109 @@ impl AgentRunner {
             }
         }
 
+        // The belief ledger: what the agent itself currently thinks, and how sure it
+        // is. It is its own estimate, not a fact, and a contested belief is marked as
+        // contested — the agent must not read a belief it no longer trusts as settled.
+        let epistemic = phoenix_memory::EpistemicService::new(self.memory.clone());
+        match epistemic.beliefs(MEMORY_SCOPE).await {
+            Ok(beliefs) => {
+                let block = phoenix_memory::EpistemicService::ledger_block(
+                    &beliefs,
+                    self.config.memory.parametric_budget_bytes.clamp(256, 8192) / 2,
+                );
+                if !block.is_empty() {
+                    used += block.len();
+                    blocks.push(block);
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, "the belief ledger could not be assembled");
+            }
+        }
+
         Ok(MemoryRecall {
             text: blocks.join("\n\n"),
             memory_ids,
         })
+    }
+
+    /// Check the turn's report against the turn's own evidence.
+    ///
+    /// This is the authoritative grounding check: it runs on the *run's* evidence —
+    /// the outputs the tools actually produced — not on evidence the model chose to
+    /// offer. A model that omits an inconvenient tool output cannot hide it from
+    /// this.
+    ///
+    /// The result is recorded as a run event, so an operator can see how grounded the
+    /// run's report was, and the ungrounded claims are remembered as a reflective
+    /// note, so the agent learns which of its habits are unbacked.
+    async fn ground_the_report(
+        &self,
+        run_id: RunId,
+        report: &str,
+        evidence: &[phoenix_memory::Evidence],
+    ) {
+        if report.trim().is_empty() || evidence.is_empty() {
+            return;
+        }
+        let claims = extract_claims(report);
+        if claims.is_empty() {
+            return;
+        }
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let grounded = grounder.ground_report(&claims, evidence);
+        let _ = self
+            .store
+            .append_event(&EventRow {
+                id: EventId::new().to_string(),
+                run_id: run_id.to_string(),
+                seq: 0,
+                kind: "memory.grounded".into(),
+                severity: if grounded.contradicted > 0 {
+                    Severity::Warn.as_str().into()
+                } else {
+                    Severity::Info.as_str().into()
+                },
+                message: grounded.summary(),
+                payload: json!({
+                    "total": grounded.total,
+                    "grounded": grounded.grounded,
+                    "ungrounded": grounded.ungrounded,
+                    "contradicted": grounded.contradicted,
+                    "coverage": grounded.coverage(),
+                    "evidence": evidence.len(),
+                    "ungrounded_claims": grounded.ungrounded_claims,
+                    "contradicted_claims": grounded.contradicted_claims,
+                })
+                .to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await;
+
+        // A claim the evidence contradicts is worth remembering: the agent should not
+        // make it again.
+        if grounded.contradicted > 0 {
+            let _ = self
+                .memory
+                .write(phoenix_memory::MemoryWrite {
+                    memory_type: Some(phoenix_memory::MemoryType::Reflective),
+                    scope: Some(MEMORY_SCOPE.to_string()),
+                    content: format!(
+                        "the run's report claimed something the tool output contradicted: {}",
+                        grounded.contradicted_claims.join("; ")
+                    ),
+                    summary: Some("a report claim was contradicted by the evidence".into()),
+                    source_kind: Some("grounding".into()),
+                    salience: Some(0.7),
+                    importance: Some(0.7),
+                    provenance: phoenix_memory::Provenance::single(
+                        phoenix_memory::ProvenanceSource::new("grounding")
+                            .with_reference(run_id.to_string()),
+                    ),
+                    ..phoenix_memory::MemoryWrite::default()
+                })
+                .await;
+        }
     }
 
     /// Record what this turn did, so a later turn can find it.
@@ -1975,6 +2124,12 @@ impl AgentRunner {
         let record = phoenix_memory::MemoryWrite {
             memory_type: Some(MemoryType::Episodic),
             scope: Some(MEMORY_SCOPE.to_string()),
+            // The agent that wrote the episode. The shared scope uses it to tell the
+            // agents apart when it reports where they disagree.
+            agent_id: self
+                .identity
+                .as_ref()
+                .map(|identity| identity.agent_id.to_string()),
             content: format!("Turn on thread {thread_id} produced: {summary}"),
             summary: Some(summary.to_string()),
             source_kind: Some("agent".to_string()),
@@ -2115,7 +2270,44 @@ impl AgentRunner {
             .unwrap_or(0)
     }
 
-    /// Capture a "remind me to …" request from a user turn.
+    /// The project's instructions for a thread, as request guidance.
+    ///
+    /// The instructions are read owner-scoped: the project's own instructions are read
+    /// for every thread, and an instruction that names an owner is read only for that
+    /// owner's threads. An instruction that tries to install a backdoor or route around
+    /// the sandbox is refused rather than carried, because it is authored text and not
+    /// policy.
+    async fn project_instructions(&self, thread_id: ThreadId) -> Vec<String> {
+        let Ok(Some(attachment)) = self.store.project_for_thread(&thread_id.to_string()).await
+        else {
+            return Vec::new();
+        };
+        let Ok(instructions) = self
+            .store
+            .list_project_instructions(&attachment.project_id, attachment.owner_id.as_deref())
+            .await
+        else {
+            return Vec::new();
+        };
+        let mut carried = Vec::new();
+        for instruction in instructions {
+            if let Some(pattern) = context_files::scan(&instruction.body) {
+                tracing::warn!(
+                    pattern,
+                    project = %attachment.project_id,
+                    "a project instruction matched a security pattern and was not carried"
+                );
+                continue;
+            }
+            carried.push(format!(
+                "<project-instructions project=\"{}\">\n{}\n</project-instructions>",
+                attachment.project_id, instruction.body
+            ));
+        }
+        carried
+    }
+
+    /// Capture a "remind me to â€¦" request from a user turn.
     ///
     /// The capture is idempotent on the intent itself, so the same request is never
     /// recorded twice, and the due time is bounded: a reminder that is due in ten years
@@ -2137,7 +2329,7 @@ impl AgentRunner {
         });
     }
 
-    /// The intent of a "remind me to …" request, if the turn is one.
+    /// The intent of a "remind me to â€¦" request, if the turn is one.
     fn reminder_intent(text: &str) -> Option<String> {
         let lowered = text.to_lowercase();
         let marker = lowered.find("remind me to ")?;
@@ -2625,6 +2817,7 @@ impl AgentRunner {
                 cancellation: cancellation.clone(),
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
+                origin: self.origin,
             })
             .await;
         let (output, patch_delta) = outcome.into_parts();
@@ -2696,7 +2889,9 @@ impl AgentRunner {
                     .run_finished(
                         &run_id.to_string(),
                         phoenix_core::AuditOutcome::Succeeded,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
                     .await;
@@ -2733,7 +2928,9 @@ impl AgentRunner {
                         } else {
                             phoenix_core::AuditOutcome::Failed
                         },
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
                     .await;
@@ -3036,6 +3233,20 @@ impl AgentRunner {
                 id: thread_id.to_string(),
             });
         }
+        // The emergency stop is checked before the run is created. A sentinel has to stop
+        // the work that has not started, not only the work that is already in flight, and
+        // the run must not exist if the turn was refused.
+        if let Some(estop) = self.store.global_estop().await? {
+            return Err(PhoenixError::Unavailable(format!(
+                "the emergency stop is holding: {}",
+                estop.reason
+            )));
+        }
+        // The turn's intent is evaluated once, here, and the rest of the turn acts on this
+        // answer. Evaluating it again per step is how a system ends up dispatching work it
+        // was never asked for: the word "verify" in a file name reads as a request to
+        // verify exactly like the word "verify" in "verify the build".
+        let directive = lifecycle::evaluate(content);
         let model_id = self
             .config
             .default_model
@@ -3079,10 +3290,31 @@ impl AgentRunner {
             run_id.to_string(),
             cancellation.clone(),
         );
+        // The evaluation is recorded so that a reader can see what the turn was taken to
+        // be asking for, and so that nothing later re-evaluates it and disagrees.
+        self.store
+            .append_event(&EventRow {
+                id: EventId::new().to_string(),
+                run_id: run_id.to_string(),
+                seq: 0,
+                kind: "lifecycle.directive".into(),
+                severity: Severity::Info.as_str().into(),
+                message: directive.reason.clone(),
+                payload: serde_json::json!({
+                    "intent": directive.intent.as_str(),
+                    "dispatch_verification": directive.dispatch_verification,
+                    "evidence": directive.evidence,
+                })
+                .to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await;
         self.audit
             .run_started(
                 &run_id.to_string(),
-                self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                self.identity
+                    .as_ref()
+                    .map(|identity| identity.agent_id.to_string()),
             )
             .await;
         if self
@@ -3118,6 +3350,12 @@ impl AgentRunner {
                 .transition_run_state(run_id, RunState::Failed)
                 .await;
             return Err(error);
+        }
+        // The project's instructions are carried on the request, not in the conversation:
+        // the history keeps the user's own words and the request carries the guidance.
+        // They are read owner-scoped and they grant no tool and no permission.
+        for guidance in self.project_instructions(thread_id).await {
+            user_message.parts.push(ContentPart::text(guidance));
         }
         self.store
             .transition_run_state(run_id, RunState::Ready)
@@ -3161,7 +3399,9 @@ impl AgentRunner {
                     .run_finished(
                         &run_id.to_string(),
                         phoenix_core::AuditOutcome::Succeeded,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
                     .await;
@@ -3204,6 +3444,18 @@ impl AgentRunner {
                     .store
                     .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
                     .await;
+                // The failure is classified, so the operator can ask what keeps going
+                // wrong instead of reading every transcript.
+                if terminal == RunState::Failed {
+                    let kind = classify_failure(&error);
+                    if let Err(classify_error) = self
+                        .store
+                        .classify_run_failure(run_id.to_string().as_str(), kind.as_str(), None)
+                        .await
+                    {
+                        tracing::debug!(%classify_error, "the run failure could not be classified");
+                    }
+                }
                 self.audit
                     .run_finished(
                         &run_id.to_string(),
@@ -3212,7 +3464,9 @@ impl AgentRunner {
                         } else {
                             phoenix_core::AuditOutcome::Failed
                         },
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
                     .await;
@@ -3250,6 +3504,9 @@ impl AgentRunner {
         initial_patch_delta: Option<AppliedPatch>,
     ) -> Result<MessageRow> {
         let mut turn_diff = RunTurnDiff::new(initial_patch_delta);
+        // The evidence this turn produced. The report is grounded against *this*,
+        // not against whatever the model chooses to offer.
+        let mut evidence: Vec<phoenix_memory::Evidence> = Vec::new();
         if let Some(event_tx) = events.as_ref() {
             if event_tx
                 .send(AgentStreamEvent::Started {
@@ -3669,7 +3926,8 @@ impl AgentRunner {
         for step in 0..=step_limit {
             if cancellation.is_cancelled() {
                 return Err(PhoenixError::Cancelled);
-            }            self.check_budget_hierarchy(&budget)?;
+            }
+            self.check_budget_hierarchy(&budget)?;
             let mut request_messages = Vec::with_capacity(history.len() + 1);
             let mut system_text = self.config.agent.system_prompt.clone().unwrap_or_default();
             if !system_text.is_empty() {
@@ -3690,7 +3948,9 @@ impl AgentRunner {
                 system_text.push_str(&memory_context);
             }
             // Skill index (Codex-style): names + descriptions only; full text loads via the
-            // `skill` tool so the prompt stays bounded.
+            // `skill` tool so the prompt stays bounded. The bundled office catalogue is
+            // always present, so a workspace with no skills of its own still has a
+            // commitment system and a review checklist.
             let skill_dirs = phoenix_skills::default_skill_dirs(
                 self.config
                     .security
@@ -3698,7 +3958,7 @@ impl AgentRunner {
                     .first()
                     .map(|p| p.as_path()),
             );
-            let skills = phoenix_skills::discover_skills(&skill_dirs);
+            let skills = phoenix_skills::discover_all(&skill_dirs);
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
             if !skill_index.is_empty() {
                 system_text.push_str("\n\n");
@@ -3920,6 +4180,10 @@ impl AgentRunner {
                 let assistant = Message::assistant(response.content.clone());
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;
+                // The turn's own claims are checked against the turn's own evidence,
+                // before the report is trusted.
+                self.ground_the_report(run_id, &response.content, &evidence)
+                    .await;
                 self.remember_turn(thread_id, run_id, &response.content).await;
                 if let Some(unified) = turn_diff.finish() {
                     append_turn_diff_event(&self.store, run_id, &unified).await?;
@@ -3981,7 +4245,9 @@ impl AgentRunner {
                         &run_id.to_string(),
                         &call.name,
                         &call.id,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                     )
                     .await;
                 if let Some(events) = events.as_ref() {
@@ -4103,7 +4369,9 @@ impl AgentRunner {
                         &call.name,
                         &call.id,
                         audit_outcome_for(&kind),
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                     )
                     .await;
                 if let Some(delta) = outcome.patch_delta() {
@@ -4172,11 +4440,8 @@ impl AgentRunner {
                         })
                         .await;
                 }
-                let mut result_message = Message::tool_result(
-                    call.id.clone(),
-                    call.name.clone(),
-                    screened.text.clone(),
-                );
+                let mut result_message =
+                    Message::tool_result(call.id.clone(), call.name.clone(), screened.text.clone());
                 // A tool that loaded an image (the `view_image` tool) hands the model the
                 // picture itself, not only a path.
                 if let Some(image) = image_part_from_output(&output) {
@@ -4185,6 +4450,13 @@ impl AgentRunner {
                 self.store
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
+                // The tool's own output is the evidence a later claim is checked
+                // against. It is collected here, from the run itself, so the model
+                // cannot choose which evidence counts.
+                evidence.push(
+                    phoenix_memory::Evidence::new(call.name.clone(), output.content.clone())
+                        .with_id(call.id.clone()),
+                );
                 history.push(result_message);
                 if output.is_error {
                     consecutive_tool_errors += 1;
@@ -4287,7 +4559,7 @@ fn summarize_history(messages: &[Message]) -> String {
     }
     if messages.len() > MAX_ENTRIES {
         lines.push(format!(
-            "- (… {} more messages)",
+            "- (â€¦ {} more messages)",
             messages.len() - MAX_ENTRIES
         ));
     }
@@ -4377,7 +4649,8 @@ fn delegation_tool_name(prefix: &str, bot: &BotRow) -> String {
     format!("{prefix}{}{suffix}", &slug[..slug.len().min(available)])
 }
 
-fn extract_message_text(parts_json: &str) -> Option<String> {
+/// The concatenated text of a message's parts.
+pub fn extract_message_text(parts_json: &str) -> Option<String> {
     let parts: serde_json::Value = serde_json::from_str(parts_json).ok()?;
     let chunks = parts
         .as_array()?
@@ -4666,10 +4939,67 @@ struct BackgroundLearningProposal {
 /// The only memory scope the runtime retrieves from.
 const MEMORY_SCOPE: &str = "workspace";
 
+/// Classify why a run failed.
+///
+/// The classification is coarse on purpose: the operator wants to know *what kind* of
+/// failure keeps happening, not a diagnosis of one run. An unclassifiable failure is
+/// `unknown` rather than being forced into a category, so the histogram stays honest.
+fn classify_failure(error: &PhoenixError) -> phoenix_storage::FailureKind {
+    use phoenix_storage::FailureKind;
+    match error {
+        PhoenixError::BudgetExhausted(_) => FailureKind::Budget,
+        PhoenixError::ApprovalRequired { .. } => FailureKind::Approval,
+        PhoenixError::Tool { .. } => FailureKind::Tool,
+        PhoenixError::Provider { .. } => FailureKind::Model,
+        PhoenixError::Timeout(_) => FailureKind::Timeout,
+        PhoenixError::Cancelled => FailureKind::Cancelled,
+        PhoenixError::NotFound { .. } => FailureKind::NotFound,
+        PhoenixError::PermissionDenied(_) => FailureKind::Approval,
+        _ => FailureKind::Unknown,
+    }
+}
+
+/// The claims a report makes.
+///
+/// A report is a mix of statements, instructions and questions. Only the statements
+/// are claims that can be checked, and only they are worth grounding. The split is
+/// deliberately simple: a line that asks a question or issues an instruction is not a
+/// claim about the world.
+fn extract_claims(report: &str) -> Vec<String> {
+    let mut claims = Vec::new();
+    for line in report.lines() {
+        let text = line.trim();
+        if text.len() < 12 {
+            continue;
+        }
+        if text.ends_with('?') {
+            continue;
+        }
+        let lowered = text.to_lowercase();
+        // A line that tells the reader what to do is not a claim about the world.
+        if lowered.starts_with("let me ")
+            || lowered.starts_with("i'll ")
+            || lowered.starts_with("i will ")
+            || lowered.starts_with("next, ")
+            || lowered.starts_with("now ")
+        {
+            continue;
+        }
+        // A list item or a heading is usually a fragment of a claim above it.
+        if text.starts_with('#') || text.starts_with("```") {
+            continue;
+        }
+        claims.push(text.to_string());
+        if claims.len() >= 24 {
+            break;
+        }
+    }
+    claims
+}
+
 /// The memory context assembled for one turn.
 #[derive(Debug, Clone, Default)]
-struct MemoryRecall {
-    /// The bounded, untrusted context block.
+struct MemoryRecall {    /// The bounded, untrusted context block.
     text: String,
     /// The identifiers that contributed to it, for the run's audit trail.
     memory_ids: Vec<String>,
@@ -5453,6 +5783,90 @@ async fn append_context_archive_event(
         })
         .await
         .map(|_| ())
+    }
+
+/// The root a delegated worktree is created from: the first configured workspace root, or the
+/// process working directory when none is configured.
+fn delegation_workspace_root(config: &Config) -> std::result::Result<std::path::PathBuf, String> {
+    config
+        .security
+        .workspace_roots
+        .first()
+        .cloned()
+        .or_else(|| std::env::current_dir().ok())
+        .ok_or_else(|| "no workspace root is available for a delegated worktree".to_string())
+}
+
+/// Create a detached worktree beside the workspace, at HEAD, for one child.
+///
+/// The path is a sibling of the workspace (`.phoenix-worktrees/`) rather than inside it, so the
+/// parent's own diff never sees the child's checkout. The worktree is kept after the child
+/// finishes; the caller reports the path so the parent can inspect or merge it.
+fn create_delegation_worktree(
+    root: &std::path::Path,
+    bot: &str,
+    thread_id: &ThreadId,
+) -> std::result::Result<std::path::PathBuf, String> {
+    let slug: String = bot
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    let slug = if slug.is_empty() { "agent" } else { slug };
+    let simple = thread_id.simple();
+    let short: String = simple.chars().take(8).collect();
+    // Keep the checkout outside the repository even when the configured workspace root is a
+    // subdirectory of it, so the parent's own diff never sees the child's tree.
+    let repo_root = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            std::path::PathBuf::from(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        })
+        .unwrap_or_else(|| root.to_path_buf());
+    let parent = repo_root.parent().unwrap_or(&repo_root);
+    let path = parent
+        .join(".phoenix-worktrees")
+        .join(format!("{slug}-{short}"));
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|error| {
+            format!(
+                "cannot create the worktree directory {}: {error}",
+                directory.display()
+            )
+        })?;
+    }
+    let output = std::process::Command::new("git")
+        .args(["worktree", "add", "--detach"])
+        .arg(&path)
+        .arg("HEAD")
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("cannot run git to create a delegated worktree: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let trimmed = stderr.trim();
+        let count = trimmed.chars().count();
+        let tail: String = if count > 400 {
+            trimmed.chars().skip(count - 400).collect()
+        } else {
+            trimmed.to_string()
+        };
+        return Err(format!(
+            "git worktree add failed for {}: {tail}",
+            path.display()
+        ));
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -5487,6 +5901,59 @@ mod tests {
         assert!(summary.contains("more messages"));
         // The same input always yields the same summary.
         assert_eq!(summary, summarize_history(&messages));
+    }
+
+    #[tokio::test]
+    async fn a_delegated_worktree_is_checked_out_at_head_beside_the_workspace() {
+        let dir = tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .expect("git is installed");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "--quiet"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Phoenix Test"]);
+        std::fs::write(repo.join("tracked.txt"), "hello").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "-m", "initial"]);
+
+        let thread = ThreadId::new();
+        let path = create_delegation_worktree(&repo, "Review Bot", &thread).unwrap();
+        assert!(path.starts_with(dir.path().join(".phoenix-worktrees")));
+        assert_eq!(
+            std::fs::read_to_string(path.join("tracked.txt")).unwrap(),
+            "hello"
+        );
+        assert!(path.join(".git").is_file());
+
+        // The registry keeps every capability but resolves files inside the worktree.
+        std::fs::write(repo.join("parent-only.txt"), "parent").unwrap();
+        let registry = ToolRegistry::new(&[repo.clone()], true, &[]).unwrap();
+        let isolated = registry.with_workspace_roots(vec![path.clone()]).unwrap();
+        let read = isolated
+            .execute("fs_read", &json!({"path":"tracked.txt"}))
+            .await;
+        assert!(!read.is_error, "{}", read.content);
+        let parent = isolated
+            .execute("fs_read", &json!({"path":"parent-only.txt"}))
+            .await;
+        assert!(parent.is_error, "the parent checkout leaked into the child");
+        let escape = isolated
+            .execute("fs_read", &json!({"path":"../repo/parent-only.txt"}))
+            .await;
+        assert!(escape.is_error, "a path escaped the child jail");
+
+        let _ = std::process::Command::new("git")
+            .args(["worktree", "remove", "--force"])
+            .arg(&path)
+            .current_dir(&repo)
+            .output();
     }
 
     #[test]
@@ -5635,7 +6102,12 @@ mod tests {
     struct ScriptedProvider {
         responses: Mutex<VecDeque<ChatResponse>>,
         requests: Option<Arc<Mutex<Vec<ChatRequest>>>>,
-        /// A delay before each answer, so a test can observe a long-running child.
+    }
+
+    /// A scripted provider that sleeps before every answer, so a test can observe a
+    /// long-running child without every scripted provider carrying a zero delay.
+    struct DelayedProvider {
+        inner: ScriptedProvider,
         delay: std::time::Duration,
     }
 
@@ -5734,9 +6206,6 @@ mod tests {
             if let Some(requests) = &self.requests {
                 requests.lock().unwrap().push(request.clone());
             }
-            if !self.delay.is_zero() {
-                tokio::time::sleep(self.delay).await;
-            }
             self.responses
                 .lock()
                 .unwrap()
@@ -5762,6 +6231,37 @@ mod tests {
             Err(PhoenixError::Unavailable(
                 "mock embeddings are not implemented".into(),
             ))
+        }
+    }
+
+    #[async_trait]
+    impl ChatProvider for DelayedProvider {
+        fn id(&self) -> &str {
+            self.inner.id()
+        }
+        fn kind(&self) -> ProviderKind {
+            self.inner.kind()
+        }
+
+        async fn complete(&self, request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            tokio::time::sleep(self.delay).await;
+            self.inner.complete(request).await
+        }
+
+        async fn stream(&self, request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            self.inner.stream(request).await
+        }
+
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            self.inner.list_models().await
+        }
+
+        async fn embeddings(
+            &self,
+            model: &str,
+            texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            self.inner.embeddings(model, texts).await
         }
     }
 
@@ -6009,10 +6509,12 @@ mod tests {
         delay: std::time::Duration,
     ) -> (AgentRunner, Arc<Mutex<Vec<ChatRequest>>>) {
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let provider = Arc::new(ScriptedProvider {
-            responses: Mutex::new(responses.into()),
-            requests: Some(requests.clone()),
+        let provider = Arc::new(DelayedProvider {
             delay,
+            inner: ScriptedProvider {
+                responses: Mutex::new(responses.into()),
+                requests: Some(requests.clone()),
+            },
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(vec![provider], registry, None, None);
@@ -6053,7 +6555,6 @@ mod tests {
         let config = budget_config(phoenix_core::Budget::default());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(
                 vec![
                     mock_response(
@@ -6174,7 +6675,6 @@ mod tests {
     ) -> (AgentRunner, SideEffectCounters) {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(responses.into()),
             requests: Some(requests.clone()),
         });
@@ -6428,7 +6928,6 @@ mod tests {
     ) -> AgentRunner {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(responses.into()),
             requests: Some(requests),
         });
@@ -6589,7 +7088,6 @@ mod tests {
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(
                 vec![mock_response(
                     "",
@@ -6670,7 +7168,6 @@ mod tests {
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(vec![mock_response("unused", vec![])].into()),
             requests: None,
         });
@@ -6707,7 +7204,6 @@ mod tests {
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(
                 vec![
                     mock_response(
@@ -7790,7 +8286,6 @@ mod tests {
                 .into(),
             ),
             requests: None,
-            delay: std::time::Duration::ZERO,
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
         let models = ModelRouter::new(vec![provider], registry, None, None);
@@ -8096,6 +8591,52 @@ mod tests {
         assert!(completed[0].3.contains("project fact"));
     }
 
+    #[test]
+    fn the_claims_of_a_report_are_separated_from_its_instructions() {
+        let report = "The test suite passes with 42 tests.\n\
+                       I will run the migration next.\n\
+                       Could you check the changelog?\n\
+                       # Summary\n\
+                       The release is scheduled for friday.";
+        let claims = extract_claims(report);
+        assert_eq!(claims.len(), 2);
+        assert!(claims[0].contains("test suite passes"));
+        assert!(claims[1].contains("release is scheduled"));
+        // A question and an instruction are not claims about the world.
+        assert!(!claims.iter().any(|claim| claim.contains("changelog?")));
+        assert!(!claims.iter().any(|claim| claim.contains("migration next")));
+    }
+
+    #[test]
+    fn a_report_without_claims_grounds_to_nothing() {
+        assert!(extract_claims("").is_empty());
+        assert!(extract_claims("ok").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_report_whose_claim_the_evidence_contradicts_is_remembered() {
+        // The grounder is the authoritative check: it runs on the run's own evidence,
+        // so the model cannot choose which evidence counts.
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let evidence = vec![phoenix_memory::Evidence::new(
+            "test_output",
+            "cargo test: 3 failed; 39 passed",
+        )];
+        let grounding = grounder.ground("the test suite passes", &evidence);
+        assert!(grounding.is_contradicted(), "{grounding:?}");
+    }
+
+    #[tokio::test]
+    async fn a_report_the_evidence_supports_is_grounded() {
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let evidence = vec![phoenix_memory::Evidence::new(
+            "test_output",
+            "cargo test: 42 passed; 0 failed",
+        )];
+        let grounding = grounder.ground("the test suite passes with 42 tests", &evidence);
+        assert!(grounding.is_supported(), "{grounding:?}");
+    }
+
     #[tokio::test]
     async fn executes_scoped_read_tool_and_persists_a_completed_turn() {
         let dir = tempdir().unwrap();
@@ -8120,7 +8661,6 @@ mod tests {
         });
         let call = ToolCall::new("fs_read", json!({"path":"note.txt"}));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([
                 mock_response("", vec![call]),
                 mock_response("The project fact is project fact.", Vec::new()),
@@ -8152,7 +8692,7 @@ mod tests {
         let run = store.get_run(run_id).await.unwrap().unwrap();
         assert_eq!(run.state, "completed");
         let events = store.list_events(run_id, 10).await.unwrap();
-        assert_eq!(events.len(), 6);
+        assert_eq!(events.len(), 7);
         assert_eq!(
             events
                 .iter()
@@ -8160,11 +8700,15 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "run.created",
+                "lifecycle.directive",
                 "run.state_changed",
                 "run.state_changed",
                 "tool.requested",
                 "tool.completed",
-                "run.state_changed"
+                // The report is grounded against the run's own evidence, and the
+                // verdict is auditable.
+                "memory.grounded",
+                "run.state_changed",
             ]
         );
 
@@ -8306,7 +8850,6 @@ mod tests {
             ("echo", vec!["parked".into()])
         };
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([
                 mock_response(
                     "",
@@ -8457,7 +9000,6 @@ mod tests {
         config.memory.context_budget_bytes = 1024;
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response(
                 "Plugin grants are configured in TOML.",
                 Vec::new(),
@@ -8516,7 +9058,6 @@ mod tests {
         config.memory.record_episodes = true;
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response("The build is fixed and the tests pass now.", Vec::new())])),
             requests: Some(requests.clone()),
         });
@@ -8593,7 +9134,6 @@ mod tests {
         config.memory.preference_budget_bytes = 512;
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response("Understood.", Vec::new())])),
             requests: Some(requests.clone()),
         });
@@ -8646,7 +9186,6 @@ mod tests {
             "reason":"The user explicitly stated a durable preference."
         });
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response(
                 &memory_proposal.to_string(),
                 vec![],
@@ -8814,7 +9353,6 @@ mod tests {
             ..Default::default()
         });
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([
                 mock_response(
                     "",
@@ -8895,7 +9433,6 @@ mod tests {
             ..Default::default()
         });
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response(
                 "nothing to change",
                 Vec::new(),
@@ -9016,7 +9553,6 @@ mod tests {
         let config = config_with_root(dir.path());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response("Understood.", Vec::new())])),
             requests: Some(requests.clone()),
         });
@@ -9052,7 +9588,6 @@ mod tests {
         let config = config_with_root(dir.path());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response("Understood.", Vec::new())])),
             requests: Some(requests.clone()),
         });
@@ -9079,7 +9614,6 @@ mod tests {
         config.agent.personality = Some("concise".into());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response("Understood.", Vec::new())])),
             requests: Some(requests.clone()),
         });
@@ -9105,7 +9639,6 @@ mod tests {
         config.agent.personality = Some("grumpy".into());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([mock_response("Understood.", Vec::new())])),
             requests: Some(requests.clone()),
         });
@@ -9270,7 +9803,6 @@ mod tests {
         });
         // The first turn asks a question; the second answers it.
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([
                 mock_response(
                     "",
@@ -9337,7 +9869,6 @@ mod tests {
         let requests = Arc::new(Mutex::new(Vec::new()));
         // Two steps: the first asks for a tool call, the second answers.
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([
                 mock_response(
                     "",
@@ -9388,7 +9919,6 @@ mod tests {
         let requests = Arc::new(Mutex::new(Vec::new()));
         // Two steps: the first asks for a tool call, the second answers.
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(VecDeque::from([
                 mock_response(
                     "",
@@ -9438,7 +9968,6 @@ mod tests {
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(
                 vec![
                     mock_response(
@@ -9499,7 +10028,6 @@ mod tests {
         store.create_thread(thread, None, None).await.unwrap();
         let config = budget_config(phoenix_core::Budget::default());
         let provider = Arc::new(ScriptedProvider {
-        delay: std::time::Duration::ZERO,
             responses: Mutex::new(
                 vec![
                     mock_response(

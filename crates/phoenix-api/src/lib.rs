@@ -304,10 +304,7 @@ pub fn router_with_extras(
             "/api/goals/{goal_id}/plan/generate",
             axum::routing::post(generate_goal_plan),
         )
-        .route(
-            "/api/goals/{goal_id}/projection",
-            get(project_goal_plan),
-        )
+        .route("/api/goals/{goal_id}/projection", get(project_goal_plan))
         .route(
             "/api/goals/{goal_id}/tasks/{task_id}/state",
             axum::routing::patch(update_goal_task_state),
@@ -342,26 +339,36 @@ pub fn router_with_extras(
         .merge(routes::auth::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
+        .merge(routes::checkpoints::router())
+        .merge(routes::inventory::router())
+        .merge(routes::effects::router())
         .merge(routes::contracts::router())
         .merge(routes::batches::router())
         .merge(routes::war_rooms::router())
         .merge(routes::arena::router())
         .merge(routes::quality::router())
+    .merge(routes::estop::router())
+    .merge(routes::repair::router())
+    .merge(routes::lifecycle::router())
+    .merge(routes::mods::router())
+    .merge(routes::hashline::router())
+    .merge(routes::repo_map::router())
+    .merge(routes::repo_twin::router())
         .merge(routes::engines::router())
-        .merge(routes::checkpoints::router())
-        .merge(routes::inventory::router())
-        .merge(routes::effects::router())
         .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
+    .merge(routes::project_instructions::router())
         .merge(routes::memory::router())
         .merge(routes::agent_memory::router())
         .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::captures::router())
         .merge(routes::skills::router())
+        .merge(routes::recipes::router())
         .merge(routes::threads::router())
         .merge(routes::context_windows::router())
+        .merge(routes::tool_permissions::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
@@ -397,11 +404,9 @@ pub fn router_with_extras(
             memory,
             models: model_router,
             auth,
-            automations: extras
-                .automations
-                .unwrap_or_else(|| phoenix_automations::AutomationService::new(std::sync::Arc::new(
-                    store.clone(),
-                ))),
+            automations: extras.automations.unwrap_or_else(|| {
+                phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
+            }),
             capture: extras.capture,
         });
     app
@@ -1713,10 +1718,7 @@ async fn apply_goal_flow(
 /// The projection is computed from the persisted plan with no model call: the operator
 /// sees the same numbers every time they ask. The lint says whether the plan may be
 /// registered as it stands.
-async fn project_goal_plan(
-    State(state): State<AppState>,
-    Path(raw_id): Path<String>,
-) -> Response {
+async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
@@ -1731,7 +1733,10 @@ async fn project_goal_plan(
     let mut plan = Vec::with_capacity(tasks.len());
     for task in &tasks {
         let Ok(task_id) = task.id.parse::<phoenix_core::TaskId>() else {
-            return api_error(StatusCode::CONFLICT, "the plan holds a task with an invalid id");
+            return api_error(
+                StatusCode::CONFLICT,
+                "the plan holds a task with an invalid id",
+            );
         };
         let dependencies = match state.store.list_task_dependencies(task_id).await {
             Ok(dependencies) => dependencies,
@@ -1742,10 +1747,7 @@ async fn project_goal_plan(
         plan.push(phoenix_orchestrator::projection::PlanTask {
             id: task.id.clone(),
             title: task.title.clone(),
-            depends_on: dependencies
-                .into_iter()
-                .map(|id| id.to_string())
-                .collect(),
+            depends_on: dependencies.into_iter().map(|id| id.to_string()).collect(),
             role: task.role.clone(),
             acceptance: task.acceptance.clone(),
         });
@@ -2547,7 +2549,16 @@ fn thread_json(row: phoenix_storage::ThreadRow) -> Value {
 
 fn message_json(row: MessageRow) -> Value {
     let parts: Value = serde_json::from_str(&row.parts).unwrap_or(Value::Null);
-    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"created_at":row.created_at,"run_id":row.run_id})
+    // The tool calls a message carries are part of the message. They are
+    // journaled next to the content, and a reader of the transcript needs
+    // them to show which call produced a result; publishing them here makes
+    // the stored turn readable without a second query.
+    let tool_calls: Value = row
+        .tool_calls
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"created_at":row.created_at,"run_id":row.run_id})
 }
 
 fn phoenix_error(error: PhoenixError) -> Response {
@@ -4858,20 +4869,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["projection"]["task_count"], 2);
         // The task without acceptance criteria refuses the plan.
         assert_eq!(body["refused"], true);
         let lint = body["lint"].as_array().expect("the lint is reported");
-        assert!(lint
-            .iter()
-            .any(|finding| finding["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("acceptance criteria")));
+        assert!(lint.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("acceptance criteria")));
     }
 
     #[tokio::test]
