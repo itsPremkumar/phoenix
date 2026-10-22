@@ -2,6 +2,31 @@
 //!
 //! Plugins are trusted Rust code linked into the application. Untrusted plugins must use a
 //! separately sandboxed transport; this crate deliberately does not load native libraries.
+//!
+//! The `manifest` module holds the *external* plugin contract: a plugin that runs as its
+//! own process, declares what it provides in a `plugin.toml`, and is pinned by SHA-256 when
+//! it comes from a catalog. The `host` module starts those processes and proxies their tool
+//! calls; the `catalog` module holds the pinned list.
+
+pub mod catalog;
+pub mod capability_registry;
+pub mod host;
+pub mod manifest;
+
+pub use catalog::{load_catalog, Catalog, CatalogError, CATALOG_FILE};
+// The capability registry has its own error type. It is reached through the module path so
+// that the crate root's `RegistryError` stays the declarative package registry's.
+pub use capability_registry::{CapabilityRegistry, Provider};
+pub use host::{
+    default_plugin_directory, ExternalPluginHost, HostError, HostedPlugin, HostedTool,
+    PluginTransport, StdioTransport, HOST_PROTOCOL_VERSION,
+};
+pub use manifest::{
+    check_pin, discover, hash_directory, load_manifest,
+    validate_manifest as validate_external_manifest, CatalogEntry, ExternalPluginManifest,
+    ExternalTool, ManifestError, KNOWN_PERMISSIONS, MANIFEST_FILE,
+    SUPPORTED_API_VERSION as EXTERNAL_API_VERSION,
+};
 
 use std::{
     any::{Any, TypeId},
@@ -14,7 +39,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+pub mod declarative;
+pub mod registry;
+
+pub use declarative::DeclarativePlugin;
+pub use registry::{
+    DeclarativeTool, InstalledPackage, PackageManifest, Registry, RegistryError, RegistryState,
+    ToolKind,
+};
+
 pub const PLUGIN_API_VERSION: u32 = 1;
+
+/// Parse a risk class name into its typed form.
+pub fn risk_level(value: &str) -> Option<phoenix_core::RiskLevel> {
+    match value {
+        "read_only" => Some(phoenix_core::RiskLevel::ReadOnly),
+        "mutating" => Some(phoenix_core::RiskLevel::Mutating),
+        "destructive" => Some(phoenix_core::RiskLevel::Destructive),
+        "external" => Some(phoenix_core::RiskLevel::External),
+        "privileged" => Some(phoenix_core::RiskLevel::Privileged),
+        _ => None,
+    }
+}
 
 #[async_trait]
 pub trait PhoenixTool: Send + Sync {
@@ -215,6 +261,33 @@ impl PluginContext {
         }
         tools.insert(spec.name, (self.owner.clone(), tool));
         Ok(())
+    }
+
+    /// Build a context for a test, with no services and the given grants.
+    #[doc(hidden)]
+    pub fn for_test(owner: impl Into<String>, grants: BTreeSet<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            grants: Arc::new(grants),
+            accessible_services: Arc::new(BTreeSet::new()),
+            settings: Arc::new(Value::Object(Default::default())),
+            services: Arc::new(RwLock::new(ServiceStore::default())),
+            tools: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// The names of the tools registered through this context.
+    #[doc(hidden)]
+    pub fn tool_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .tools
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
     }
 
     pub fn service<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, PluginError> {

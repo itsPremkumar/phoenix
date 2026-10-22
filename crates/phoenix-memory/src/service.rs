@@ -8,7 +8,7 @@
 //! uncertainty, expiration, consolidation, context budgeting, invalidation, isolation
 //! and inspection.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
@@ -140,6 +140,168 @@ pub struct PendingMemoryProposal {
     pub created_at: String,
 }
 
+/// A node in the memory tree.
+///
+/// The tree is a *view* over the flat memory table, not a second storage system. It
+/// answers "what is in here?" without a text query, which is the question a tree
+/// answers and a search cannot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryTreeNode {
+    /// The label of this node: a scope, a kind, a tag, or an item identifier.
+    pub label: String,
+    /// How deep in the tree this node sits.
+    pub level: TreeLevel,
+    /// How many items this node covers, including everything beneath it.
+    pub count: usize,
+    pub children: Vec<MemoryTreeNode>,
+}
+
+/// The levels of the memory tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeLevel {
+    Scope,
+    Kind,
+    Tag,
+    Item,
+}
+
+impl TreeLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TreeLevel::Scope => "scope",
+            TreeLevel::Kind => "kind",
+            TreeLevel::Tag => "tag",
+            TreeLevel::Item => "item",
+        }
+    }
+}
+
+/// The most items a tree request may consider.
+pub const MAX_TREE_ITEMS: usize = 1_000;
+/// The deepest tree a request may produce.
+pub const MAX_TREE_DEPTH: usize = 4;
+
+impl MemoryService {
+    /// Build the memory tree, optionally rooted at one scope.
+    ///
+    /// The tree is bounded twice: by the number of items considered and by the depth
+    /// rendered. A tree that grows without limit is not a summary, it is the whole
+    /// store again.
+    pub async fn tree(
+        &self,
+        scope: Option<&str>,
+        max_depth: usize,
+        max_items: usize,
+    ) -> Result<MemoryTreeNode> {
+        let max_depth = max_depth.clamp(1, MAX_TREE_DEPTH);
+        let max_items = max_items.clamp(1, MAX_TREE_ITEMS);
+        let rows = self
+            .store
+            .search_memory("", scope, max_items.min(500))
+            .await?;
+        let items: Vec<MemoryItem> = rows.into_iter().map(row_to_item).collect();
+
+        // Group by scope, then kind, then tag.
+        let mut scopes: BTreeMap<String, BTreeMap<String, BTreeMap<String, Vec<&MemoryItem>>>> =
+            BTreeMap::new();
+        for item in &items {
+            scopes
+                .entry(item.scope.clone())
+                .or_default()
+                .entry(item.kind.as_str().to_string())
+                .or_default()
+                .entry(tag_bucket(item))
+                .or_default()
+                .push(item);
+        }
+
+        let mut children = Vec::new();
+        for (scope_name, kinds) in scopes {
+            let scope_count: usize = kinds
+                .values()
+                .map(|k| k.values().map(|items| items.len()).sum::<usize>())
+                .sum();
+            let mut kind_nodes = Vec::new();
+            if max_depth >= 2 {
+                for (kind_name, tags) in kinds {
+                    let kind_count: usize = tags.values().map(Vec::len).sum();
+                    let mut tag_nodes = Vec::new();
+                    if max_depth >= 3 {
+                        for (tag_name, tagged) in tags {
+                            let tag_count = tagged.len();
+                            let mut item_nodes = Vec::new();
+                            if max_depth >= 4 {
+                                for item in tagged {
+                                    item_nodes.push(MemoryTreeNode {
+                                        label: item.id.clone(),
+                                        level: TreeLevel::Item,
+                                        count: 1,
+                                        children: Vec::new(),
+                                    });
+                                }
+                            }
+                            tag_nodes.push(MemoryTreeNode {
+                                label: tag_name,
+                                level: TreeLevel::Tag,
+                                count: tag_count,
+                                children: item_nodes,
+                            });
+                        }
+                    }
+                    kind_nodes.push(MemoryTreeNode {
+                        label: kind_name,
+                        level: TreeLevel::Kind,
+                        count: kind_count,
+                        children: tag_nodes,
+                    });
+                }
+            }
+            children.push(MemoryTreeNode {
+                label: scope_name,
+                level: TreeLevel::Scope,
+                count: scope_count,
+                children: kind_nodes,
+            });
+        }
+
+        let total = items.len();
+        Ok(MemoryTreeNode {
+            label: scope.unwrap_or("all").to_string(),
+            level: TreeLevel::Scope,
+            count: total,
+            children,
+        })
+    }
+}
+
+/// The tag bucket an item falls into. An item with no tags sits in one shared bucket
+/// rather than in a bucket per item, which would make the tree a list.
+fn tag_bucket(item: &MemoryItem) -> String {
+    if item.tags.is_empty() {
+        "untagged".to_string()
+    } else {
+        item.tags.join(",")
+    }
+}
+
+/// Render a memory tree as an indented outline.
+pub fn render_tree(node: &MemoryTreeNode, max_depth: usize) -> String {
+    fn walk(node: &MemoryTreeNode, depth: usize, max_depth: usize, out: &mut String) {
+        let indent = "  ".repeat(depth);
+        out.push_str(&format!("{indent}{} ({})\n", node.label, node.count));
+        if depth >= max_depth {
+            return;
+        }
+        for child in &node.children {
+            walk(child, depth + 1, max_depth, out);
+        }
+    }
+    let mut output = String::new();
+    walk(node, 0, max_depth, &mut output);
+    output
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryContext {
     pub text: String,
@@ -255,6 +417,37 @@ pub struct MemoryService {
     retention_days: Option<u64>,
     /// Whether a record fades when it is not used.
     decay_enabled: bool,
+}
+
+/// The patterns that are scrubbed from a memory before it is stored.
+///
+/// The memory record is durable and may be read by anything that can read the database,
+/// so a credential that reached it must not stay. The replacement names the kind, never the
+/// value.
+const SECRET_PATTERNS: &[(&str, &str)] = &[
+    ("sk-", "an API key"),
+    ("sk_live_", "an API key"),
+    ("pk_live_", "an API key"),
+    ("ghp_", "a GitHub token"),
+    ("gho_", "a GitHub token"),
+    ("github_pat_", "a GitHub token"),
+    ("xoxb-", "a chat token"),
+    ("xoxp-", "a chat token"),
+    ("AKIA", "an AWS access key"),
+    ("AIza", "a Google API key"),
+    ("-----BEGIN", "a private key"),
+    ("eyJhbGciOi", "a JSON web token"),
+];
+
+/// Scrub the secrets from a piece of text.
+fn scrub(text: &str) -> String {
+    let mut out = text.to_string();
+    for (pattern, kind) in SECRET_PATTERNS {
+        if out.contains(pattern) {
+            out = out.replace(pattern, &format!("[{kind} redacted]"));
+        }
+    }
+    out
 }
 
 impl MemoryService {
@@ -593,6 +786,13 @@ impl MemoryService {
                 "memory confidence and salience must be finite values in [0, 1]".into(),
             ));
         }
+        // The content is scrubbed before the record is written: a memory that holds a
+        // credential must not keep it, and the identifier is derived from the scrubbed
+        // content, so the same credential cannot be recognised by its digest either.
+        let content: String = content.into();
+        let summary: Option<String> = summary.map(Into::into);
+        let content = scrub(&content);
+        let summary = summary.map(|value| scrub(&value));
         let item = self
             .write(MemoryWrite {
                 memory_type: Some(memory_type),

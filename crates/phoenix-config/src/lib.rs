@@ -9,11 +9,20 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use phoenix_core::{Budget, Capabilities, Pricing, ProcessSandboxMode, ProviderKind};
+use phoenix_core::{
+    Budget, Capabilities, FallbackMode, Pricing, ProcessSandboxMode, ProviderKind,
+};
 use phoenix_hooks::HookConfig;
 use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
 use phoenix_security::Secret;
+
+pub mod profile;
+
+pub use profile::{
+    apply_profile, builtin_profiles, AuthType, ProfileWireApi, ProviderProfile,
+    ProviderProfileRegistry, BUILTIN_PROFILES,
+};
 
 /// Custom (de)serialization for credentials in config files: resolves env/file references on
 /// load, redacts on save.
@@ -95,13 +104,126 @@ pub struct Config {
     /// at run time.
     #[serde(default)]
     pub evolution: EvolutionSettings,
+    /// Settings for the recursive agent harnessing subsystem.
+    ///
+    /// The subsystem optimises the harness around the model with the weights fixed. Its
+    /// bounds are validated at load time, like the evolution subsystem's.
+    #[serde(default)]
+    pub harness: HarnessSettings,
+    /// Settings for the automation scheduler.
+    #[serde(default)]
+    pub automations: AutomationsSettings,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+    /// Operator-defined toolsets. A toolset names a group of tools so the model can be given
+    /// a narrow view of the catalogue.
+    #[serde(default)]
+    pub toolsets: BTreeMap<String, ToolsetConfig>,
+    /// Operator-defined provider profiles. A profile replaces the built-in of the same name.
+    #[serde(default)]
+    pub provider_profiles: BTreeMap<String, profile::ProviderProfileConfig>,
+    /// The scheduler settings.
+    #[serde(default)]
+    pub scheduler: SchedulerConfig,
+    /// The auxiliary model routing and credential pool settings.
+    #[serde(default)]
+    pub auxiliary: AuxiliarySettings,
+    /// The execution environments. The shell tools run in the default one.
+    #[serde(default)]
+    pub environments: phoenix_environments::EnvironmentRegistry,
     /// The webhook automations: the events that start a turn without an operator present.
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+}
+
+/// An operator-defined toolset.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsetConfig {
+    /// A one-line description of what the toolset is for.
+    #[serde(default)]
+    pub description: String,
+    /// The tool names the toolset contributes.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// Other toolsets this one includes. Their tools are added to this one.
+    #[serde(default)]
+    pub includes: Vec<String>,
+    /// Whether the toolset is active.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// The auxiliary model settings.
+///
+/// A side task — compaction, the approval reviewer, the goal judge — is not the
+/// conversation. It gets its own route, so a cheap model can answer it and a failure in it
+/// cannot fail the turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuxiliarySettings {
+    /// The routes to try, in order.
+    #[serde(default)]
+    pub routes: Vec<AuxiliaryRouteConfig>,
+    /// Whether only free models may be used.
+    #[serde(default)]
+    pub free_only: bool,
+    /// The model to use when the chain is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_model: Option<String>,
+    /// The credential pool settings.
+    #[serde(default)]
+    pub credentials: CredentialSettings,
+}
+
+impl Default for AuxiliarySettings {
+    fn default() -> Self {
+        Self {
+            routes: Vec::new(),
+            free_only: false,
+            fallback_model: None,
+            credentials: CredentialSettings::default(),
+        }
+    }
+}
+
+/// One auxiliary route.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuxiliaryRouteConfig {
+    /// The provider's id.
+    pub provider: String,
+    /// The model to ask.
+    pub model: String,
+    /// The provider's base URL, when it is not the configured one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+}
+
+/// The credential pool settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialSettings {
+    /// How long a failed credential is skipped, in seconds.
+    #[serde(default = "default_credential_cooldown_seconds")]
+    pub cooldown_seconds: u64,
+    /// The extra keys a provider may hold, beyond the configured one.
+    #[serde(default)]
+    pub extra_keys: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for CredentialSettings {
+    fn default() -> Self {
+        Self {
+            cooldown_seconds: default_credential_cooldown_seconds(),
+            extra_keys: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_credential_cooldown_seconds() -> u64 {
+    60
 }
 
 /// Skill curation and runtime mutation settings.
@@ -143,6 +265,27 @@ pub struct LearningConfig {
     /// After how many days an unpinned skill counts as stale.
     #[serde(default = "default_curator_stale_days")]
     pub curator_stale_after_days: u64,
+    /// After how many days an unpinned skill is archived. The curator never deletes.
+    #[serde(default = "default_curator_archive_days")]
+    pub curator_archive_after_days: u64,
+    /// How many curator backups to keep.
+    #[serde(default = "default_curator_backup_keep")]
+    pub curator_backup_keep: usize,
+    /// How many turns pass between memory nudges. `0` disables the nudge.
+    #[serde(default = "default_nudge_interval")]
+    pub memory_nudge_interval: u64,
+    /// How many turns pass between skill nudges. `0` disables the nudge.
+    #[serde(default = "default_nudge_interval")]
+    pub skill_nudge_interval: u64,
+    /// The model the background review uses. Unset means the default model.
+    #[serde(default)]
+    pub review_model: Option<String>,
+    /// How many steps a background review may take.
+    #[serde(default = "default_review_max_turns")]
+    pub review_max_turns: u64,
+    /// Whether the curated `MEMORY.md` / `USER.md` files are injected into the prompt.
+    #[serde(default = "default_true")]
+    pub curated_memory_enabled: bool,
 }
 
 impl Default for LearningConfig {
@@ -153,6 +296,42 @@ impl Default for LearningConfig {
             curator_enabled: false,
             curator_interval_hours: default_curator_interval_hours(),
             curator_stale_after_days: default_curator_stale_days(),
+            curator_archive_after_days: default_curator_archive_days(),
+            curator_backup_keep: default_curator_backup_keep(),
+            memory_nudge_interval: default_nudge_interval(),
+            skill_nudge_interval: default_nudge_interval(),
+            review_model: None,
+            review_max_turns: default_review_max_turns(),
+            curated_memory_enabled: true,
+        }
+    }
+}
+
+/// Settings for the automation scheduler.
+///
+/// The scheduler runs inside the Phoenix process. It is on by default because a schedule that
+/// silently does not fire is worse than one that does, but an operator who never wants
+/// scheduled work can turn it off.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationsSettings {
+    /// Whether the scheduler may run automations.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How often the scheduler looks for due automations, in seconds.
+    #[serde(default = "default_automations_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+fn default_automations_tick_seconds() -> u64 {
+    5
+}
+
+impl Default for AutomationsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tick_seconds: default_automations_tick_seconds(),
         }
     }
 }
@@ -324,6 +503,218 @@ impl Default for EvolutionSettings {
     }
 }
 
+/// Settings for the recursive agent harnessing subsystem.
+///
+/// The subsystem optimises the *harness* -- the prompts, tools, memory, skills and
+/// orchestration around the model -- with the model weights fixed. The bounds here are the
+/// ones the method itself imposes: `k` is the width or the depth of the recursion, and the
+/// budget identity (`R = 4k` rollouts, `P = 3k` stages) follows from it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HarnessSettings {
+    /// The width or the depth of the recursion. `k = 1` runs one candidate per dimension and
+    /// one composition.
+    pub k: usize,
+    /// The recursion modes to run: `agg` (parallel) and `seq` (sequential).
+    pub modes: Vec<String>,
+    /// The model that proposes the harness edits and composes the final.
+    /// Empty means "use the default model".
+    pub proposer_model: String,
+    /// The model that chooses the final output.
+    /// Empty means "use the proposer model".
+    pub selector_model: String,
+    /// The seed that fixes the task-stream order.
+    pub seed: Option<i64>,
+    /// A tag that separates this run's namespace from another's.
+    pub tag: String,
+    /// The benchmark split to run.
+    pub split: String,
+    /// The only domains to run.
+    pub only_domains: Vec<String>,
+    /// The only tasks to run.
+    pub only_tasks: Vec<String>,
+    /// The largest number of tasks to run per domain.
+    pub max_tasks: Option<usize>,
+    /// Where the runs are written.
+    pub runs_dir: String,
+    /// Where the per-domain experience libraries are written.
+    pub library_dir: String,
+    /// The harness directory the base harness is read from.
+    pub base_harness_dir: String,
+    /// The task file the tasks are read from. A JSON list of task ids.
+    pub tasks_file: String,
+    /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+    pub substrate: String,
+    /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+    pub channel: String,
+    /// The OpenCode checkout, when the OpenCode substrate or channel is used.
+    pub opencode_dir: String,
+    /// The bun binary, when the OpenCode substrate or channel is used.
+    pub bun_path: String,
+    /// The Claude CLI binary, when the `claude_cli` channel is used.
+    pub claude_path: String,
+    /// The codex CLI binary, when the Codex substrate is used.
+    pub codex_path: String,
+    /// The Codex home directory. The custom provider comes from here.
+    pub codex_home: String,
+    /// The largest number of steps one improving session may take.
+    pub max_steps: usize,
+    /// The wall-clock budget of one improving session, in seconds.
+    pub session_timeout_secs: u64,
+    /// The largest always-on text a harness may carry, in characters.
+    pub always_on_max: usize,
+}
+
+fn default_harness_k() -> usize {
+    1
+}
+fn default_harness_modes() -> Vec<String> {
+    vec!["agg".to_string()]
+}
+fn default_harness_split() -> String {
+    "all".to_string()
+}
+fn default_harness_runs_dir() -> String {
+    "runs/harness".to_string()
+}
+fn default_harness_library_dir() -> String {
+    "runs/harness/library".to_string()
+}
+fn default_harness_base_harness_dir() -> String {
+    "harness/base".to_string()
+}
+fn default_harness_tasks_file() -> String {
+    "harness/tasks.json".to_string()
+}
+fn default_harness_substrate() -> String {
+    "phoenix".to_string()
+}
+fn default_harness_channel() -> String {
+    "phoenix".to_string()
+}
+fn default_harness_opencode_dir() -> String {
+    "vendor/opencode".to_string()
+}
+fn default_harness_bun_path() -> String {
+    "bun".to_string()
+}
+fn default_harness_claude_path() -> String {
+    "claude".to_string()
+}
+fn default_harness_codex_path() -> String {
+    "codex".to_string()
+}
+fn default_harness_codex_home() -> String {
+    ".codex".to_string()
+}
+fn default_harness_max_steps() -> usize {
+    24
+}
+fn default_harness_session_timeout() -> u64 {
+    3_600
+}
+fn default_harness_always_on_max() -> usize {
+    24_000
+}
+
+impl Default for HarnessSettings {
+    fn default() -> Self {
+        Self {
+            k: default_harness_k(),
+            modes: default_harness_modes(),
+            proposer_model: String::new(),
+            selector_model: String::new(),
+            seed: None,
+            tag: String::new(),
+            split: default_harness_split(),
+            only_domains: Vec::new(),
+            only_tasks: Vec::new(),
+            max_tasks: None,
+            runs_dir: default_harness_runs_dir(),
+            library_dir: default_harness_library_dir(),
+            base_harness_dir: default_harness_base_harness_dir(),
+            tasks_file: default_harness_tasks_file(),
+            substrate: default_harness_substrate(),
+            channel: default_harness_channel(),
+            opencode_dir: default_harness_opencode_dir(),
+            bun_path: default_harness_bun_path(),
+            claude_path: default_harness_claude_path(),
+            codex_path: default_harness_codex_path(),
+            codex_home: default_harness_codex_home(),
+            max_steps: default_harness_max_steps(),
+            session_timeout_secs: default_harness_session_timeout(),
+            always_on_max: default_harness_always_on_max(),
+        }
+    }
+}
+
+impl HarnessSettings {
+    /// Validate the settings.
+    ///
+    /// The bounds are checked at load time rather than at run time, so an unbounded harnessing
+    /// run is refused before it can spend anything.
+    pub fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        if self.k < 1 {
+            errors.push(ValidationError {
+                path: "harness.k".to_string(),
+                message: "k must be at least 1".to_string(),
+            });
+        }
+        if self.modes.is_empty() {
+            errors.push(ValidationError {
+                path: "harness.modes".to_string(),
+                message: "at least one recursion mode is required".to_string(),
+            });
+        }
+        for mode in &self.modes {
+            if !matches!(mode.as_str(), "agg" | "seq" | "parallel" | "sequential") {
+                errors.push(ValidationError {
+                path: "harness.modes".to_string(),
+                    message: format!("unknown recursion mode {mode:?}; expected agg | seq"),
+                });
+            }
+        }
+        if self.max_steps < 1 {
+            errors.push(ValidationError {
+                path: "harness.max_steps".to_string(),
+                message: "max_steps must be at least 1".to_string(),
+            });
+        }
+        if self.max_tasks == Some(0) {
+            errors.push(ValidationError {
+                path: "harness.max_tasks".to_string(),
+                message: "max_tasks must be at least 1 when it is set".to_string(),
+            });
+        }
+        if !matches!(
+            self.substrate.as_str(),
+            "phoenix" | "oc" | "cx" | "opencode" | "codex"
+        ) {
+            errors.push(ValidationError {
+                path: "harness.substrate".to_string(),
+                message: format!(
+                    "unknown substrate {:?}; expected phoenix | oc (OpenCode) | cx (Codex)",
+                    self.substrate
+                ),
+            });
+        }
+        if !matches!(
+            self.channel.as_str(),
+            "phoenix" | "claude_cli" | "opencode"
+        ) {
+            errors.push(ValidationError {
+                path: "harness.channel".to_string(),
+                message: format!(
+                    "unknown channel {:?}; expected phoenix | claude_cli | opencode",
+                    self.channel
+                ),
+            });
+        }
+        errors
+    }
+}
+
 /// Identity and authorization settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthConfig {
@@ -377,12 +768,44 @@ fn default_syntax_guard() -> bool {
     true
 }
 
+fn default_plan_lint() -> String {
+    "warn".to_string()
+}
+
 fn default_curator_interval_hours() -> u64 {
     24
 }
 
 fn default_curator_stale_days() -> u64 {
     90
+}
+
+fn default_curator_archive_days() -> u64 {
+    180
+}
+
+fn default_curator_backup_keep() -> usize {
+    2
+}
+
+fn default_nudge_interval() -> u64 {
+    10
+}
+
+fn default_review_max_turns() -> u64 {
+    8
+}
+fn default_scheduler_max_parallel_jobs() -> usize {
+    2
+}
+fn default_scheduler_catch_up_grace_seconds() -> i64 {
+    120
+}
+fn default_scheduler_inactivity_timeout_seconds() -> i64 {
+    600
+}
+fn default_scheduler_tick_seconds() -> u64 {
+    30
 }
 
 fn default_session_ttl_hours() -> i64 {
@@ -675,6 +1098,93 @@ impl Config {
         }
         let mut model_ids = std::collections::HashSet::new();
         let mut model_aliases = std::collections::HashSet::new();
+        // Recursive agent harnessing settings. A run that cannot be bounded is refused at
+        // load time, exactly like the evolution subsystem's.
+        errs.extend(self.harness.validate());
+        // Tool catalogue settings. An unrecognised tool search mode is refused rather than
+        // silently falling back: an operator who asked for the bridge and did not get it
+        // would have no way to tell.
+        if !matches!(
+            self.tools.tool_search.trim(),
+            "off" | "on" | "auto" | "false" | "true" | "always" | "disabled"
+        ) {
+            errs.push(ValidationError {
+                path: "tools.tool_search".into(),
+                message: "must be one of off, on or auto".into(),
+            });
+        }
+        if self.tools.tool_search_threshold == 0 {
+            errs.push(ValidationError {
+                path: "tools.tool_search_threshold".into(),
+                message: "must be at least one tool".into(),
+            });
+        }
+        // A toolset selection that names a toolset nobody defines would silently produce an
+        // empty catalogue, so it is a configuration error.
+        let mut known_toolsets: std::collections::BTreeSet<&str> = [
+            "core",
+            "filesystem",
+            "read",
+            "write",
+            "shell",
+            "memory",
+            "skills",
+            "web",
+            "research",
+            "planning",
+            "orchestration",
+        ]
+        .into_iter()
+        .collect();
+        for name in self.toolsets.keys() {
+            known_toolsets.insert(name.as_str());
+        }
+        for name in self.tools.enabled_toolsets.iter().flatten() {
+            if !known_toolsets.contains(name.as_str()) {
+                errs.push(ValidationError {
+                    path: "tools.enabled_toolsets".into(),
+                    message: format!("`{name}` is not a known toolset"),
+                });
+            }
+        }
+        for name in &self.tools.disabled_toolsets {
+            if !known_toolsets.contains(name.as_str()) {
+                errs.push(ValidationError {
+                    path: "tools.disabled_toolsets".into(),
+                    message: format!("`{name}` is not a known toolset"),
+                });
+            }
+        }
+        for (name, toolset) in &self.toolsets {
+            if toolset.tools.is_empty() && toolset.includes.is_empty() {
+                errs.push(ValidationError {
+                    path: format!("toolsets.{name}"),
+                    message: "a toolset must name at least one tool or include another toolset"
+                        .into(),
+                });
+            }
+            for included in &toolset.includes {
+                if !known_toolsets.contains(included.as_str()) {
+                    errs.push(ValidationError {
+                        path: format!("toolsets.{name}.includes"),
+                        message: format!("`{included}` is not a known toolset"),
+                    });
+                }
+            }
+        }
+        // A provider that names a profile nobody defines would silently send its traffic
+        // somewhere else, so the name is checked at load time.
+        let profiles = self.provider_profiles();
+        for provider in &self.providers {
+            if let Some(name) = &provider.profile {
+                if profiles.get(name).is_none() {
+                    errs.push(ValidationError {
+                        path: format!("providers.{}.profile", provider.id),
+                        message: format!("`{name}` is not a known provider profile"),
+                    });
+                }
+            }
+        }
         // Self-evolution settings. A run that cannot be bounded is refused at load time.
         if self.evolution.iterations == 0 || self.evolution.iterations > 1_000 {
             errs.push(ValidationError {
@@ -769,6 +1279,72 @@ impl Config {
                     path: "default_model".into(),
                     message: format!("default model `{}` not found in models list", default),
                 });
+            }
+        }
+        if !(1..=100).contains(&self.agent.max_steps) {
+            errs.push(ValidationError {
+                path: "agent.max_steps".into(),
+                message: "must be between 1 and 100".into(),
+            });
+        }
+        if !(1..=3_600).contains(&self.agent.request_timeout_seconds) {
+            errs.push(ValidationError {
+                path: "agent.request_timeout_seconds".into(),
+                message: "must be between 1 and 3600 seconds".into(),
+            });
+        }
+        if self.agent.max_consecutive_tool_errors > 20 {
+            errs.push(ValidationError {
+                path: "agent.max_consecutive_tool_errors".into(),
+                message: "must be between 0 and 20".into(),
+            });
+        }
+        for provider in &self.providers {
+            if provider.retry_base_delay_ms == 0 || provider.retry_base_delay_ms > 300_000 {
+                errs.push(ValidationError {
+                    path: format!("providers.{}.retry_base_delay_ms", provider.id),
+                    message: "must be between 1 and 300000 milliseconds".into(),
+                });
+            }
+            if provider.retry_max_delay_ms < provider.retry_base_delay_ms
+                || provider.retry_max_delay_ms > 3_600_000
+            {
+                errs.push(ValidationError {
+                    path: format!("providers.{}.retry_max_delay_ms", provider.id),
+                    message: "must be at least the base delay and at most one hour".into(),
+                });
+            }
+            if provider.max_retries > 12 {
+                errs.push(ValidationError {
+                    path: format!("providers.{}.max_retries", provider.id),
+                    message: "must be between 0 and 12".into(),
+                });
+            }
+        }
+        for model in &self.models {
+            let mode = model.fallback_mode.unwrap_or(if model.fallbacks.is_empty() {
+                FallbackMode::Disabled
+            } else {
+                FallbackMode::Configured
+            });
+            if mode == FallbackMode::Configured && model.fallbacks.is_empty() {
+                errs.push(ValidationError {
+                    path: format!("models.{}.fallbacks", model.id),
+                    message: "fallback_mode is `configured` but no fallbacks are listed".into(),
+                });
+            }
+            for fallback in &model.fallbacks {
+                if fallback == &model.id {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.fallbacks", model.id),
+                        message: "a model cannot fall back to itself".into(),
+                    });
+                } else if !self.models.iter().any(|other| &other.id == fallback) {
+                    errs.push(ValidationError {
+                        path: format!("models.{}.fallbacks", model.id),
+                        message: format!("unknown fallback model `{fallback}`"),
+                    });
+                }
             }
         }
         if self.providers.is_empty() {
@@ -1086,6 +1662,41 @@ pub const LMSTUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
 pub const LMSTUDIO_DEFAULT_MODEL: &str = "openai/gpt-oss-20b";
 
 impl Config {
+    /// The provider profile catalogue: the built-in profiles with the operator's own
+    /// layered over them.
+    ///
+    /// An operator's profile replaces the built-in of the same name, so a local gateway is
+    /// described exactly like a hosted provider.
+    pub fn provider_profiles(&self) -> ProviderProfileRegistry {
+        let mut registry = ProviderProfileRegistry::builtin();
+        for profile in self.provider_profiles.values() {
+            registry.register(profile.clone());
+        }
+        registry
+    }
+
+    /// Apply the provider profiles to the configured providers.
+    ///
+    /// A provider that names a profile takes its base URL and wire protocol from it, unless
+    /// the operator set those explicitly. A provider that names a profile nobody defines is
+    /// a configuration error: a silent fallback would send the operator's traffic to the
+    /// wrong place.
+    pub fn resolve_providers(&self) -> Result<Vec<ProviderConfig>, String> {
+        let registry = self.provider_profiles();
+        let mut resolved = Vec::with_capacity(self.providers.len());
+        for provider in &self.providers {
+            let mut provider = provider.clone();
+            if let Some(name) = &provider.profile {
+                let profile = registry
+                    .get(name)
+                    .ok_or_else(|| format!("`{name}` is not a known provider profile"))?;
+                apply_profile(&mut provider, profile)?;
+            }
+            resolved.push(provider);
+        }
+        Ok(resolved)
+    }
+
     /// Resolve a model name to a configured model id, accepting ids and aliases.
     pub fn resolve_model_id(&self, name: &str) -> Option<String> {
         if self.models.iter().any(|model| model.id == name) {
@@ -1244,6 +1855,12 @@ pub struct ProviderConfig {
     /// `OpenAiCompatible` providers; other kinds have fixed shapes.
     #[serde(default)]
     pub wire_api: WireApi,
+    /// The provider profile to take the base URL and the wire protocol from.
+    ///
+    /// A profile is a *default*: a field the operator set explicitly always wins. An
+    /// operator-defined profile replaces the built-in of the same name.
+    #[serde(default)]
+    pub profile: Option<String>,
     #[serde(default)]
     pub base_url: String,
     #[serde(default, with = "serde_secret")]
@@ -1252,6 +1869,17 @@ pub struct ProviderConfig {
     pub timeout_ms: u64,
     #[serde(default = "default_max_retries")]
     pub max_retries: u32,
+    /// First retry delay. The delay doubles per attempt, is capped by
+    /// `retry_max_delay_ms`, and honours a provider `retry-after` hint instead.
+    #[serde(default = "default_retry_base_delay_ms")]
+    pub retry_base_delay_ms: u64,
+    /// Upper bound for a single retry delay.
+    #[serde(default = "default_retry_max_delay_ms")]
+    pub retry_max_delay_ms: u64,
+    /// Randomise the delay between half and the full exponential value. A `retry-after`
+    /// hint is never jittered.
+    #[serde(default = "default_true")]
+    pub retry_jitter: bool,
     #[serde(default)]
     pub headers: HashMap<String, String>,
 }
@@ -1263,10 +1891,14 @@ impl Default for ProviderConfig {
             enabled: true,
             kind: ProviderKind::OpenAiCompatible,
             wire_api: WireApi::default(),
+            profile: None,
             base_url: String::new(),
             api_key: Secret::new(String::new()),
             timeout_ms: default_timeout_ms(),
             max_retries: default_max_retries(),
+            retry_base_delay_ms: default_retry_base_delay_ms(),
+            retry_max_delay_ms: default_retry_max_delay_ms(),
+            retry_jitter: true,
             headers: HashMap::new(),
         }
     }
@@ -1293,8 +1925,13 @@ pub struct ModelConfig {
     pub pricing: Pricing,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Ordered fallback model ids.
     #[serde(default)]
     pub fallbacks: Vec<String>,
+    /// Whether the ordered fallbacks may be used. Unset preserves the historical behaviour:
+    /// a non-empty `fallbacks` list means `configured`, an empty one means `disabled`.
+    #[serde(default)]
+    pub fallback_mode: Option<FallbackMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1334,6 +1971,42 @@ pub struct ToolsConfig {
     /// The `[[models]]` id used for image generation.
     #[serde(default)]
     pub image_model: Option<String>,
+    /// Whether the `vision_analyze` tool is available. Off by default: it sends the image to a
+    /// provider.
+    #[serde(default)]
+    pub vision: bool,
+    /// The `[[models]]` id used to inspect images. Defaults to the configured default model.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    /// Whether the `text_to_speech` tool is available. Off by default: it sends text to a
+    /// provider.
+    #[serde(default)]
+    pub tts: bool,
+    /// The full text-to-speech endpoint, e.g. `https://api.openai.com/v1/audio/speech`.
+    #[serde(default)]
+    pub tts_endpoint: Option<String>,
+    /// The text-to-speech model name.
+    #[serde(default = "default_tts_model")]
+    pub tts_model: String,
+    /// The default text-to-speech voice.
+    #[serde(default = "default_tts_voice")]
+    pub tts_voice: String,
+    /// The text-to-speech API key.
+    #[serde(default)]
+    pub tts_api_key: Option<phoenix_security::Secret>,
+    /// Whether the `transcribe_audio` tool is available. Off by default: it sends audio to a
+    /// provider.
+    #[serde(default)]
+    pub stt: bool,
+    /// The full transcription endpoint, e.g. `https://api.openai.com/v1/audio/transcriptions`.
+    #[serde(default)]
+    pub stt_endpoint: Option<String>,
+    /// The transcription model name.
+    #[serde(default = "default_stt_model")]
+    pub stt_model: String,
+    /// The transcription API key.
+    #[serde(default)]
+    pub stt_api_key: Option<phoenix_security::Secret>,
     /// Whether the `deep_research` tool is available. Off by default: it reaches the network
     /// and spends model calls.
     #[serde(default)]
@@ -1342,6 +2015,26 @@ pub struct ToolsConfig {
     /// to the configured default model.
     #[serde(default)]
     pub research_model: Option<String>,
+    /// The toolsets the model may see. `None` means every toolset is active; a list narrows
+    /// the catalogue to the union of the named toolsets.
+    #[serde(default)]
+    pub enabled_toolsets: Option<Vec<String>>,
+    /// Toolsets that are inactive even when `enabled_toolsets` is unset.
+    #[serde(default)]
+    pub disabled_toolsets: Vec<String>,
+    /// How the tool search bridge is applied: `off`, `on` or `auto`.
+    ///
+    /// `auto` hides the deferrable tools behind the bridge once the catalogue is larger than
+    /// `tool_search_threshold`.
+    #[serde(default = "default_tool_search_mode")]
+    pub tool_search: String,
+    /// In `auto` mode, the catalogue size at which the bridge takes over.
+    #[serde(default = "default_tool_search_threshold")]
+    pub tool_search_threshold: usize,
+    /// The tools that may be hidden behind the bridge. An empty list means "every tool that is
+    /// not core".
+    #[serde(default)]
+    pub tool_search_defer: Vec<String>,
     /// Whether the `checkpoint` tool is available. Off by default: it writes refs into the
     /// workspace's repository.
     #[serde(default)]
@@ -1350,8 +2043,34 @@ pub struct ToolsConfig {
     /// least two models: a mixture of one is just a call.
     #[serde(default)]
     pub mixture_models: Vec<String>,
+    /// Whether the `execute_code` tool is available. Off by default: it runs arbitrary code.
+    #[serde(default)]
+    pub execute_code: bool,
+    /// The Python interpreter used by `execute_code`. Defaults to `python3` (`python` on
+    /// Windows).
+    #[serde(default)]
+    pub python_program: Option<String>,
+    /// The Node interpreter used by `execute_code`. Defaults to `node`.
+    #[serde(default)]
+    pub node_program: Option<String>,
+    /// The default timeout for one `execute_code` program, in milliseconds.
+    #[serde(default = "default_code_timeout_ms")]
+    pub code_timeout_ms: u64,
+    /// Whether the browser toolset is available. Off by default: it launches a browser
+    /// process and reaches the network.
+    #[serde(default)]
+    pub browser: bool,
+    /// An explicit Chrome/Edge executable for the browser toolset. When unset, a known
+    /// location and `PATH` are searched.
+    #[serde(default)]
+    pub browser_program: Option<String>,
+    /// Run the browser without a window. Defaults to true.
+    #[serde(default = "default_browser_headless")]
+    pub browser_headless: bool,
+    /// How long a browser launch or command may take, in milliseconds.
+    #[serde(default = "default_browser_timeout_ms")]
+    pub browser_timeout_ms: u64,
 }
-
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebhooksConfig {
@@ -1392,10 +2111,34 @@ impl Default for ToolsConfig {
             web_search_backend: default_web_search_backend(),
             image_generation: false,
             image_model: None,
+            vision: false,
+            vision_model: None,
+            tts: false,
+            tts_endpoint: None,
+            tts_model: default_tts_model(),
+            tts_voice: default_tts_voice(),
+            tts_api_key: None,
+            stt: false,
+            stt_endpoint: None,
+            stt_model: default_stt_model(),
+            stt_api_key: None,
             deep_research: false,
             research_model: None,
+            enabled_toolsets: None,
+            disabled_toolsets: Vec::new(),
+            tool_search: default_tool_search_mode(),
+            tool_search_threshold: default_tool_search_threshold(),
+            tool_search_defer: Vec::new(),
             checkpoints: false,
             mixture_models: Vec::new(),
+            execute_code: false,
+            python_program: None,
+            node_program: None,
+            code_timeout_ms: default_code_timeout_ms(),
+            browser: false,
+            browser_program: None,
+            browser_headless: default_browser_headless(),
+            browser_timeout_ms: default_browser_timeout_ms(),
         }
     }
 }
@@ -1406,6 +2149,18 @@ pub struct AgentConfig {
     pub system_prompt: Option<String>,
     #[serde(default = "default_max_steps")]
     pub max_steps: u64,
+    /// Deadline for one model request, including a streamed response. The provider client
+    /// also has a transport timeout; this bound is enforced by the agent loop so a cancelled
+    /// or stalled run can be classified even when the transport does not time out.
+    #[serde(default = "default_agent_request_timeout_seconds")]
+    pub request_timeout_seconds: u64,
+    /// Stop a run after this many consecutive tool failures. `0` disables the circuit.
+    #[serde(default = "default_max_consecutive_tool_errors")]
+    pub max_consecutive_tool_errors: u64,
+    /// Refuse a request when a required capability is `NotVerified` instead of proceeding with
+    /// a warning. Explicitly `Unsupported` capabilities are always refused.
+    #[serde(default)]
+    pub strict_capabilities: bool,
     #[serde(default)]
     pub verifier_enabled: bool,
     /// Record Codex's `<turn_aborted>` marker in the thread when the operator interrupts a run,
@@ -1429,6 +2184,144 @@ pub struct AgentConfig {
     /// How many of the most recent messages survive compaction untouched.
     #[serde(default = "default_compaction_keep_recent")]
     pub compaction_keep_recent: usize,
+    /// Prune old tool results in place once the thread reaches this many messages. This needs
+    /// no model call and keeps the message count unchanged; `0` disables it.
+    #[serde(default = "default_micro_compaction_threshold")]
+    pub micro_compaction_threshold: usize,
+    /// How many of the newest tool results micro-compaction never touches.
+    #[serde(default = "default_micro_compaction_keep_recent")]
+    pub micro_compaction_keep_recent: usize,
+    /// The smallest tool result micro-compaction will prune, in bytes. A smaller result is
+    /// kept because the marker would cost more than the content.
+    #[serde(default = "default_micro_compaction_min_bytes")]
+    pub micro_compaction_min_bytes: usize,
+    /// The personality to apply: a named overlay on the system prompt.
+    ///
+    /// `none` (or an empty value) means no overlay. An unknown name is a configuration
+    /// error, not a silent fallback.
+    #[serde(default)]
+    pub personality: Option<String>,
+    /// Operator-defined personalities, by name. A name that matches a built-in replaces it.
+    #[serde(default)]
+    pub personalities: BTreeMap<String, String>,
+    /// The project context file settings.
+    #[serde(default)]
+    pub context_files: ContextFilesConfig,
+    /// The context window archive.
+    #[serde(default)]
+    pub context_archive: ContextArchiveConfig,
+}
+
+/// The scheduler settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulerConfig {
+    /// How many scheduled jobs may run at the same time.
+    #[serde(default = "default_scheduler_max_parallel_jobs")]
+    pub max_parallel_jobs: usize,
+    /// Whether a job that was due while the scheduler was down is run late.
+    ///
+    /// Off by default: running yesterday's report today is worse than not running it.
+    #[serde(default)]
+    pub catch_up_missed: bool,
+    /// The grace period for a missed one-shot, in seconds.
+    #[serde(default = "default_scheduler_catch_up_grace_seconds")]
+    pub catch_up_grace_seconds: i64,
+    /// How long a job may sit idle before it is considered stuck, in seconds.
+    ///
+    /// Zero means no limit.
+    #[serde(default = "default_scheduler_inactivity_timeout_seconds")]
+    pub inactivity_timeout_seconds: i64,
+    /// How often the scheduler ticks, in seconds.
+    #[serde(default = "default_scheduler_tick_seconds")]
+    pub tick_seconds: u64,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            max_parallel_jobs: default_scheduler_max_parallel_jobs(),
+            catch_up_missed: false,
+            catch_up_grace_seconds: default_scheduler_catch_up_grace_seconds(),
+            inactivity_timeout_seconds: default_scheduler_inactivity_timeout_seconds(),
+            tick_seconds: default_scheduler_tick_seconds(),
+        }
+    }
+}
+
+/// The project context file settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextFilesConfig {
+    /// Whether context files (`AGENTS.md`, `SOUL.md`, …) are loaded from the working
+    /// directory.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The cap on the characters taken from one file.
+    #[serde(default = "default_context_file_max_chars")]
+    pub max_chars: usize,
+    /// The cap on the characters taken from all context files together.
+    #[serde(default = "default_context_files_total_max_chars")]
+    pub total_max_chars: usize,
+    /// How long a single read may take before the file is skipped.
+    #[serde(default = "default_context_file_read_timeout_ms")]
+    pub read_timeout_ms: u64,
+}
+
+impl Default for ContextFilesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_chars: default_context_file_max_chars(),
+            total_max_chars: default_context_files_total_max_chars(),
+            read_timeout_ms: default_context_file_read_timeout_ms(),
+        }
+    }
+}
+
+/// The context window archive.
+///
+/// Compaction shortens a conversation so the model can keep working in a window that
+/// fits. The archive keeps what compaction throws away: the complete set of messages the
+/// model was holding when the window filled up, the request that opened it, and the
+/// account of the work it did. A task that spans ten windows can read the first one back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextArchiveConfig {
+    /// Whether the full context window is archived when the conversation is compacted.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How many new messages must accumulate before the next window is archived.
+    ///
+    /// A window is a *checkpoint*, not a turn. Without this the archive would hold one
+    /// near-identical window per turn, and the sequence would say nothing.
+    #[serde(default = "default_context_archive_window_span")]
+    pub window_span: usize,
+    /// How many archived windows a thread keeps. The oldest are dropped.
+    #[serde(default = "default_context_archive_max_windows")]
+    pub max_windows: usize,
+    /// How many of the newest windows the carried lineage names.
+    ///
+    /// The lineage is the model's own record of the windows that came before, so it is
+    /// what lets a continuing task know what it has already done.
+    #[serde(default = "default_context_archive_lineage_windows")]
+    pub lineage_windows: usize,
+    /// Whether the model may read the archive back through the `context_history`,
+    /// `context_window_read` and `context_history_search` tools.
+    #[serde(default = "default_true")]
+    pub retrieve_enabled: bool,
+}
+
+impl Default for ContextArchiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            window_span: default_context_archive_window_span(),
+            max_windows: default_context_archive_max_windows(),
+            lineage_windows: default_context_archive_lineage_windows(),
+            retrieve_enabled: true,
+        }
+    }
 }
 
 impl Default for AgentConfig {
@@ -1436,6 +2329,9 @@ impl Default for AgentConfig {
         Self {
             system_prompt: None,
             max_steps: default_max_steps(),
+            request_timeout_seconds: default_agent_request_timeout_seconds(),
+            max_consecutive_tool_errors: default_max_consecutive_tool_errors(),
+            strict_capabilities: false,
             verifier_enabled: false,
             interrupt_message: default_interrupt_message(),
             temperature: None,
@@ -1443,6 +2339,13 @@ impl Default for AgentConfig {
             budget: Budget::default(),
             compaction_threshold: default_compaction_threshold(),
             compaction_keep_recent: default_compaction_keep_recent(),
+            micro_compaction_threshold: default_micro_compaction_threshold(),
+            micro_compaction_keep_recent: default_micro_compaction_keep_recent(),
+            micro_compaction_min_bytes: default_micro_compaction_min_bytes(),
+            personality: None,
+            personalities: BTreeMap::new(),
+            context_files: ContextFilesConfig::default(),
+            context_archive: ContextArchiveConfig::default(),
         }
     }
 }
@@ -1596,6 +2499,12 @@ pub struct SecurityConfig {
     /// checked rather than as a pass.
     #[serde(default = "default_syntax_guard")]
     pub syntax_guard: bool,
+    /// What the specification lint does with a plan it refuses: `warn` reports the finding
+    /// and registers the plan anyway, `refuse` refuses the registration. The default is
+    /// `warn`, because a plan without acceptance criteria is common and the operator
+    /// decides whether it is a problem.
+    #[serde(default = "default_plan_lint")]
+    pub plan_lint: String,
     /// Keep the system temp directory out of the writable roots.
     #[serde(default)]
     pub sandbox_exclude_tmpdir: bool,
@@ -1615,6 +2524,32 @@ pub struct SecurityConfig {
     pub max_auto_risk: String,
     #[serde(default)]
     pub denied_tools: Vec<String>,
+    /// The per-origin gate matrix.
+    ///
+    /// A capability that is not listed is **forbidden at every origin**. That is the
+    /// point: the cost of forgetting to classify a capability is a refusal, not a hole.
+    /// The gate is off by default, because turning it on refuses every capability that
+    /// has not yet been classified.
+    #[serde(default)]
+    pub gate: GateConfig,
+}
+
+/// The per-origin gate matrix, as configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GateConfig {
+    /// Whether the gate is active.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The requirement for each capability, keyed by capability and then by origin.
+    ///
+    /// ```toml
+    /// [security.gate.capabilities.memory_read]
+    /// loop_run = "ungated"
+    /// product = "ungated"
+    /// automation = "ask"
+    /// ```
+    #[serde(default)]
+    pub capabilities: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for SecurityConfig {
@@ -1641,6 +2576,8 @@ impl Default for SecurityConfig {
             max_auto_risk: String::new(),
             denied_tools: Vec::new(),
             syntax_guard: default_syntax_guard(),
+            plan_lint: default_plan_lint(),
+            gate: GateConfig::default(),
         }
     }
 }
@@ -1656,6 +2593,19 @@ pub struct ObservabilityConfig {
     /// OTLP/HTTP JSON endpoint for run and tool metrics. Empty disables the export.
     #[serde(default)]
     pub otlp_endpoint: String,
+    /// Record the provider traffic in a redacted debug capture.
+    ///
+    /// Off by default: a capture writes provider payloads to disk. Everything it writes is
+    /// redacted, so it never holds a credential.
+    #[serde(default)]
+    pub capture_provider_traffic: bool,
+    /// Where the captures are written.
+    #[serde(default = "default_capture_dir")]
+    pub capture_dir: String,
+}
+
+fn default_capture_dir() -> String {
+    ".phoenix/captures".into()
 }
 
 impl Default for ObservabilityConfig {
@@ -1665,6 +2615,8 @@ impl Default for ObservabilityConfig {
             log_format: default_log_format(),
             metrics_interval_sec: default_metrics_interval_sec(),
             otlp_endpoint: String::new(),
+            capture_provider_traffic: false,
+            capture_dir: default_capture_dir(),
         }
     }
 }
@@ -1704,6 +2656,24 @@ pub struct OrchestratorConfig {
     /// Maximum nested model-invoked delegation edges. Zero disables delegation tools.
     #[serde(default = "default_delegation_depth")]
     pub max_delegation_depth: u8,
+    /// The model a delegated child uses when its bot has no model of its own. This names a
+    /// `[[models]]` entry, so the provider comes with it.
+    #[serde(default)]
+    pub subagent_model: Option<String>,
+    /// The provider a delegated child uses when its bot has no model of its own. When
+    /// `subagent_model` is unset, the first configured model served by this provider is used.
+    #[serde(default)]
+    pub subagent_provider: Option<String>,
+    /// How often a delegated child writes an `agent.heartbeat` event while it works. Zero
+    /// disables heartbeats. A heartbeat is separate from progress notes, so a long task can
+    /// keep signalling that it is alive after the progress budget is spent.
+    #[serde(default = "default_heartbeat_seconds")]
+    pub heartbeat_seconds: u64,
+    /// Run each delegated child in its own detached git worktree. The child's filesystem tools
+    /// are re-rooted there, so its edits cannot race the parent. The worktree is kept for the
+    /// parent to inspect or merge. Off by default; the workspace must be a git repository.
+    #[serde(default)]
+    pub delegation_worktree: bool,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
@@ -1742,6 +2712,10 @@ impl Default for OrchestratorConfig {
             max_concurrency: default_concurrency(),
             enable_subagents: false,
             max_delegation_depth: default_delegation_depth(),
+            subagent_model: None,
+            subagent_provider: None,
+            heartbeat_seconds: default_heartbeat_seconds(),
+            delegation_worktree: false,
             collaboration: default_collaboration_mode(),
             guardian: false,
             tui: TuiConfig::default(),
@@ -1762,8 +2736,35 @@ fn default_tool_timeout_ms() -> u64 {
 fn default_max_output_bytes() -> usize {
     256 * 1024
 }
+fn default_tool_search_mode() -> String {
+    "off".to_string()
+}
+fn default_tool_search_threshold() -> usize {
+    24
+}
+fn default_context_file_max_chars() -> usize {
+    16 * 1024
+}
+fn default_context_files_total_max_chars() -> usize {
+    48 * 1024
+}
+fn default_context_file_read_timeout_ms() -> u64 {
+    5_000
+}
 fn default_max_steps() -> u64 {
     60
+}
+fn default_agent_request_timeout_seconds() -> u64 {
+    120
+}
+fn default_max_consecutive_tool_errors() -> u64 {
+    3
+}
+fn default_retry_base_delay_ms() -> u64 {
+    250
+}
+fn default_retry_max_delay_ms() -> u64 {
+    30_000
 }
 fn default_interrupt_message() -> bool {
     true
@@ -1816,6 +2817,9 @@ fn default_python_max_output_bytes() -> usize {
 fn default_concurrency() -> usize {
     4
 }
+fn default_heartbeat_seconds() -> u64 {
+    30
+}
 fn default_delegation_depth() -> u8 {
     2
 }
@@ -1830,6 +2834,54 @@ fn default_compaction_threshold() -> usize {
 
 fn default_compaction_keep_recent() -> usize {
     40
+}
+
+fn default_micro_compaction_threshold() -> usize {
+    20
+}
+
+fn default_micro_compaction_keep_recent() -> usize {
+    4
+}
+
+fn default_micro_compaction_min_bytes() -> usize {
+    1_024
+}
+
+fn default_context_archive_window_span() -> usize {
+    40
+}
+
+fn default_context_archive_max_windows() -> usize {
+    64
+}
+
+fn default_context_archive_lineage_windows() -> usize {
+    20
+}
+
+fn default_code_timeout_ms() -> u64 {
+    30_000
+}
+
+fn default_browser_headless() -> bool {
+    true
+}
+
+fn default_browser_timeout_ms() -> u64 {
+    30_000
+}
+
+fn default_tts_model() -> String {
+    "tts-1".into()
+}
+
+fn default_tts_voice() -> String {
+    "alloy".into()
+}
+
+fn default_stt_model() -> String {
+    "whisper-1".into()
 }
 
 fn default_web_search_backend() -> String {
@@ -2108,6 +3160,7 @@ api_token = "a-long-test-token-value"
         assert_eq!(defaults.orchestrator.max_concurrency, 4);
         assert!(!defaults.orchestrator.enable_subagents);
         assert_eq!(defaults.orchestrator.max_delegation_depth, 2);
+        assert!(!defaults.orchestrator.delegation_worktree);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
         assert!(invalid
@@ -2127,6 +3180,73 @@ api_token = "a-long-test-token-value"
             .iter()
             .any(|error| error.path == "orchestrator.max_delegation_depth"));
     }
+    #[test]
+    fn agent_execution_limits_are_validated() {
+        let mut invalid_steps = Config::default();
+        invalid_steps.agent.max_steps = 0;
+        assert!(invalid_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
+        invalid_steps.agent.max_steps = 101;
+        assert!(invalid_steps
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_steps"));
+
+        let mut invalid_timeout = Config::default();
+        invalid_timeout.agent.request_timeout_seconds = 0;
+        assert!(invalid_timeout
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.request_timeout_seconds"));
+
+        let mut invalid_tool_errors = Config::default();
+        invalid_tool_errors.agent.max_consecutive_tool_errors = 21;
+        assert!(invalid_tool_errors
+            .validate()
+            .iter()
+            .any(|error| error.path == "agent.max_consecutive_tool_errors"));
+    }
+
+    #[test]
+    fn a_configured_fallback_mode_requires_a_known_non_self_fallback() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "p".into(),
+            ..Default::default()
+        });
+        config.models.push(ModelConfig {
+            id: "primary".into(),
+            provider: "p".into(),
+            model: "primary".into(),
+            fallbacks: vec!["missing".into()],
+            ..Default::default()
+        });
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "models.primary.fallbacks"
+                && error.message.contains("unknown fallback")));
+
+        config.models[0].fallbacks = vec!["primary".into()];
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.message.contains("fall back to itself")));
+
+        // A non-empty list without an explicit mode keeps the historical configured
+        // behaviour; an empty list is disabled.
+        let mut secondary = config.models[0].clone();
+        secondary.id = "secondary".into();
+        config.models.push(secondary);
+        config.models[0].fallbacks = vec!["secondary".into()];
+        assert!(config
+            .validate()
+            .iter()
+            .all(|error| error.path != "models.primary.fallbacks"));
+    }
+
     #[test]
     fn invalid_provider_reference_is_caught_in_validation() {
         let raw = r#"
@@ -2343,6 +3463,184 @@ read_only = true
             .validate()
             .iter()
             .any(|error| error.path == "security.max_auto_risk"));
+    }
+
+    #[test]
+    fn an_unrecognised_tool_search_mode_is_refused() {
+        let mut config = Config::default();
+        config.tools.tool_search = "sometimes".into();
+        let errors = config.validate();
+        assert!(errors.iter().any(|error| error.path == "tools.tool_search"));
+    }
+
+    #[test]
+    fn a_known_tool_search_mode_is_accepted() {
+        let mut config = Config::default();
+        for mode in ["off", "on", "auto"] {
+            config.tools.tool_search = mode.into();
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "tools.tool_search"));
+        }
+    }
+
+    #[test]
+    fn an_unknown_toolset_in_the_selection_is_refused() {
+        let mut config = Config::default();
+        config.tools.enabled_toolsets = Some(vec!["core".into(), "nope".into()]);
+        let errors = config.validate();
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "tools.enabled_toolsets" && error.message.contains("nope")));
+    }
+
+    #[test]
+    fn a_known_toolset_in_the_selection_is_accepted() {
+        let mut config = Config::default();
+        config.tools.enabled_toolsets = Some(vec!["core".into(), "web".into()]);
+        config.tools.disabled_toolsets = vec!["web".into()];
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("tools.enabled_toolsets")
+                || error.path.starts_with("tools.disabled_toolsets")));
+    }
+
+    #[test]
+    fn an_operator_defined_toolset_may_include_a_builtin_one() {
+        let mut config = Config::default();
+        config.toolsets.insert(
+            "mine".to_string(),
+            ToolsetConfig {
+                description: "a custom group".into(),
+                tools: vec!["todo_list".into()],
+                includes: vec!["read".into()],
+                enabled: true,
+            },
+        );
+        config.tools.enabled_toolsets = Some(vec!["mine".into()]);
+        assert!(!config
+            .validate()
+            .iter()
+            .any(|error| error.path.starts_with("toolsets.")));
+    }
+
+    #[test]
+    fn an_empty_operator_defined_toolset_is_refused() {
+        let mut config = Config::default();
+        config.toolsets.insert(
+            "mine".to_string(),
+            ToolsetConfig {
+                description: String::new(),
+                tools: Vec::new(),
+                includes: Vec::new(),
+                enabled: true,
+            },
+        );
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "toolsets.mine"));
+    }
+
+    #[test]
+    fn a_provider_takes_its_base_url_from_its_profile() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-openai".into(),
+            profile: Some("openai".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(
+            resolved[0].base_url, "https://api.openai.com/v1",
+            "the profile's base URL should have been applied"
+        );
+    }
+
+    #[test]
+    fn an_explicit_base_url_beats_the_profile() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-openai".into(),
+            profile: Some("openai".into()),
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:8080/v1");
+    }
+
+    #[test]
+    fn a_profile_sets_the_provider_kind_for_a_non_openai_wire() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "my-anthropic".into(),
+            profile: Some("anthropic".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].kind, ProviderKind::Anthropic);
+    }
+
+    #[test]
+    fn an_unknown_profile_is_refused() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "mystery".into(),
+            profile: Some("nope".into()),
+            ..Default::default()
+        });
+        assert!(config.resolve_providers().is_err());
+        assert!(config
+            .validate()
+            .iter()
+            .any(|error| error.path == "providers.mystery.profile"));
+    }
+
+    #[test]
+    fn an_operator_profile_replaces_a_builtin_one() {
+        let mut config = Config::default();
+        config.provider_profiles.insert(
+            "openai".to_string(),
+            profile::ProviderProfile {
+                name: "openai".into(),
+                display_name: "My gateway".into(),
+                description: String::new(),
+                aliases: Vec::new(),
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+                models_url: None,
+                auth_type: profile::AuthType::None,
+                env_vars: Vec::new(),
+                wire_api: profile::ProfileWireApi::ChatCompletions,
+                signup_url: None,
+                hidden: false,
+                supports_health_check: false,
+                supports_model_listing: false,
+                supports_vision: false,
+                default_model: None,
+            },
+        );
+        config.providers.push(ProviderConfig {
+            id: "gateway".into(),
+            profile: Some("openai".into()),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:9/v1");
+    }
+
+    #[test]
+    fn a_provider_without_a_profile_is_untouched() {
+        let mut config = Config::default();
+        config.providers.push(ProviderConfig {
+            id: "custom".into(),
+            base_url: "http://127.0.0.1:7/v1".into(),
+            ..Default::default()
+        });
+        let resolved = config.resolve_providers().unwrap();
+        assert_eq!(resolved[0].base_url, "http://127.0.0.1:7/v1");
     }
 
     #[test]

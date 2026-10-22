@@ -26,6 +26,7 @@ const ACTOR: &str = "operator";
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/bots", get(list_bots).post(create_bot))
+        .route("/api/bots/doctor", get(bot_doctor))
         .route(
             "/api/bots/kill-switch",
             get(get_kill_switch).post(set_kill_switch),
@@ -36,6 +37,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/resume", post(resume_bot))
         .route("/api/bots/{bot_id}/heartbeat", post(bot_heartbeat))
         .route("/api/bots/{bot_id}/events", get(bot_events))
+        .route("/api/bots/{bot_id}/template", get(export_bot_template))
+        .route("/api/bots/template/import", post(import_bot_template))
         .route(
             "/api/bots/{bot_id}/profile/revisions",
             get(bot_profile_revisions),
@@ -824,6 +827,14 @@ async fn create_swarm(
         .into_iter()
         .map(|member| (member.bot_id, member.role))
         .collect();
+    // The specification lint runs before the swarm is registered. In the default `warn`
+    // mode the findings are reported and the swarm is registered; in `refuse` mode a plan
+    // that could not succeed is refused rather than discovered to be unusable later.
+    if state.config.security.plan_lint.trim() == "refuse" {
+        if let Some(reason) = lint_refuses(&state, goal_id).await {
+            return api_error(StatusCode::CONFLICT, &reason);
+        }
+    }
     match state
         .store
         .create_swarm_with_strategy(
@@ -838,13 +849,284 @@ async fn create_swarm(
         )
         .await
     {
-        Ok(swarm) => (
+        Ok(swarm) => {
+            // The lint's findings travel with the answer even when they do not refuse the
+            // registration: an operator should see what is questionable about the plan.
+            let findings = lint_findings(&state, goal_id).await;
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "data": swarm_json(&swarm),
+                    "lint": findings,
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => phoenix_error(error),
+    }
+}
+
+/// The plan of a goal, in the shape the projection and the lint read it.
+async fn plan_of(
+    state: &AppState,
+    goal_id: GoalId,
+) -> Vec<phoenix_orchestrator::projection::PlanTask> {
+    let Ok(tasks) = state.store.list_tasks_by_goal(goal_id).await else {
+        return Vec::new();
+    };
+    let mut plan = Vec::with_capacity(tasks.len());
+    for task in &tasks {
+        let Ok(task_id) = task.id.parse::<phoenix_core::TaskId>() else {
+            continue;
+        };
+        let dependencies = state
+            .store
+            .list_task_dependencies(task_id)
+            .await
+            .unwrap_or_default();
+        plan.push(phoenix_orchestrator::projection::PlanTask {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            depends_on: dependencies.into_iter().map(|id| id.to_string()).collect(),
+            role: task.role.clone(),
+            acceptance: task.acceptance.clone(),
+        });
+    }
+    plan
+}
+
+/// The reason the lint refuses the goal's plan, when it does.
+///
+/// A goal with no plan is not refused: the swarm may be the thing that plans the work.
+async fn lint_refuses(state: &AppState, goal_id: GoalId) -> Option<String> {
+    let plan = plan_of(state, goal_id).await;
+    if plan.is_empty() {
+        return None;
+    }
+    let workspace = state.config.security.workspace_roots.first().cloned();
+    let findings = phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref());
+    let refusals = findings
+        .iter()
+        .filter(|finding| {
+            finding.severity == phoenix_orchestrator::projection::LintSeverity::Refuse
+        })
+        .map(|finding| format!("{}: {}", finding.task, finding.message))
+        .collect::<Vec<_>>();
+    if refusals.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "the specification lint refused the plan: {}",
+            refusals.join("; ")
+        ))
+    }
+}
+
+/// The findings of the specification lint for a goal's plan, whether or not they refuse.
+async fn lint_findings(
+    state: &AppState,
+    goal_id: GoalId,
+) -> Vec<phoenix_orchestrator::projection::LintFinding> {
+    let plan = plan_of(state, goal_id).await;
+    let workspace = state.config.security.workspace_roots.first().cloned();
+    phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref())
+}
+
+/// The template of a bot, ready to be written to a `.alphabot.json` file.
+///
+/// The export is scanned before it leaves: a template that holds a secret is refused, and
+/// the refusal names the field rather than repeating the value.
+async fn export_bot_template(
+    State(state): State<AppState>,
+    axum::extract::Path(bot_id): axum::extract::Path<String>,
+) -> Response {
+    let bot = match state.store.get_bot(&bot_id).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
+        Err(error) => return phoenix_error(error),
+    };
+    let template = serde_json::json!({
+        "name": bot.name,
+        "display_name": bot.display_name,
+        "role": bot.role,
+        "department": bot.department,
+        "soul": bot.soul,
+        "capabilities": bot.capabilities,
+        "toolsets": bot.toolsets,
+        "skills": bot.skills,
+        "budget": bot.budget,
+        "metadata": bot.metadata,
+    });
+    let report = phoenix_security::ScanReport::new(phoenix_security::scan_json(&template));
+    if !report.clean {
+        return Json(json!({
+            "exported": false,
+            "scan": report.to_json(),
+        }))
+        .into_response();
+    }
+    Json(json!({"exported": true, "template": template})).into_response()
+}
+
+/// Import a bot template.
+///
+/// The import is scanned before the bot is created: a template that holds a secret is
+/// refused, and the refusal names the field rather than repeating the value.
+async fn import_bot_template(
+    State(state): State<AppState>,
+    Json(template): Json<serde_json::Value>,
+) -> Response {
+    let report = phoenix_security::ScanReport::new(phoenix_security::scan_json(&template));
+    if !report.clean {
+        return Json(json!({
+            "imported": false,
+            "scan": report.to_json(),
+        }))
+        .into_response();
+    }
+    let Some(name) = template.get("name").and_then(Value::as_str) else {
+        return api_error(StatusCode::BAD_REQUEST, "the template needs a name");
+    };
+    let list = |key: &str| -> Vec<String> {
+        template
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let text = |key: &str| -> Option<String> {
+        template
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let role = text("role").unwrap_or_else(|| "general".to_string());
+    match state
+        .store
+        .create_bot(
+            name,
+            text("display_name").as_deref(),
+            &role,
+            text("soul").as_deref(),
+            text("model").as_deref(),
+            text("department").as_deref(),
+            &list("capabilities"),
+            &list("toolsets"),
+            &list("skills"),
+            None,
+            1,
+            template.get("metadata"),
+            ACTOR,
+        )
+        .await
+    {
+        Ok(bot) => (
             StatusCode::CREATED,
-            Json(json!({"data": swarm_json(&swarm)})),
+            Json(json!({"imported": true, "data": bot_json(&bot)})),
         )
             .into_response(),
         Err(error) => phoenix_error(error),
     }
+}
+
+/// The Bot Forge Doctor.
+///
+/// The doctor reads the roster and reports what looks wrong with it. It is a check, not a
+/// repair: a bot that is paused, a routine that runs too often, a bot that can reach a
+/// shell on the real host, a bot with no journal, and a sandbox the host cannot use.
+///
+/// Every finding names the bot it is about and the rule that produced it, so an operator can
+/// judge it rather than act on it blindly.
+async fn bot_doctor(State(state): State<AppState>) -> Response {
+    let bots = match state.store.list_bots(None, None, 500).await {
+        Ok(bots) => bots,
+        Err(error) => return phoenix_error(error),
+    };
+    let sandbox_mode = match state.config.security.process_sandbox {
+        phoenix_core::ProcessSandboxMode::Disabled => "disabled",
+        phoenix_core::ProcessSandboxMode::TrustedLocal => "trusted_local",
+        phoenix_core::ProcessSandboxMode::OsEnforced => "os_enforced",
+    };
+    let sandbox_available = phoenix_sandbox::backend_available();
+    let mut findings: Vec<Value> = Vec::new();
+
+    for bot in &bots {
+        // An open blocker: the bot is paused and says why.
+        if bot.state == "paused" {
+            findings.push(json!({
+                "bot": bot.name,
+                "finding": "open_blocker",
+                "detail": bot.paused_reason.clone().unwrap_or_else(|| "the bot is paused".into()),
+                "rule": "a paused bot is waiting for something; the reason says what",
+            }));
+        }
+        // A shell-capable bot on the real host.
+        let toolsets = bot.toolsets.to_lowercase();
+        if toolsets.contains("shell") && sandbox_mode == "trusted_local" {
+            findings.push(json!({
+                "bot": bot.name,
+                "finding": "shell_capable_on_the_real_host",
+                "detail": "the bot can run shell commands and the host is not enforcing a sandbox",
+                "rule": "a shell-capable bot needs an enforced sandbox, not a trusted local host",
+            }));
+        }
+        // A missing journal: the bot has never recorded an event.
+        let events = state.store.bot_events(&bot.id, 1).await.unwrap_or_default();
+        if events.is_empty() {
+            findings.push(json!({
+                "bot": bot.name,
+                "finding": "missing_journal",
+                "detail": "the bot has no recorded events",
+                "rule": "a bot that has never recorded anything cannot be audited",
+            }));
+        }
+        // Over-frequent routines: a routine that runs far more often than it should.
+        for routine in state
+            .store
+            .list_bot_routines(&bot.name)
+            .await
+            .unwrap_or_default()
+        {
+            if routine.runs > 1_000 {
+                findings.push(json!({
+                    "bot": routine.bot_name,
+                    "finding": "over_frequent_routine",
+                    "detail": format!("the routine `{}` has run {} times", routine.name, routine.runs),
+                    "rule": "a routine that has run more than a thousand times is usually a loop",
+                }));
+            }
+        }
+    }
+
+    // An unusable sandbox backend.
+    if !sandbox_available && sandbox_mode != "trusted_local" {
+        findings.push(json!({
+            "bot": Value::Null,
+            "finding": "unusable_sandbox_backend",
+            "detail": format!(
+                "the host reports no usable sandbox backend: {}",
+                phoenix_sandbox::detect().reason.clone().unwrap_or_default()
+            ),
+            "rule": "the configured sandbox mode needs a backend the host does not have",
+        }));
+    }
+
+    Json(json!({
+        "data": findings,
+        "bots": bots.len(),
+        "sandbox": {
+            "mode": sandbox_mode,
+            "available": sandbox_available,
+            "reason": phoenix_sandbox::detect().reason.clone().unwrap_or_default(),
+        },
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1167,4 +1449,106 @@ async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>
         })
         .collect::<Vec<_>>();
     Json(json!({"data": data})).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router;
+    use axum::body::{to_bytes, Body};
+    use http::Request;
+    use phoenix_config::Config;
+    use phoenix_models::build_router;
+    use phoenix_storage::Store;
+    use phoenix_tools::ToolRegistry;
+    use tempfile::tempdir;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn the_bot_doctor_and_the_template_scanner_report_what_is_wrong() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let mut config = Config::default();
+        // A trusted local host does not enforce a sandbox, so a shell-capable bot is
+        // exactly what the doctor must report.
+        config.security.process_sandbox = phoenix_core::ProcessSandboxMode::TrustedLocal;
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        // A bot that has recorded nothing is reported by the doctor.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/bots")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"shell-worker","role":"general","toolsets":["shell_exec"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let bot: Value = serde_json::from_slice(&body).unwrap();
+        let bot_id = bot["data"]["id"].as_str().unwrap();
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/bots/doctor")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        let findings = body["data"].as_array().expect("the findings are listed");
+        assert!(findings
+            .iter()
+            .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
+
+        // A template that holds a secret is refused at the door, and the refusal names
+        // the field rather than repeating the value.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/bots/template/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"leaky","soul":"the key is sk-abcdefghijklmnop"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["imported"], false);
+        assert_eq!(body["scan"]["clean"], false);
+        let rendered = serde_json::to_string(&body).unwrap();
+        assert!(!rendered.contains("abcdefghijklmnop"));
+
+        // The export of a clean bot carries the template.
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/bots/{bot_id}/template"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["exported"], true);
+        assert_eq!(body["template"]["name"], "shell-worker");
+    }
 }

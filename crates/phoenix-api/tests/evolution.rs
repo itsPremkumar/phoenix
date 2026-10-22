@@ -134,11 +134,13 @@ impl Client {
             enabled: true,
             kind: ProviderKind::OpenAiCompatible,
             wire_api: phoenix_config::WireApi::ChatCompletions,
+            profile: None,
             base_url: "http://127.0.0.1:1/mock".into(),
             api_key: phoenix_security::secret::Secret::new("test"),
             timeout_ms: 1_000,
             max_retries: 0,
             headers: Default::default(),
+            ..Default::default()
         });
         config.models.push(phoenix_config::ModelConfig {
             id: "mock-model".into(),
@@ -152,6 +154,7 @@ impl Client {
             pricing: Default::default(),
             tags: Vec::new(),
             fallbacks: Vec::new(),
+            ..Default::default()
         });
 
         let registry = ModelRegistry::build(&config.models, &config.providers);
