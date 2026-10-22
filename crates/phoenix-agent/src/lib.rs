@@ -3592,7 +3592,11 @@ impl AgentRunner {
         // The context window archive. It is advertised only when the archive is on and
         // the operator allows the model to read it back: an archive the model cannot
         // consult is a record, not a tool.
-        if archive_settings.enabled && archive_settings.retrieve_enabled {
+        //
+        // It is also advertised only when the runner has tools at all, for the same
+        // reason `clarify` is: a tool-less runner is a planner decomposing a goal, and
+        // it has no conversation whose windows it could read back.
+        if !tool_specs.is_empty() && archive_settings.enabled && archive_settings.retrieve_enabled {
             tool_specs.push(
                 ToolSpec::new(
                     "context_history",

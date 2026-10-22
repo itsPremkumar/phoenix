@@ -413,13 +413,18 @@ impl Store {
                 }
                 // The full-text index. The query is quoted so a user-supplied phrase is
                 // searched for as a phrase, and a stray quote cannot break the statement.
+                //
+                // The MATCH names the table, not its alias: SQLite resolves a MATCH
+                // constraint against the schema and rejects an alias with "no such
+                // column". The join is on the message id, for the same reason the session
+                // search joins on the id rather than on the rowid.
                 let phrase = format!("\"{}\"", trimmed.replace('"', "\"\""));
                 let fts = conn
                     .prepare(
                         "SELECT m.window_id, m.window_seq, m.message_id, m.role, m.position,
                                 m.content, m.bytes
                          FROM context_window_messages_fts f
-                         JOIN context_window_messages m ON m.rowid = f.rowid
+                         JOIN context_window_messages m ON m.message_id = f.message_id
                          WHERE context_window_messages_fts MATCH ?1
                            AND (?2 IS NULL OR m.thread_id = ?2)
                          ORDER BY m.window_seq DESC, m.position ASC
@@ -719,8 +724,75 @@ mod tests {
             .await
             .expect("a search");
         assert_eq!(hits.len(), 1);
-        assert!(strategy == "fts" || strategy == "scan");
+        // The full-text index answers a plain word; the scan is only the fallback.
+        assert_eq!(strategy, "fts", "the search fell back to the scan");
         assert_eq!(hits[0].content, "the migration is called aurora");
+    }
+
+    #[tokio::test]
+    async fn the_index_holds_the_archived_messages() {
+        let store = store();
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("t"), None)
+            .await
+            .unwrap();
+        let tid = thread.to_string();
+        let mut row = window(&tid, 1);
+        row.thread_id = tid.clone();
+        store
+            .insert_context_window(
+                &row,
+                &[message("win-1", &tid, 1, 0, "the migration is called aurora")],
+            )
+            .await
+            .unwrap();
+        let pool = store.pool.clone();
+        let indexed = pool
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT count(*) FROM context_window_messages_fts",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+            .expect("the index is readable");
+        assert!(indexed > 0, "the index holds no rows");
+    }
+
+    #[tokio::test]
+    async fn a_search_falls_back_to_a_scan_when_the_index_cannot_answer() {
+        let store = store();
+        let thread = ThreadId::new();
+        store
+            .create_thread(thread, Some("t"), None)
+            .await
+            .unwrap();
+        let tid = thread.to_string();
+        let mut row = window(&tid, 1);
+        row.thread_id = tid.clone();
+        store
+            .insert_context_window(
+                &row,
+                &[message(
+                    "win-1",
+                    &tid,
+                    1,
+                    0,
+                    "the path is crates/phoenix-agent/src/lib.rs",
+                )],
+            )
+            .await
+            .unwrap();
+        // A fragment that falls inside a single word is not a term the tokenizer can
+        // match, so the index cannot answer it and the scan does.
+        let (hits, strategy) = store
+            .search_context_window_messages(Some(&tid), "enix-ag", 10)
+            .await
+            .expect("a search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(strategy, "scan");
     }
 
     #[tokio::test]
