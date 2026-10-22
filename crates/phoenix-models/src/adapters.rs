@@ -295,6 +295,39 @@ impl ProviderAdapter {
         }
         rb
     }
+
+    /// Normalize the request's tool schemas for this provider.
+    ///
+    /// A tool's schema arrives from an MCP server or a plugin and is written against the
+    /// whole JSON Schema specification. A provider accepts a narrower subset, and the
+    /// rejection is usually a terse "invalid schema" that names nothing. Normalizing here
+    /// turns that into a request that works, and the report says what was lost.
+    fn with_normalized_tools(&self, req: &ChatRequest) -> ChatRequest {
+        if req.tools.is_empty() {
+            return req.clone();
+        }
+        let mut normalized = req.clone();
+        normalized.tools = req
+            .tools
+            .iter()
+            .map(|tool| {
+                let (schema, report) =
+                    crate::schema::normalize(&tool.input_schema, self.inner.kind);
+                if !report.is_clean() {
+                    tracing::debug!(
+                        tool = %tool.name,
+                        changes = %report.summary(),
+                        "the tool schema was normalized for the provider"
+                    );
+                }
+                ToolSpec {
+                    input_schema: schema,
+                    ..tool.clone()
+                }
+            })
+            .collect();
+        normalized
+    }
 }
 
 #[async_trait]
@@ -308,6 +341,8 @@ impl ChatProvider for ProviderAdapter {
     }
 
     async fn complete(&self, req: &ChatRequest) -> PResult<ChatResponse> {
+        let normalized = self.with_normalized_tools(req);
+        let req = &normalized;
         match self.inner.kind {
             ProviderKind::OpenAiCompatible => {
                 if self.inner.wire_api == phoenix_config::WireApi::Responses {
@@ -341,6 +376,7 @@ impl ChatProvider for ProviderAdapter {
     }
 
     async fn stream(&self, req: ChatRequest) -> PResult<ChatStream> {
+        let req = self.with_normalized_tools(&req);
         match self.inner.kind {
             ProviderKind::OpenAiCompatible => self.stream_openai(req).await,
             ProviderKind::Anthropic => self.stream_anthropic(req).await,

@@ -18,6 +18,7 @@ mod captures;
 mod checkpoint;
 mod cli;
 mod commands;
+mod context;
 mod doctor;
 mod effects;
 mod evolution;
@@ -39,6 +40,8 @@ mod models;
 mod onboard;
 mod plugins;
 mod queue;
+mod recipe;
+mod recipe_run;
 mod repair;
 mod sandbox;
 mod serve;
@@ -51,7 +54,6 @@ mod tui;
 mod usage;
 mod watch;
 mod worktree;
-
 use clap::{CommandFactory, Parser};
 
 #[tokio::main]
@@ -399,7 +401,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         threads::archive(&a.thread_id, true).await
                     }
                     cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
+                    cli::ThreadsSubcommand::Export(a) => {
+                        threads::export(&a.thread_id, &a.format, a.output.as_deref()).await
+                    }
+                    cli::ThreadsSubcommand::Import(a) => threads::import(&a.file).await,
                 };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Context(args)) => {
+            let result = match args.command {
+                Some(cli::ContextSubcommand::List(a)) => {
+                    context::list(&a.thread, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Show(a)) => {
+                    context::show(&a.thread, a.window, a.offset, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Search(a)) => {
+                    context::search(&a.thread, &a.query, a.limit, a.json).await
+                }
+                None => {
+                    eprintln!("error: `phoenix context` needs a subcommand: list, show or search");
+                    std::process::exit(2);
+                }
+            };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -771,6 +801,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Recipe(args)) => match recipe::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Acp {
             print_startup_config,
         }) => {
@@ -783,7 +820,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             } else {
-                match acp::serve().await {
+                match acp::run().await {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         eprintln!("error: {error}");

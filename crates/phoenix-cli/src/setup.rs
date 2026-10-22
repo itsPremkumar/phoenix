@@ -620,6 +620,12 @@ pub async fn build_tooling(
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
         store.clone(),
     )))?;
+    // The board is agent-callable: a worker marks its card done, asks for a review, blocks
+    // for input and comments on the thread. A card is a task row, so the board adds the
+    // coordination surface and nothing else.
+    for kanban in phoenix_tools::kanban::KanbanTool::all(store.clone()) {
+        tools.register_plugin_tool(Arc::new(kanban))?;
+    }
     // The agent's own view of the scheduler: it may manage automations, never anything wider.
     tools.register_plugin_tool(Arc::new(
         phoenix_tools::automations::AutomationManageTool::new(store.clone()),

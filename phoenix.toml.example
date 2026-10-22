@@ -474,6 +474,34 @@ max_steps = 6
 # provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
 # reasoning_effort = "medium"
 
+# The context window archive. Compaction shortens a conversation so the model can keep
+# working; the archive keeps what compaction throws away. Every window the model held is
+# stored whole — every message, verbatim — together with the request that opened it and
+# the summary that replaced it. A task that spans ten windows can read the first one back
+# through `context_history`, `context_window_read` and `context_history_search`, or from
+# the command line with `phoenix context`.
+# [agent.context_archive]
+# Archive the full context window when the conversation is compacted.
+# enabled = true
+# How many new messages must accumulate before the next window is archived. A window is a
+# checkpoint, not a turn: without this the archive would hold one near-identical window
+# per turn, and the sequence would say nothing.
+# window_span = 40
+# How many archived windows a thread keeps. The oldest are dropped.
+# max_windows = 64
+# How many of the newest windows the carried lineage names. The lineage is the model's own
+# record of the windows it has been through, and it is what lets a continuing task know
+# what it has already done.
+# lineage_windows = 20
+# The byte budget of one archived window. A window over the budget keeps its head and its
+# tail and drops the bulkiest middle messages; if that is still too much, the remaining
+# content is cut and marked. The row records that the window was stored in part, and the
+# lineage says so too. 0 disables the bound.
+# max_window_bytes = 4194304
+# Whether the model may read the archive back. An archive the model cannot consult is a
+# record, not a tool.
+# retrieve_enabled = true
+
 # A personality is a named overlay on the system prompt — a change of tone, not of capability.
 # The built-in names are: helpful, concise, technical, creative, teacher, kawaii, catgirl,
 # pirate, shakespeare, surfer, noir, uwu, philosopher, hype. `none` applies no overlay. An
@@ -487,8 +515,7 @@ max_steps = 6
 # `.windsurfrules` are read from the working directory only and quoted into the prompt as
 # reference data. A file that tries to install a backdoor, a persistence hook or an
 # exfiltration path is refused rather than loaded.
-# [agent.context_files]
-# enabled = true
+# [agent.context_files]# enabled = true
 # max_chars = 16384
 # total_max_chars = 49152
 # read_timeout_ms = 5000

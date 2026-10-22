@@ -67,6 +67,7 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
         }
         PluginsSubcommand::Enable { id } => set_enabled(&id, true),
         PluginsSubcommand::Disable { id } => set_enabled(&id, false),
+        PluginsSubcommand::Upgrade { id, path } => upgrade(&id, &path),
         PluginsSubcommand::Remove { id } => {
             let registry = Registry::new(registry_root());
             registry
@@ -78,8 +79,48 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
     }
 }
 
-fn set_enabled(id: &str, enabled: bool) -> Result<()> {
+/// Upgrade an installed plugin package from a directory.
+///
+/// The upgrade keeps the enabled state but does not widen the grants: a package whose
+/// new manifest asks for a permission the operator has not granted is left disabled and
+/// the permission is named.
+fn upgrade(id: &str, path: &std::path::Path) -> Result<()> {
     let registry = Registry::new(registry_root());
+    let report = registry
+        .upgrade(id, path)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    println!(
+        "Upgraded plugin package {} from version {} to version {}.",
+        report.id, report.from_version, report.to_version
+    );
+    if report.missing_permissions.is_empty() {
+        println!(
+            "Granted permissions: {}",
+            if report.granted_permissions.is_empty() {
+                "(none)".to_string()
+            } else {
+                report.granted_permissions.join(", ")
+            }
+        );
+        if report.enabled {
+            println!("It is still enabled. Restart Phoenix to mount the new version.");
+        } else {
+            println!("It is disabled. Enable it with `phoenix plugins enable {}`.", report.id);
+        }
+        return Ok(());
+    }
+    println!(
+        "The new version asks for permissions the operator has not granted: {}.",
+        report.missing_permissions.join(", ")
+    );
+    println!(
+        "The package was left disabled. Grant them with `phoenix plugins enable {}`.",
+        report.id
+    );
+    Ok(())
+}
+
+fn set_enabled(id: &str, enabled: bool) -> Result<()> {    let registry = Registry::new(registry_root());
     let package = registry
         .set_enabled(id, enabled)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;

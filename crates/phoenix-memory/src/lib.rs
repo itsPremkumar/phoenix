@@ -30,10 +30,12 @@ pub mod consolidation;
 pub mod context;
 pub mod decay;
 pub mod epistemic;
+pub mod grounding;
 pub mod health;
 pub mod policy;
 pub mod preferences;
 pub mod retrieval;
+pub mod sentinel;
 pub mod service;
 pub mod summarize;
 pub mod types;
@@ -44,6 +46,7 @@ mod tests;
 pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
 pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
 pub use consequence::{Consequence, ConsequenceSimulator, Consequences};
+pub use grounding::{ClaimGrounder, Evidence, EvidenceRef, GroundReport, Grounding};
 pub use consensus::{ConsensusService, DivergentStatement, SubjectConsensus};
 pub use consolidation::{
     ApplyReport, Conflict, ConflictVerdict, ConsolidationPlan, ConsolidationPolicy,
@@ -66,6 +69,7 @@ pub use retrieval::{
     embedder_for, match_expression, HashingEmbedder, HybridHit, HybridRetriever, NoReranker,
     NullEmbedder, Reranker, RetrievalOptions, TrustReranker,
 };
+pub use sentinel::{RepairReport, Sentinel};
 pub use service::{
     cosine, render_tree, row_to_item, truncate_utf8, Embedder, MemoryContext, MemoryItem,
     MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryTreeNode,

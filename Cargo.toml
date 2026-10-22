@@ -31,6 +31,7 @@ members = [
     "crates/phoenix-hooks",
     "crates/phoenix-python",
     "crates/phoenix-a2a",
+    "crates/phoenix-acp",
     "crates/phoenix-runtime",
     "crates/phoenix-scheduler",
     "crates/phoenix-environments",
@@ -38,7 +39,9 @@ members = [
     "crates/phoenix-gateway",
     "crates/phoenix-agent",
     "crates/phoenix-checkpoint",
+    "crates/phoenix-contracts",
     "crates/phoenix-orchestrator",
+    "crates/phoenix-recipes",
     "crates/phoenix-research",
     "crates/phoenix-automations",
     "crates/phoenix-secrets",
@@ -89,11 +92,14 @@ phoenix-mcp = { path = "crates/phoenix-mcp" }
 phoenix-hooks = { path = "crates/phoenix-hooks" }
 phoenix-python = { path = "crates/phoenix-python" }
 phoenix-a2a = { path = "crates/phoenix-a2a" }
+phoenix-acp = { path = "crates/phoenix-acp" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }
 phoenix-agent = { path = "crates/phoenix-agent" }
 phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
+phoenix-contracts = { path = "crates/phoenix-contracts" }
 phoenix-research = { path = "crates/phoenix-research" }
 phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
+phoenix-recipes = { path = "crates/phoenix-recipes" }
 phoenix-automations = { path = "crates/phoenix-automations" }
 phoenix-secrets = { path = "crates/phoenix-secrets" }
 phoenix-api = { path = "crates/phoenix-api" }

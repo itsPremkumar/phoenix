@@ -9,8 +9,11 @@ pub mod code_index;
 pub mod code_mode;
 pub mod deep_research;
 pub mod handlers;
+pub mod kanban;
 pub mod lifecycle;
+pub mod process;
 pub mod repo_map;
+pub mod repo_twin;
 pub mod sandbox;
 pub mod search;
 pub mod spill;
@@ -901,6 +904,14 @@ impl ToolRegistry {
                 );
                 specs.push(
                     ToolSpec::new(
+                        "memory_ground_claim",
+                        "Check whether a claim you are about to make is backed by evidence. The evidence is what the run produced: the tool outputs, the records you wrote, the files you read. A claim that the evidence contradicts is worse than no claim at all, so this is worth running before you report.",
+                        json!({"type":"object","properties":{"claim":{"type":"string","description":"The claim to check"},"evidence":{"type":"array","items":{"type":"string"},"description":"The evidence to check it against: the exact outputs you are relying on"}},"required":["claim"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["memory"]).with_idempotent(true),
+                );
+                specs.push(
+                    ToolSpec::new(
                         "memory_consequence",
                         "Before you act, ask the memory what the action would touch: the goals it carries, the procedures it has learned, the facts it would contradict, the experiences that failed with a similar action, and the beliefs it would contest. This is a review, not a veto: you decide.",
                         json!({"type":"object","properties":{"action":{"type":"string","description":"What you are about to do"},"scope":{"type":"string","description":"Scope to search; defaults to `workspace`"}},"required":["action"],"additionalProperties":false}),
@@ -1054,6 +1065,8 @@ impl ToolRegistry {
                 .with_max_output_bytes(4 * 1024)
                 .with_categories(&["shell", "process"]),
             );
+            // The control plane for the sessions the shell tools started.
+            specs.push(process::spec());
             specs.push(
                 ToolSpec::new(
                     "exec_command",
@@ -1822,6 +1835,34 @@ impl ToolRegistry {
                 .await;
         }
         match name {
+            "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
+            "fs_write" => self.execute_fs_write(arguments, context).await,
+            "apply_patch" => self.execute_apply_patch(arguments, patch_delta, context).await,
+            "skill" => self.execute_skill(arguments).await,
+            "fs_find" => self.execute_fs_find(arguments).await,
+            "fs_grep" => self.execute_fs_grep(arguments).await,
+            "view_image" => self.execute_view_image(arguments).await,
+            "update_plan" => self.execute_update_plan(arguments).await,
+            "memory_read" => self.execute_memory_read(arguments).await,
+            "memory_write" => self.execute_memory_write(arguments).await,
+            "memory_forget" => self.execute_memory_forget(arguments).await,
+            "memory_outcome" => self.execute_memory_outcome(arguments).await,
+            "memory_belief" => self.execute_memory_belief(arguments).await,
+            "memory_experience" => self.execute_memory_experience(arguments).await,
+            "memory_consequence" => self.execute_memory_consequence(arguments).await,
+            "memory_ground_claim" => self.execute_memory_ground_claim(arguments).await,
+            "memory_preference" => self.execute_memory_preference(arguments).await,
+            "web_search" => self.execute_web_search(arguments).await,
+            "image_generate" => self.execute_image_generate(arguments).await,
+            "deep_research" => self.execute_deep_research(arguments).await,
+            "checkpoint" => self.execute_checkpoint(arguments).await,
+            "code_index" => self.execute_code_index(arguments).await,
+            "capability" => self.execute_capability(arguments).await,
+            "mixture" => self.execute_mixture(arguments).await,
+            "shell_exec" => self.execute_shell(arguments).await,
+            "exec_command" => self.execute_exec_command(arguments).await,
+            "write_stdin" => self.execute_write_stdin(arguments).await,
+            "request_permissions" => execute_request_permissions(arguments),
             other if other.contains('.') && self.is_external_tool(other) => {
                 self.execute_external_tool(other, arguments).await
             }
@@ -2527,6 +2568,51 @@ impl ToolRegistry {
         if action == browser::Action::History && direction != "back" && direction != "forward" {
             return ToolOutput::error("`direction` must be `back` or `forward`");
         }
+        // The arguments the newer browser verbs need.
+        let scroll_selector = object
+            .get("selector")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|selector| !selector.is_empty())
+            .map(str::to_string);
+        let scroll_delta = object
+            .get("delta")
+            .and_then(Value::as_i64)
+            .unwrap_or(600)
+            .clamp(-20_000, 20_000);
+        let key = object
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if action == browser::Action::Press && key.is_empty() {
+            return ToolOutput::error("`key` must be a non-empty string");
+        }
+        let dialog_accept = object
+            .get("accept")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let dialog_text = object
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        let cdp_method = object
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if action == browser::Action::Cdp && cdp_method.is_empty() {
+            return ToolOutput::error("`method` must be a non-empty string");
+        }
+        let cdp_params = object
+            .get("params")
+            .cloned()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
         let screenshot_target = if action == browser::Action::Screenshot {
             let Some(jail) = &self.jail else {
                 return ToolOutput::error("no workspace roots are configured");
@@ -2645,6 +2731,74 @@ impl ToolRegistry {
                     ))
                 }
                 browser::Action::Close => unreachable!("close returns before the browser launches"),
+                browser::Action::Snapshot => {
+                    let snapshot = browser.snapshot()?;
+                    let elements = snapshot
+                        .get("elements")
+                        .and_then(Value::as_array)
+                        .map(|elements| elements.len())
+                        .unwrap_or(0);
+                    Ok((
+                        format!("{elements} interactive element(s) on the page."),
+                        snapshot,
+                    ))
+                }
+                browser::Action::Scroll => {
+                    let delta = scroll_delta;
+                    let moved = browser.scroll(scroll_selector.as_deref(), delta)?;
+                    Ok((
+                        format!("Scrolled the page by {delta} pixels."),
+                        json!({"scrolled": moved, "delta": delta}),
+                    ))
+                }
+                browser::Action::Back => {
+                    let moved = browser.history("back")?;
+                    Ok((
+                        "Moved back in the page history.".to_string(),
+                        json!({"moved": moved}),
+                    ))
+                }
+                browser::Action::Press => {
+                    let pressed = browser.press(&key)?;
+                    Ok((
+                        format!("Pressed `{key}`."),
+                        json!({"key": key, "pressed": pressed}),
+                    ))
+                }
+                browser::Action::Images => {
+                    let images = browser.images()?;
+                    let count = images.as_array().map(|list| list.len()).unwrap_or(0);
+                    Ok((
+                        format!("{count} image(s) on the page."),
+                        json!({"images": images, "count": count}),
+                    ))
+                }
+                browser::Action::Console => {
+                    let messages = browser.console()?;
+                    let count = messages.as_array().map(|list| list.len()).unwrap_or(0);
+                    Ok((
+                        format!("{count} console message(s)."),
+                        json!({"messages": messages, "count": count}),
+                    ))
+                }
+                browser::Action::Dialog => {
+                    let answered = browser.dialog(dialog_accept, dialog_text.as_deref())?;
+                    Ok((
+                        if answered {
+                            "The dialog was answered.".to_string()
+                        } else {
+                            "No dialog is open.".to_string()
+                        },
+                        json!({"answered": answered, "accept": dialog_accept}),
+                    ))
+                }
+                browser::Action::Cdp => {
+                    let result = browser.read_only_cdp(&cdp_method, cdp_params.clone())?;
+                    Ok((
+                        format!("`{cdp_method}` returned."),
+                        json!({"method": cdp_method, "result": result}),
+                    ))
+                }
             }
         })
         .await;
@@ -3805,9 +3959,12 @@ impl ToolRegistry {
         let Some(memory) = &self.memory else {
             return ToolOutput::error("memory is not configured for this run");
         };
-        match memory.record_procedure_outcome(&id, success).await {
+        // The outcome is filed against the procedure *and* as an experience, so the
+        // experience library is populated by the work itself.
+        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        match service.record_procedure_outcome(&id, success, None).await {
             Ok(true) => ToolOutput::ok(format!(
-                "recorded a {} outcome for {id}",
+                "recorded a {} outcome for procedure {id}",
                 if success { "successful" } else { "failed" }
             )),
             Ok(false) => ToolOutput::error(format!("memory {id} was not found")),
@@ -4010,6 +4167,47 @@ impl ToolRegistry {
                 "`{other}` is not a known action; use list, record or outcome"
             )),
         }
+    }
+
+    /// Check whether a claim is backed by evidence.
+    async fn execute_memory_ground_claim(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let claim = match object.get("claim").and_then(Value::as_str) {
+            Some(claim) if !claim.trim().is_empty() => claim.trim().to_string(),
+            _ => return ToolOutput::error("`claim` must be a non-empty string"),
+        };
+        let evidence: Vec<phoenix_memory::Evidence> = object
+            .get("evidence")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|text| phoenix_memory::Evidence::new("tool_output", text))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let grounding = grounder.ground(&claim, &evidence);
+        ToolOutput::ok(format!(
+            "The claim is {}. {}",
+            grounding.summary(),
+            match &grounding {
+                phoenix_memory::Grounding::Supported { evidence } => evidence
+                    .iter()
+                    .map(|item| format!("- {} ({:.0}% covered)", item.kind, item.coverage * 100.0))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                phoenix_memory::Grounding::Contradicted { evidence } => evidence
+                    .iter()
+                    .map(|item| format!("- {} ({:.0}% covered)", item.kind, item.coverage * 100.0))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                phoenix_memory::Grounding::Ungrounded { .. } => String::new(),
+            }
+        ))
     }
 
     /// Ask the memory what an action would touch.
