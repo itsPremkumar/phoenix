@@ -1661,6 +1661,12 @@ pub struct ProviderConfig {
     /// The model used for image generation on this provider.
     #[serde(default)]
     pub generation_model: Option<String>,
+    /// The CLI this provider is reached through: claude, opencode or codex.
+    ///
+    /// A CLI provider runs the tool on the operator's own machine, with the operator's
+    /// own permissions. The model is the one the operator already pays for.
+    #[serde(default)]
+    pub cli_flavour: Option<String>,
 }
 
 impl Default for ProviderConfig {
@@ -1680,6 +1686,7 @@ impl Default for ProviderConfig {
             context_window: None,
             vision_model: None,
             generation_model: None,
+            cli_flavour: None,
         }
     }
 }

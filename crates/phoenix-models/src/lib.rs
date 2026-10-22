@@ -2,6 +2,7 @@
 //! circuit breaker, a capability registry, and a resilient router.
 
 pub mod adapters;
+pub mod cli;
 pub mod circuit;
 pub mod images;
 pub mod mixture;

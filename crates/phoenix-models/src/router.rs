@@ -44,7 +44,24 @@ impl ModelRouter {
         let mut providers = HashMap::new();
         let mut breakers = HashMap::new();
         for cfg in adapter_configs(&config.providers) {
-            let adapter = Arc::new(ProviderAdapter::new(cfg.clone())?);
+            // A provider that names a CLI flavour is reached through a command-line tool
+            // rather than over HTTP: the model is the one the operator already pays for.
+            let cli_flavour = config
+                .providers
+                .iter()
+                .find(|provider| provider.id == cfg.id)
+                .and_then(|provider| provider.cli_flavour.as_deref())
+                .and_then(crate::cli::CliFlavour::parse);
+            let adapter: Arc<dyn ChatProvider> = match cli_flavour {
+                Some(flavour) => Arc::new(crate::cli::CliProvider::new(
+                    cfg.id.clone(),
+                    flavour,
+                    cfg.id.clone(),
+                    cfg.timeout_ms / 1000,
+                    Vec::new(),
+                )),
+                None => Arc::new(ProviderAdapter::new(cfg.clone())?),
+            };
             let id = cfg.id.clone();
             providers.insert(
                 id.clone(),
