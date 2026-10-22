@@ -58,5 +58,17 @@ with `phoenix_models::structured`; one Markdown code fence is tolerated, invalid
 reported as a validation error, and nothing is silently repaired or replaced by another
 model/provider.
 
+## The context window archive
+
+`phoenix-agent` owns the context window archive: when a conversation is compacted, the
+complete set of messages the model was holding is written to the store, verbatim, and a
+*lineage* — the numbered list of the windows that came before, each with the request
+that opened it and the summary that replaced it — is carried into the system prompt. A
+task that spans ten windows can therefore see the first one, and the model can read any
+window back through `context_history`, `context_window_read` and
+`context_history_search`. The archive is read-only from the model's side, is scoped to
+its own thread, and is bounded by `agent.context_archive.max_windows`. The design is in
+[`CONTEXT_WINDOW_ARCHIVE.md`](CONTEXT_WINDOW_ARCHIVE.md).
+
 The design rationale, upstream research and verification record are in
 [`docs/research/rig/`](research/rig/).

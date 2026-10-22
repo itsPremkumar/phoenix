@@ -51,7 +51,7 @@ name, a file path, or a recorded run. No exceptions.
 | 2.10 | TTS / STT | `tools/tts_tool.py` | `crates/phoenix-tools/src/audio.rs` | IMPLEMENTED | `text_to_speech` saves WAV in the workspace; `transcribe_audio` posts multipart; local HTTP tests |
 | 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web_extract.rs` | IMPLEMENTED | the HTML is reduced to text; a private address is refused |
 | 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | PARTIAL | generation only |
-| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/jobs` |
+| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/scheduled-jobs` |
 | 2.14 | `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | one tool selects a specialist with `agent`; `the_unified_delegate_task_selects_a_specialist_by_name` |
 | 2.15 | 55+ core tools | `model_tools.py` | - | NOT_STARTED | Phoenix has 33 built-ins; the gap is the breadth of utility tools |
 
