@@ -204,6 +204,34 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0047_harness",
         include_str!("../../../migrations/0047_harness.sql"),
     ),
+    (
+        "0048_automation_execution_spec",
+        include_str!("../../../migrations/0048_automation_execution_spec.sql"),
+    ),
+    (
+        "0049_tool_permission_overrides",
+        include_str!("../../../migrations/0049_tool_permission_overrides.sql"),
+    ),
+    (
+        "0032_epistemic_layer",
+        include_str!("../../../migrations/0032_epistemic_layer.sql"),
+    ),
+    (
+        "0050_estop_and_repair",
+        include_str!("../../../migrations/0050_estop_and_repair.sql"),
+    ),
+    (
+        "0051_mod_kernel",
+        include_str!("../../../migrations/0051_mod_kernel.sql"),
+    ),
+    (
+        "0052_context_windows",
+        include_str!("../../../migrations/0052_context_windows.sql"),
+    ),
+    (
+        "0053_project_instructions",
+        include_str!("../../../migrations/0053_project_instructions.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -292,9 +320,11 @@ impl Pool {
             rows.filter_map(|r| r.ok()).collect()
         };
         let mut next_version: i64 = conn
-            .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         for (idx, (name, sql)) in MIGRATIONS.iter().enumerate() {
             if applied.contains(*name) {
@@ -1409,11 +1439,7 @@ impl Store {
     ///
     /// The class is stored next to the free-form message: the message says what happened,
     /// the class says what kind of thing it was. A run that did not fail has no class.
-    pub async fn set_run_failure_class(
-        &self,
-        id: RunId,
-        class: &str,
-    ) -> Result<bool> {
+    pub async fn set_run_failure_class(&self, id: RunId, class: &str) -> Result<bool> {
         if class.trim().is_empty() || class.len() > 64 {
             return Err(PhoenixError::Invalid(
                 "a failure class must be 1-64 bytes".into(),
@@ -3029,6 +3055,52 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// All tasks, newest first. Used by the operator-facing kanban, where a card may not be
+    /// scoped to one goal.
+    pub async fn list_tasks(&self, limit: usize) -> Result<Vec<TaskRow>> {
+        let pool = self.pool.clone();
+        let limit = limit.clamp(1, 500) as i64;
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let mut stmt = c
+                    .prepare(
+                        "SELECT id, goal_id, parent_id, title, description, role, state, priority, \
+                         acceptance, result, error, attempts, max_attempts, model, created_at, \
+                         updated_at, started_at, ended_at, tokens_in, tokens_out, cost_micros, \
+                         owner_agent FROM tasks ORDER BY created_at DESC, id ASC LIMIT ?1",
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![limit], task_from_row)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Set or clear a task's owner without changing its lifecycle state.
+    pub async fn assign_task_owner(&self, id: TaskId, owner: Option<&str>) -> Result<bool> {
+        let pool = self.pool.clone();
+        let owner = owner.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let changed = c
+                    .execute(
+                        "UPDATE tasks SET owner_agent = ?1, updated_at = datetime('now') \
+                         WHERE id = ?2",
+                        params![owner, id.to_string()],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
     /// Tasks currently parked in one lifecycle state, newest first. Used by operator-facing
     /// queues such as the review list for `verifying` tasks.
     pub async fn list_tasks_by_state(
@@ -4637,7 +4709,11 @@ mod tests {
         let mut unique = recorded.clone();
         unique.sort();
         unique.dedup();
-        assert_eq!(unique.len(), recorded.len(), "a migration was applied twice");
+        assert_eq!(
+            unique.len(),
+            recorded.len(),
+            "a migration was applied twice"
+        );
     }
 
     #[tokio::test]
@@ -5599,6 +5675,61 @@ mod tests {
             store.get_task(task_id).await.unwrap().unwrap().state,
             "completed"
         );
+    }
+
+    #[tokio::test]
+    async fn kanban_lists_cards_and_assigns_an_owner() {
+        let store = memory_store().await;
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Kanban".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let first = TaskId::new();
+        let second = TaskId::new();
+        store
+            .insert_task(&test_task(first, goal_id, "first"))
+            .await
+            .unwrap();
+        store
+            .insert_task(&test_task(second, goal_id, "second"))
+            .await
+            .unwrap();
+        assert_eq!(store.list_tasks(10).await.unwrap().len(), 2);
+        assert!(store.assign_task_owner(first, Some("bot-a")).await.unwrap());
+        assert_eq!(
+            store
+                .get_task(first)
+                .await
+                .unwrap()
+                .unwrap()
+                .owner_agent
+                .as_deref(),
+            Some("bot-a")
+        );
+        assert!(store.assign_task_owner(first, None).await.unwrap());
+        assert!(store
+            .get_task(first)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_agent
+            .is_none());
+        assert!(!store
+            .assign_task_owner(TaskId::new(), Some("nobody"))
+            .await
+            .unwrap());
     }
 
     #[tokio::test]

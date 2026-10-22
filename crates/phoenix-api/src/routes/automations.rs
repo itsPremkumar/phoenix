@@ -27,7 +27,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/automations", get(list).post(create))
         .route("/api/automations/runs", get(recent_runs))
-        .route("/api/automations/{id}", get(show).patch(update).delete(remove))
+        .route(
+            "/api/automations/{id}",
+            get(show).patch(update).delete(remove),
+        )
         .route("/api/automations/{id}/runs", get(runs))
         .route("/api/automations/{id}/run", post(run_now))
         .route("/api/automations/{id}/enable", post(enable))
@@ -73,6 +76,17 @@ pub struct CreateBody {
     /// Keep a one-shot job after a successful run.
     #[serde(default)]
     pub keep_after_run: Option<bool>,
+    /// The structured execution contract.
+    ///
+    /// ```json
+    /// {"version": 1, "goal": "...", "success_criteria": ["..."],
+    ///  "output_instructions": "...", "no_result_text": "..."}
+    /// ```
+    ///
+    /// The contract is checked against the job before the job is armed, so a contract
+    /// that cannot be satisfied is refused at creation rather than discovered at 3am.
+    #[serde(default)]
+    pub spec: Option<phoenix_automations::ExecutionSpec>,
 }
 
 /// Body of `PATCH /api/automations/{id}`.
@@ -103,8 +117,8 @@ pub struct UpdateBody {
 }
 
 fn parse_schedule(value: &Value) -> Result<Schedule, String> {
-    let schedule: Schedule =
-        serde_json::from_value(value.clone()).map_err(|error| format!("invalid schedule: {error}"))?;
+    let schedule: Schedule = serde_json::from_value(value.clone())
+        .map_err(|error| format!("invalid schedule: {error}"))?;
     schedule.validate().map_err(|error| error.to_string())?;
     Ok(schedule)
 }
@@ -130,7 +144,9 @@ fn parse_delivery(value: Option<&str>) -> Result<DeliveryMode, String> {
     match value.map(str::trim).filter(|value| !value.is_empty()) {
         None | Some("none") => Ok(DeliveryMode::None),
         Some("webhook") => Ok(DeliveryMode::Webhook),
-        Some(other) => Err(format!("unknown delivery mode `{other}`; use none or webhook")),
+        Some(other) => Err(format!(
+            "unknown delivery mode `{other}`; use none or webhook"
+        )),
     }
 }
 
@@ -199,6 +215,7 @@ async fn create(
         delivery_url: body.delivery_url.clone(),
         keep_after_run: body.keep_after_run.unwrap_or(false),
         owner_id: owner,
+        spec: body.spec.clone(),
     };
     match state.automations.create(request).await {
         Ok(job) => (StatusCode::CREATED, Json(job_json(&job))).into_response(),

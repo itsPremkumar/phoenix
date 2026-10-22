@@ -30,6 +30,51 @@ pub fn load_exec_policy(
     Ok((loaded.policy, loaded.warnings))
 }
 
+/// Build the trust dispatcher from the configured gate matrix.
+///
+/// The gate is off by default. When it is on, a capability that the matrix does not
+/// classify is **forbidden at every origin**, so the operator has to say what each
+/// capability is allowed to do before anything runs.
+///
+/// A malformed requirement is a configuration error rather than a silent fallback: an
+/// unrecognised word in the gate is far more likely to be a typo than an intention, and
+/// a typo that silently became "ask" would hide a permission the operator meant to
+/// forbid.
+fn build_gate(
+    gate: &phoenix_config::GateConfig,
+) -> Result<Option<Arc<phoenix_trust::Dispatcher>>, String> {
+    if !gate.enabled {
+        return Ok(None);
+    }
+    let mut matrix = phoenix_trust::OriginGateMatrix::new();
+    for (capability, by_origin) in &gate.capabilities {
+        for (origin, requirement) in by_origin {
+            let origin = phoenix_trust::Origin::parse(origin)
+                .ok_or_else(|| format!("`{capability}` names an unknown origin `{origin}`"))?;
+            let requirement = match requirement.as_str() {
+                "ungated" => phoenix_trust::GateRequirement::Ungated,
+                "gated_unless_granted" => phoenix_trust::GateRequirement::GatedUnlessGranted,
+                "forbidden" => phoenix_trust::GateRequirement::Forbidden,
+                "ask" => phoenix_trust::GateRequirement::Ask,
+                "allow" => phoenix_trust::GateRequirement::Allow,
+                other => {
+                    return Err(format!(
+                        "`{capability}` names an unknown requirement `{other}` at the {origin} origin"
+                    ));
+                }
+            };
+            matrix.set(capability, origin, requirement);
+        }
+    }
+    Ok(Some(Arc::new(phoenix_trust::Dispatcher::new(
+        phoenix_trust::HostTrustPolicy::new(),
+        matrix,
+        phoenix_trust::CapabilityOverridePolicy::new(),
+        phoenix_trust::PersistentApprovalPolicy::new(),
+        phoenix_trust::AutoApproveSetting::default(),
+    ))))
+}
+
 /// Translate validated configuration into the built-in tool policy.
 pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyConfig, String> {
     let max_auto_risk = match config.security.max_auto_risk.trim() {
@@ -54,6 +99,8 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         rules: phoenix_execpolicy::Policy::empty(),
         mcp_servers: config.tools.mcp_servers.clone(),
         hooks: config.tools.hooks.clone(),
+        claims: None,
+        gate: build_gate(&config.security.gate)?,
         web_search_enabled: config.tools.web_search,
         web_search_backend: phoenix_tools::web_search::SearchBackend::parse(
             &config.tools.web_search_backend,
@@ -551,9 +598,9 @@ pub async fn build_tooling(
         store.clone(),
     )))?;
     // The agent's own view of the scheduler: it may manage automations, never anything wider.
-    tools.register_plugin_tool(Arc::new(phoenix_tools::automations::AutomationManageTool::new(
-        store.clone(),
-    )))?;
+    tools.register_plugin_tool(Arc::new(
+        phoenix_tools::automations::AutomationManageTool::new(store.clone()),
+    ))?;
     // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {

@@ -3,11 +3,11 @@
 //! A memory system that only ever writes is a log, not a memory. Consolidation is the
 //! process that turns a pile of records into knowledge:
 //!
-//! * **expiry** â€” a record that outlived its retention window stops being live;
-//! * **deduplication** â€” two records with the same content are one record;
-//! * **promotion** â€” a strong episode becomes a fact, and a reinforced short-term
+//! * **expiry** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a record that outlived its retention window stops being live;
+//! * **deduplication** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â two records with the same content are one record;
+//! * **promotion** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a strong episode becomes a fact, and a reinforced short-term
 //!   record becomes a long-term one;
-//! * **conflict detection** â€” two records that cannot both be true are surfaced, never
+//! * **conflict detection** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â two records that cannot both be true are surfaced, never
 //!   silently resolved.
 //!
 //! The last point is deliberate. An agent that resolves its own contradictions by
@@ -17,7 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
-use phoenix_storage::{MemoryConflictRow, MemoryRecordFilter, MemoryRelationRow};
+use phoenix_storage::{MemoryConflictRow, MemoryRecordFilter};
 use serde::{Deserialize, Serialize};
 
 use crate::policy::{MemoryState, Provenance, ProvenanceSource, RelationKind};
@@ -34,7 +34,7 @@ pub struct Promotion {
 }
 
 /// One contradiction between two records.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Conflict {
     pub id: String,
     pub subject: String,
@@ -83,8 +83,8 @@ impl Default for ConsolidationPolicy {
 /// What a consolidation pass would do.
 ///
 /// This is the honest part of consolidation: the operator reads the plan before
-/// anything is removed or rewritten. The plan is a *snapshot* â€” computing it changes
-/// nothing â€” and the application re-checks every action against the live store.
+/// anything is removed or rewritten. The plan is a *snapshot* ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â computing it changes
+/// nothing ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â and the application re-checks every action against the live store.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConsolidationPlan {
     /// The facts the episodes would be distilled into.
@@ -104,7 +104,7 @@ pub struct ConsolidationPlan {
     pub supersede: Vec<Supersede>,
     /// The contradictions the pass found.
     #[serde(default)]
-    pub conflicts: Vec<String>,
+    pub conflicts: Vec<Conflict>,
 }
 
 impl ConsolidationPlan {
@@ -159,7 +159,7 @@ pub struct ConsolidationProposal {
 }
 
 /// What one applied plan did.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ApplyReport {
     /// The records that were promoted.
     pub promoted: usize,
@@ -171,6 +171,12 @@ pub struct ApplyReport {
     pub linked: usize,
     /// The actions that were skipped because the store had moved on.
     pub skipped: usize,
+    /// The promotions that were carried out, with the identifiers of the records that
+    /// were written.
+    ///
+    /// The plan cannot know the identifier of a record it has not written yet, so the
+    /// promotions are only complete once the plan has been applied.
+    pub promotions: Vec<Promotion>,
 }
 
 /// What one dreaming pass did.
@@ -183,7 +189,7 @@ pub struct DreamReport {
 /// A conflict detector that asks a model whether two records contradict each other.
 ///
 /// The heuristic detector compares significant words, which finds the obvious
-/// contradictions and misses the subtle ones â€” "the service is down" against "the
+/// contradictions and misses the subtle ones ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â "the service is down" against "the
 /// service is degraded" are different words and the same contradiction. A model can
 /// see that; a bag of words cannot.
 ///
@@ -288,6 +294,11 @@ impl ConsolidationService {
     }
 
     /// Run one full consolidation pass over a scope.
+    ///
+    /// The pass goes through the *same* plan the operator reads: it computes what
+    /// would change and then applies it. There is one implementation of "what
+    /// consolidation does", so the direct pass and the reviewed pass can never
+    /// disagree about what they would have done.
     pub async fn consolidate(&self, scope: &str) -> Result<ConsolidationReport> {
         let mut report = ConsolidationReport {
             expired: self.service.store().expire_memory_records().await?,
@@ -295,14 +306,16 @@ impl ConsolidationService {
             ..ConsolidationReport::default()
         };
 
-        report
-            .promoted
-            .extend(self.promote_episodes(scope).await?);
-        report
-            .promoted
-            .extend(self.promote_transient(scope).await?);
-        report.conflicts.extend(self.detect_conflicts(scope).await?);
-        report.trimmed = self.enforce_type_limits(scope).await?;
+        // The plan is computed exactly as the operator-facing one is, and then
+        // applied.
+        let proposal = self.plan(scope).await?;
+        let applied = self.apply(&proposal.id, Some("applied directly")).await?;
+        report.promoted = applied.promotions;
+        report.trimmed = applied.expired;
+        // The conflicts are the ones the plan found. They are not detected a second
+        // time: a pair that is already recorded as a conflict must not be recorded
+        // again, or the conflict table fills with copies of the same disagreement.
+        report.conflicts = proposal.plan.conflicts.clone();
 
         Ok(report)
     }
@@ -310,7 +323,7 @@ impl ConsolidationService {
     /// Plan a consolidation pass without applying it.
     ///
     /// The plan is what the operator reads: what would be promoted, what would be
-    /// expired, what would be superseded. **Nothing is changed** â€” computing the plan
+    /// expired, what would be superseded. **Nothing is changed** ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â computing the plan
     /// writes no record and removes none.
     pub async fn plan(&self, scope: &str) -> Result<ConsolidationProposal> {
         let mut plan = ConsolidationPlan::default();
@@ -337,7 +350,7 @@ impl ConsolidationService {
 
         // The contradictions the pass found.
         for conflict in self.detect_conflicts(scope).await? {
-            plan.conflicts.push(conflict.id);
+            plan.conflicts.push(conflict);
         }
 
         let id = MemoryId::new().to_string();
@@ -420,6 +433,12 @@ impl ConsolidationService {
                 )
                 .await?;
             report.promoted += 1;
+            report.promotions.push(Promotion {
+                from: MemoryType::Episodic,
+                to: MemoryType::Semantic,
+                source_id: planned.episodes.first().cloned().unwrap_or_default(),
+                target_id: fact.id.clone(),
+            });
             for episode in &planned.episodes {
                 if self
                     .service
@@ -479,6 +498,12 @@ impl ConsolidationService {
                 .await?;
             report.promoted += 1;
             report.superseded += 1;
+            report.promotions.push(Promotion {
+                from: MemoryType::ShortTerm,
+                to: MemoryType::LongTerm,
+                source_id: old.id.clone(),
+                target_id: promoted.id.clone(),
+            });
         }
 
         // The expiries.
@@ -735,179 +760,6 @@ impl ConsolidationService {
 
     /// Distil strong episodes into facts.
     ///
-    /// Two or more episodes about the same subject become one semantic record whose
-    /// provenance lists the episodes it came from, plus a `derived_from` edge for each.
-    async fn promote_episodes(&self, scope: &str) -> Result<Vec<Promotion>> {
-        let filter = MemoryRecordFilter {
-            kind: Some(MemoryType::Episodic.as_str().to_string()),
-            scope: Some(scope.to_string()),
-            state: Some(MemoryState::Active.as_str().to_string()),
-            ..MemoryRecordFilter::default()
-        };
-        let episodes = self.service.store().list_memory_records(&filter, 500).await?;
-        let episodes: Vec<MemoryItem> = episodes
-            .into_iter()
-            .map(row_to_item)
-            .filter(|item| item.salience >= self.policy.episode_strength)
-            .collect();
-        if episodes.len() < 2 {
-            return Ok(Vec::new());
-        }
-
-        let mut groups: HashMap<String, Vec<&MemoryItem>> = HashMap::new();
-        for episode in &episodes {
-            groups
-                .entry(subject_of(episode))
-                .or_default()
-                .push(episode);
-        }
-
-        let mut promotions = Vec::new();
-        for (subject, members) in groups {
-            if members.len() < 2 {
-                continue;
-            }
-            // The distilled fact is the shortest statement in the group: the episode
-            // that says the most with the fewest words.
-            let Some(representative) = members
-                .iter()
-                .min_by_key(|member| member.content.len())
-                .copied()
-            else {
-                continue;
-            };
-            let mut provenance = Provenance::new();
-            for member in &members {
-                provenance.push(
-                    ProvenanceSource::new("episode")
-                        .with_reference(member.id.clone()),
-                );
-            }
-            let fact = self
-                .service
-                .write(
-                    crate::service::MemoryWrite {
-                        memory_type: Some(MemoryType::Semantic),
-                        scope: Some(scope.to_string()),
-                        content: representative.content.clone(),
-                        summary: Some(format!("{subject}: {}", representative.content)),
-                        source_kind: Some("consolidation".to_string()),
-                        confidence: Some(
-                            members
-                                .iter()
-                                .map(|member| member.confidence)
-                                .fold(0.0, f64::max),
-                        ),
-                        salience: Some(
-                            members
-                                .iter()
-                                .map(|member| member.salience)
-                                .fold(0.0, f64::max),
-                        ),
-                        importance: Some(0.6),
-                        provenance,
-                        ..crate::service::MemoryWrite::default()
-                    },
-                )
-                .await?;
-            for member in &members {
-                self.service
-                    .store()
-                    .insert_memory_relation(&MemoryRelationRow {
-                        id: MemoryId::new().to_string(),
-                        from_id: fact.id.clone(),
-                        to_id: member.id.clone(),
-                        relation: RelationKind::DerivedFrom.as_str().to_string(),
-                        weight: member.salience,
-                        metadata: "{}".to_string(),
-                        valid_from: None,
-                        valid_to: None,
-                        created_at: chrono::Utc::now().to_rfc3339(),
-                    })
-                    .await?;
-            }
-            promotions.push(Promotion {
-                from: MemoryType::Episodic,
-                to: MemoryType::Semantic,
-                source_id: members
-                    .first()
-                    .map(|member| member.id.clone())
-                    .unwrap_or_default(),
-                target_id: fact.id.clone(),
-            });
-        }
-        Ok(promotions)
-    }
-
-    /// Promote reinforced transient records into long-term memory.
-    async fn promote_transient(&self, scope: &str) -> Result<Vec<Promotion>> {
-        let mut promotions = Vec::new();
-        for transient in [MemoryType::ShortTerm, MemoryType::Working] {
-            let filter = MemoryRecordFilter {
-                kind: Some(transient.as_str().to_string()),
-                scope: Some(scope.to_string()),
-                state: Some(MemoryState::Active.as_str().to_string()),
-                ..MemoryRecordFilter::default()
-            };
-            let records = self.service.store().list_memory_records(&filter, 500).await?;
-            for record in records {
-                let item = row_to_item(record);
-                if item.salience < self.policy.promotion_salience {
-                    continue;
-                }
-                // A record that is used more than once has been reinforced.
-                if item.access_count < 1 {
-                    continue;
-                }
-                let promoted = self
-                    .service
-                    .write(
-                        crate::service::MemoryWrite {
-                            memory_type: Some(MemoryType::LongTerm),
-                            scope: Some(scope.to_string()),
-                            content: item.content.clone(),
-                            summary: item.summary.clone(),
-                            tags: item.tags.clone(),
-                            source_kind: Some("consolidation".to_string()),
-                            confidence: Some(item.confidence),
-                            salience: Some(item.salience),
-                            importance: Some(item.importance.max(0.6)),
-                            // A promoted record inherits the provenance of the record it
-                            // came from; if that record had none, the promotion itself
-                            // is the source.
-                            provenance: if item.provenance.is_empty() {
-                                Provenance::single(
-                                    ProvenanceSource::new("consolidation")
-                                        .with_reference(item.id.clone()),
-                                )
-                            } else {
-                                item.provenance.clone()
-                            },
-                            ..crate::service::MemoryWrite::default()
-                        },
-                    )
-                    .await?;
-                self.service
-                    .store()
-                    .supersede_memory_record(&item.id, &promoted.id)
-                    .await?;
-                promotions.push(Promotion {
-                    from: transient,
-                    to: MemoryType::LongTerm,
-                    source_id: item.id.clone(),
-                    target_id: promoted.id.clone(),
-                });
-            }
-        }
-        Ok(promotions)
-    }
-
-    /// Find the records that cannot both be true.
-    ///
-    /// The detection is deliberately conservative and explainable: two live records
-    /// about the same subject whose contents overlap less than the conflict threshold
-    /// are a contradiction candidate. Overlap is measured on the significant words of
-    /// the two records, and a negation in one of them raises the conflict.
     pub async fn detect_conflicts(&self, scope: &str) -> Result<Vec<Conflict>> {
         self.detect_conflicts_with(scope, self.detector.as_deref())
             .await
@@ -920,6 +772,24 @@ impl ConsolidationService {
         detector: Option<&ModelConflictDetector>,
     ) -> Result<Vec<Conflict>> {
         let mut conflicts = Vec::new();
+        // The pairs that are already recorded as open conflicts. A pair that is
+        // already reported must not be reported again: the conflict table would
+        // fill with copies of the same disagreement, and resolving one copy would
+        // leave the others open.
+        let mut already: HashSet<(String, String)> = HashSet::new();
+        for row in self
+            .service
+            .store()
+            .list_memory_conflicts(scope, Some("open"), 1_000)
+            .await?
+        {
+            let pair = if row.record_a <= row.record_b {
+                (row.record_a.clone(), row.record_b.clone())
+            } else {
+                (row.record_b.clone(), row.record_a.clone())
+            };
+            already.insert(pair);
+        }
         for memory_type in [
             MemoryType::Semantic,
             MemoryType::Temporal,
@@ -947,6 +817,15 @@ impl ConsolidationService {
                         continue;
                     }
                     let negated = is_negated(&first.content) != is_negated(&second.content);
+                    let pair = if first.id <= second.id {
+                        (first.id.clone(), second.id.clone())
+                    } else {
+                        (second.id.clone(), first.id.clone())
+                    };
+                    if already.contains(&pair) {
+                        // The pair is already on the operator's desk.
+                        continue;
+                    }
                     let mut reason = if negated {
                         "same subject, opposite statements".to_string()
                     } else {
@@ -964,6 +843,7 @@ impl ConsolidationService {
                         }
                     }
                     let id = MemoryId::new().to_string();
+                    already.insert(pair);
                     self.service
                         .store()
                         .insert_memory_conflict(&MemoryConflictRow {
@@ -1028,40 +908,172 @@ impl ConsolidationService {
         Ok(resolved)
     }
 
-    /// Trim the oldest, least important records when a type exceeds its cap.
-    async fn enforce_type_limits(&self, scope: &str) -> Result<usize> {
-        if self.policy.max_items_per_type == 0 {
-            return Ok(0);
+}
+
+/// The significant words of a text, as a set.
+pub fn word_set(text: &str) -> std::collections::HashSet<String> {
+    significant_words(text).into_iter().collect()
+}
+
+/// Whether two statements conflict.
+///
+/// The test is *not* how much the two statements overlap Ã¢â‚¬â€ that cannot tell "the
+/// engine is sqlite" from "the engine is postgres", because they share half their
+/// words either way. The test is whether each side says something the other does
+/// not: the difference is in the specifics.
+///
+/// "The release pipeline runs on the windows runner" and "the release pipeline now
+/// runs on the linux runner" differ in *both* directions, so they conflict. "The
+/// project uses SQLite" and "the project uses SQLite for the state" differ in one
+/// direction only, so the second is an elaboration of the first.
+pub fn statements_conflict(first: &str, second: &str) -> bool {
+    let a = word_set(first);
+    let b = word_set(second);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let only_a = a.difference(&b).count();
+    let only_b = b.difference(&a).count();
+    only_a > 0 && only_b > 0
+}
+
+/// How much of the shorter statement appears in the longer one.
+///
+/// This is the *overlap coefficient*, not the Jaccard index. "Ship the release by
+/// friday" and "run the migration before the release deploy" share one word, which
+/// is a third of the shorter statement Ã¢â‚¬â€ enough to be about the same thing Ã¢â‚¬â€ but a
+/// sixth of the two together, which would read as unrelated.
+pub fn relevance(first: &str, second: &str) -> f64 {
+    let a = word_set(first);
+    let b = word_set(second);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let shared = a.intersection(&b).count() as f64;
+    shared / (a.len().min(b.len()) as f64)
+}
+
+/// A light stemmer.
+///
+/// English inflection is the difference between "the test passes" and "42 passed", and
+/// a word-overlap comparison that cannot see that will call two statements that say
+/// the same thing a contradiction. The stemmer is deliberately crude: it only removes
+/// the endings that matter for the words a report is made of.
+pub fn stem(word: &str) -> String {
+    for suffix in ["ing", "ed", "es", "s"] {
+        if word.len() > suffix.len() + 2 && word.ends_with(suffix) {
+            return word[..word.len() - suffix.len()].to_string();
         }
-        let mut trimmed = 0usize;
-        for memory_type in MemoryType::ALL {
-            let count = self
-                .service
-                .store()
-                .count_memory_records(memory_type.as_str(), scope)
-                .await?;
-            if count <= self.policy.max_items_per_type {
+    }
+    word.to_string()
+}
+
+/// The significant words of a text.
+pub fn significant_words(text: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
+        "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
+        "with", "not", "no", "do", "does", "did", "can", "could", "should", "would", "there",
+        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what",
+        "we", "you", "i", "he", "she", "our", "your",
+    ];
+    let mut seen = HashSet::new();
+    text.split(|character: char| !character.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|word| word.chars().count() >= 2)
+        .filter(|word| !STOP.contains(&word.as_str()))
+        .map(|word| stem(&word))
+        .filter(|word| word.chars().count() >= 2)
+        .filter(|word| seen.insert(word.clone()))
+        .collect()
+}
+
+/// The pairs of terms where one contradicts the other.
+///
+/// A claim and the evidence about it often differ only in one of these: the test
+/// *passes* against a run that *failed*. Detecting the polarity is what separates
+/// "the evidence supports this" from "the evidence says the opposite".
+pub const POLARITY_PAIRS: &[(&str, &str)] = &[
+    ("pass", "fail"),
+    ("succeed", "failure"),
+    ("work", "break"),
+    ("correct", "incorrect"),
+    ("true", "false"),
+    ("present", "absent"),
+    ("open", "closed"),
+    ("accept", "reject"),
+    ("allow", "deny"),
+    ("enable", "disable"),
+];
+
+/// Whether the text reports a failure that actually happened.
+///
+/// "0 failed" is not a failure, and "3 failed" is. The number in front of the word
+/// decides, because reading "0 failed" as a failure would make every successful test
+/// run look like a contradiction. A report that names the failure without a number
+/// is taken at face value.
+pub fn reports_failure(text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    for marker in ["failed", "failure", "failures", "failing"] {
+        let mut start = 0usize;
+        while let Some(index) = lowered[start..].find(marker) {
+            let at = start + index;
+            let before = lowered[..at].trim_end();
+            let last_word = before
+                .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or("");
+            if last_word.eq_ignore_ascii_case("no") {
+                // "no failures" is not a failure.
+                start = at + marker.len();
                 continue;
             }
-            let excess = count - self.policy.max_items_per_type;
-            let oldest = self
-                .service
-                .store()
-                .oldest_memory_records(memory_type.as_str(), scope, excess)
-                .await?;
-            for record in oldest {
-                self.service
-                    .store()
-                    .update_memory_record(
-                        &record.id,
-                        &phoenix_storage::MemoryRecordPatch::with_state("expired"),
-                    )
-                    .await?;
-                trimmed += 1;
+            let count = before
+                .rsplit(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or("");
+            if count.is_empty() || count != "0" {
+                return true;
             }
+            start = at + marker.len();
         }
-        Ok(trimmed)
     }
+    false
+}
+
+/// Whether the text contains a term from one side of a polarity pair.
+///
+/// The term is matched as a prefix, so "passed", "passes" and "passing" all count as
+/// "pass", and "failure" counts as "fail".
+pub fn contains_term(words: &HashSet<String>, term: &str) -> bool {
+    words.iter().any(|word| word.starts_with(term))
+}
+
+/// The polarity of a statement, when it has one.
+///
+/// `Some(true)` means the statement is on the positive side of some pair, `Some(false)`
+/// the negative side, and `None` means the statement either says nothing about any pair
+/// or mentions both sides Ã¢â‚¬â€ in which case no conclusion is drawn from it.
+pub fn polarity(words: &HashSet<String>) -> Option<bool> {
+    let mut verdict: Option<bool> = None;
+    for (positive, negative) in POLARITY_PAIRS {
+        let has_positive = contains_term(words, positive);
+        let has_negative = contains_term(words, negative);
+        match (has_positive, has_negative) {
+            (true, false) => {
+                if verdict.is_none() {
+                    verdict = Some(true);
+                }
+            }
+            (false, true) => {
+                if verdict.is_none() {
+                    verdict = Some(false);
+                }
+            }
+            _ => {}
+        }
+    }
+    verdict
 }
 
 /// The subject of a record: its key when it has one, otherwise its leading words.
@@ -1081,23 +1093,6 @@ pub fn leading_terms(text: &str, count: usize) -> String {
         .take(count)
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// The significant words of a text, lower-cased and de-duplicated.
-pub fn significant_words(text: &str) -> Vec<String> {
-    const STOP: &[&str] = &[
-        "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
-        "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
-        "with", "not", "no", "do", "does", "did", "can", "could", "should", "would", "there",
-        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what",
-    ];
-    let mut seen = HashSet::new();
-    text.split(|character: char| !character.is_alphanumeric())
-        .map(str::to_lowercase)
-        .filter(|word| word.chars().count() >= 2)
-        .filter(|word| !STOP.contains(&word.as_str()))
-        .filter(|word| seen.insert(word.clone()))
-        .collect()
 }
 
 /// The Jaccard similarity of the significant words of two texts.

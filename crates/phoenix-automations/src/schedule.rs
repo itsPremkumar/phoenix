@@ -24,7 +24,9 @@ pub const MAX_INTERVAL_SECONDS: i64 = 365 * 24 * 60 * 60;
 pub enum ScheduleError {
     #[error("a one-shot schedule needs a timestamp in the future")]
     OneShotInThePast,
-    #[error("an interval schedule must be at least 1 second and at most {MAX_INTERVAL_SECONDS} seconds")]
+    #[error(
+        "an interval schedule must be at least 1 second and at most {MAX_INTERVAL_SECONDS} seconds"
+    )]
     IntervalOutOfRange,
     #[error("an interval schedule needs an anchor")]
     MissingAnchor,
@@ -131,7 +133,10 @@ impl Schedule {
             } => format!("every {every_seconds}s from {anchor}"),
             Schedule::Cron { expr, .. } => match self.stagger_window() {
                 Some(window) if !window.is_zero() => {
-                    format!("cron {expr} (UTC, staggered up to {}s)", window.num_seconds())
+                    format!(
+                        "cron {expr} (UTC, staggered up to {}s)",
+                        window.num_seconds()
+                    )
                 }
                 _ => format!("cron {expr} (UTC)"),
             },
@@ -203,11 +208,13 @@ impl Schedule {
 fn parse_instant(value: &str) -> Result<DateTime<Utc>, ScheduleError> {
     DateTime::parse_from_rfc3339(value.trim())
         .map(|value| value.with_timezone(&Utc))
-        .map_err(|_| ScheduleError::Cron(CronError::InvalidValue {
-            field: "timestamp",
-            value: value.to_string(),
-            reason: "expected an RFC 3339 timestamp".into(),
-        }))
+        .map_err(|_| {
+            ScheduleError::Cron(CronError::InvalidValue {
+                field: "timestamp",
+                value: value.to_string(),
+                reason: "expected an RFC 3339 timestamp".into(),
+            })
+        })
 }
 
 #[cfg(test)]
@@ -215,7 +222,9 @@ mod tests {
     use super::*;
 
     fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     #[test]
@@ -233,10 +242,7 @@ mod tests {
 
     #[test]
     fn an_interval_schedule_is_measured_from_its_anchor() {
-        let schedule = Schedule::every(
-            Duration::minutes(30),
-            at("2026-03-01T00:00:00Z"),
-        );
+        let schedule = Schedule::every(Duration::minutes(30), at("2026-03-01T00:00:00Z"));
         assert_eq!(
             schedule.next_after(at("2026-03-01T00:00:00Z")).unwrap(),
             Some(at("2026-03-01T00:30:00Z"))

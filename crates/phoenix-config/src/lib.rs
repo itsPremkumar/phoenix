@@ -543,6 +543,20 @@ pub struct HarnessSettings {
     pub base_harness_dir: String,
     /// The task file the tasks are read from. A JSON list of task ids.
     pub tasks_file: String,
+    /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+    pub substrate: String,
+    /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+    pub channel: String,
+    /// The OpenCode checkout, when the OpenCode substrate or channel is used.
+    pub opencode_dir: String,
+    /// The bun binary, when the OpenCode substrate or channel is used.
+    pub bun_path: String,
+    /// The Claude CLI binary, when the `claude_cli` channel is used.
+    pub claude_path: String,
+    /// The codex CLI binary, when the Codex substrate is used.
+    pub codex_path: String,
+    /// The Codex home directory. The custom provider comes from here.
+    pub codex_home: String,
     /// The largest number of steps one improving session may take.
     pub max_steps: usize,
     /// The wall-clock budget of one improving session, in seconds.
@@ -572,6 +586,27 @@ fn default_harness_base_harness_dir() -> String {
 fn default_harness_tasks_file() -> String {
     "harness/tasks.json".to_string()
 }
+fn default_harness_substrate() -> String {
+    "phoenix".to_string()
+}
+fn default_harness_channel() -> String {
+    "phoenix".to_string()
+}
+fn default_harness_opencode_dir() -> String {
+    "vendor/opencode".to_string()
+}
+fn default_harness_bun_path() -> String {
+    "bun".to_string()
+}
+fn default_harness_claude_path() -> String {
+    "claude".to_string()
+}
+fn default_harness_codex_path() -> String {
+    "codex".to_string()
+}
+fn default_harness_codex_home() -> String {
+    ".codex".to_string()
+}
 fn default_harness_max_steps() -> usize {
     24
 }
@@ -599,6 +634,13 @@ impl Default for HarnessSettings {
             library_dir: default_harness_library_dir(),
             base_harness_dir: default_harness_base_harness_dir(),
             tasks_file: default_harness_tasks_file(),
+            substrate: default_harness_substrate(),
+            channel: default_harness_channel(),
+            opencode_dir: default_harness_opencode_dir(),
+            bun_path: default_harness_bun_path(),
+            claude_path: default_harness_claude_path(),
+            codex_path: default_harness_codex_path(),
+            codex_home: default_harness_codex_home(),
             max_steps: default_harness_max_steps(),
             session_timeout_secs: default_harness_session_timeout(),
             always_on_max: default_harness_always_on_max(),
@@ -643,6 +685,30 @@ impl HarnessSettings {
             errors.push(ValidationError {
                 path: "harness.max_tasks".to_string(),
                 message: "max_tasks must be at least 1 when it is set".to_string(),
+            });
+        }
+        if !matches!(
+            self.substrate.as_str(),
+            "phoenix" | "oc" | "cx" | "opencode" | "codex"
+        ) {
+            errors.push(ValidationError {
+                path: "harness.substrate".to_string(),
+                message: format!(
+                    "unknown substrate {:?}; expected phoenix | oc (OpenCode) | cx (Codex)",
+                    self.substrate
+                ),
+            });
+        }
+        if !matches!(
+            self.channel.as_str(),
+            "phoenix" | "claude_cli" | "opencode"
+        ) {
+            errors.push(ValidationError {
+                path: "harness.channel".to_string(),
+                message: format!(
+                    "unknown channel {:?}; expected phoenix | claude_cli | opencode",
+                    self.channel
+                ),
             });
         }
         errors
@@ -2141,6 +2207,9 @@ pub struct AgentConfig {
     /// The project context file settings.
     #[serde(default)]
     pub context_files: ContextFilesConfig,
+    /// The context window archive.
+    #[serde(default)]
+    pub context_archive: ContextArchiveConfig,
 }
 
 /// The scheduler settings.
@@ -2210,6 +2279,51 @@ impl Default for ContextFilesConfig {
     }
 }
 
+/// The context window archive.
+///
+/// Compaction shortens a conversation so the model can keep working in a window that
+/// fits. The archive keeps what compaction throws away: the complete set of messages the
+/// model was holding when the window filled up, the request that opened it, and the
+/// account of the work it did. A task that spans ten windows can read the first one back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextArchiveConfig {
+    /// Whether the full context window is archived when the conversation is compacted.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How many new messages must accumulate before the next window is archived.
+    ///
+    /// A window is a *checkpoint*, not a turn. Without this the archive would hold one
+    /// near-identical window per turn, and the sequence would say nothing.
+    #[serde(default = "default_context_archive_window_span")]
+    pub window_span: usize,
+    /// How many archived windows a thread keeps. The oldest are dropped.
+    #[serde(default = "default_context_archive_max_windows")]
+    pub max_windows: usize,
+    /// How many of the newest windows the carried lineage names.
+    ///
+    /// The lineage is the model's own record of the windows that came before, so it is
+    /// what lets a continuing task know what it has already done.
+    #[serde(default = "default_context_archive_lineage_windows")]
+    pub lineage_windows: usize,
+    /// Whether the model may read the archive back through the `context_history`,
+    /// `context_window_read` and `context_history_search` tools.
+    #[serde(default = "default_true")]
+    pub retrieve_enabled: bool,
+}
+
+impl Default for ContextArchiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            window_span: default_context_archive_window_span(),
+            max_windows: default_context_archive_max_windows(),
+            lineage_windows: default_context_archive_lineage_windows(),
+            retrieve_enabled: true,
+        }
+    }
+}
+
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
@@ -2231,6 +2345,7 @@ impl Default for AgentConfig {
             personality: None,
             personalities: BTreeMap::new(),
             context_files: ContextFilesConfig::default(),
+            context_archive: ContextArchiveConfig::default(),
         }
     }
 }
@@ -2409,6 +2524,32 @@ pub struct SecurityConfig {
     pub max_auto_risk: String,
     #[serde(default)]
     pub denied_tools: Vec<String>,
+    /// The per-origin gate matrix.
+    ///
+    /// A capability that is not listed is **forbidden at every origin**. That is the
+    /// point: the cost of forgetting to classify a capability is a refusal, not a hole.
+    /// The gate is off by default, because turning it on refuses every capability that
+    /// has not yet been classified.
+    #[serde(default)]
+    pub gate: GateConfig,
+}
+
+/// The per-origin gate matrix, as configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GateConfig {
+    /// Whether the gate is active.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The requirement for each capability, keyed by capability and then by origin.
+    ///
+    /// ```toml
+    /// [security.gate.capabilities.memory_read]
+    /// loop_run = "ungated"
+    /// product = "ungated"
+    /// automation = "ask"
+    /// ```
+    #[serde(default)]
+    pub capabilities: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for SecurityConfig {
@@ -2436,6 +2577,7 @@ impl Default for SecurityConfig {
             denied_tools: Vec::new(),
             syntax_guard: default_syntax_guard(),
             plan_lint: default_plan_lint(),
+            gate: GateConfig::default(),
         }
     }
 }
@@ -2527,6 +2669,11 @@ pub struct OrchestratorConfig {
     /// keep signalling that it is alive after the progress budget is spent.
     #[serde(default = "default_heartbeat_seconds")]
     pub heartbeat_seconds: u64,
+    /// Run each delegated child in its own detached git worktree. The child's filesystem tools
+    /// are re-rooted there, so its edits cannot race the parent. The worktree is kept for the
+    /// parent to inspect or merge. Off by default; the workspace must be a git repository.
+    #[serde(default)]
+    pub delegation_worktree: bool,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
@@ -2568,6 +2715,7 @@ impl Default for OrchestratorConfig {
             subagent_model: None,
             subagent_provider: None,
             heartbeat_seconds: default_heartbeat_seconds(),
+            delegation_worktree: false,
             collaboration: default_collaboration_mode(),
             guardian: false,
             tui: TuiConfig::default(),
@@ -2700,6 +2848,18 @@ fn default_micro_compaction_min_bytes() -> usize {
     1_024
 }
 
+fn default_context_archive_window_span() -> usize {
+    40
+}
+
+fn default_context_archive_max_windows() -> usize {
+    64
+}
+
+fn default_context_archive_lineage_windows() -> usize {
+    20
+}
+
 fn default_code_timeout_ms() -> u64 {
     30_000
 }
@@ -2754,6 +2914,35 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_context_archive_section_parses_and_defaults_to_the_same_values() {
+        let raw = r#"
+            [agent.context_archive]
+            window_span = 10
+            max_windows = 5
+            lineage_windows = 3
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let archive = &config.agent.context_archive;
+        assert_eq!(archive.window_span, 10);
+        assert_eq!(archive.max_windows, 5);
+        assert_eq!(archive.lineage_windows, 3);
+        // The settings the file did not name keep their defaults.
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+    }
+
+    #[test]
+    fn the_context_archive_defaults_are_bounded() {
+        let archive = Config::default().agent.context_archive;
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+        assert!(archive.window_span > 0);
+        assert!(archive.max_windows > 0);
+        // The lineage cannot name more windows than the archive keeps.
+        assert!(archive.lineage_windows <= archive.max_windows);
+    }
 
     #[test]
     fn the_evolution_section_uses_the_same_defaults_as_a_missing_section() {
@@ -3000,6 +3189,7 @@ api_token = "a-long-test-token-value"
         assert_eq!(defaults.orchestrator.max_concurrency, 4);
         assert!(!defaults.orchestrator.enable_subagents);
         assert_eq!(defaults.orchestrator.max_delegation_depth, 2);
+        assert!(!defaults.orchestrator.delegation_worktree);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
         assert!(invalid

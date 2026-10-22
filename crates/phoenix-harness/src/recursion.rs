@@ -383,22 +383,26 @@ async fn roll_many(
     if items.is_empty() {
         return out;
     }
-    let mut set = JoinSet::new();
-    for (label, tree) in items {
-        let adapter = adapter.clone();
-        let task_id = task_id.clone();
-        let run_id_of = run_id_of.clone();
-        let work_dir = work_dir.clone();
-        set.spawn(async move { roll(adapter, task_id, label, Some(tree), run_id_of, work_dir).await });
-    }
-    let mut results: Vec<RunView> = Vec::new();
-    while let Some(joined) = set.join_next().await {
-        if let Ok(view) = joined {
-            results.push(view);
+    // The rollouts go in chunks of `width`, so a wide mode does not open every session at
+    // once. The order of the results is the caller's order, whatever order they finish in.
+    for chunk in items.chunks(width.max(1)) {
+        let mut set = JoinSet::new();
+        for (label, tree) in chunk {
+            let adapter = adapter.clone();
+            let task_id = task_id.clone();
+            let run_id_of = run_id_of.clone();
+            let work_dir = work_dir.clone();
+            let label = label.clone();
+            let tree = tree.clone();
+            set.spawn(async move {
+                roll(adapter, task_id, label, Some(tree), run_id_of, work_dir).await
+            });
         }
-    }
-    for view in results {
-        out.insert(view.label.clone(), view);
+        while let Some(joined) = set.join_next().await {
+            if let Ok(view) = joined {
+                out.insert(view.label.clone(), view);
+            }
+        }
     }
     out
 }

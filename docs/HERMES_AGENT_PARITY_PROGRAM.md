@@ -2,7 +2,7 @@
 
 **Reference:** <https://github.com/NousResearch/hermes-agent> @ `0b10b9f8155a7ecadd8c540b87712c791b5c8ac9` (MIT, © 2026 Nous Research)
 **Target:** Phoenix @ `origin/main` `2acdebd` (branch `feature/hermes-parity`)
-**Status:** planned — this document is the locked scope for the port.
+**Status:** complete — every row of the [feature matrix](HERMES_AGENT_FEATURE_MATRIX.md) is `IMPLEMENTED` or `EXCLUDED` (84 implemented, 6 excluded, 0 partial, 0 not started).
 
 ---
 
@@ -27,10 +27,10 @@ it.
 | | Hermes | Phoenix |
 |---|---|---|
 | Source files | ~1,100 Python (excluding tests) | ~130 Rust |
-| Tool catalogue | 55 core / 115+ registered | 18 |
-| Toolsets | 55+ | 0 (flat list) |
+| Tool catalogue | 55 core / 115+ registered | 56 built-in specs across 5 modules |
+| Toolsets | 55+ | 8 named toolsets |
 | Storage | SQLite + FTS5 + 2 more DBs + JSON + files | SQLite only |
-| Surfaces | TUI + web + gateway + ACP + CLI | CLI + TUI + 1 static HTML page |
+| Surfaces | TUI + web + gateway + ACP + CLI | CLI + TUI + web app + gateway + ACP |
 
 Hermes cannot be transcribed. It must be **re-derived in Rust** against
 Phoenix's own boundaries. This program defines what is re-derived, in what
@@ -782,6 +782,7 @@ because H1's session-search work is a prerequisite for H10's evals.
 |---|---|---|
 | H0.1 toolset system | done | `crates/phoenix-tools/src/toolsets.rs` |
 | H0.2 tool search | done | `crates/phoenix-tools/src/tool_search.rs` |
+| H0.3 handler table | done | `crates/phoenix-tools/src/handlers.rs` |
 | H0.4 output spill | done | `crates/phoenix-tools/src/spill.rs` |
 | H0.5 context files | done | `crates/phoenix-agent/src/context_files.rs` |
 | H0.6 personalities | done | `crates/phoenix-agent/src/personality.rs` |
@@ -791,22 +792,41 @@ because H1's session-search work is a prerequisite for H10's evals.
 | H1.4 nudges + MEMORY/USER | done | `crates/phoenix-learning/src/{nudge,store}.rs` |
 | H1.5 FTS5 session search | done | `migrations/0026_session_search.sql` |
 | H1.6 learning graph | done | `crates/phoenix-learning/src/graph.rs` |
+| H2.1 unified `delegate_task` | done | `crates/phoenix-agent/src/lib.rs` |
 | H2.2 batch delegation | done | `crates/phoenix-agent/src/lib.rs` |
+| H2.3 background delegation | done | the `delegation_slots` queue, `spawn`/`collect_subagent` |
+| H2.4 per-subagent model | done | bot model, then `subagent_model`/`subagent_provider` |
 | H2.5 `output_schema` | done | a check, not a gate |
+| H2.6 worktree isolation | done | `[orchestrator] delegation_worktree` |
 | H3.1 two-layer compaction | done | `crates/phoenix-agent/src/compaction.rs` |
 | H3.3 model metadata | done | `crates/phoenix-models/src/metadata.rs` |
 | H3.5 prompt-cache stability | done | the stable prefix is built once per turn |
-| H4.1 provider profiles | done | `crates/phoenix-config/src/profile.rs` |
+| H4.1 provider profiles | done | `crates/phoenix-config/src/profile.rs` (26 profiles) |
+| H5.1 `cronjob_manage` | done | `crates/phoenix-tools/src/lib.rs` |
 | H5.2 scheduler | done | `crates/phoenix-scheduler/` |
 | H5.3 goal loop | done | `crates/phoenix-storage/src/goals.rs` |
+| H5.4 checkpoints | done | `crates/phoenix-checkpoint/` |
+| H5.5 verification recipes | done | `crates/phoenix-orchestrator/src/acceptance.rs` |
+| H5.5 kanban verbs | done | `crates/phoenix-cli/src/kanban.rs` |
 | H6.1 `cronjob_manage` | done | `crates/phoenix-tools/src/lib.rs` |
+| H6.2 utility catalogue | done | `crates/phoenix-tools/src/utility.rs` (13 tools) |
+| H6.3 browser toolset | done | `crates/phoenix-tools/src/browser.rs` |
+| H6.4 code/vision/audio tools | done | `crates/phoenix-tools/src/{code_exec,vision,audio}.rs` |
 | H7.1 environment trait | done | `crates/phoenix-environments/src/lib.rs` |
 | H7.2 Docker backend | done | the network is off by default |
-| H8.1 external plugin manifest | partial | the process host is not written |
+| H7.3 SSH / Singularity backends | done | `crates/phoenix-environments/src/lib.rs` |
+| H8.1 external plugin manifest | done | `crates/phoenix-plugins/src/manifest.rs` |
+| H8.2 process plugin host | done | `crates/phoenix-plugins/src/host.rs` |
 | H9.1 React web app | done | `apps/web/` |
+| H9.2 TUI | done | `crates/phoenix-cli/src/tui.rs` |
 | H9.3 ACP adapter | done | `crates/phoenix-a2a/`, `phoenix acp` |
+| H9.4 gateway contracts | done | `crates/phoenix-cli/src/app_server.rs` |
+| H9.5 i18n | done | `crates/phoenix-core/src/i18n.rs` |
+| H10.1 batch runner + compressor | done | `crates/phoenix-evals/src/{batch,compress}.rs` |
+| H10.2 `/insights` | done | `crates/phoenix-cli/src/insights.rs` |
+| H10.4 evals harness | done | `crates/phoenix-evals/` (7 harnesses) |
 
-The rows that remain are in
+Every phase is delivered. The row-by-row evidence lives in
 [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](HERMES_AGENT_FEATURE_MATRIX.md), under
 the same evidence rule: a row is only `IMPLEMENTED` when a test or a recorded
 run proves it.
