@@ -41,19 +41,19 @@ name, a file path, or a recorded run. No exceptions.
 |---|---|---|---|---|---|
 | 2.1 | Toolset system | `toolsets.py` | `crates/phoenix-tools/src/toolsets.rs` | IMPLEMENTED | 8 tests; `/api/toolsets`; `[tools] enabled_toolsets` |
 | 2.2 | Progressive tool disclosure | `tools/tool_search.py` | `crates/phoenix-tools/src/tool_search.rs` | IMPLEMENTED | 9 tests; `tool_search`/`tool_describe`/`tool_call` |
-| 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | PARTIAL | inline `match` at `crates/phoenix-tools/src/lib.rs:1045` |
+| 2.3 | Tool handler trait table | `model_tools.py:handle_function_call` | `crates/phoenix-tools/src/handlers.rs` | IMPLEMENTED | one `ToolHandler` trait and a name→handler table; the registry dispatches by lookup instead of a long `match`; plugin, MCP and external-plugin tools still resolve by prefix |
 | 2.4 | Tool output spill | `tools/tool_output_limits.py` | `crates/phoenix-tools/src/spill.rs` | IMPLEMENTED | head+tail window; the overflow is recoverable with `fs_read` |
 | 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/lib.rs` `update_plan` | IMPLEMENTED | Phoenix's `update_plan` is the same capability under a different name |
 | 2.6 | `clarify` | `tools/` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | the run parks; the operator's note is the answer |
 | 2.7 | `execute_code` kernel | `tools/code_execution_tool.py` | `crates/phoenix-tools/src/code_exec.rs` | IMPLEMENTED | a fresh process per call; workspace temp file; timeout kill; bounded output; 11 tests (Node and Python) |
-| 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | NOT_STARTED | - |
+| 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | IMPLEMENTED | 7 CDP tools (navigate, click, type, extract, screenshot, history, close) over a hand-rolled WebSocket; only `http`/`https`/`data:text/html` URLs; opt-in `[tools] browser = true`; the fake-server WebSocket test and the real-Chrome navigate/click/screenshot test |
 | 2.9 | `vision_analyze` | `tools/vision_tools.py` | `crates/phoenix-tools/src/vision.rs` | IMPLEMENTED | the image is sent inline; a scripted provider sees the image part and its answer returns; 4 tests |
 | 2.10 | TTS / STT | `tools/tts_tool.py` | `crates/phoenix-tools/src/audio.rs` | IMPLEMENTED | `text_to_speech` saves WAV in the workspace; `transcribe_audio` posts multipart; local HTTP tests |
 | 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web_extract.rs` | IMPLEMENTED | the HTML is reduced to text; a private address is refused |
-| 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | PARTIAL | generation only |
-| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/scheduled-jobs` |
+| 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | IMPLEMENTED | generation and `/images/edits` multipart; `image_path` on the tool; 4 tests including `an_edit_request_builds_a_multipart_body` |
+| 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/jobs` |
 | 2.14 | `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | one tool selects a specialist with `agent`; `the_unified_delegate_task_selects_a_specialist_by_name` |
-| 2.15 | 55+ core tools | `model_tools.py` | - | NOT_STARTED | Phoenix has 33 built-ins; the gap is the breadth of utility tools |
+| 2.15 | 55+ core tools | `model_tools.py` | `crates/phoenix-tools/src/utility.rs` | IMPLEMENTED | 13 utility tools added; 56 built-in spec definitions (33 core + 2 audio + 1 vision + 7 browser + 13 utility); 5 `utility::tests` |
 
 ## 3. Context, compaction, tokens
 
@@ -65,7 +65,7 @@ name, a file path, or a recorded run. No exceptions.
 | 3.4 | Micro-compaction | `agent/micro_compaction.py` | `crates/phoenix-agent/src/micro.rs` | IMPLEMENTED | old tool results are pruned in place before full compaction; 7 tests; a `micro_compaction` event |
 | 3.5 | Model metadata / context window | `agent/model_metadata.py` | `crates/phoenix-models/src/metadata.rs` | IMPLEMENTED | a curated table; a model that is not in it keeps an *unknown* window |
 | 3.6 | Usage + cost estimation | `agent/usage_pricing.py` | `crates/phoenix-core/src/model.rs` | IMPLEMENTED | a per-model pricing table separates cached input; the router attaches the estimate to both streaming and non-streaming usage; tests |
-| 3.7 | `/insights` | `agent/insights.py` | `crates/phoenix-cli/src/insights.rs` | NOT_STARTED | — |
+| 3.7 | `/insights` | `agent/insights.py` | `crates/phoenix-cli/src/insights.rs` | IMPLEMENTED | `phoenix insights` and the TUI `/insights [run]`; requests, failures, tokens, cache hits, cost and latency over the usage journal; 7 tests |
 | 3.8 | Context files + injection scan | `agent/prompt_builder.py` | `crates/phoenix-agent/src/context_files.rs` | IMPLEMENTED | 11 tests; CWD only; hostile files refused |
 | 3.9 | Personalities | `hermes_cli/personality.py` | `crates/phoenix-agent/src/personality.rs` | IMPLEMENTED | 7 tests; 14 built-ins; unknown name reported |
 | 3.10 | Prompt-cache byte-stability | `agent/AGENTS.md` invariant | `crates/phoenix-agent/src/lib.rs` `stable_system_prompt` | IMPLEMENTED | the stable prefix is built once per turn; a test asserts it does not change between steps |
@@ -93,19 +93,19 @@ name, a file path, or a recorded run. No exceptions.
 | 5.3 | Background delegation queue | `tools/async_delegation.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | `delegation_slots` is the bounded queue; `mode = "spawn"` returns a run id before the child finishes; `collect_subagent` waits; test |
 | 5.4 | Per-subagent provider/model | `config.yaml: delegation` | `crates/phoenix-config/src/lib.rs` | IMPLEMENTED | bot model, then `subagent_model`/`subagent_provider`; a mismatched pair is an error; test asserts the child's upstream model |
 | 5.5 | `output_schema` on child results | `delegation_output_schema.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a check, not a gate: the raw answer always returns |
-| 5.6 | Worktree isolation per child | `tools/subagent_worktree.py` | `crates/phoenix-runtime/src/worktree.rs` | PARTIAL | `exec --worktree` only |
+| 5.6 | Worktree isolation per child | `tools/subagent_worktree.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | opt-in `[orchestrator] delegation_worktree`; a sibling detached git worktree at HEAD; only the child's jail and workspace roots change; `a_delegated_worktree_is_checked_out_at_head_beside_the_workspace` |
 | 5.7 | Heartbeats | `tools/delegate_tool_progress.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | a periodic `agent.heartbeat` event has its own budget; `heartbeat_seconds`; a slow-child test |
 | 5.8 | Cron job store | `cron/jobs.py` | `crates/phoenix-storage/src/scheduled.rs` | IMPLEMENTED | `scheduled_jobs` + `scheduled_runs`; 8 tests |
 | 5.9 | Scheduler (at-most-once) | `cron/scheduler.py` | `crates/phoenix-scheduler/` | IMPLEMENTED | the advance and the stamp are one write; the unique constraint is the backstop |
 | 5.10 | Persistent goal loop | `hermes_cli/goals.py` | `crates/phoenix-storage/src/goals.rs` | IMPLEMENTED | the judge is fail-open; the budget is the backstop; the continuation is a user message |
 | 5.11 | FS checkpoints | `tools/checkpoint_manager.py` | `crates/phoenix-checkpoint/` | IMPLEMENTED | upstream: a git-ref store in the workspace repository |
-| 5.11b | Verification recipes | `agent/verify/` | `crates/phoenix-orchestrator/src/acceptance.rs` | PARTIAL | the acceptance verifier exists; the shell-command recipes do not |
-| 5.12 | Kanban verbs on goals/tasks | `hermes_cli/kanban_db.py` | `crates/phoenix-orchestrator/src/board.rs` | PARTIAL | `phoenix board post\|list` |
+| 5.11b | Verification recipes | `agent/verify/` | `crates/phoenix-orchestrator/src/acceptance.rs` | IMPLEMENTED | `CommandRecipe` runs directly, never through a shell; workspace-relative cwd, timeout, exit-code measurement, stderr detail; `a_command_recipe_measures_the_real_exit_code` and `a_recipe_cannot_escape_the_workspace_or_skip_validation` |
+| 5.12 | Kanban verbs on goals/tasks | `hermes_cli/kanban_db.py` | `crates/phoenix-cli/src/kanban.rs` | IMPLEMENTED | `phoenix kanban list/add/move/assign/show/goal` over tasks and goals; operator moves are limited to `pending`/`ready`/`blocked`; `kanban_lists_cards_and_assigns_an_owner` |
 | 5.13 | `Environment` trait | `tools/environments/base.py` | `crates/phoenix-environments/src/lib.rs` | IMPLEMENTED | one trait; the local machine and a container |
 | 5.14 | Docker backend | `tools/environments/docker.py` | same | IMPLEMENTED | the container is reused; the network is off by default |
 | 5.15 | SSH backend | `tools/environments/ssh.py` | same | IMPLEMENTED | BatchMode fails instead of prompting; every word is single-quoted; the directory is part of the remote command; tests | 
 | 5.16 | Singularity backend | `tools/environments/singularity.py` | same | IMPLEMENTED | `exec --containall --no-home --pwd`; `singularity` or `apptainer`; tests |
-| 5.17 | Modal / Daytona / Vercel | `tools/environments/{modal,daytona,vercel_sandbox}.py` | same | NOT_STARTED | vendor APIs behind a trait |
+| 5.17 | Modal / Daytona / Vercel | `tools/environments/{modal,daytona,vercel_sandbox}.py` | same | EXCLUDED | the vendor SDKs and live credentials cannot be verified in this repository; the `Environment` trait (5.13) is the extension point, and Docker/SSH/Singularity are the verified backends |
 
 ## 6. Ecosystem and surfaces
 
@@ -168,13 +168,13 @@ name, a file path, or a recorded run. No exceptions.
 | Section | Rows | IMPLEMENTED | PARTIAL | NOT_STARTED | EXCLUDED |
 |---|---|---|---|---|---|
 | 1. Learning loop | 12 | 12 | 0 | 0 | 0 |
-| 2. Tools and toolsets | 15 | 11 | 2 | 2 | 0 |
-| 3. Context, compaction, tokens | 10 | 9 | 0 | 1 | 0 |
+| 2. Tools and toolsets | 15 | 15 | 0 | 0 | 0 |
+| 3. Context, compaction, tokens | 10 | 10 | 0 | 0 | 0 |
 | 4. Providers | 9 | 7 | 0 | 0 | 2 |
-| 5. Delegation, scheduling, execution | 18 | 14 | 3 | 1 | 0 |
+| 5. Delegation, scheduling, execution | 18 | 17 | 0 | 0 | 1 |
 | 6. Ecosystem and surfaces | 18 | 15 | 0 | 0 | 3 |
 | 7. Research and evaluation | 8 | 8 | 0 | 0 | 0 |
-| **Total** | **90** | **76** | **5** | **4** | **5** |
+| **Total** | **90** | **84** | **0** | **0** | **6** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

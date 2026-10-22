@@ -1510,6 +1510,389 @@ async fn the_dreaming_pass_links_related_records_without_removing_anything() {
     assert_eq!(report.linked, 0);
 }
 
+// ---- the epistemic layer ------------------------------------------------------
+
+#[tokio::test]
+async fn a_belief_is_recorded_and_read_back() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    let belief = epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the project stores its state in SQLite".into(),
+            subject: Some("storage.engine".into()),
+            confidence: Some(0.8),
+            evidence: vec!["mem_1".into()],
+            reason: Some("read the migration script".into()),
+            agent_id: Some("agent-a".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(belief.confidence, 0.8);
+    assert_eq!(belief.status, crate::epistemic::BeliefStatus::Held);
+    assert_eq!(belief.evidence, vec!["mem_1".to_string()]);
+
+    let beliefs = epistemic.beliefs("workspace").await.unwrap();
+    assert_eq!(beliefs.len(), 1);
+    assert_eq!(beliefs[0].proposition, "the project stores its state in SQLite");
+}
+
+#[tokio::test]
+async fn a_second_belief_about_the_same_subject_revises_the_first() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    let first = epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the build is fast".into(),
+            subject: Some("build.speed".into()),
+            confidence: Some(0.4),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let second = epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the build is fast".into(),
+            subject: Some("build.speed".into()),
+            confidence: Some(0.8),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // The same subject is revised, not duplicated.
+    assert_eq!(first.id, second.id);
+    let beliefs = epistemic.beliefs("workspace").await.unwrap();
+    assert_eq!(beliefs.len(), 1);
+    // The confidence moves towards the new evidence.
+    assert!(second.confidence > first.confidence);
+    assert!(second.confidence <= 1.0);
+}
+
+#[tokio::test]
+async fn an_observation_that_contradicts_a_belief_contests_it() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the release pipeline runs on the windows runner".into(),
+            subject: Some("release.runner".into()),
+            confidence: Some(0.9),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // An observation about a different subject contradicts it.
+    let revisions = epistemic
+        .evaluate(
+            "workspace",
+            "the release pipeline now runs on the linux runner",
+            Some("mem_9"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert!(revisions[0].contested);
+    assert!(revisions[0].confidence < revisions[0].previous_confidence);
+    let beliefs = epistemic.beliefs("workspace").await.unwrap();
+    assert_eq!(beliefs[0].status, crate::epistemic::BeliefStatus::Contested);
+    // The belief is contested, not deleted: what the agent used to think survives.
+    assert!(beliefs[0].contra_evidence.contains(&"mem_9".to_string()));
+}
+
+#[tokio::test]
+async fn an_observation_that_agrees_raises_the_confidence() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the project stores its state in SQLite".into(),
+            subject: Some("storage.engine".into()),
+            confidence: Some(0.5),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let revisions = epistemic
+        .evaluate("workspace", "the project stores its state in SQLite", Some("mem_2"))
+        .await
+        .unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert!(!revisions[0].contested);
+    assert!(revisions[0].confidence > revisions[0].previous_confidence);
+}
+
+#[tokio::test]
+async fn a_withdrawn_belief_is_marked_rather_than_deleted() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    let belief = epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the release is on friday".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(epistemic.retract(&belief.id, Some("the date moved".into())).await.unwrap());
+    let after = epistemic.belief(&belief.id).await.unwrap().unwrap();
+    assert_eq!(after.status, crate::epistemic::BeliefStatus::Retracted);
+    // The proposition is still there: what the agent used to believe is worth knowing.
+    assert_eq!(after.proposition, "the release is on friday");
+}
+
+#[tokio::test]
+async fn an_experience_is_gated_on_its_evidence() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    let experience = epistemic
+        .record_experience(crate::epistemic::ExperienceRecord {
+            scope: Some("workspace".into()),
+            situation: "the integration test fails on the windows runner".into(),
+            action: "install the visual studio build tools".into(),
+            outcome: "the test passes".into(),
+            evidence: Some("run_1".into()),
+            success: true,
+            min_evidence: Some(2),
+        })
+        .await
+        .unwrap();
+    // One success is an anecdote, not a rule.
+    assert!(!experience.is_usable());
+    assert!(epistemic.usable_experiences("workspace").await.unwrap().is_empty());
+
+    // The second success opens the gate.
+    epistemic
+        .record_experience_outcome(&experience.id, true, Some("run_2".into()))
+        .await
+        .unwrap();
+    let usable = epistemic.usable_experiences("workspace").await.unwrap();
+    assert_eq!(usable.len(), 1);
+    assert!(usable[0].is_usable());
+}
+
+#[tokio::test]
+async fn an_experience_that_keeps_failing_is_retired() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    let experience = epistemic
+        .record_experience(crate::epistemic::ExperienceRecord {
+            scope: Some("workspace".into()),
+            situation: "the migration fails".into(),
+            action: "rerun the migration".into(),
+            outcome: "it fails again".into(),
+            evidence: None,
+            success: false,
+            min_evidence: Some(2),
+        })
+        .await
+        .unwrap();
+    assert!(!experience.is_usable());
+    // The maintenance pass retires it rather than deleting it.
+    assert_eq!(epistemic.maintain("workspace").await.unwrap(), 1);
+    let after = epistemic.experience(&experience.id).await.unwrap().unwrap();
+    assert!(!after.enabled);
+    assert!(!after.is_usable());
+}
+
+#[tokio::test]
+async fn the_consequence_simulator_reports_what_an_action_would_touch() {
+    let service = service().await;
+    // A goal, a procedure and a fact the action touches.
+    service
+        .write(
+            MemoryWrite::new(MemoryType::Goal, "ship the release by friday").in_scope("workspace"),
+        )
+        .await
+        .unwrap();
+    service
+        .write(
+            MemoryWrite::new(
+                MemoryType::Procedural,
+                "run the migration before the release deploy",
+            )
+            .in_scope("workspace")
+            .with_provenance(provenance("runbook")),
+        )
+        .await
+        .unwrap();
+    let simulator = crate::consequence::ConsequenceSimulator::new(service.clone());
+    let consequences = simulator
+        .simulate("workspace", "run the migration before the release deploy")
+        .await
+        .unwrap();
+    assert!(!consequences.is_empty());
+    assert!(!consequences.goals.is_empty());
+    assert!(!consequences.procedures.is_empty());
+    assert!(consequences.considered > 0);
+    assert!(consequences.summary().contains("goal"));
+}
+
+#[tokio::test]
+async fn the_consequence_simulator_says_when_it_knows_nothing() {
+    let service = service().await;
+    let simulator = crate::consequence::ConsequenceSimulator::new(service.clone());
+    let consequences = simulator
+        .simulate("workspace", "do something entirely unrelated to anything remembered")
+        .await
+        .unwrap();
+    assert!(consequences.is_empty());
+    assert!(consequences.summary().contains("nothing relevant"));
+}
+
+#[tokio::test]
+async fn the_belief_ledger_marks_a_contested_belief() {
+    let service = service().await;
+    let epistemic = crate::epistemic::EpistemicService::new(service.clone());
+    epistemic
+        .claim(crate::epistemic::BeliefClaim {
+            scope: Some("workspace".into()),
+            proposition: "the deploy is green".into(),
+            subject: Some("deploy.state".into()),
+            confidence: Some(0.9),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    epistemic
+        .evaluate("workspace", "the deploy is red", None)
+        .await
+        .unwrap();
+    let beliefs = epistemic.beliefs("workspace").await.unwrap();
+    let block = crate::epistemic::EpistemicService::ledger_block(&beliefs, 4_096);
+    assert!(block.contains("contested"));
+    assert!(block.contains("the deploy is green"));
+    // The ledger is the agent's own estimate, and it says so.
+    assert!(block.contains("not facts"));
+}
+
+// ---- the claim grounding and the sentinel ------------------------------------
+
+#[tokio::test]
+async fn a_claim_backed_by_the_evidence_is_supported() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![
+        crate::grounding::Evidence::new("tool_output", "cargo test: 42 passed; 0 failed"),
+        crate::grounding::Evidence::new("file", "the test suite lives in crates/"),
+    ];
+    let grounding = grounder.ground("the test suite passes with 42 tests", &evidence);
+    assert!(grounding.is_supported(), "{grounding:?}");
+    assert!(grounding.summary().contains("supported"));
+}
+
+#[tokio::test]
+async fn a_claim_the_evidence_contradicts_is_reported_as_contradicted() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![crate::grounding::Evidence::new(
+        "test_output",
+        "cargo test: 3 failed; 39 passed",
+    )];
+    let grounding = grounder.ground("the test suite passes", &evidence);
+    assert!(grounding.is_contradicted(), "{grounding:?}");
+    assert!(grounding.summary().contains("CONTRADICTED"));
+}
+
+#[tokio::test]
+async fn a_claim_the_evidence_says_nothing_about_is_ungrounded() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![crate::grounding::Evidence::new(
+        "tool_output",
+        "cargo test: 42 passed; 0 failed",
+    )];
+    let grounding = grounder.ground("the deployment is scheduled for friday", &evidence);
+    assert!(matches!(
+        grounding,
+        crate::grounding::Grounding::Ungrounded { considered: 1 }
+    ));
+}
+
+#[tokio::test]
+async fn a_report_says_which_of_its_claims_are_not_grounded() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![crate::grounding::Evidence::new(
+        "test_output",
+        "cargo test: 42 passed; 0 failed",
+    )];
+    let claims = vec![
+        "the test suite passes".to_string(),
+        "the deployment is scheduled for friday".to_string(),
+    ];
+    let report = grounder.ground_report(&claims, &evidence);
+    assert_eq!(report.total, 2);
+    assert_eq!(report.grounded, 1);
+    assert_eq!(report.ungrounded, 1);
+    assert_eq!(report.contradicted, 0);
+    assert!((report.coverage() - 0.5).abs() < 1e-9);
+    assert!(report.summary().contains("1 of 2"));
+}
+
+#[tokio::test]
+async fn the_sentinel_repairs_an_index_that_drifted() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "an indexable observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    // The record survives but its index entry does not.
+    service
+        .store()
+        .delete_memory_fts(&item.id)
+        .await
+        .unwrap();
+
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert_eq!(report.records_missing_from_index, 1);
+    assert!(report.index_entries_rebuilt > 0);
+    assert!(!report.is_clean());
+
+    // The record is findable by keyword again.
+    let hits = service.search("indexable observation", Some("workspace"), 5).await.unwrap();
+    assert_eq!(hits.len(), 1);
+}
+
+#[tokio::test]
+async fn the_sentinel_reports_a_whole_store_as_clean() {
+    let service = service().await;
+    service
+        .write(MemoryWrite::new(MemoryType::Note, "a healthy observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert!(report.is_clean(), "{report:?}");
+    assert!(report.summary().contains("whole"));
+}
+
+#[tokio::test]
+async fn the_sentinel_expires_the_records_that_outlived_their_window() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "a short-lived observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    let expired = chrono::Utc::now() - chrono::Duration::days(400);
+    service
+        .store()
+        .update_memory_record(
+            &item.id,
+            &phoenix_storage::MemoryRecordPatch {
+                expires_at: Some(expired.to_rfc3339()),
+                ..phoenix_storage::MemoryRecordPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert!(report.records_expired >= 1);
+    let record = service.get(&item.id).await.unwrap().unwrap();
+    assert_eq!(record.state, MemoryState::Expired);
+}
+
 // ---- the multi-agent consensus -----------------------------------------------
 
 #[tokio::test]

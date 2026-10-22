@@ -323,10 +323,7 @@ impl CaptureSink for TeeCaptureSink {
 /// credentials, so a capture never holds one even when the provider put one in a header.
 pub fn build_capture(
     config: &phoenix_config::Config,
-) -> Option<(
-    Arc<dyn CaptureSink>,
-    phoenix_security::redact::Redactor,
-)> {
+) -> Option<(Arc<dyn CaptureSink>, phoenix_security::redact::Redactor)> {
     if !config.observability.capture_provider_traffic {
         return None;
     }
@@ -409,10 +406,9 @@ pub fn coverage_report() -> CoverageSummary {
             id: "provider-transport-stream".into(),
             label: "Provider HTTP transport (streaming)".into(),
             status: CoverageStatus::Captured,
-            notes:
-                "The request and the status are recorded. The streamed body is not: the events \
+            notes: "The request and the status are recorded. The streamed body is not: the events \
                  arrive over time and the capture would be a partial transcript."
-                    .into(),
+                .into(),
         },
         CoverageEntry {
             id: "provider-model-listing".into(),

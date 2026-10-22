@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{HarnessError, Result};
 use crate::judge::{judge_selections, Scored};
 use crate::library::Library;
 use crate::proposer::Proposer;
@@ -89,6 +89,7 @@ pub struct HarnessService {
     adapter: Arc<dyn BenchmarkAdapter>,
     proposer: Arc<dyn Proposer>,
     settings: HarnessRunSettings,
+    store: Option<Arc<phoenix_storage::Store>>,
 }
 
 impl HarnessService {
@@ -102,7 +103,22 @@ impl HarnessService {
             adapter,
             proposer,
             settings,
+            store: None,
         }
+    }
+
+    /// Attach the store the run record is written to.
+    ///
+    /// Without a store the run still works and still writes its files, but nothing is
+    /// recorded in the database, so the HTTP surface has nothing to read.
+    pub fn with_store(mut self, store: Arc<phoenix_storage::Store>) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// The store the run record is written to, when there is one.
+    pub fn store(&self) -> Option<&Arc<phoenix_storage::Store>> {
+        self.store.as_ref()
     }
 
     /// The settings in force.
@@ -154,7 +170,7 @@ impl HarnessService {
                 )
             })
             .collect();
-        report::run_task(
+        let result = report::run_task(
             task_id,
             self.settings.k,
             self.adapter.clone(),
@@ -165,7 +181,126 @@ impl HarnessService {
             &self.settings.tag,
             &mut libraries,
         )
-        .await
+        .await?;
+        self.persist(&result).await?;
+        Ok(result)
+    }
+
+    /// Write the run record to the store.
+    ///
+    /// The harness *tree* stays on disk -- a row is the wrong shape for a tree -- and the
+    /// database holds the record of which tree was adopted, why, and what it taught.
+    pub async fn persist(&self, result: &TaskResult) -> Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let domain = result.domain.clone();
+        let created_at = chrono::Utc::now().to_rfc3339();
+
+        for (mode, record) in &result.modes {
+            let run_id = format!("{}_{}_{}", result.task_id.replace('/', "__"), mode, self.settings.k);
+            let ledger = record.get("ledger").cloned();
+            let status = if result.status == "ok" || result.status == "skipped" {
+                "ok"
+            } else {
+                "partial"
+            };
+            store
+                .insert_harness_run(&phoenix_storage::HarnessRunRow {
+                    id: run_id.clone(),
+                    task_id: result.task_id.clone(),
+                    domain: domain.clone(),
+                    mode: mode.clone(),
+                    k: self.settings.k as i64,
+                    namespace: self.namespace(mode).as_namespace(),
+                    status: status.to_string(),
+                    ledger_json: ledger.as_ref().map(|value| value.to_string()),
+                    record_json: Some(record.to_string()),
+                    created_at: created_at.clone(),
+                })
+                .await
+                .map_err(|error| HarnessError::Storage(error.to_string()))?;
+
+            let Some(selection) = result.selections.get(mode) else {
+                continue;
+            };
+            let chosen_label = selection
+                .get("chosen_label")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if chosen_label.is_empty() {
+                continue;
+            }
+            let experience = selection.get("experience").cloned();
+            store
+                .insert_harness_selection(&phoenix_storage::HarnessSelectionRow {
+                    id: format!("{run_id}_sel"),
+                    run_id: run_id.clone(),
+                    task_id: result.task_id.clone(),
+                    mode: mode.clone(),
+                    chosen_label: chosen_label.to_string(),
+                    chosen_run_id: selection
+                        .get("chosen_run_id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    chosen_is_base: selection
+                        .get("chosen_is_base")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false),
+                    why: selection
+                        .get("why")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    experience_json: experience.as_ref().map(|value| value.to_string()),
+                    record_json: Some(selection.to_string()),
+                    created_at: created_at.clone(),
+                })
+                .await
+                .map_err(|error| HarnessError::Storage(error.to_string()))?;
+
+            // The lesson is stored only when it is complete: a lesson without evidence is a
+            // guess, and a guess in the library poisons every later task that reads it.
+            let Some(experience) = experience else {
+                continue;
+            };
+            let Ok(experience) = serde_json::from_value::<crate::library::Experience>(experience)
+            else {
+                continue;
+            };
+            if !crate::library::has_experience(&experience) {
+                continue;
+            }
+            let chosen_tree = self
+                .namespace(mode)
+                .task_dir(&self.settings.runs_root, &result.task_id)
+                .join("harnesses")
+                .join(chosen_label);
+            let tree = crate::tree::read_tree(
+                self.adapter.substrate().surface(),
+                &chosen_tree,
+                None,
+            );
+            store
+                .insert_harness_lesson(&phoenix_storage::HarnessLessonRow {
+                    id: format!("{run_id}_lesson"),
+                    domain: domain.clone(),
+                    mode: mode.clone(),
+                    task_id: result.task_id.clone(),
+                    cue: experience.cue.clone(),
+                    lesson: experience.lesson.clone(),
+                    evidence: experience.evidence.clone(),
+                    confidence: experience.confidence.clone(),
+                    harness_json: Some(
+                        serde_json::to_string(&tree).unwrap_or_else(|_| "{}".to_string()),
+                    ),
+                    created_at: created_at.clone(),
+                })
+                .await
+                .map_err(|error| HarnessError::Storage(error.to_string()))?;
+        }
+        Ok(())
     }
 
     /// Run a whole sweep.

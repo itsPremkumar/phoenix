@@ -24,12 +24,14 @@ mod effects;
 mod evolution;
 mod exec;
 mod execpolicy;
+mod estop;
 mod failures;
 mod features;
 mod harness;
 mod ide_context;
 mod insights;
 mod jobs;
+mod kanban;
 mod learn;
 mod login;
 mod mcp;
@@ -38,6 +40,7 @@ mod models;
 mod onboard;
 mod plugins;
 mod queue;
+mod repair;
 mod sandbox;
 mod serve;
 mod secrets;
@@ -247,6 +250,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Kanban(args)) => match kanban::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Plugins(args)) => match plugins::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -285,6 +295,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 cli::CheckpointSubcommand::Restore { id } => {
                     checkpoint::restore(&checkpoint::current_root()?, &id)
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Estop(args)) => {
+            let result = match args.command {
+                cli::EstopSubcommand::Status { json } => estop::status(json).await,
+                cli::EstopSubcommand::Raise { reason, scope } => estop::raise(&reason, &scope).await,
+                cli::EstopSubcommand::Clear { id, note } => {
+                    estop::clear(id.as_deref(), note.as_deref()).await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Repair(args)) => {
+            let result = match args.command {
+                cli::RepairSubcommand::Queue { json } => repair::queue(json).await,
+                cli::RepairSubcommand::Resolve { id, resolution } => {
+                    repair::resolve(&id, &resolution).await
+                }
+                cli::RepairSubcommand::Classify { output } => {
+                    let output = match output {
+                        Some(text) => text,
+                        None => {
+                            let mut text = String::new();
+                            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                            text
+                        }
+                    };
+                    repair::classify(&output)
                 }
             };
             match result {
@@ -462,6 +514,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let result = match args.command {
                 cli::HarnessSubcommand::Run {
                     task,
+                    substrate,
+                    channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     seed,
@@ -488,6 +545,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             base,
                             rubric,
                             model,
+                            substrate,
+                            channel,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
                         },
                     )
                     .await
@@ -495,6 +557,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cli::HarnessSubcommand::Check {
                     tasks,
                     base,
+                    substrate,
+                    channel,
                     k,
                     modes,
                     runs,
@@ -507,12 +571,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         library,
                         tasks,
                         base,
+                        substrate,
+                        channel,
                         ..Default::default()
                     })
                     .await
                 }
                 cli::HarnessSubcommand::Demo {
                     task,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     tasks,
@@ -529,12 +598,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             library,
                             tasks,
                             base,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
                             ..Default::default()
                         },
                     )
                     .await
                 }
                 cli::HarnessSubcommand::Sweep {
+                    substrate,
+                    channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     seed,
@@ -561,6 +638,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         base,
                         rubric,
                         model,
+                        substrate,
+                        channel,
+                        benchmark,
+                        subset,
+                        dataset_root: Some(dataset_root),
                     })
                     .await
                 }
@@ -601,6 +683,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ..Default::default()
                     })
                 }
+                cli::HarnessSubcommand::Tasks {
+                    benchmark,
+                    subset,
+                    dataset_root,
+                    split,
+                    split_file,
+                } => harness::tasks(benchmark, subset, Some(dataset_root), split, split_file),
                 cli::HarnessSubcommand::Config {
                     k,
                     modes,

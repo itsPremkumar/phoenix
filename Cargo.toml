@@ -2,8 +2,13 @@
 resolver = "2"
 members = [
     "crates/phoenix-core",
+    "crates/phoenix-arch-tests",
+    "crates/phoenix-trust",
     "crates/phoenix-config",
+    
     "crates/phoenix-evolution",
+    "crates/phoenix-extensions",
+    "crates/phoenix-events",
     "crates/phoenix-skill-evolution",
     "crates/phoenix-identity",
     "crates/phoenix-security",
@@ -18,6 +23,7 @@ members = [
     "crates/phoenix-sandbox",
     "crates/phoenix-tools",
     "crates/phoenix-skills",
+    "crates/phoenix-office",
     "crates/phoenix-learning",
     "crates/phoenix-plugins",
     "crates/phoenix-mcp",
@@ -50,8 +56,12 @@ authors = ["Phoenix Contributors"]
 
 [workspace.dependencies]
 phoenix-core = { path = "crates/phoenix-core" }
+phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
+phoenix-trust = { path = "crates/phoenix-trust" }
 phoenix-config = { path = "crates/phoenix-config" }
 phoenix-evolution = { path = "crates/phoenix-evolution" }
+phoenix-extensions = { path = "crates/phoenix-extensions" }
+phoenix-events = { path = "crates/phoenix-events" }
 phoenix-skill-evolution = { path = "crates/phoenix-skill-evolution" }
 phoenix-identity = { path = "crates/phoenix-identity" }
 phoenix-security = { path = "crates/phoenix-security" }
@@ -66,6 +76,7 @@ phoenix-unified-exec = { path = "crates/phoenix-unified-exec" }
 phoenix-sandbox = { path = "crates/phoenix-sandbox" }
 phoenix-tools = { path = "crates/phoenix-tools" }
 phoenix-skills = { path = "crates/phoenix-skills" }
+phoenix-office = { path = "crates/phoenix-office" }
 phoenix-learning = { path = "crates/phoenix-learning" }
 phoenix-scheduler = { path = "crates/phoenix-scheduler" }
 phoenix-environments = { path = "crates/phoenix-environments" }

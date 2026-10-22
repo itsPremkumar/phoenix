@@ -512,6 +512,543 @@ impl Proposer for OfflineProposer {
     }
 }
 
+/// The Claude CLI channel: a session run by the `claude` binary.
+///
+/// The mission is fed on stdin and the CLI's JSON envelope carries the reply, the cost and
+/// the error. An empty reply is an error, never a silent empty string.
+pub struct ClaudeCliProposer {
+    /// The `claude` binary.
+    pub claude: PathBuf,
+    /// The reasoning effort.
+    pub effort: String,
+    /// The model, when the deployment pins one.
+    pub model: Option<String>,
+    /// Where the audit trail is written.
+    pub audit_dir: Option<PathBuf>,
+    /// How many transport attempts one call gets.
+    pub attempts: u32,
+}
+
+impl ClaudeCliProposer {
+    /// Build the proposer.
+    pub fn new(claude: impl Into<PathBuf>, audit_dir: Option<PathBuf>) -> Self {
+        Self {
+            claude: claude.into(),
+            effort: "high".to_string(),
+            model: None,
+            audit_dir,
+            attempts: 2,
+        }
+    }
+
+    /// The reasoning effort.
+    pub fn with_effort(mut self, effort: impl Into<String>) -> Self {
+        self.effort = effort.into();
+        self
+    }
+
+    /// The model.
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
+
+    /// The argv of one session.
+    pub fn argv(&self, system: &str) -> Vec<String> {
+        let mut argv = vec![
+            self.claude.to_string_lossy().into_owned(),
+            "--dangerously-skip-permissions".to_string(),
+            "-p".to_string(),
+            "--output-format".to_string(),
+            "json".to_string(),
+            "--effort".to_string(),
+            self.effort.clone(),
+        ];
+        if let Some(model) = &self.model {
+            argv.push("--model".to_string());
+            argv.push(model.clone());
+        }
+        if !system.is_empty() {
+            if system.len() > SYSTEM_ARG_MAX {
+                // Too long for an argument: it goes in the mission instead, with a pointer.
+                argv.push("--append-system-prompt".to_string());
+                argv.push("Follow the SYSTEM INSTRUCTIONS block at the top of the message.".to_string());
+            } else {
+                argv.push("--append-system-prompt".to_string());
+                argv.push(system.to_string());
+            }
+        }
+        argv
+    }
+}
+
+/// Parse the Claude CLI's one JSON object, tolerating banners and trailing noise around it.
+pub fn parse_cli_json(stdout: &str) -> serde_json::Value {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return serde_json::Value::Null;
+    }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        return value;
+    }
+    for line in trimmed.lines().rev() {
+        let line = line.trim();
+        if line.starts_with('{') && line.ends_with('}') {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+                return value;
+            }
+        }
+    }
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if start < end {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&trimmed[start..=end]) {
+                return value;
+            }
+        }
+    }
+    serde_json::Value::String(trimmed.to_string())
+}
+
+#[async_trait]
+impl Proposer for ClaudeCliProposer {
+    async fn call(
+        &self,
+        mission: &str,
+        context_dir: Option<&Path>,
+        label: &str,
+        options: CallOptions,
+    ) -> Result<Reply> {
+        let started = Instant::now();
+        let system = options.system.clone();
+        let stdin_body = if system.is_empty() {
+            mission.to_string()
+        } else if system.len() > SYSTEM_ARG_MAX {
+            format!("# SYSTEM INSTRUCTIONS\n\n{system}\n\n# END\n\n{mission}")
+        } else {
+            mission.to_string()
+        };
+
+        // The context is handed over as a directory the session may read.
+        let session = self
+            .audit_dir
+            .as_ref()
+            .map(|dir| dir.join("sessions").join(sanitize(label)))
+            .unwrap_or_else(|| std::env::temp_dir().join("phoenix-harness-claude").join(sanitize(label)));
+        let _ = std::fs::remove_dir_all(&session);
+        std::fs::create_dir_all(&session)?;
+        if let Some(context_dir) = context_dir {
+            if context_dir.is_dir() {
+                copy_tree(context_dir, &session.join("context"))?;
+            }
+        }
+        std::fs::write(session.join("MISSION.md"), &stdin_body)?;
+
+        let argv = self.argv(&system);
+        let mut child = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(&session)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|error| {
+                HarnessError::Proposer(format!("could not start the claude CLI: {error}"))
+            })?;
+        if let Some(stdin) = child.stdin.as_mut() {
+            use std::io::Write;
+            let _ = stdin.write_all(stdin_body.as_bytes());
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|error| HarnessError::Proposer(format!("the claude CLI failed: {error}")))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let payload = parse_cli_json(&stdout);
+        let text = payload
+            .get("result")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| payload.get("text").and_then(serde_json::Value::as_str))
+            .unwrap_or_default()
+            .to_string();
+        let cost = payload
+            .get("total_cost_usd")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        let mut error = String::new();
+        let is_error = payload
+            .get("is_error")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let subtype = payload.get("subtype").and_then(serde_json::Value::as_str);
+        if is_error || subtype.map(|value| value != "success").unwrap_or(false) {
+            error = format!(
+                "CLI error: {} {}",
+                subtype.unwrap_or("unknown"),
+                text.chars().take(200).collect::<String>()
+            );
+        } else if !output.status.success() && text.trim().is_empty() {
+            error = format!(
+                "rc={}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+                    .chars()
+                    .rev()
+                    .take(300)
+                    .collect::<String>()
+            );
+        }
+
+        let workspace = if options.harvest.is_some() {
+            let source = session.join(
+                options
+                    .harvest
+                    .as_deref()
+                    .unwrap_or("context/harness"),
+            );
+            if source.is_dir() {
+                let destination = session.join("harvest");
+                let _ = std::fs::remove_dir_all(&destination);
+                copy_tree(&source, &destination)?;
+                Some(destination)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if text.trim().is_empty() && error.is_empty() {
+            error = "empty reply".to_string();
+        }
+        let ok = !text.trim().is_empty() && error.is_empty();
+        let reply = Reply {
+            label: label.to_string(),
+            text: if ok { text } else { String::new() },
+            ok,
+            cost_usd: cost,
+            wall_s: started.elapsed().as_secs_f64(),
+            attempts: 1,
+            cached: false,
+            channel: "claude_cli".to_string(),
+            error,
+            audit: Some(session.join("response.md")),
+            workspace,
+        };
+        let _ = std::fs::write(session.join("response.md"), &reply.text);
+        if !ok {
+            return Err(HarnessError::Proposer(format!(
+                "[{label}] claude_cli: {}",
+                reply.error
+            )));
+        }
+        Ok(reply)
+    }
+}
+
+/// The OpenCode channel: a session run by the OpenCode CLI.
+///
+/// The mission is written to `MISSION.md` in the session's working directory and the prompt
+/// asks the agent to read it and save its answer verbatim, so the reply is available both
+/// as the final message and as a file.
+pub struct OpenCodeProposer {
+    /// The upstream OpenCode checkout, run from source through bun.
+    pub opencode_dir: PathBuf,
+    /// The bun binary.
+    pub bun: PathBuf,
+    /// The model the sessions use.
+    pub model: String,
+    /// The model variant.
+    pub variant: Option<String>,
+    /// Where the audit trail is written.
+    pub audit_dir: Option<PathBuf>,
+}
+
+impl OpenCodeProposer {
+    /// Build the proposer.
+    pub fn new(
+        opencode_dir: impl Into<PathBuf>,
+        bun: impl Into<PathBuf>,
+        model: impl Into<String>,
+        audit_dir: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            opencode_dir: opencode_dir.into(),
+            bun: bun.into(),
+            model: model.into(),
+            variant: None,
+            audit_dir,
+        }
+    }
+
+    /// The model variant.
+    pub fn with_variant(mut self, variant: impl Into<String>) -> Self {
+        self.variant = Some(variant.into());
+        self
+    }
+
+    /// The argv of one session.
+    pub fn argv(&self, session: &Path) -> Vec<String> {
+        let mut argv = vec![
+            self.bun.to_string_lossy().into_owned(),
+            "run".to_string(),
+            "--cwd".to_string(),
+            self.opencode_dir.join("packages").join("opencode").to_string_lossy().into_owned(),
+            "--conditions=browser".to_string(),
+            "src/index.ts".to_string(),
+            "run".to_string(),
+            "Read MISSION.md first. Do what it asks. Reply with the requested output as your \
+             final message AND save it verbatim to output/answer.md."
+                .to_string(),
+            "--dir".to_string(),
+            session.to_string_lossy().into_owned(),
+            "--model".to_string(),
+            self.model.clone(),
+            "--format".to_string(),
+            "json".to_string(),
+        ];
+        if let Some(variant) = &self.variant {
+            argv.push("--variant".to_string());
+            argv.push(variant.clone());
+        }
+        argv
+    }
+}
+
+/// Fold an OpenCode JSONL stream into the final assistant text and the error text.
+pub fn fold_opencode_stdout(stdout: &str) -> (String, String) {
+    let mut texts: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut saw_json = false;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if !event.is_object() {
+            continue;
+        }
+        saw_json = true;
+        let part = event
+            .get("part")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or_else(|| event.clone());
+        let part_type = part
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| event.get("type").and_then(serde_json::Value::as_str))
+            .unwrap_or("");
+        if part_type == "text" {
+            if let Some(text) = part.get("text").and_then(serde_json::Value::as_str) {
+                if !text.trim().is_empty() {
+                    texts.push(text.to_string());
+                }
+            }
+        } else if part_type == "error" {
+            let error = event.get("error");
+            let message = match error {
+                Some(serde_json::Value::Object(map)) => map
+                    .get("data")
+                    .and_then(|data| data.get("message"))
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| map.get("name").and_then(serde_json::Value::as_str))
+                    .unwrap_or_default()
+                    .to_string(),
+                Some(serde_json::Value::String(body)) => body.clone(),
+                _ => String::new(),
+            };
+            if !message.trim().is_empty() {
+                errors.push(message);
+            }
+        }
+    }
+    if !saw_json {
+        return (stdout.trim().to_string(), String::new());
+    }
+    (
+        texts.join("\n\n"),
+        errors
+            .join("; ")
+            .chars()
+            .rev()
+            .take(300)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect(),
+    )
+}
+
+/// Sum `part.cost` over the step-finish events of an OpenCode JSONL stream.
+pub fn opencode_cost(stdout: &str) -> f64 {
+    let mut total = 0.0f64;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if !event.is_object() {
+            continue;
+        }
+        let part = event
+            .get("part")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or_else(|| event.clone());
+        let part_type = part
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| event.get("type").and_then(serde_json::Value::as_str))
+            .unwrap_or("");
+        if matches!(part_type, "step-finish" | "step_finish") {
+            if let Some(cost) = part.get("cost").and_then(serde_json::Value::as_f64) {
+                total += cost;
+            }
+        }
+    }
+    (total * 1_000_000.0).round() / 1_000_000.0
+}
+
+#[async_trait]
+impl Proposer for OpenCodeProposer {
+    async fn call(
+        &self,
+        mission: &str,
+        context_dir: Option<&Path>,
+        label: &str,
+        options: CallOptions,
+    ) -> Result<Reply> {
+        let started = Instant::now();
+        let session = self
+            .audit_dir
+            .as_ref()
+            .map(|dir| dir.join("sessions").join(sanitize(label)))
+            .unwrap_or_else(|| {
+                std::env::temp_dir()
+                    .join("phoenix-harness-opencode")
+                    .join(sanitize(label))
+            });
+        let _ = std::fs::remove_dir_all(&session);
+        std::fs::create_dir_all(&session)?;
+        if let Some(context_dir) = context_dir {
+            if context_dir.is_dir() {
+                copy_tree(context_dir, &session.join("context"))?;
+            }
+        }
+        let body = if options.system.is_empty() {
+            mission.to_string()
+        } else {
+            format!("# SYSTEM INSTRUCTIONS\n\n{}\n\n# END\n\n{}", options.system, mission)
+        };
+        std::fs::write(session.join("MISSION.md"), &body)?;
+        std::fs::create_dir_all(session.join("output"))?;
+
+        let argv = self.argv(&session);
+        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut allow = serde_json::Map::new();
+        allow.insert("*".to_string(), serde_json::Value::String("deny".to_string()));
+        allow.insert(
+            session.to_string_lossy().into_owned(),
+            serde_json::Value::String("allow".to_string()),
+        );
+        allow.insert(
+            format!("{}/**", session.to_string_lossy()),
+            serde_json::Value::String("allow".to_string()),
+        );
+        env.insert(
+            "OPENCODE_PERMISSION".to_string(),
+            serde_json::to_string(&serde_json::Value::Object(allow)).unwrap_or_default(),
+        );
+        env.insert(
+            "XDG_DATA_HOME".to_string(),
+            session.join(".ocdata").to_string_lossy().into_owned(),
+        );
+        env.insert(
+            "XDG_STATE_HOME".to_string(),
+            session.join(".ocstate").to_string_lossy().into_owned(),
+        );
+
+        let output = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .current_dir(&session)
+            .envs(&env)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|error| {
+                HarnessError::Proposer(format!("could not start OpenCode: {error}"))
+            })?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let cost = opencode_cost(&stdout);
+
+        let answer_path = session.join("output").join("answer.md");
+        let mut text = std::fs::read_to_string(&answer_path)
+            .unwrap_or_default();
+        let (folded, mut error) = fold_opencode_stdout(&stdout);
+        if text.trim().is_empty() {
+            text = folded;
+        }
+        if text.trim().is_empty() && error.is_empty() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            error = format!(
+                "rc={}: {}",
+                output.status,
+                stderr
+                    .lines()
+                    .rev()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            );
+        }
+
+        let workspace = if options.harvest.is_some() {
+            let source = session.join(options.harvest.as_deref().unwrap_or("context/harness"));
+            if source.is_dir() {
+                let destination = session.join("harvest");
+                let _ = std::fs::remove_dir_all(&destination);
+                copy_tree(&source, &destination)?;
+                Some(destination)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let ok = !text.trim().is_empty() && error.is_empty();
+        let reply = Reply {
+            label: label.to_string(),
+            text: if ok { text } else { String::new() },
+            ok,
+            cost_usd: cost,
+            wall_s: started.elapsed().as_secs_f64(),
+            attempts: 1,
+            cached: false,
+            channel: "opencode".to_string(),
+            error,
+            audit: Some(session.join("response.md")),
+            workspace,
+        };
+        let _ = std::fs::write(session.join("response.md"), &reply.text);
+        if !ok {
+            return Err(HarnessError::Proposer(format!(
+                "[{label}] opencode: {}",
+                reply.error
+            )));
+        }
+        Ok(reply)
+    }
+}
+
+/// The maximum length of a system prompt that may be passed as an argument.
+const SYSTEM_ARG_MAX: usize = 120_000;
+
 /// Make a label safe to use as a path segment.
 pub fn sanitize(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
