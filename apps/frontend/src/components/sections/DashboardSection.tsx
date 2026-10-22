@@ -152,7 +152,10 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
                   <div key={r.run_id} className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
                     <Badge tone={r.status === "success" || r.status === "completed" ? "green" : "gray"}>{r.status}</Badge>
                     <button type="button" onClick={() => r.thread_id && props.onOpenThread(r.thread_id)} className="font-medium flex-1 min-w-32 text-left truncate hover:text-primary" title={r.thread_id}>
-                      {r.thread_title}
+                      {/* The server named no title for this run, so there is
+                          nothing to show. An empty button would read as a
+                          broken row. */}
+                      {r.thread_title ?? "not reported"}
                     </button>
                     {/* The server named no model for this run. "not reported" is
                         the honest cell; the old `"—"` fallback meant the same

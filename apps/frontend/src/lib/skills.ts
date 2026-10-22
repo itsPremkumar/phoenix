@@ -8,19 +8,16 @@ export interface Skill {
   source?: string;
 }
 
-function toSkill(s: Record<string, unknown>): Skill {
-  return {
-    name: String(pick(s, ["name", "id"], "")),
-    description: String(pick(s, ["description", "summary"], "")),
-    enabled: Boolean(pick(s, ["enabled", "is_enabled"], true)),
-    version: typeof s.version === "string" ? s.version : undefined,
-    source: typeof s.source === "string" ? s.source : undefined,
-  };
-}
-
+/**
+ * Read the catalogue.
+ *
+ * The rows are the server's: it knows what is installed, what the curator
+ * placed where, and how often each skill was used, and it publishes the
+ * contract the list renders. The browser does not reshape them.
+ */
 export async function listSkills(): Promise<Skill[]> {
-  const d = await get<unknown>("/skills");
-  return asList(d, ["skills", "data"]).map((s) => toSkill(s));
+  const d = await get<{ data?: Skill[] }>("/skills");
+  return asList(d, ["skills", "data"]) as unknown as Skill[];
 }
 
 export async function setSkillEnabled(name: string, enabled: boolean): Promise<Skill> {
@@ -29,7 +26,7 @@ export async function setSkillEnabled(name: string, enabled: boolean): Promise<S
     "PUT",
     { enabled }
   );
-  return toSkill(d);
+  return d as unknown as Skill;
 }
 
 export async function reloadSkills(): Promise<string> {

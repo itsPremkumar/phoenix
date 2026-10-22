@@ -37,13 +37,16 @@ export interface FeedbackStats {
 
 export async function fetchFeedbackStats(threadId: string, runId: string): Promise<FeedbackStats | null> {
   try {
+    // The tally is the server's: the measured counts and the per-category
+    // breakdown. A category nobody rated is absent from the breakdown, not
+    // present with a zero.
     const d = await get<Record<string, unknown>>(
       `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/feedback/stats`
     );
     return {
       positive: Number(pick(d, ["positive", "up"], 0)),
       negative: Number(pick(d, ["negative", "down"], 0)),
-      byCategory: (d.by_category as FeedbackStats["byCategory"]) ?? {},
+      byCategory: (d.by_category as unknown as FeedbackStats["byCategory"]) ?? {},
     };
   } catch {
     return null;

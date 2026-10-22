@@ -1113,7 +1113,34 @@ async fn feedback_stats(
     } else {
         feedback.iter().map(|entry| entry.rating).sum::<i64>() as f64 / feedback.len() as f64
     };
-    Json(json!({"count": feedback.len(), "average_rating": average})).into_response()
+    // The tally the operator's feedback panel shows: the measured counts and
+    // the per-category breakdown. A rating the server did not record is
+    // counted in neither column.
+    let ratings = feedback
+        .iter()
+        .map(|entry| {
+            // An empty category names no category, so the rating is counted
+            // but no category is created for it.
+            let category = entry.category.trim();
+            (
+                entry.rating,
+                if category.is_empty() {
+                    None
+                } else {
+                    Some(category)
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let stats = phoenix_contracts::FeedbackStats::from_ratings(&ratings);
+    Json(json!({
+        "count": feedback.len(),
+        "average_rating": average,
+        "positive": stats.positive,
+        "negative": stats.negative,
+        "by_category": stats.by_category,
+    }))
+    .into_response()
 }
 
 async fn agent_inbox(

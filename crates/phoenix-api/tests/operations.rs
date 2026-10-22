@@ -173,12 +173,16 @@ async fn a_notification_is_created_read_and_cleared() {
         .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let body = body_json(created).await;
-    let id = body["id"].as_str().unwrap().to_string();
-    assert_eq!(body["state"], json!("unread"));
+    // The contract the operator's bell reads: the record carries its identity
+    // and whether it is read, not the store's own column names.
+    let id = body["notification_id"].as_str().unwrap().to_string();
+    assert_eq!(body["read"], json!(false));
+    assert_eq!(body["type"], json!("warning"));
 
     let unread = client.get("/api/notifications/unread-count").await;
     let body = body_json(unread).await;
-    assert_eq!(body["unread"], json!(1));
+    assert_eq!(body["unread_count"], json!(1));
+    assert_eq!(body["badge"], json!("1"));
 
     let read = client
         .post(&format!("/api/notifications/{id}/read"), json!({}))
@@ -187,7 +191,9 @@ async fn a_notification_is_created_read_and_cleared() {
 
     let unread = client.get("/api/notifications/unread-count").await;
     let body = body_json(unread).await;
-    assert_eq!(body["unread"], json!(0));
+    assert_eq!(body["unread_count"], json!(0));
+    // A count of zero renders no dot at all.
+    assert_eq!(body["badge"], json!(""));
 
     // A second read of the same notification is a not-found.
     let again = client
