@@ -10,6 +10,7 @@ license.workspace = true
 cap-fs-ext.workspace = true
 cap-std.workspace = true
 phoenix-core.workspace = true
+rand.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

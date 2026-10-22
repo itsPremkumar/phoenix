@@ -289,6 +289,21 @@ pub fn report(config: &Config) -> Vec<Feature> {
         ),
     });
     features.push(Feature {
+        name: "context-archive",
+        state: if config.agent.context_archive.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "agent.context_archive.enabled",
+        note: format!(
+            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage",
+            config.agent.context_archive.window_span,
+            config.agent.context_archive.max_windows,
+            config.agent.context_archive.lineage_windows,
+        ),
+    });
+    features.push(Feature {
         name: "guardian",
         state: if config.orchestrator.guardian {
             FeatureState::Enabled
@@ -315,6 +330,21 @@ pub fn report(config: &Config) -> Vec<Feature> {
         },
         control: "orchestrator.enable_subagents",
         note: "the scheduled worker that runs the goal's tasks".into(),
+    });
+
+    // The automation scheduler.
+    features.push(Feature {
+        name: "automations",
+        state: if config.automations.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "automations.enabled",
+        note: format!(
+            "the scheduler wakes every {} second(s) and runs the automations that are due",
+            config.automations.tick_seconds
+        ),
     });
 
     features

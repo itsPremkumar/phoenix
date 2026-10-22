@@ -535,6 +535,183 @@ pub fn collect_artifact_digest(
     }))
 }
 
+pub const MAX_RECIPE_TIMEOUT_MS: u64 = 600_000;
+pub const MAX_RECIPE_ARGS: usize = 128;
+pub const MAX_RECIPE_ARG_BYTES: usize = 8 * 1024;
+const RECIPE_ENV_ALLOWLIST: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+];
+
+fn default_recipe_timeout_ms() -> u64 {
+    120_000
+}
+
+/// One trusted verification recipe: a command whose exit code is the measurement.
+///
+/// A recipe is host configuration, never model output, and it is executed directly rather
+/// than through a shell. The working directory is resolved inside the workspace, the run is
+/// bounded by a timeout, and the captured stderr contributes to the evidence detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandRecipe {
+    /// The acceptance criterion this command measures.
+    pub criterion: String,
+    /// The executable. A bare name is resolved through the child's `PATH`.
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// A directory relative to the workspace root; the root itself when omitted.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default = "default_recipe_timeout_ms")]
+    pub timeout_ms: u64,
+    /// The exit code that counts as a passing measurement.
+    #[serde(default)]
+    pub expected_exit_code: i32,
+}
+
+impl CommandRecipe {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.criterion.trim().is_empty() || self.criterion.len() > MAX_CRITERION_BYTES {
+            return Err("recipe criterion is empty or exceeds the configured bound".into());
+        }
+        if self.program.trim().is_empty() || self.program.len() > 512 {
+            return Err("recipe program is empty or too long".into());
+        }
+        if self.program.contains(['\0', '\r', '\n']) {
+            return Err("recipe program contains a control character".into());
+        }
+        if self.args.len() > MAX_RECIPE_ARGS {
+            return Err(format!("recipe has more than {MAX_RECIPE_ARGS} arguments"));
+        }
+        if self
+            .args
+            .iter()
+            .any(|argument| argument.len() > MAX_RECIPE_ARG_BYTES || argument.contains('\0'))
+        {
+            return Err("recipe argument is too long or contains a NUL byte".into());
+        }
+        if self.timeout_ms == 0 || self.timeout_ms > MAX_RECIPE_TIMEOUT_MS {
+            return Err(format!(
+                "recipe timeout must be between 1 and {MAX_RECIPE_TIMEOUT_MS} ms"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Run one bounded verification recipe and turn its exit code into measured evidence.
+///
+/// The child runs without a shell, with the same minimal environment allowlist as the shell
+/// tools. A timeout or an operator cancellation kills it and yields an error rather than a
+/// fabricated measurement.
+pub async fn run_command_recipe(
+    root: impl AsRef<Path>,
+    recipe: &CommandRecipe,
+    cancellation: CancellationToken,
+) -> Result<EvidenceRecord, String> {
+    recipe.validate()?;
+    let root = fs::canonicalize(root.as_ref())
+        .map_err(|error| format!("cannot resolve the workspace root: {error}"))?;
+    let (cwd, scope) = match recipe.cwd.as_deref().map(str::trim) {
+        Some("") | None => (root.clone(), ".".to_string()),
+        Some(relative) => {
+            let candidate = root.join(relative);
+            let candidate = fs::canonicalize(&candidate)
+                .map_err(|error| format!("cannot resolve the recipe directory: {error}"))?;
+            if !candidate.starts_with(&root) {
+                return Err("the recipe directory must stay inside the workspace root".into());
+            }
+            if !candidate.is_dir() {
+                return Err("the recipe directory is not a directory".into());
+            }
+            (candidate, relative.to_string())
+        }
+    };
+
+    let mut command = tokio::process::Command::new(&recipe.program);
+    command
+        .args(&recipe.args)
+        .current_dir(&cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .env_clear();
+    for key in RECIPE_ENV_ALLOWLIST {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    let child = command
+        .spawn()
+        .map_err(|error| format!("cannot start recipe `{}`: {error}", recipe.program))?;
+    let timeout = std::time::Duration::from_millis(recipe.timeout_ms);
+    let output = tokio::select! {
+        _ = cancellation.cancelled() => {
+            return Err("the verification recipe was cancelled".into());
+        }
+        result = tokio::time::timeout(timeout, child.wait_with_output()) => {
+            match result {
+                Err(_) => {
+                    return Err(format!(
+                        "recipe `{}` timed out after {} ms",
+                        recipe.program, recipe.timeout_ms
+                    ));
+                }
+                Ok(Err(error)) => {
+                    return Err(format!(
+                        "cannot wait for recipe `{}`: {error}",
+                        recipe.program
+                    ));
+                }
+                Ok(Ok(output)) => output,
+            }
+        }
+    };
+    let exit_code = output.status.code().unwrap_or(-1);
+    let measured = exit_code == recipe.expected_exit_code;
+    let stderr = tail_text(&output.stderr, 280);
+    let mut detail = format!(
+        "exit_code={exit_code} expected={} stdout_bytes={} stderr_bytes={}",
+        recipe.expected_exit_code,
+        output.stdout.len(),
+        output.stderr.len()
+    );
+    if !stderr.is_empty() {
+        detail.push_str(" stderr=");
+        detail.push_str(&stderr);
+    }
+    Ok(EvidenceRecord {
+        criterion: recipe.criterion.clone(),
+        kind: EvidenceKind::TestExitReport,
+        measured,
+        source: truncate_chars(&format!("recipe:{}", recipe.program), MAX_SOURCE_CHARS),
+        scope: truncate_chars(&scope, MAX_SCOPE_CHARS),
+        detail: truncate_chars(&detail, MAX_DETAIL_CHARS),
+        recorded_at: unix_now(),
+    })
+}
+
+fn tail_text(bytes: &[u8], max_chars: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    let count = text.chars().count();
+    if count <= max_chars {
+        text.to_string()
+    } else {
+        text.chars().skip(count - max_chars).collect()
+    }
+}
+
 fn resolve_bounded_file(
     root: &Path,
     relative_path: &str,
@@ -843,5 +1020,55 @@ mod tests {
         assert_eq!(report["passed"], false);
         assert_eq!(report["criteria"][0]["verdict"], "unverified");
         assert!(report["refusal_reason"].as_str().is_some());
+    }
+
+    fn compiler_recipe(expected: i32) -> CommandRecipe {
+        CommandRecipe {
+            criterion: "the compiler answers".into(),
+            program: std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()),
+            args: vec!["--version".into()],
+            cwd: None,
+            timeout_ms: 60_000,
+            expected_exit_code: expected,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_recipe_measures_the_real_exit_code() {
+        let root = tempdir().unwrap();
+        let record = run_command_recipe(root.path(), &compiler_recipe(0), CancellationToken::new())
+            .await
+            .unwrap();
+        record.validate().unwrap();
+        assert!(record.measured);
+        assert_eq!(record.kind, EvidenceKind::TestExitReport);
+        assert!(record.detail.contains("exit_code=0"));
+        assert!(record.source.starts_with("recipe:"));
+
+        let record = run_command_recipe(root.path(), &compiler_recipe(7), CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(!record.measured);
+        assert!(record.detail.contains("expected=7"));
+    }
+
+    #[tokio::test]
+    async fn a_recipe_cannot_escape_the_workspace_or_skip_validation() {
+        let root = tempdir().unwrap();
+        let mut recipe = compiler_recipe(0);
+        recipe.cwd = Some("..".into());
+        let error = run_command_recipe(root.path(), &recipe, CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(error.contains("inside the workspace"));
+
+        let mut recipe = compiler_recipe(0);
+        recipe.program = "  ".into();
+        assert!(recipe.validate().is_err());
+        assert!(
+            run_command_recipe(root.path(), &recipe, CancellationToken::new())
+                .await
+                .is_err()
+        );
     }
 }

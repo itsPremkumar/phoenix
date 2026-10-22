@@ -3,30 +3,49 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod acp;
 mod app_server;
 mod app_server_client;
-mod artifacts;
-mod checkpoint;
-mod effects;
 mod apply;
+mod artifacts;
+mod audit;
 mod auth;
+mod automations;
+mod automation_runtime;
 mod backup;
 mod board;
+mod captures;
+mod checkpoint;
 mod cli;
+mod commands;
+mod context;
 mod doctor;
+mod effects;
 mod evolution;
 mod exec;
 mod execpolicy;
+mod estop;
+mod failures;
 mod features;
+mod harness;
 mod ide_context;
+mod insights;
+mod jobs;
+mod kanban;
+mod learn;
 mod login;
 mod mcp;
 mod memory;
 mod models;
+mod onboard;
 mod plugins;
 mod queue;
+mod recipe;
+mod recipe_run;
+mod repair;
 mod sandbox;
 mod serve;
+mod secrets;
 mod setup;
 mod skills;
 mod threads;
@@ -35,7 +54,6 @@ mod tui;
 mod usage;
 mod watch;
 mod worktree;
-
 use clap::{CommandFactory, Parser};
 
 #[tokio::main]
@@ -123,13 +141,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Models(args)) => {
-            let json = matches!(
-                args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
-                    json: true
-                }))
-            );
-            match models::list(json) {
+            let (json, providers) = match &args.command {
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json })) => (*json, false),
+                Some(cli::ModelsSubcommand::Providers(cli::ModelsListArgs { json })) => {
+                    (*json, true)
+                }
+                None => (false, false),
+            };
+            let outcome = if providers {
+                models::providers(json)
+            } else {
+                models::list(json)
+            };
+            match outcome {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     eprintln!("error: {error}");
@@ -140,6 +164,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::AppServer(args)) => {
             if args.print_startup_config {
                 match app_server::print_startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else if args.contracts {
+                match app_server::print_contracts() {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         eprintln!("error: {error}");
@@ -220,21 +252,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Some(cli::Command::Plugins(args)) => {
-            let json = matches!(
-                args.command,
-                Some(cli::PluginsSubcommand::List(cli::PluginsListArgs {
-                    json: true
-                }))
-            );
-            match plugins::list(json).await {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
-                }
+        Some(cli::Command::Kanban(args)) => match kanban::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
             }
-        }
+        },
+        Some(cli::Command::Plugins(args)) => match plugins::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Mcp(args)) => {
             let result = match args.command {
                 cli::McpSubcommand::List(a) => mcp::list(a.json).await,
@@ -276,6 +307,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Estop(args)) => {
+            let result = match args.command {
+                cli::EstopSubcommand::Status { json } => estop::status(json).await,
+                cli::EstopSubcommand::Raise { reason, scope } => estop::raise(&reason, &scope).await,
+                cli::EstopSubcommand::Clear { id, note } => {
+                    estop::clear(id.as_deref(), note.as_deref()).await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Repair(args)) => {
+            let result = match args.command {
+                cli::RepairSubcommand::Queue { json } => repair::queue(json).await,
+                cli::RepairSubcommand::Resolve { id, resolution } => {
+                    repair::resolve(&id, &resolution).await
+                }
+                cli::RepairSubcommand::Classify { output } => {
+                    let output = match output {
+                        Some(text) => text,
+                        None => {
+                            let mut text = String::new();
+                            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                            text
+                        }
+                    };
+                    repair::classify(&output)
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Failures(args)) => match failures::taxonomy(args.json) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Effects(args)) => {
             let result = match args.command {
                 cli::EffectsSubcommand::List { json } => effects::list(json).await,
@@ -321,7 +401,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         threads::archive(&a.thread_id, true).await
                     }
                     cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
+                    cli::ThreadsSubcommand::Export(a) => {
+                        threads::export(&a.thread_id, &a.format, a.output.as_deref()).await
+                    }
+                    cli::ThreadsSubcommand::Import(a) => threads::import(&a.file).await,
                 };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Context(args)) => {
+            let result = match args.command {
+                Some(cli::ContextSubcommand::List(a)) => {
+                    context::list(&a.thread, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Show(a)) => {
+                    context::show(&a.thread, a.window, a.offset, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Search(a)) => {
+                    context::search(&a.thread, &a.query, a.limit, a.json).await
+                }
+                None => {
+                    eprintln!("error: `phoenix context` needs a subcommand: list, show or search");
+                    std::process::exit(2);
+                }
+            };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -408,6 +516,207 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Some(cli::Command::Harness(args)) => {
+            let result = match args.command {
+                cli::HarnessSubcommand::Run {
+                    task,
+                    substrate,
+                    channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
+                    k,
+                    modes,
+                    seed,
+                    tag,
+                    tasks,
+                    base,
+                    rubric,
+                    model,
+                    runs,
+                    library,
+                } => {
+                    harness::run(
+                        task,
+                        harness::Overrides {
+                            k,
+                            modes,
+                            seed,
+                            tag,
+                            only_tasks: None,
+                            max_tasks: None,
+                            runs,
+                            library,
+                            tasks,
+                            base,
+                            rubric,
+                            model,
+                            substrate,
+                            channel,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
+                        },
+                    )
+                    .await
+                }
+                cli::HarnessSubcommand::Check {
+                    tasks,
+                    base,
+                    substrate,
+                    channel,
+                    k,
+                    modes,
+                    runs,
+                    library,
+                } => {
+                    harness::check(harness::Overrides {
+                        k,
+                        modes,
+                        runs,
+                        library,
+                        tasks,
+                        base,
+                        substrate,
+                        channel,
+                        ..Default::default()
+                    })
+                    .await
+                }
+                cli::HarnessSubcommand::Demo {
+                    task,
+                    benchmark,
+                    subset,
+                    dataset_root,
+                    k,
+                    modes,
+                    tasks,
+                    base,
+                    runs,
+                    library,
+                } => {
+                    harness::demo(
+                        task,
+                        harness::Overrides {
+                            k,
+                            modes,
+                            runs,
+                            library,
+                            tasks,
+                            base,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                }
+                cli::HarnessSubcommand::Sweep {
+                    substrate,
+                    channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
+                    k,
+                    modes,
+                    seed,
+                    tag,
+                    only_tasks,
+                    max_tasks,
+                    tasks,
+                    base,
+                    rubric,
+                    model,
+                    runs,
+                    library,
+                } => {
+                    harness::sweep(harness::Overrides {
+                        k,
+                        modes,
+                        seed,
+                        tag,
+                        only_tasks,
+                        max_tasks,
+                        runs,
+                        library,
+                        tasks,
+                        base,
+                        rubric,
+                        model,
+                        substrate,
+                        channel,
+                        benchmark,
+                        subset,
+                        dataset_root: Some(dataset_root),
+                    })
+                    .await
+                }
+                cli::HarnessSubcommand::Report {
+                    tasks,
+                    base,
+                    runs,
+                    library,
+                } => {
+                    harness::report(harness::Overrides {
+                        runs,
+                        library,
+                        tasks,
+                        base,
+                        ..Default::default()
+                    })
+                    .await
+                }
+                cli::HarnessSubcommand::Library {
+                    domain,
+                    mode,
+                    library,
+                } => {
+                    harness::library(
+                        domain,
+                        mode,
+                        harness::Overrides {
+                            library,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                }
+                cli::HarnessSubcommand::Validate { base, tasks } => {
+                    harness::validate(&harness::Overrides {
+                        tasks,
+                        base,
+                        ..Default::default()
+                    })
+                }
+                cli::HarnessSubcommand::Tasks {
+                    benchmark,
+                    subset,
+                    dataset_root,
+                    split,
+                    split_file,
+                } => harness::tasks(benchmark, subset, Some(dataset_root), split, split_file),
+                cli::HarnessSubcommand::Config {
+                    k,
+                    modes,
+                    runs,
+                    library,
+                } => harness::settings(&harness::Overrides {
+                    k,
+                    modes,
+                    runs,
+                    library,
+                    ..Default::default()
+                }),
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(cli::Command::Skills(args)) => match skills::run(args) {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -416,6 +725,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Learn(args)) => match learn::run(args) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Jobs(args)) => match jobs::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
@@ -436,6 +766,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Insights(args)) => match insights::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Secrets(args)) => match secrets::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Audit(args)) => match audit::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Captures(args)) => match captures::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Onboard(args)) => match onboard::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Recipe(args)) => match recipe::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Acp {
+            print_startup_config,
+        }) => {
+            if print_startup_config {
+                match acp::startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match acp::run().await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         Some(cli::Command::Tui) => match tui::run() {
             Ok(()) => Ok(()),
             Err(error) => {

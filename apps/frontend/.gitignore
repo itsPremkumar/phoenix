@@ -1,0 +1,11 @@
+﻿node_modules/
+.next/
+out/
+build/
+.env*.local
+next-env.d.ts
+tsconfig.tsbuildinfo
+# The package store lives inside the checkout (see .npmrc: store-dir).
+.pnpm-store/
+# Output of `node src/lib/ui-legibility-shots.mjs` (header screenshot harness).
+.ui-legibility/

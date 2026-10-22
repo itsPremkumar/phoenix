@@ -149,12 +149,24 @@ pub struct App {
     thread_id: ThreadId,
     pending_approval: Option<PendingApproval>,
     should_quit: bool,
+    /// A model the operator asked for with `/model`; the turn loop applies it to the runner
+    /// before the next turn. The TUI cannot specialise the runner itself.
+    requested_model: Option<String>,
+    /// Whether `/insights` asked for a usage report, optionally scoped to one run id. The
+    /// event loop owns the store, so it renders the report instead of the App.
+    insights_request: Option<Option<String>>,
+    /// The model ids and aliases `/model` accepts. An empty list accepts any name, which is
+    /// only the case in tests and in a configuration with no `[[models]]`.
+    known_models: Vec<String>,
     /// The text of the assistant row that is currently streaming.
     streaming: Option<String>,
     /// How far the transcript is scrolled back from the tail (`0` is the tail).
     scroll: usize,
     /// The last turn's diff, shown in the diff pane.
     diff: Option<String>,
+    /// Every turn's diff, oldest first. The pane shows all of them with a turn header, so a
+    /// review after several turns does not lose the earlier changes.
+    diff_history: Vec<String>,
     /// Whether the diff pane is visible.
     show_diff: bool,
     /// The colours in use.
@@ -224,9 +236,13 @@ impl App {
             thread_id: ThreadId::new(),
             pending_approval: None,
             should_quit: false,
+            requested_model: None,
+            insights_request: None,
+            known_models: Vec::new(),
             streaming: None,
             scroll: 0,
             diff: None,
+            diff_history: Vec::new(),
             show_diff: false,
             theme: Theme::by_name("default").expect("the default theme exists"),
             keymap: Keymap::default(),
@@ -241,6 +257,55 @@ impl App {
             }
         }
         self.keymap.apply(keymap);
+    }
+
+    /// The model ids and aliases `/model` accepts.
+    pub fn set_known_models(&mut self, models: Vec<String>) {
+        self.known_models = models;
+    }
+
+    /// Take the model the operator asked for, if any. The turn loop applies it to the agent
+    /// before the next turn.
+    pub fn take_requested_model(&mut self) -> Option<String> {
+        self.requested_model.take()
+    }
+
+    /// Take the `/insights` request, if any. The event loop has the store. `Some(None)` means
+    /// the whole journal; `Some(Some(run))` scopes the report to one run.
+    pub fn take_insights_request(&mut self) -> Option<Option<String>> {
+        self.insights_request.take()
+    }
+
+    /// Append a turn's diff. The combined view is what the pane and `/diff` report.
+    fn record_diff(&mut self, diff: String) {
+        if diff.trim().is_empty() {
+            return;
+        }
+        self.diff_history.push(diff);
+        self.diff = Some(if self.diff_history.len() == 1 {
+            self.diff_history[0].clone()
+        } else {
+            self.diff_history
+                .iter()
+                .enumerate()
+                .map(|(index, diff)| format!("--- turn {} ---\n{diff}", index + 1))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+    }
+
+    fn switch_model(&mut self, name: &str) -> Result<(), String> {
+        if name.is_empty() {
+            return Err("usage: /model <name>".into());
+        }
+        if !self.known_models.is_empty() && !self.known_models.iter().any(|known| known == name) {
+            return Err(format!(
+                "unknown model `{name}`; `/model` shows the current one"
+            ));
+        }
+        self.model = name.to_string();
+        self.requested_model = Some(name.to_string());
+        Ok(())
     }
 
     /// Handle a submitted composer line. Slash commands never reach the model.
@@ -261,10 +326,23 @@ impl App {
             }
             "/help" => {
                 self.rows.push(Row::Notice(
-                    "commands: /help, /clear, /model, /approvals, /diff, /quit. \
-                     Ctrl-C interrupts the active turn; y/n answers a pending approval."
+                    "commands: /help, /clear, /model [name], /insights [run], /approvals, /diff, \
+                     /quit. Ctrl-C interrupts the active turn; y/n answers a pending approval."
                         .into(),
                 ));
+                return None;
+            }
+            "/insights" => {
+                self.insights_request = Some(None);
+                return None;
+            }
+            other if other.starts_with("/insights ") => {
+                let run = other.trim_start_matches("/insights ").trim();
+                self.insights_request = Some(if run.is_empty() {
+                    None
+                } else {
+                    Some(run.to_string())
+                });
                 return None;
             }
             "/model" => {
@@ -272,12 +350,24 @@ impl App {
                     .push(Row::Notice(format!("model: {}", self.model)));
                 return None;
             }
+            other if other.starts_with("/model ") => {
+                let name = other.trim_start_matches("/model ").trim();
+                match self.switch_model(name) {
+                    Ok(()) => self
+                        .rows
+                        .push(Row::Notice(format!("model: {}", self.model))),
+                    Err(error) => self.rows.push(Row::Error(error)),
+                }
+                return None;
+            }
             "/diff" => {
                 self.rows.push(Row::Notice(match &self.diff {
-                    Some(diff) if !diff.trim().is_empty() => {
-                        format!("the last turn changed {} line(s)", diff.lines().count())
-                    }
-                    _ => "no diff recorded for the last turn; the diff pane is empty".into(),
+                    Some(diff) if !diff.trim().is_empty() => format!(
+                        "{} turn(s) recorded; {} line(s) in the diff pane",
+                        self.diff_history.len().max(1),
+                        diff.lines().count()
+                    ),
+                    _ => "no diff recorded yet; the diff pane is empty".into(),
                 }));
                 self.show_diff = true;
                 return None;
@@ -330,6 +420,12 @@ async fn run_async(config: Config) -> Result<()> {
         .clone()
         .unwrap_or_else(|| "<none>".into());
     let mut app = App::new(model);
+    let mut known_models = Vec::new();
+    for model in &config.models {
+        known_models.push(model.id.clone());
+        known_models.extend(model.aliases.iter().cloned());
+    }
+    app.set_known_models(known_models);
     app.configure(
         Some(&config.orchestrator.tui.theme),
         &config
@@ -341,7 +437,7 @@ async fn run_async(config: Config) -> Result<()> {
             .collect::<Vec<_>>(),
     );
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, &mut app, &agent, &store).await;
+    let result = event_loop(&mut terminal, &mut app, &mut agent, &store).await;
     ratatui::restore();
     result
 }
@@ -349,7 +445,7 @@ async fn run_async(config: Config) -> Result<()> {
 async fn event_loop(
     terminal: &mut DefaultTerminal,
     app: &mut App,
-    agent: &AgentRunner,
+    agent: &mut AgentRunner,
     store: &phoenix_storage::Store,
 ) -> Result<()> {
     // The agent turn runs in the background; the UI polls its events.
@@ -413,16 +509,39 @@ async fn event_loop(
                         (KeyCode::Enter, _) if !running => {
                             let line = app.composer.clone();
                             app.composer.clear();
-                            if let Some(prompt) = app.submit(&line) {
+                            let prompt = app.submit(&line);
+                            // `/insights` is rendered here because the App does not own the
+                            // store; a report never reaches the model.
+                            if let Some(run) = app.take_insights_request() {
+                                match store.list_usage_records(run, 200).await {
+                                    Ok(records) => {
+                                        let report = crate::insights::build(&records);
+                                        for line in crate::insights::render(&report).lines() {
+                                            app.rows.push(Row::Notice(line.to_string()));
+                                        }
+                                    }
+                                    Err(error) => app.rows.push(Row::Error(format!(
+                                        "insights: {}",
+                                        error.public_message()
+                                    ))),
+                                }
+                            }
+                            // `/model <name>` records a request; the runner is specialised here,
+                            // before the next turn, because the App cannot own the runner.
+                            if let Some(model) = app.take_requested_model() {
+                                *agent = agent.specialize(None, Some(model.clone()), None);
+                                app.status = format!("model: {model}");
+                            }
+                            if let Some(prompt) = prompt {
                                 let thread_id = app.thread_id;
-                                let agent = agent.clone();
+                                let turn_agent = agent.clone();
                                 let tx = tx.clone();
                                 let token = tokio_util::sync::CancellationToken::new();
                                 cancel = Some(token.clone());
                                 running = true;
                                 app.status = "running…".into();
                                 tokio::spawn(async move {
-                                    let mut stream = agent
+                                    let mut stream = turn_agent
                                         .execute_turn_stream_cancellable(thread_id, prompt, token);
                                     while let Some(event) = stream.recv().await {
                                         if tx.send(event).is_err() {
@@ -483,7 +602,7 @@ async fn event_loop(
                     app.rows.push(Row::Error(message));
                 }
                 phoenix_agent::AgentStreamEvent::TurnDiff { unified_diff, .. } => {
-                    app.diff = Some(unified_diff.clone());
+                    app.record_diff(unified_diff);
                     app.rows.push(Row::Notice("workspace diff recorded".into()));
                 }
                 _ => {}
@@ -648,6 +767,37 @@ mod tests {
     }
 
     #[test]
+    fn the_model_command_switches_only_to_a_known_model() {
+        let mut app = App::new("m".into());
+        app.set_known_models(vec!["m".into(), "other".into()]);
+        assert_eq!(app.submit("/model other"), None);
+        assert_eq!(app.take_requested_model(), Some("other".into()));
+        assert_eq!(app.model, "other");
+        // An unknown name is refused and does not queue a switch.
+        assert_eq!(app.submit("/model nope"), None);
+        assert_eq!(app.take_requested_model(), None);
+        assert_eq!(app.model, "other");
+    }
+
+    #[test]
+    fn the_insights_command_requests_a_report_without_a_turn() {
+        let mut app = App::new("m".into());
+        assert!(app.submit("/help").is_none());
+        assert!(app
+            .rows
+            .iter()
+            .any(|row| matches!(row, Row::Notice(text) if text.contains("/insights"))));
+        assert_eq!(app.submit("/insights"), None);
+        assert_eq!(app.take_insights_request(), Some(None));
+        assert_eq!(app.take_insights_request(), None);
+        assert_eq!(app.submit("/insights run_123"), None);
+        assert_eq!(app.take_insights_request(), Some(Some("run_123".into())));
+        // The command never becomes a model turn.
+        assert_eq!(app.submit("/insights"), None);
+        assert!(app.take_insights_request().is_some());
+    }
+
+    #[test]
     fn a_pending_approval_is_reported_in_the_status_line() {
         let mut app = App::new("m".into());
         assert!(app.pending_approval.is_none());
@@ -691,6 +841,21 @@ mod tests {
         let rendered: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
         assert!(rendered.contains("Diff"));
         assert!(rendered.contains("+new"));
+    }
+
+    #[test]
+    fn the_diff_viewer_keeps_every_turn() {
+        let mut app = App::new("m".into());
+        app.record_diff("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n".into());
+        app.record_diff("--- c/file\n+++ d/file\n@@ -1 +1 @@\n-old\n+later\n".into());
+        let combined = app.diff.as_deref().unwrap();
+        assert!(combined.contains("--- turn 1 ---"));
+        assert!(combined.contains("--- turn 2 ---"));
+        assert!(combined.contains("+new"));
+        assert!(combined.contains("+later"));
+        // An empty diff is not a turn.
+        app.record_diff("   ".into());
+        assert_eq!(app.diff_history.len(), 2);
     }
 
     #[test]
