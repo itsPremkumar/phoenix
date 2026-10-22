@@ -2472,11 +2472,16 @@ impl AgentRunner {
                     }
                 }
                 let aborted = outcome.is_aborted();
-                let result_message = Message::tool_result(
+                let mut result_message = Message::tool_result(
                     call.id.clone(),
                     call.name.clone(),
                     output.content.clone(),
                 );
+                // A tool that loaded an image (the `view_image` tool) hands the model the
+                // picture itself, not only a path.
+                if let Some(image) = image_part_from_output(&output) {
+                    result_message.parts.push(image);
+                }
                 self.store
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
@@ -2518,6 +2523,28 @@ fn truncate_text_bytes(value: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &value[..end]
+}
+
+/// Extract the image a tool loaded, if it loaded one.
+///
+/// A tool that returns an image puts the base64 payload and the media type in its
+/// structured output; the agent turns that into an image part so the model can see it.
+fn image_part_from_output(output: &phoenix_core::ToolOutput) -> Option<phoenix_core::ContentPart> {
+    let structured = output.structured.as_ref()?;
+    let data = structured.get("data_base64")?.as_str()?;
+    let media_type = structured
+        .get("media_type")
+        .and_then(|value| value.as_str())
+        .unwrap_or("image/png")
+        .to_string();
+    if data.is_empty() {
+        return None;
+    }
+    Some(phoenix_core::ContentPart::Image {
+        media_type,
+        url: None,
+        data_base64: Some(data.to_string()),
+    })
 }
 
 /// Build a deterministic summary of the messages that compaction drops.

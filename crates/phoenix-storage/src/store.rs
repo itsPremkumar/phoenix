@@ -77,8 +77,36 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0014_owner_scope.sql"),
     ),
     (
-        "0015_board_messages",
-        include_str!("../../../migrations/0015_board_messages.sql"),
+        "0015_groups_and_capability_mesh",
+        include_str!("../../../migrations/0015_groups_and_capability_mesh.sql"),
+    ),
+    (
+        "0016_workflows_and_projects",
+        include_str!("../../../migrations/0016_workflows_and_projects.sql"),
+    ),
+    (
+        "0017_cognitive_memory",
+        include_str!("../../../migrations/0017_cognitive_memory.sql"),
+    ),
+    (
+        "0018_skills_surface",
+        include_str!("../../../migrations/0018_skills_surface.sql"),
+    ),
+    (
+        "0019_thread_surface",
+        include_str!("../../../migrations/0019_thread_surface.sql"),
+    ),
+    (
+        "0020_operations",
+        include_str!("../../../migrations/0020_operations.sql"),
+    ),
+    (
+        "0021_workforce_surface",
+        include_str!("../../../migrations/0021_workforce_surface.sql"),
+    ),
+    (
+        "0022_board_messages",
+        include_str!("../../../migrations/0022_board_messages.sql"),
     ),
 ];
 
