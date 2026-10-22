@@ -23,8 +23,6 @@ import {
   sendTestNotification,
   shouldSound,
   showDesktopNotification,
-  sortNewestFirst,
-  unreadBadge,
   updateNotificationPreferences,
   type NotificationPreferences,
   type NotificationRecord,
@@ -74,6 +72,8 @@ export function NotificationsBell(props: {
   const [items, setItems] = useState<NotificationRecord[] | null>(null);
   const [itemsError, setItemsError] = useState<string | null>(null);
   const [unread, setUnread] = useState<number | null>(null);
+  /** The badge label the server published with the count. */
+  const [unreadBadge, setUnreadBadge] = useState<string>("");
   const [unreadError, setUnreadError] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
@@ -129,7 +129,9 @@ export function NotificationsBell(props: {
 
   const loadList = useCallback(async () => {
     const read = await fetchNotifications({ limit: 50 });
-    const list = sortNewestFirst(read.notifications);
+    // The server publishes the list already ordered newest-first, so the
+    // browser does not have to decide what "newest" means.
+    const list = read.notifications;
     setItems(list);
     setItemsError(null);
 
@@ -156,7 +158,11 @@ export function NotificationsBell(props: {
 
   const loadUnread = useCallback(async () => {
     try {
-      setUnread(await fetchUnreadNotificationCount());
+      const read = await fetchUnreadNotificationCount();
+      setUnread(read.unread_count);
+      // The label the server published, not one the browser invented: the
+      // "99+" rule belongs with the count it is a rendering of.
+      setUnreadBadge(read.badge);
       setUnreadError(null);
     } catch (e) {
       setUnreadError(errMsg(e));
@@ -253,7 +259,7 @@ export function NotificationsBell(props: {
     }
   };
 
-  const badge = unreadBadge(unread);
+  const badge = unreadBadge;
   /**
    * The roster's unread is a second, INDEPENDENT signal: the numeric badge
    * counts notification records, so it must never absorb the message count —

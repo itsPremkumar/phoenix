@@ -527,7 +527,120 @@ memory health for scope workspace
     - 14 live records are missing from the full-text index and cannot be found by keyword
 ```
 
-## 16. The operator surfaces
+## 16. The epistemic layer
+
+Memory says what the agent has *seen*. It does not say what the agent *believes*, what
+it has *learned*, or *why* things keep failing. Those are three different questions,
+and they have three different places to live.
+
+### 16.1 Beliefs
+
+A **belief** is a proposition the agent holds, with a confidence, the evidence that
+supports it, the evidence that contradicts it, and the reason it was last revised.
+
+Three properties make this more than a table of probabilities:
+
+- **Beliefs are revised, not overwritten.** A new observation *contests* a belief and
+  lowers its confidence; it does not delete the belief. "The agent used to believe
+  this and no longer does" is information the operator wants to see.
+- **Claiming revises.** A second belief about a subject the agent already believes
+  about moves the existing belief's confidence rather than adding a second one.
+- **A contested belief is marked as contested.** The agent's own ledger is part of
+  its context, and a belief it no longer trusts must not be presented as settled.
+
+The ledger reads: *"What you believe (your own estimates, not facts; a contested
+belief is one the evidence has called into question)"*. This is the part of the system
+Alpha does not have.
+
+### 16.2 The experience library
+
+An **experience** is a situation, an action and an outcome, with the runs that are the
+evidence for it.
+
+Experiences are **gated**: one successful run is an anecdote, not a rule. An experience
+may only be applied once it has enough supporting evidence, and a maintenance pass
+retires the ones that keep failing — by disabling them rather than deleting them, so
+the history survives.
+
+### 16.3 Consequence simulation
+
+Before acting, the agent can ask the memory what the action would touch: the goals it
+carries, the procedures it has learned, the facts it would contradict, the experiences
+that failed with a similar action, and the beliefs it would contest.
+
+It is a *review*, not a veto, and it says plainly when the memory knows nothing. A
+simulator that refused to act would be a different and much worse tool; one that
+invented consequences would be worse still.
+
+### 16.4 Claim grounding
+
+An agent that says "the tests pass" should be able to point at something that shows
+it. **Grounding** checks a claim against the evidence the run actually produced — the
+tool outputs, the records it wrote, the files it read — and reports one of three
+answers:
+
+- **supported** — the evidence says the same thing;
+- **contradicted** — the evidence says something else;
+- **ungrounded** — the evidence says nothing about it.
+
+This is what makes an agent's report *auditable*. A report whose claims are all
+grounded can be trusted more than one that is not, and a report whose claims are
+contradicted is worse than no report at all.
+
+The check is lexical and honest about being so. It compares the claim with each piece
+of evidence and says which ones bear on it; it does not decide whether a claim is
+*true* in the world.
+
+**The run checks its own report.** The grounding is not something the model opts
+into: the agent collects the tool outputs as they happen and grounds the final
+answer against them, recording the verdict as a `memory.grounded` run event. A model
+that omits an inconvenient tool output cannot hide it from this, because the
+evidence is the *run's*, not the model's. The `memory_ground_claim` tool remains
+available for checking a claim *before* reporting it, but the run's own check is the
+authoritative one.
+
+A claim the evidence contradicts is remembered as a reflective note, so the agent
+learns which of its habits are unbacked.
+
+### 16.5 Failure classification
+
+Every failed run is classified — budget, approval, tool, model, timeout, cancelled,
+conflict, not found — so the operator can ask *what keeps going wrong* instead of
+reading every transcript. An unclassifiable failure stays `unknown` rather than being
+forced into a category, so the histogram stays honest.
+
+## 17. The sentinel
+
+A memory store that has been running for a while accumulates damage that no single
+request notices: a record whose content changed but whose index entry did not, a
+vector written by a model that is no longer configured, an index entry for a deleted
+record, a working-memory slot that was never cleared, an experience that stopped
+working.
+
+The **sentinel** finds that damage and repairs it. It is deliberately conservative:
+every repair is either a rebuild of something derived (the index, the vectors) or a
+mark of something that has expired (a record, an experience). It never invents a
+record and it never deletes one that is still live.
+
+Three details make the difference between a repair and a regression:
+
+- **The index repair is targeted.** The records that lost their entry are re-indexed
+  one by one; the whole index is only rebuilt when the targeted repair does not close
+  the gap. A store with one drifted record should not pay to re-index every record.
+- **A foreign vector is reported, not replaced.** A record whose vector came from a
+  model that is no longer configured keeps it: it is very likely better than the
+  local fallback's, and swapping it would lose quality in the name of repairing it.
+  The report says how many are stale.
+- **A conflict is not recorded twice.** A pair of records that is already on the
+  operator's desk stays on the operator's desk.
+
+```powershell
+phoenix memory repair      # one pass, by hand
+```
+
+The server also runs it on the consolidation interval.
+
+## 18. The operator surfaces
 
 ### HTTP
 
@@ -556,6 +669,14 @@ memory health for scope workspace
 | `POST /api/memory/dream` | Discover the relations the memory already implies |
 | `GET /api/memory/consensus` | What the agents in a shared scope agree on, and where they differ |
 | `POST /api/memory/consensus` | Record the multi-agent divergences as conflicts |
+| `GET/POST /api/memory/beliefs` | Read and record what the agent believes |
+| `DELETE /api/memory/beliefs/{id}` | Withdraw a belief |
+| `GET/POST /api/memory/experiences` | Read and record what worked |
+| `POST /api/memory/experiences/{id}/outcome` | Report whether applying it worked |
+| `POST /api/memory/consequence` | What would this action touch? |
+| `POST /api/memory/ground` | Check a claim against the evidence |
+| `GET /api/memory/failures` | The failed runs, grouped by their classification |
+| `POST /api/memory/repair` | Run one repair pass over the store |
 | `POST /api/memory/summarize` | Compress a thread into a summary |
 | `POST /api/memory/benchmark` | Measure the retrieval quality and cost |
 | `POST /api/memory/backup` | Write a checksummed backup of a scope |
@@ -579,6 +700,11 @@ phoenix memory proposals                 # the plans waiting for a decision
 phoenix memory decide <proposal-id>      # apply or reject one
 phoenix memory dream                     # discover the relations the memory implies
 phoenix memory consensus                 # what the agents agree on, and where they differ
+phoenix memory belief list                # what the agent believes, and how sure it is
+phoenix memory belief claim "the build is fast" --subject build.speed --confidence 0.7
+phoenix memory experience list           # what worked, and whether it has the evidence
+phoenix memory experience record "the test fails" "install the build tools" --success
+phoenix memory repair                    # one repair pass over the store
 phoenix memory decay                      # how much of each record has faded
 phoenix memory health                    # what it captured, what it forgot, what is broken
 phoenix memory reinforce <record-id>
@@ -619,6 +745,10 @@ These are the honest gaps. None of them is hidden behind a working-looking API.
   does not write prose. A model-backed summarizer exists behind
   `[memory] model_summarization` and the `Summarizer` seam, but it is off by default
   and untested against a live provider.
+- **The affect is inferred, not understood.** A record that does not state its tone
+  gets one from a small lexical reading of its words. "The build failed" is
+  unpleasant and arousing; a changelog note is neither. It cannot tell a sarcastic
+  failure from a real one.
 - **The graph is mined, but only by overlap.** The dreaming pass links two records
   when their significant words overlap by at least half. It finds the obvious
   neighbours and misses the ones that share a subject but not a wording.

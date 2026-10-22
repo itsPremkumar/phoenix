@@ -14,6 +14,7 @@ phoenix-automations.workspace = true
 phoenix-core.workspace = true
 phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
+phoenix-contracts.workspace = true
 phoenix-evolution.workspace = true
 phoenix-identity.workspace = true
 phoenix-letta.workspace = true
@@ -25,6 +26,7 @@ phoenix-scheduler.workspace = true
 phoenix-evals.workspace = true
 phoenix-memory.workspace = true
 phoenix-orchestrator.workspace = true
+phoenix-recipes.workspace = true
 phoenix-research.workspace = true
 phoenix-runtime.workspace = true
 phoenix-sandbox.workspace = true
@@ -50,6 +52,7 @@ tokio-util.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

@@ -178,6 +178,9 @@ async fn list_skills(State(state): State<AppState>) -> Response {
             "usage": count,
             "source": format!("{:?}", skill.source),
             "installed": installed.iter().any(|row| row.name == skill.name),
+            // The contract's name for the same fact: a skill is enabled when
+            // it is installed and can be used.
+            "enabled": installed.iter().any(|row| row.name == skill.name),
         }));
     }
     // An installed skill that is not on disk is still listed: it is installed but missing.
@@ -196,6 +199,7 @@ async fn list_skills(State(state): State<AppState>) -> Response {
                 "usage": 0,
                 "source": "installed",
                 "installed": true,
+                "enabled": true,
                 "missing": true,
             }));
         }

@@ -80,6 +80,9 @@ function count(d: Record<string, unknown>, keys: string[]): number | null {
 
 export async function fetchConsoleStats(): Promise<ConsoleStats> {
   const d = await get<Record<string, unknown>>("/console/stats");
+  // The counters are the server's. The agent roster is the one that can
+  // arrive unreadable, and it travels with the reason it could not be read,
+  // so a failed read is never a measured zero.
   return {
     runs: count(d, ["runs", "total_runs"]) ?? 0,
     threads: count(d, ["threads", "total_threads"]) ?? 0,
@@ -107,7 +110,11 @@ export async function fetchConsoleStats(): Promise<ConsoleStats> {
 export interface ConsoleRun {
   run_id: string;
   thread_id: string;
-  thread_title: string;
+  /**
+   * The conversation's title, or `null` when the conversation is gone.
+   * A missing title is not an empty one.
+   */
+  thread_title: string | null;
   status: string;
   /** null = the server named no model for this run. Never `"—"`. */
   model: string | null;
@@ -117,20 +124,10 @@ export interface ConsoleRun {
 }
 
 export async function fetchConsoleRuns(limit = 30): Promise<ConsoleRun[]> {
-  const d = await get<unknown>(`/console/runs?limit=${limit}`);
-  return asList(d, ["runs", "data"]).map((r, i) => ({
-    run_id: String(pick(r, ["run_id", "id"], `run-${i}`)),
-    thread_id: String(pick(r, ["thread_id"], "")),
-    thread_title: String(pick(r, ["thread_title", "title"], "Untitled")),
-    status: String(pick(r, ["status"], "unknown")),
-    model: (() => {
-      const m = pick(r, ["model", "model_name"], null);
-      return m === null || m === "" ? null : String(m);
-    })(),
-    tokens: count(r as Record<string, unknown>, ["tokens", "total_tokens"]) ?? 0,
-    cost: (r.cost as number | null) ?? null,
-    created_at: String(pick(r, ["created_at"], "")),
-  }));
+  const d = await get<{ data?: ConsoleRun[] }>(`/console/runs?limit=${limit}`);
+  // The rows are the server's: the run's own identity, the conversation's
+  // title, the state, the model, the tokens and the cost.
+  return asList(d, ["runs", "data"]) as unknown as ConsoleRun[];
 }
 
 export interface UsagePoint {

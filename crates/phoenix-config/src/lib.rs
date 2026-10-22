@@ -77,6 +77,9 @@ pub struct Config {
     pub default_model: Option<String>,
     #[serde(default)]
     pub tools: ToolsConfig,
+    /// Settings for Code Mode, where the model writes a program that calls the tools.
+    #[serde(default)]
+    pub code_mode: CodeModeSettings,
     #[serde(default)]
     pub agent: AgentConfig,
     #[serde(default)]
@@ -1178,6 +1181,42 @@ impl Config {
                 message: "must be at least one tool".into(),
             });
         }
+        // Code Mode settings. An unrecognised mode is a configuration error rather than a
+        // silent fallback, for the same reason: an operator who asked for `full` and got
+        // `off` would have no way to tell.
+        if !matches!(
+            self.code_mode.mode.trim(),
+            "off" | "bridge" | "full" | "false" | "true" | "disabled" | "enabled" | "replace"
+        ) {
+            errs.push(ValidationError {
+                path: "code_mode.mode".into(),
+                message: "must be one of off, bridge or full".into(),
+            });
+        }
+        if self.code_mode.timeout_ms == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.timeout_ms".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.code_mode.max_output_bytes == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.max_output_bytes".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.code_mode.max_code_bytes == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.max_code_bytes".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.code_mode.worker_slots == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.worker_slots".into(),
+                message: "must be at least one worker".into(),
+            });
+        }
         // A toolset selection that names a toolset nobody defines would silently produce an
         // empty catalogue, so it is a configuration error.
         let mut known_toolsets: std::collections::BTreeSet<&str> = [
@@ -1191,6 +1230,7 @@ impl Config {
             "web",
             "research",
             "planning",
+            "code",
             "orchestration",
         ]
         .into_iter()
@@ -2330,6 +2370,65 @@ impl Default for ToolsConfig {
     }
 }
 
+/// Settings for Code Mode, where the model writes a program that calls the tools.
+///
+/// The section is off by default. Code Mode hands the model a wider surface than a tool
+/// call — a program rather than one operation — so an operator turns it on deliberately.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeModeSettings {
+    /// How Code Mode is applied: `off`, `bridge` or `full`.
+    ///
+    /// `bridge` offers the program tool beside the ordinary tools. `full` replaces the
+    /// ordinary listing with the program tool, which is where the context saving is real.
+    #[serde(default = "default_code_mode_mode")]
+    pub mode: String,
+    /// How long one program may run, in milliseconds.
+    #[serde(default = "default_code_mode_timeout_ms")]
+    pub timeout_ms: u64,
+    /// The largest output one program may produce, in bytes.
+    #[serde(default = "default_code_mode_max_output_bytes")]
+    pub max_output_bytes: usize,
+    /// The largest program the model may submit, in bytes.
+    #[serde(default = "default_code_mode_max_code_bytes")]
+    pub max_code_bytes: usize,
+    /// How many programs may run at once.
+    #[serde(default = "default_code_mode_worker_slots")]
+    pub worker_slots: usize,
+}
+
+impl Default for CodeModeSettings {
+    fn default() -> Self {
+        Self {
+            mode: default_code_mode_mode(),
+            timeout_ms: default_code_mode_timeout_ms(),
+            max_output_bytes: default_code_mode_max_output_bytes(),
+            max_code_bytes: default_code_mode_max_code_bytes(),
+            worker_slots: default_code_mode_worker_slots(),
+        }
+    }
+}
+
+fn default_code_mode_mode() -> String {
+    "off".to_string()
+}
+
+fn default_code_mode_timeout_ms() -> u64 {
+    120_000
+}
+
+fn default_code_mode_max_output_bytes() -> usize {
+    1024 * 1024
+}
+
+fn default_code_mode_max_code_bytes() -> usize {
+    128 * 1024
+}
+
+fn default_code_mode_worker_slots() -> usize {
+    4
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
     #[serde(default)]
@@ -2394,6 +2493,9 @@ pub struct AgentConfig {
     /// The project context file settings.
     #[serde(default)]
     pub context_files: ContextFilesConfig,
+    /// The context window archive.
+    #[serde(default)]
+    pub context_archive: ContextArchiveConfig,
 }
 
 /// The scheduler settings.
@@ -2463,6 +2565,58 @@ impl Default for ContextFilesConfig {
     }
 }
 
+/// The context window archive.
+///
+/// Compaction shortens a conversation so the model can keep working in a window that
+/// fits. The archive keeps what compaction throws away: the complete set of messages the
+/// model was holding when the window filled up, the request that opened it, and the
+/// account of the work it did. A task that spans ten windows can read the first one back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextArchiveConfig {
+    /// Whether the full context window is archived when the conversation is compacted.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How many new messages must accumulate before the next window is archived.
+    ///
+    /// A window is a *checkpoint*, not a turn. Without this the archive would hold one
+    /// near-identical window per turn, and the sequence would say nothing.
+    #[serde(default = "default_context_archive_window_span")]
+    pub window_span: usize,
+    /// How many archived windows a thread keeps. The oldest are dropped.
+    #[serde(default = "default_context_archive_max_windows")]
+    pub max_windows: usize,
+    /// How many of the newest windows the carried lineage names.
+    ///
+    /// The lineage is the model's own record of the windows that came before, so it is
+    /// what lets a continuing task know what it has already done.
+    #[serde(default = "default_context_archive_lineage_windows")]
+    pub lineage_windows: usize,
+    /// The byte budget of one archived window.
+    ///
+    /// A window over the budget keeps its head and its tail and drops the middle, and
+    /// the row records that it was stored in part. `0` disables the bound.
+    #[serde(default = "default_context_archive_max_window_bytes")]
+    pub max_window_bytes: usize,
+    /// Whether the model may read the archive back through the `context_history`,
+    /// `context_window_read` and `context_history_search` tools.
+    #[serde(default = "default_true")]
+    pub retrieve_enabled: bool,
+}
+
+impl Default for ContextArchiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            window_span: default_context_archive_window_span(),
+            max_windows: default_context_archive_max_windows(),
+            lineage_windows: default_context_archive_lineage_windows(),
+            max_window_bytes: default_context_archive_max_window_bytes(),
+            retrieve_enabled: true,
+        }
+    }
+}
+
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
@@ -2484,6 +2638,7 @@ impl Default for AgentConfig {
             personality: None,
             personalities: BTreeMap::new(),
             context_files: ContextFilesConfig::default(),
+            context_archive: ContextArchiveConfig::default(),
         }
     }
 }
@@ -3378,6 +3533,22 @@ fn default_micro_compaction_min_bytes() -> usize {
     1_024
 }
 
+fn default_context_archive_window_span() -> usize {
+    40
+}
+
+fn default_context_archive_max_windows() -> usize {
+    64
+}
+
+fn default_context_archive_lineage_windows() -> usize {
+    20
+}
+
+fn default_context_archive_max_window_bytes() -> usize {
+    4 * 1024 * 1024
+}
+
 fn default_code_timeout_ms() -> u64 {
     30_000
 }
@@ -3491,6 +3662,35 @@ mod tests {
         assert_eq!(policy.inbound, phoenix_trust::InboundPolicy::Ask);
         assert!(policy.isolate_peer_machines);
         assert_eq!(policy.expiry_seconds(), 540);
+    }
+
+    #[test]
+    fn the_context_archive_section_parses_and_defaults_to_the_same_values() {
+        let raw = r#"
+            [agent.context_archive]
+            window_span = 10
+            max_windows = 5
+            lineage_windows = 3
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let archive = &config.agent.context_archive;
+        assert_eq!(archive.window_span, 10);
+        assert_eq!(archive.max_windows, 5);
+        assert_eq!(archive.lineage_windows, 3);
+        // The settings the file did not name keep their defaults.
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+    }
+
+    #[test]
+    fn the_context_archive_defaults_are_bounded() {
+        let archive = Config::default().agent.context_archive;
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+        assert!(archive.window_span > 0);
+        assert!(archive.max_windows > 0);
+        // The lineage cannot name more windows than the archive keeps.
+        assert!(archive.lineage_windows <= archive.max_windows);
     }
 
     #[test]
@@ -4060,6 +4260,47 @@ read_only = true
                 .validate()
                 .iter()
                 .any(|error| error.path == "tools.tool_search"));
+        }
+    }
+
+    #[test]
+    fn an_unrecognised_code_mode_mode_is_refused() {
+        let mut config = Config::default();
+        config.code_mode.mode = "sometimes".into();
+        let errors = config.validate();
+        assert!(errors.iter().any(|error| error.path == "code_mode.mode"));
+    }
+
+    #[test]
+    fn a_known_code_mode_mode_is_accepted() {
+        let mut config = Config::default();
+        for mode in ["off", "bridge", "full"] {
+            config.code_mode.mode = mode.into();
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "code_mode.mode"));
+        }
+    }
+
+    #[test]
+    fn a_code_mode_bound_of_zero_is_refused() {
+        let mut config = Config::default();
+        config.code_mode.timeout_ms = 0;
+        config.code_mode.max_output_bytes = 0;
+        config.code_mode.max_code_bytes = 0;
+        config.code_mode.worker_slots = 0;
+        let errors = config.validate();
+        for path in [
+            "code_mode.timeout_ms",
+            "code_mode.max_output_bytes",
+            "code_mode.max_code_bytes",
+            "code_mode.worker_slots",
+        ] {
+            assert!(
+                errors.iter().any(|error| error.path == path),
+                "{path} was not refused"
+            );
         }
     }
 

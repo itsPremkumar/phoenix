@@ -49,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/threads/{thread_id}/branches", post(create_branch))
         .route("/api/threads/{thread_id}/undo", post(undo_thread))
         .route("/api/threads/{thread_id}/token-usage", get(token_usage))
+        .route("/api/threads/{thread_id}/export", get(export_thread))
         .route("/api/threads/{thread_id}/network-waits", get(network_waits))
         .route(
             "/api/threads/{thread_id}/scheduled-tasks",
@@ -658,6 +659,65 @@ async fn token_usage(State(state): State<AppState>, Path(raw_id): Path<String>) 
     .into_response()
 }
 
+/// Export a thread as JSON, Markdown or HTML.
+///
+/// The export is bounded and says so when it truncates, so a client never has to guess
+/// whether it received the whole conversation.
+async fn export_thread(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Query(query): Query<ExportQuery>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let format = match query
+        .format
+        .as_deref()
+        .map(phoenix_storage::ExportFormat::parse)
+        .unwrap_or(Some(phoenix_storage::ExportFormat::Json))
+    {
+        Some(format) => format,
+        None => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "the format must be json, markdown or html",
+            )
+        }
+    };
+    match phoenix_storage::build_export(&state.store, id).await {
+        Ok(export) => {
+            let body = match format {
+                phoenix_storage::ExportFormat::Json => {
+                    serde_json::to_string_pretty(&export).unwrap_or_default()
+                }
+                phoenix_storage::ExportFormat::Markdown => {
+                    phoenix_storage::render_markdown(&export)
+                }
+                phoenix_storage::ExportFormat::Html => phoenix_storage::render_html(&export),
+            };
+            Json(json!({
+                "thread_id": id.to_string(),
+                "format": format.as_str(),
+                "truncated": export.truncated,
+                "messages": export.messages.len(),
+                "content": body,
+            }))
+            .into_response()
+        }
+        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+    }
+}
+
+/// The query for `GET /api/threads/{thread_id}/export`.
+#[derive(Debug, Default, Deserialize)]
+pub struct ExportQuery {
+    /// `json`, `markdown` or `html`. Defaults to `json`.
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
 async fn network_waits(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
@@ -1056,7 +1116,34 @@ async fn feedback_stats(
     } else {
         feedback.iter().map(|entry| entry.rating).sum::<i64>() as f64 / feedback.len() as f64
     };
-    Json(json!({"count": feedback.len(), "average_rating": average})).into_response()
+    // The tally the operator's feedback panel shows: the measured counts and
+    // the per-category breakdown. A rating the server did not record is
+    // counted in neither column.
+    let ratings = feedback
+        .iter()
+        .map(|entry| {
+            // An empty category names no category, so the rating is counted
+            // but no category is created for it.
+            let category = entry.category.trim();
+            (
+                entry.rating,
+                if category.is_empty() {
+                    None
+                } else {
+                    Some(category)
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let stats = phoenix_contracts::FeedbackStats::from_ratings(&ratings);
+    Json(json!({
+        "count": feedback.len(),
+        "average_rating": average,
+        "positive": stats.positive,
+        "negative": stats.negative,
+        "by_category": stats.by_category,
+    }))
+    .into_response()
 }
 
 async fn agent_inbox(

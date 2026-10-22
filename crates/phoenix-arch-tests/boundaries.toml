@@ -1,4 +1,4 @@
-﻿# The dependency boundary matrix.
+# The dependency boundary matrix.
 #
 # This file says which workspace crate may depend on which. The gate in
 # `tests/gates.rs` fails when a crate gains an edge that is not declared here.
@@ -18,7 +18,14 @@
 #   2. add the edge to this file
 # Both halves in one commit, so the diff shows the coupling and the decision together.
 
+
+
 [crates.phoenix-a2a]
+depends_on = [
+    "phoenix-core",
+]
+
+[crates.phoenix-acp]
 depends_on = [
     "phoenix-core",
 ]
@@ -34,6 +41,7 @@ depends_on = [
     "phoenix-memory",
     "phoenix-models",
     "phoenix-pipeline",
+    "phoenix-recipes",
     "phoenix-runtime",
     "phoenix-security",
     "phoenix-skills",
@@ -49,6 +57,7 @@ depends_on = [
     "phoenix-automations",
     "phoenix-checkpoint",
     "phoenix-config",
+    "phoenix-contracts",
     "phoenix-core",
     "phoenix-evals",
     "phoenix-evolution",
@@ -59,6 +68,7 @@ depends_on = [
     "phoenix-models",
     "phoenix-orchestrator",
     "phoenix-plugins",
+    "phoenix-recipes",
     "phoenix-research",
     "phoenix-runtime",
     "phoenix-sandbox",
@@ -89,6 +99,7 @@ depends_on = []
 [crates.phoenix-cli]
 depends_on = [
     "phoenix-a2a",
+    "phoenix-acp",
     "phoenix-agent",
     "phoenix-api",
     "phoenix-apply-patch",
@@ -109,6 +120,7 @@ depends_on = [
     "phoenix-observability",
     "phoenix-orchestrator",
     "phoenix-plugins",
+    "phoenix-recipes",
     "phoenix-runtime",
     "phoenix-sandbox",
     "phoenix-scheduler",
@@ -118,6 +130,11 @@ depends_on = [
     "phoenix-storage",
     "phoenix-tools",
     "phoenix-trust",
+]
+
+[crates.phoenix-code-mode]
+depends_on = [
+    "phoenix-core",
 ]
 
 [crates.phoenix-config]
@@ -131,6 +148,9 @@ depends_on = [
     "phoenix-security",
     "phoenix-trust",
 ]
+
+[crates.phoenix-contracts]
+depends_on = []
 
 [crates.phoenix-core]
 depends_on = []
@@ -263,6 +283,11 @@ depends_on = [
     "phoenix-core",
 ]
 
+[crates.phoenix-recipes]
+depends_on = [
+    "phoenix-core",
+]
+
 [crates.phoenix-research]
 depends_on = [
     "phoenix-core",
@@ -337,6 +362,7 @@ depends_on = [
     "phoenix-apply-patch",
     "phoenix-automations",
     "phoenix-checkpoint",
+    "phoenix-code-mode",
     "phoenix-config",
     "phoenix-core",
     "phoenix-environments",
@@ -358,11 +384,6 @@ depends_on = [
     "phoenix-unified-exec",
     "phoenix-web",
 ]
-
-[crates.phoenix-web]
-# The keyless live web. It depends on no other workspace crate: it is the bottom of
-# the stack, and the tool registry reaches it rather than the other way around.
-depends_on = []
 
 [crates.phoenix-trust]
 depends_on = [

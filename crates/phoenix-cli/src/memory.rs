@@ -20,6 +20,15 @@ use crate::cli::{
     MemorySubcommand,
 };
 
+/// Run one repair pass over the memory store.
+async fn repair(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
+    let scope = scope_of(config, &args.scope);
+    let sentinel = phoenix_memory::Sentinel::new(memory.clone());
+    let report = sentinel.repair(&scope).await?;
+    println!("repair pass on scope {scope}: {}", report.summary());
+    Ok(())
+}
+
 /// Read or record what the agent believes.
 async fn belief(
     memory: &MemoryService,
@@ -280,6 +289,7 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         MemorySubcommand::Consensus(args) => consensus(&memory, &config, args).await?,
         MemorySubcommand::Belief(command) => belief(&memory, &config, command).await?,
         MemorySubcommand::Experience(command) => experience(&memory, &config, command).await?,
+        MemorySubcommand::Repair(args) => repair(&memory, &config, args).await?,
     }
     Ok(())
 }

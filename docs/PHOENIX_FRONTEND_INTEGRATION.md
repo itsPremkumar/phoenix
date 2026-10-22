@@ -67,6 +67,32 @@ A resource the runtime *does* have but that does not exist keeps its own
 answer: `404` with the runtime's `detail`. The relay only converts a `404`
 whose body is empty — the runtime's own routing miss — into the `501` above.
 
+## The contract layer
+
+The runtime publishes the shapes the UI reads, in
+[`crates/phoenix-contracts/`](../crates/phoenix-contracts/). A surface whose
+contract and whose stored rows differ only in their names is a mapping the
+server does; a surface whose fact the runtime does not store is a missing
+feature, and the plan for those is in
+[`docs/FRONTEND_LOGIC_MIGRATION.md`](FRONTEND_LOGIC_MIGRATION.md).
+
+The routes that publish a contract today:
+
+| Route | Contract |
+| --- | --- |
+| `GET /api/notifications` | the record, the list envelope, the order, the filter |
+| `GET /api/notifications/unread-count` | the count and its badge label |
+| `POST /api/notifications/read-all` | the number of records marked |
+| `GET /api/skills` | the catalogue, with each skill's `enabled` |
+| `GET /api/console/stats` | the counters, the agent roster, the tokens, the cost |
+| `GET /api/console/runs` | the run rows, with the conversation's title |
+| `GET /api/features` | the four capability switches, measured |
+| `GET /api/threads/{id}/runs/{run}/feedback/stats` | the rating tally |
+
+Two rules travel with every contract: an absent field is absent and never a
+guessed default, and an unknown enum value is carried verbatim and never
+coerced.
+
 ## The bridges
 
 Fifteen routes differ enough between the two contracts to need a rule. The

@@ -8,6 +8,7 @@ pub mod batches;
 pub mod board;
 pub mod capability;
 pub mod cognitive;
+pub mod context_windows;
 pub mod contracts;
 pub mod cross_session;
 pub mod effects;
@@ -15,6 +16,7 @@ pub mod engines;
 pub mod epistemic;
 pub mod estop;
 pub mod evolution;
+pub mod export;
 pub mod goals;
 pub mod groups;
 pub mod harness;
@@ -23,8 +25,10 @@ pub mod memory_records;
 pub mod mods;
 pub mod operations;
 pub mod ownership;
+pub mod project_instructions;
 pub mod projects;
 pub mod queue;
+pub mod recipes;
 pub mod repair;
 pub mod rsi;
 pub mod scheduled;
@@ -47,6 +51,13 @@ pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
+pub use export::{
+    build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
+};
+pub use context_windows::{
+    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
+};
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
@@ -69,6 +80,7 @@ pub use projects::{
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
 pub use queue::QueuedMessage;
+pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{
@@ -77,9 +89,10 @@ pub use skills::{
 };
 pub use store::{
     ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow,
-    PendingMemoryProposalRow, Pool, RunRecoverySummary, RunRow, Store, TaskCancellationStatus,
-    TaskClaim, TaskDependencyResult, TaskEventRow, TaskReviewDecision, TaskRoute,
-    TaskRouteCondition, TaskRow, ThreadRow, UsageRecord, UsageTotals,
+    PendingMemoryProposalRow, Pool, RunRecoverySummary, RunRow, Store, TaskAttachmentRow,
+    TaskCancellationStatus, TaskClaim, TaskCommentRow, TaskDependencyResult, TaskEventRow,
+    TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRow, ThreadRow, UsageRecord,
+    UsageTotals,
 };
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,

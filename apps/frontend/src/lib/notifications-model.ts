@@ -2,8 +2,21 @@
  * Notification derivations — **pure, no imports.**
  *
  * The network layer and the sound player live in `./notifications`; this file
- * holds every rule that decides *what the operator is shown*, so
+ * holds the rules that only the browser can answer, so
  * `notifications.test.mjs` can check them without a DOM or a fetch.
+ *
+ * The rules that depend only on server data moved to the server, where the
+ * data is: the urgency ladder and its rank, the badge label, the newest-first
+ * order and the operator's filter all live in
+ * `crates/phoenix-contracts/src/notifications.rs`, and the server publishes the
+ * list it has already ordered and filtered. What stayed here is what the
+ * server cannot know: the local clock, the operator's calendar, the toast
+ * stack, and the sound.
+ *
+ * The preference gate (`allows`) is the one rule that has not moved yet: it
+ * needs the preferences document, which the runtime still stores as one row
+ * per kind and channel rather than as the single document the contract
+ * describes. It moves with that surface.
  *
  * The property this whole module protects: **"the event happened" and "the
  * operator was told" are separate facts.** A muted notification still exists in
@@ -57,9 +70,13 @@ export interface NotificationPreferences {
 /**
  * Rank on the urgency ladder.
  *
- * An unrecognised priority ranks as `normal` rather than as `low`: an unknown
- * value is a vocabulary this build did not anticipate, and treating it as the
- * quietest thing would let a future backend escalation render silently.
+ * An unrecognised priority ranks as `normal` rather than as `low`: an
+ * unknown value is a vocabulary this build did not anticipate, and treating
+ * it as the quietest thing would let a future backend escalation render
+ * silently.
+ *
+ * The ladder itself moved to the server, which is where the records are; the
+ * rank is kept here because the preference gate below reads it.
  */
 export function priorityRank(priority: string | null | undefined): number {
   const index = PRIORITY_ORDER.indexOf((priority ?? "normal") as NotificationPriority);
@@ -88,6 +105,18 @@ export function allows(preferences: NotificationPreferences | null | undefined, 
 }
 
 const PRIORITY_DEFAULTS: Record<string, boolean> = { low: false, normal: true, high: true, urgent: true };
+
+/**
+ * The toast stack, and the rules that decide what the operator is shown.
+ *
+ * The toast stack is UI state: it is the screen, not the server's record of
+ * what happened, so it stays here.
+ *
+ * The badge label, the newest-first order and the operator's filter moved to
+ * the server (`crates/phoenix-contracts`), which publishes the list already
+ * ordered and filtered. The server also publishes the badge, so the browser
+ * does not have to invent the "99+" rule.
+ */
 
 /**
  * Should the chime play?
@@ -135,73 +164,6 @@ function parseClock(value: string | null | undefined): number | null {
   if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
   if (hours > 23 || minutes > 59) return null;
   return hours * 60 + minutes;
-}
-
-/**
- * Bell label: `""` for zero — so no dot renders at all — and `99+` past the
- * readable range, because a three-digit badge stops being countable anyway.
- */
-export function unreadBadge(count: number | null | undefined): string {
-  const n = typeof count === "number" && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-  if (n === 0) return "";
-  if (n > 99) return "99+";
-  return String(n);
-}
-
-/**
- * Sort newest-first by creation time.
- *
- * Records with no parsable timestamp are parked *after* everything dated and
- * keep their relative incoming order. That is a display convention, not a
- * claim about age: "newest first" is only ever asserted about records that
- * actually carry a time, and an undated one is unknown age rather than
- * oldest — so it is neither promoted to the top nor interleaved as if its
- * position in the source were evidence.
- *
- * The comparator is a total order (dated-vs-dated, dated-vs-undated,
- * undated-vs-undated), because a comparator that answers the same pair
- * differently depending on argument order makes `Array#sort` results depend
- * on the engine's insertion order.
- */
-export function sortNewestFirst(list: NotificationRecord[] | null | undefined): NotificationRecord[] {
-  const input = list ?? [];
-  return input
-    .map((notification, index) => ({ notification, index, at: Date.parse(notification.created_at ?? "") }))
-    .sort((a, b) => {
-      const aDated = !Number.isNaN(a.at);
-      const bDated = !Number.isNaN(b.at);
-      if (aDated !== bDated) return aDated ? -1 : 1;
-      if (!aDated) return a.index - b.index;
-      return b.at - a.at || a.index - b.index;
-    })
-    .map((entry) => entry.notification);
-}
-
-export interface NotificationFilter {
-  unreadOnly?: boolean;
-  types?: string[];
-  /** Minimum priority to show; anything below is hidden but not deleted. */
-  minPriority?: string;
-}
-
-/**
- * Apply a client-side filter.
- *
- * Filtering never mutates the source list — a hidden notification is still in
- * history and still counted, so the operator can always tell that something
- * was filtered rather than that it never arrived.
- */
-export function filterNotifications(
-  list: NotificationRecord[] | null | undefined,
-  filter: NotificationFilter = {},
-): NotificationRecord[] {
-  const floor = filter.minPriority ? priorityRank(filter.minPriority) : -1;
-  return (list ?? []).filter((notification) => {
-    if (filter.unreadOnly && notification.read) return false;
-    if (filter.types && filter.types.length > 0 && !filter.types.includes(notification.type)) return false;
-    if (floor >= 0 && priorityRank(notification.priority) < floor) return false;
-    return true;
-  });
 }
 
 export interface ToastState {
@@ -257,7 +219,9 @@ export function groupByDay(
   const today = dayKey(now);
   const yesterday = dayKey(new Date(now.getTime() - 86_400_000));
   const buckets = new Map<string, NotificationRecord[]>();
-  for (const notification of sortNewestFirst(list)) {
+  // The list arrives newest-first: the server orders it, because the records
+  // are the server's. The groups are therefore newest-day-first too.
+  for (const notification of list ?? []) {
     const at = new Date(notification.created_at ?? now.getTime());
     const key = dayKey(Number.isNaN(at.getTime()) ? now : at);
     const bucket = buckets.get(key);

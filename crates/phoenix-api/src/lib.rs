@@ -263,7 +263,7 @@ pub fn router_with_extras(
         .route("/api/learning/graph", get(list_learning_graph))
         .route("/api/sessions/search", get(search_sessions))
         .route("/api/diagnostics/evals", get(run_evals))
-        .route("/api/jobs", get(list_jobs).post(create_job))
+        .route("/api/scheduled-jobs", get(list_jobs).post(create_job))
         .route(
             "/api/threads/{id}/goals",
             get(list_goal_loops).post(create_goal_loop),
@@ -349,6 +349,7 @@ pub fn router_with_extras(
         .merge(routes::capability_mesh::router())
         .merge(routes::checkpoints::router())
         .merge(routes::inventory::router())
+    .merge(routes::invariants::router())
         .merge(routes::effects::router())
         .merge(routes::contracts::router())
         .merge(routes::batches::router())
@@ -361,10 +362,12 @@ pub fn router_with_extras(
     .merge(routes::mods::router())
     .merge(routes::hashline::router())
     .merge(routes::repo_map::router())
+    .merge(routes::repo_twin::router())
         .merge(routes::engines::router())
         .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
+    .merge(routes::project_instructions::router())
         .merge(routes::memory::router())
         .merge(routes::agent_memory::router())
         .merge(routes::audit::router())
@@ -372,7 +375,9 @@ pub fn router_with_extras(
         .merge(routes::captures::router())
         .merge(routes::sessions::router())
         .merge(routes::skills::router())
+        .merge(routes::recipes::router())
         .merge(routes::threads::router())
+        .merge(routes::context_windows::router())
         .merge(routes::tool_permissions::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
@@ -669,6 +674,10 @@ async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
 }
 
 /// The scheduled jobs that run unattended.
+///
+/// These are the *scheduler's* jobs — the ones `phoenix jobs` creates and the
+/// `cronjob_manage` tool drives. The tracked jobs a run hands off live at `/api/jobs`,
+/// because that is the path the reference contract names.
 async fn list_jobs(State(state): State<AppState>) -> Json<Value> {
     match state.scheduler().list_jobs().await {
         Ok(jobs) => Json(json!({"data": jobs})),

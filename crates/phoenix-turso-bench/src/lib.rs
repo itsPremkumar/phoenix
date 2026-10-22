@@ -360,13 +360,17 @@ async fn run_turso(path: &std::path::Path, workers: usize) -> Result<Outcome, Bo
         handle.await?;
     }
     let elapsed = start.elapsed();
+    let latencies_ms = latencies
+        .lock()
+        .expect("the latency mutex is not poisoned")
+        .clone();
 
     Ok(Outcome {
         transactions: transactions.load(Ordering::Relaxed),
         failures: failures.load(Ordering::Relaxed),
         busy: busy.load(Ordering::Relaxed),
         elapsed,
-        latencies_ms: latencies.lock().expect("the latency mutex is not poisoned").clone(),
+        latencies_ms,
     })
 }
 

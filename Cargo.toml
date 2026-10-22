@@ -21,6 +21,7 @@ members = [
     "crates/phoenix-execpolicy",
     "crates/phoenix-unified-exec",
     "crates/phoenix-sandbox",
+    "crates/phoenix-code-mode",
     "crates/phoenix-tools",
     "crates/phoenix-skills",
     "crates/phoenix-office",
@@ -30,6 +31,7 @@ members = [
     "crates/phoenix-hooks",
     "crates/phoenix-python",
     "crates/phoenix-a2a",
+    "crates/phoenix-acp",
     "crates/phoenix-runtime",
     "crates/phoenix-scheduler",
     "crates/phoenix-environments",
@@ -37,7 +39,9 @@ members = [
     "crates/phoenix-gateway",
     "crates/phoenix-agent",
     "crates/phoenix-checkpoint",
+    "crates/phoenix-contracts",
     "crates/phoenix-orchestrator",
+    "crates/phoenix-recipes",
     "crates/phoenix-research",
     "crates/phoenix-web",
     "crates/phoenix-automations",
@@ -59,6 +63,7 @@ repository = "https://github.com/itsPremkumar/phoenix"
 authors = ["Phoenix Contributors"]
 
 [workspace.dependencies]
+phoenix-code-mode = { path = "crates/phoenix-code-mode" }
 phoenix-core = { path = "crates/phoenix-core" }
 phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
 phoenix-trust = { path = "crates/phoenix-trust" }
@@ -91,12 +96,15 @@ phoenix-mcp = { path = "crates/phoenix-mcp" }
 phoenix-hooks = { path = "crates/phoenix-hooks" }
 phoenix-python = { path = "crates/phoenix-python" }
 phoenix-a2a = { path = "crates/phoenix-a2a" }
+phoenix-acp = { path = "crates/phoenix-acp" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }
 phoenix-agent = { path = "crates/phoenix-agent" }
 phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
+phoenix-contracts = { path = "crates/phoenix-contracts" }
 phoenix-research = { path = "crates/phoenix-research" }
 phoenix-web = { path = "crates/phoenix-web" }
 phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
+phoenix-recipes = { path = "crates/phoenix-recipes" }
 phoenix-automations = { path = "crates/phoenix-automations" }
 phoenix-secrets = { path = "crates/phoenix-secrets" }
 phoenix-api = { path = "crates/phoenix-api" }
@@ -108,6 +116,7 @@ anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.22"
+boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
 bytes = "1"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
