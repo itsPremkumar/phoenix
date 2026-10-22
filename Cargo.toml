@@ -31,6 +31,7 @@ members = [
     "crates/phoenix-gateway",
     "crates/phoenix-agent",
     "crates/phoenix-checkpoint",
+    "crates/phoenix-contracts",
     "crates/phoenix-orchestrator",
     "crates/phoenix-research",
     "crates/phoenix-automations",
@@ -79,6 +80,7 @@ phoenix-a2a = { path = "crates/phoenix-a2a" }
 phoenix-runtime = { path = "crates/phoenix-runtime" }
 phoenix-agent = { path = "crates/phoenix-agent" }
 phoenix-checkpoint = { path = "crates/phoenix-checkpoint" }
+phoenix-contracts = { path = "crates/phoenix-contracts" }
 phoenix-research = { path = "crates/phoenix-research" }
 phoenix-orchestrator = { path = "crates/phoenix-orchestrator" }
 phoenix-automations = { path = "crates/phoenix-automations" }

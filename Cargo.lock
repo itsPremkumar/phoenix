@@ -1527,6 +1527,7 @@ dependencies = [
  "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
+ "phoenix-contracts",
  "phoenix-core",
  "phoenix-evals",
  "phoenix-evolution",
@@ -1661,6 +1662,15 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "phoenix-contracts"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
