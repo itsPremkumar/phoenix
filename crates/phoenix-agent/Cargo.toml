@@ -32,6 +32,7 @@ sha2.workspace = true
 hex.workspace = true
 tracing.workspace = true
 regex.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 phoenix-execpolicy.workspace = true

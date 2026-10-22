@@ -7,6 +7,7 @@ pub mod capability;
 pub mod code_exec;
 pub mod code_index;
 pub mod deep_research;
+pub mod handlers;
 pub mod lifecycle;
 pub mod repo_map;
 pub mod repo_twin;
@@ -16,6 +17,7 @@ pub mod spill;
 pub mod syntax_guard;
 pub mod tool_search;
 pub mod toolsets;
+pub mod utility;
 pub mod vision;
 pub mod web_extract;
 pub mod web_search;
@@ -521,7 +523,7 @@ pub fn requests_escalation(arguments: &Value) -> bool {
 
 /// `request_permissions` only ever runs after an explicit approval; the grant itself is
 /// recorded by the approval flow. The output confirms what the session now holds.
-fn execute_request_permissions(arguments: &Value) -> ToolOutput {
+pub(crate) fn execute_request_permissions(arguments: &Value) -> ToolOutput {
     let permissions: Vec<String> = arguments
         .get("permissions")
         .and_then(Value::as_array)
@@ -622,6 +624,30 @@ impl ToolRegistry {
             denied_tools: denied_tools.to_vec(),
             ..Default::default()
         })
+    }
+
+    /// The workspace jail, when the operator configured a workspace root.
+    pub(crate) fn jail(&self) -> Option<&PathJail> {
+        self.jail.as_ref()
+    }
+
+    /// Clone this registry with every filesystem-reaching tool re-rooted at `roots`.
+    ///
+    /// Every other capability is shared: registered plugins, MCP clients, the model router, the
+    /// browser session, the store and the scheduler. Delegation uses this to give a child an
+    /// isolated checkout without rebuilding the host's whole tool stack.
+    pub fn with_workspace_roots(&self, roots: Vec<PathBuf>) -> Result<Self, String> {
+        if roots.is_empty() {
+            return Err("at least one workspace root is required".into());
+        }
+        let jail = PathJail::new(roots.iter().cloned()).map_err(|error| error.to_string())?;
+        let mut isolated = self.clone();
+        isolated.jail = Some(jail);
+        isolated.checkpoint_root = roots.first().cloned();
+        isolated.research_output_root = roots
+            .first()
+            .map(|root| root.join(".phoenix").join("research"));
+        Ok(isolated)
     }
 
     /// Build a registry that owns no built-in tools and only hosts plugin-provided ones.
@@ -842,6 +868,14 @@ impl ToolRegistry {
                 );
                 specs.push(
                     ToolSpec::new(
+                        "memory_ground_claim",
+                        "Check whether a claim you are about to make is backed by evidence. The evidence is what the run produced: the tool outputs, the records you wrote, the files you read. A claim that the evidence contradicts is worse than no claim at all, so this is worth running before you report.",
+                        json!({"type":"object","properties":{"claim":{"type":"string","description":"The claim to check"},"evidence":{"type":"array","items":{"type":"string"},"description":"The evidence to check it against: the exact outputs you are relying on"}},"required":["claim"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["memory"]).with_idempotent(true),
+                );
+                specs.push(
+                    ToolSpec::new(
                         "memory_consequence",
                         "Before you act, ask the memory what the action would touch: the goals it carries, the procedures it has learned, the facts it would contradict, the experiences that failed with a similar action, and the beliefs it would contest. This is a review, not a veto: you decide.",
                         json!({"type":"object","properties":{"action":{"type":"string","description":"What you are about to do"},"scope":{"type":"string","description":"Scope to search; defaults to `workspace`"}},"required":["action"],"additionalProperties":false}),
@@ -900,6 +934,16 @@ impl ToolRegistry {
         if config.browser_enabled {
             specs.extend(browser::specs());
         }
+        // Small deterministic utilities. They belong to the workspace toolkit, so they
+        // appear with the workspace and nowhere else. A utility that shares a name with
+        // a built-in does not replace it: the built-in is the one the model was told
+        // about and the one the policy was written against.
+        specs.extend(
+            utility::specs(jail.is_some())
+                .into_iter()
+                .filter(|spec| !specs.iter().any(|existing| existing.name == spec.name))
+                .collect::<Vec<ToolSpec>>(),
+        );
         // The deep research tool reaches the network and spends model calls, so it is opt-in.
         if config.deep_research_enabled {
             specs.push(crate::deep_research::deep_research_spec());
@@ -1709,80 +1753,53 @@ impl ToolRegistry {
         if !arguments.is_object() {
             return ToolOutput::error("arguments must be a JSON object");
         }
+        // The built-ins dispatch through the handler table. A name the table does not serve
+        // belongs to a plugin, an MCP server or an external plugin, which are resolved by
+        // prefix rather than by a fixed catalogue.
+        if let Some(handler) = handlers::builtin_handler(name) {
+            return handler
+                .call(handlers::HandlerRequest {
+                    registry: self,
+                    name,
+                    arguments,
+                    patch_delta,
+                    approval,
+                    invocation: context,
+                })
+                .await;
+        }
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments, context).await,
-            "fs_mkdir" => self.execute_fs_mkdir(arguments).await,
-            "fs_copy" => self.execute_fs_copy(arguments).await,
-            "apply_patch" => {
-                self.execute_apply_patch(arguments, patch_delta, context)
-                    .await
-            }
+            "apply_patch" => self.execute_apply_patch(arguments, patch_delta, context).await,
             "skill" => self.execute_skill(arguments).await,
             "fs_find" => self.execute_fs_find(arguments).await,
             "fs_grep" => self.execute_fs_grep(arguments).await,
             "view_image" => self.execute_view_image(arguments).await,
             "update_plan" => self.execute_update_plan(arguments).await,
             "memory_read" => self.execute_memory_read(arguments).await,
-            "memory_search" => self.execute_memory_search(arguments).await,
-            "memory_tree" => self.execute_memory_tree(arguments).await,
-            "session_search" => self.execute_session_search(arguments).await,
-            "cronjob_manage" => self.execute_cronjob_manage(arguments).await,
-            other if other.contains('.') && self.is_external_tool(other) => {
-                self.execute_external_tool(other, arguments).await
-            }
             "memory_write" => self.execute_memory_write(arguments).await,
             "memory_forget" => self.execute_memory_forget(arguments).await,
             "memory_outcome" => self.execute_memory_outcome(arguments).await,
             "memory_belief" => self.execute_memory_belief(arguments).await,
             "memory_experience" => self.execute_memory_experience(arguments).await,
             "memory_consequence" => self.execute_memory_consequence(arguments).await,
+            "memory_ground_claim" => self.execute_memory_ground_claim(arguments).await,
             "memory_preference" => self.execute_memory_preference(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
-            "web_extract" => self.execute_web_extract(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
-            vision::VISION_TOOL => self.execute_vision_analyze(arguments).await,
-            audio::TTS_TOOL => self.execute_text_to_speech(arguments).await,
-            audio::STT_TOOL => self.execute_transcribe_audio(arguments).await,
-            browser::NAVIGATE_TOOL => {
-                self.execute_browser(browser::Action::Navigate, arguments)
-                    .await
-            }
-            browser::CLICK_TOOL => {
-                self.execute_browser(browser::Action::Click, arguments)
-                    .await
-            }
-            browser::TYPE_TOOL => self.execute_browser(browser::Action::Type, arguments).await,
-            browser::EXTRACT_TOOL => {
-                self.execute_browser(browser::Action::Extract, arguments)
-                    .await
-            }
-            browser::SCREENSHOT_TOOL => {
-                self.execute_browser(browser::Action::Screenshot, arguments)
-                    .await
-            }
-            browser::HISTORY_TOOL => {
-                self.execute_browser(browser::Action::History, arguments)
-                    .await
-            }
-            browser::CLOSE_TOOL => {
-                self.execute_browser(browser::Action::Close, arguments)
-                    .await
-            }
             "deep_research" => self.execute_deep_research(arguments).await,
             "checkpoint" => self.execute_checkpoint(arguments).await,
             "code_index" => self.execute_code_index(arguments).await,
-            code_exec::EXECUTE_CODE_TOOL => self.execute_code(arguments).await,
             "capability" => self.execute_capability(arguments).await,
             "mixture" => self.execute_mixture(arguments).await,
-            "council" => self.execute_council(arguments).await,
             "shell_exec" => self.execute_shell(arguments).await,
             "exec_command" => self.execute_exec_command(arguments).await,
             "write_stdin" => self.execute_write_stdin(arguments).await,
             "request_permissions" => execute_request_permissions(arguments),
-            tool_search::TOOL_SEARCH_NAME => self.execute_tool_search(arguments),
-            tool_search::TOOL_DESCRIBE_NAME => self.execute_tool_describe(arguments),
-            tool_search::TOOL_CALL_NAME => self.execute_tool_call(arguments, approval).await,
+            other if other.contains('.') && self.is_external_tool(other) => {
+                self.execute_external_tool(other, arguments).await
+            }
             other if other.starts_with("mcp.") => {
                 match self.call_mcp_tool(other, arguments).await {
                     Ok(text) => ToolOutput::ok(text),
@@ -3879,6 +3896,47 @@ impl ToolRegistry {
                 "`{other}` is not a known action; use list, record or outcome"
             )),
         }
+    }
+
+    /// Check whether a claim is backed by evidence.
+    async fn execute_memory_ground_claim(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let claim = match object.get("claim").and_then(Value::as_str) {
+            Some(claim) if !claim.trim().is_empty() => claim.trim().to_string(),
+            _ => return ToolOutput::error("`claim` must be a non-empty string"),
+        };
+        let evidence: Vec<phoenix_memory::Evidence> = object
+            .get("evidence")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|text| phoenix_memory::Evidence::new("tool_output", text))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let grounding = grounder.ground(&claim, &evidence);
+        ToolOutput::ok(format!(
+            "The claim is {}. {}",
+            grounding.summary(),
+            match &grounding {
+                phoenix_memory::Grounding::Supported { evidence } => evidence
+                    .iter()
+                    .map(|item| format!("- {} ({:.0}% covered)", item.kind, item.coverage * 100.0))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                phoenix_memory::Grounding::Contradicted { evidence } => evidence
+                    .iter()
+                    .map(|item| format!("- {} ({:.0}% covered)", item.kind, item.coverage * 100.0))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                phoenix_memory::Grounding::Ungrounded { .. } => String::new(),
+            }
+        ))
     }
 
     /// Ask the memory what an action would touch.
@@ -6320,6 +6378,16 @@ mod tests {
                 "fs_grep",
                 "view_image",
                 "update_plan",
+                "fs_stat",
+                "fs_move",
+                "fs_checksum",
+                "text_base64",
+                "text_hash",
+                "text_json_query",
+                "text_regex",
+                "time_now",
+                "uuid_generate",
+                "url_inspect",
                 "code_index",
                 "capability",
                 "fs_write",
@@ -6405,6 +6473,15 @@ mod tests {
                 "fs_find",
                 "fs_grep",
                 "view_image",
+                "fs_stat",
+                "fs_checksum",
+                "text_base64",
+                "text_hash",
+                "text_json_query",
+                "text_regex",
+                "time_now",
+                "uuid_generate",
+                "url_inspect",
                 "code_index",
                 "capability"
             ]
@@ -7348,24 +7425,47 @@ mod tests {
             other => panic!("expected output, got {other:?}"),
         }
 
-        let interrupted = registry
+        // The interrupt kills the child. The kill is observed asynchronously, so the session
+        // is polled until it reports the exit rather than sampled once: on a loaded machine
+        // the first sample can still show the session as running.
+        let mut interrupted = registry
             .invoke(ToolInvocation::new(
                 "call-3",
                 "write_stdin",
                 json!({"session_id": session_id, "chars": "\u{3}", "yield_time_ms": 250}),
             ))
             .await;
-        match &interrupted.result {
+        let mut report = match &interrupted.result {
             ToolCallResult::Output { output, .. } => {
                 assert!(!output.is_error, "{}", output.content);
-                let structured = structured(output);
-                assert!(
-                    structured["session_id"].is_null(),
-                    "the interrupted session no longer runs: {structured}"
-                );
+                structured(output)
             }
             other => panic!("expected output, got {other:?}"),
+        };
+        for _ in 0..20 {
+            if report["session_id"].is_null() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            interrupted = registry
+                .invoke(ToolInvocation::new(
+                    "call-3-poll",
+                    "write_stdin",
+                    json!({"session_id": session_id, "chars": "", "yield_time_ms": 250}),
+                ))
+                .await;
+            report = match &interrupted.result {
+                ToolCallResult::Output { output, .. } => {
+                    assert!(!output.is_error, "{}", output.content);
+                    structured(output)
+                }
+                other => panic!("expected output, got {other:?}"),
+            };
         }
+        assert!(
+            report["session_id"].is_null(),
+            "the interrupted session no longer runs: {report}"
+        );
 
         let unknown = registry
             .invoke(ToolInvocation::new(

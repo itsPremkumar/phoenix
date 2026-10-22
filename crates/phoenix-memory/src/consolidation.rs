@@ -1064,6 +1064,172 @@ impl ConsolidationService {
     }
 }
 
+/// The significant words of a text, as a set.
+pub fn word_set(text: &str) -> std::collections::HashSet<String> {
+    significant_words(text).into_iter().collect()
+}
+
+/// Whether two statements conflict.
+///
+/// The test is *not* how much the two statements overlap — that cannot tell "the
+/// engine is sqlite" from "the engine is postgres", because they share half their
+/// words either way. The test is whether each side says something the other does
+/// not: the difference is in the specifics.
+///
+/// "The release pipeline runs on the windows runner" and "the release pipeline now
+/// runs on the linux runner" differ in *both* directions, so they conflict. "The
+/// project uses SQLite" and "the project uses SQLite for the state" differ in one
+/// direction only, so the second is an elaboration of the first.
+pub fn statements_conflict(first: &str, second: &str) -> bool {
+    let a = word_set(first);
+    let b = word_set(second);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let only_a = a.difference(&b).count();
+    let only_b = b.difference(&a).count();
+    only_a > 0 && only_b > 0
+}
+
+/// How much of the shorter statement appears in the longer one.
+///
+/// This is the *overlap coefficient*, not the Jaccard index. "Ship the release by
+/// friday" and "run the migration before the release deploy" share one word, which
+/// is a third of the shorter statement — enough to be about the same thing — but a
+/// sixth of the two together, which would read as unrelated.
+pub fn relevance(first: &str, second: &str) -> f64 {
+    let a = word_set(first);
+    let b = word_set(second);
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let shared = a.intersection(&b).count() as f64;
+    shared / (a.len().min(b.len()) as f64)
+}
+
+/// A light stemmer.
+///
+/// English inflection is the difference between "the test passes" and "42 passed", and
+/// a word-overlap comparison that cannot see that will call two statements that say
+/// the same thing a contradiction. The stemmer is deliberately crude: it only removes
+/// the endings that matter for the words a report is made of.
+pub fn stem(word: &str) -> String {
+    for suffix in ["ing", "ed", "es", "s"] {
+        if word.len() > suffix.len() + 2 && word.ends_with(suffix) {
+            return word[..word.len() - suffix.len()].to_string();
+        }
+    }
+    word.to_string()
+}
+
+/// The significant words of a text.
+pub fn significant_words(text: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
+        "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
+        "with", "not", "no", "do", "does", "did", "can", "could", "should", "would", "there",
+        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what",
+        "we", "you", "i", "he", "she", "our", "your",
+    ];
+    let mut seen = HashSet::new();
+    text.split(|character: char| !character.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|word| word.chars().count() >= 2)
+        .filter(|word| !STOP.contains(&word.as_str()))
+        .map(|word| stem(&word))
+        .filter(|word| word.chars().count() >= 2)
+        .filter(|word| seen.insert(word.clone()))
+        .collect()
+}
+
+/// The pairs of terms where one contradicts the other.
+///
+/// A claim and the evidence about it often differ only in one of these: the test
+/// *passes* against a run that *failed*. Detecting the polarity is what separates
+/// "the evidence supports this" from "the evidence says the opposite".
+pub const POLARITY_PAIRS: &[(&str, &str)] = &[
+    ("pass", "fail"),
+    ("succeed", "failure"),
+    ("work", "break"),
+    ("correct", "incorrect"),
+    ("true", "false"),
+    ("present", "absent"),
+    ("open", "closed"),
+    ("accept", "reject"),
+    ("allow", "deny"),
+    ("enable", "disable"),
+];
+
+/// Whether the text reports a failure that actually happened.
+///
+/// "0 failed" is not a failure, and "3 failed" is. The number in front of the word
+/// decides, because reading "0 failed" as a failure would make every successful test
+/// run look like a contradiction. A report that names the failure without a number
+/// is taken at face value.
+pub fn reports_failure(text: &str) -> bool {
+    let lowered = text.to_lowercase();
+    for marker in ["failed", "failure", "failures", "failing"] {
+        let mut start = 0usize;
+        while let Some(index) = lowered[start..].find(marker) {
+            let at = start + index;
+            let before = lowered[..at].trim_end();
+            let last_word = before
+                .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or("");
+            if last_word.eq_ignore_ascii_case("no") {
+                // "no failures" is not a failure.
+                start = at + marker.len();
+                continue;
+            }
+            let count = before
+                .rsplit(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or("");
+            if count.is_empty() || count != "0" {
+                return true;
+            }
+            start = at + marker.len();
+        }
+    }
+    false
+}
+
+/// Whether the text contains a term from one side of a polarity pair.
+///
+/// The term is matched as a prefix, so "passed", "passes" and "passing" all count as
+/// "pass", and "failure" counts as "fail".
+pub fn contains_term(words: &HashSet<String>, term: &str) -> bool {
+    words.iter().any(|word| word.starts_with(term))
+}
+
+/// The polarity of a statement, when it has one.
+///
+/// `Some(true)` means the statement is on the positive side of some pair, `Some(false)`
+/// the negative side, and `None` means the statement either says nothing about any pair
+/// or mentions both sides — in which case no conclusion is drawn from it.
+pub fn polarity(words: &HashSet<String>) -> Option<bool> {
+    let mut verdict: Option<bool> = None;
+    for (positive, negative) in POLARITY_PAIRS {
+        let has_positive = contains_term(words, positive);
+        let has_negative = contains_term(words, negative);
+        match (has_positive, has_negative) {
+            (true, false) => {
+                if verdict.is_none() {
+                    verdict = Some(true);
+                }
+            }
+            (false, true) => {
+                if verdict.is_none() {
+                    verdict = Some(false);
+                }
+            }
+            _ => {}
+        }
+    }
+    verdict
+}
+
 /// The subject of a record: its key when it has one, otherwise its leading words.
 pub fn subject_of(item: &MemoryItem) -> String {
     if let Some(key) = &item.key {
@@ -1081,23 +1247,6 @@ pub fn leading_terms(text: &str, count: usize) -> String {
         .take(count)
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// The significant words of a text, lower-cased and de-duplicated.
-pub fn significant_words(text: &str) -> Vec<String> {
-    const STOP: &[&str] = &[
-        "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
-        "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
-        "with", "not", "no", "do", "does", "did", "can", "could", "should", "would", "there",
-        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what",
-    ];
-    let mut seen = HashSet::new();
-    text.split(|character: char| !character.is_alphanumeric())
-        .map(str::to_lowercase)
-        .filter(|word| word.chars().count() >= 2)
-        .filter(|word| !STOP.contains(&word.as_str()))
-        .filter(|word| seen.insert(word.clone()))
-        .collect()
 }
 
 /// The Jaccard similarity of the significant words of two texts.

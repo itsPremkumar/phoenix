@@ -53,6 +53,8 @@ pub enum Command {
     Mcp(McpArgs),
     /// Read and post inter-agent board messages.
     Board(BoardArgs),
+    /// Work the kanban board over goals and tasks.
+    Kanban(KanbanArgs),
     /// Report workspace changes as they happen.
     Watch(WatchArgs),
     /// Line up the next instruction for a thread.
@@ -73,6 +75,8 @@ pub enum Command {
     Failures(FailuresArgs),
     /// Inspect persisted threads.
     Threads(ThreadsArgs),
+    /// Inspect the context window archive: the windows a conversation has been through.
+    Context(ContextArgs),
     /// Manage git worktrees for isolated runs.
     Worktree(WorktreeArgs),
     /// Take, inspect and restore git shadow checkpoints.
@@ -815,6 +819,8 @@ pub enum MemorySubcommand {
     /// Read or record what worked, with the evidence behind it.
     #[command(subcommand)]
     Experience(MemoryExperienceSubcommand),
+    /// Run one repair pass over the memory store.
+    Repair(MemoryScopeArgs),
 }
 
 /// The arguments of a database backup or restore.
@@ -1522,6 +1528,121 @@ pub struct BoardPostArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct KanbanArgs {
+    #[command(subcommand)]
+    pub command: KanbanSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KanbanSubcommand {
+    /// List task cards, grouped by state.
+    List(KanbanListArgs),
+    /// Add a task card to a goal.
+    Add(KanbanAddArgs),
+    /// Move a card between the operator-owned states.
+    Move(KanbanMoveArgs),
+    /// Set or clear a card's owner.
+    Assign(KanbanAssignArgs),
+    /// Show one card.
+    Show(KanbanShowArgs),
+    /// Create a goal to hold cards.
+    Goal(KanbanGoalArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanListArgs {
+    /// Only cards belonging to this goal.
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Only cards in this state.
+    #[arg(long)]
+    pub state: Option<String>,
+    /// The maximum number of cards to read.
+    #[arg(long, default_value_t = 200)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanAddArgs {
+    /// The card title.
+    pub title: String,
+    /// The goal that owns the card.
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Create a new active goal with this title instead of naming one with `--goal`.
+    #[arg(long)]
+    pub goal_title: Option<String>,
+    /// The card body.
+    #[arg(long)]
+    pub description: Option<String>,
+    /// The starting state: pending, ready or blocked.
+    #[arg(long, default_value = "pending")]
+    pub state: String,
+    /// Higher values are claimed first.
+    #[arg(long, default_value_t = 0)]
+    pub priority: i64,
+    /// The kind of worker the card needs.
+    #[arg(long)]
+    pub role: Option<String>,
+    /// The acceptance criterion the worker must measure.
+    #[arg(long)]
+    pub acceptance: Option<String>,
+    /// How many attempts the scheduler may make.
+    #[arg(long, default_value_t = 1)]
+    pub max_attempts: i64,
+    /// Assign the card to this agent immediately.
+    #[arg(long)]
+    pub owner: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanMoveArgs {
+    /// The card id.
+    pub task: String,
+    /// The new state: pending, ready or blocked.
+    pub state: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanAssignArgs {
+    /// The card id.
+    pub task: String,
+    /// The agent that owns the card.
+    #[arg(long)]
+    pub owner: Option<String>,
+    /// Clear the owner instead.
+    #[arg(long)]
+    pub clear: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanShowArgs {
+    /// The card id.
+    pub task: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanGoalArgs {
+    /// The goal title.
+    pub title: String,
+    /// The goal body.
+    #[arg(long)]
+    pub description: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct PluginsArgs {
     #[command(subcommand)]
     pub command: Option<PluginsSubcommand>,
@@ -1662,6 +1783,68 @@ pub struct ThreadsListArgs {
 #[derive(Debug, Args)]
 pub struct ThreadsShowArgs {
     pub thread_id: String,
+}
+
+/// Arguments for `phoenix context`.
+#[derive(Debug, Args)]
+pub struct ContextArgs {
+    #[command(subcommand)]
+    pub command: Option<ContextSubcommand>,
+}
+
+/// The context archive subcommands.
+#[derive(Debug, Subcommand)]
+pub enum ContextSubcommand {
+    /// List the archived context windows of a thread, oldest first.
+    List(ContextListArgs),
+    /// Read one archived context window back, message by message.
+    Show(ContextShowArgs),
+    /// Search every archived context window of a thread.
+    Search(ContextSearchArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ContextListArgs {
+    /// The thread whose windows are listed.
+    #[arg(long)]
+    pub thread: String,
+    /// How many windows to list.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ContextShowArgs {
+    /// The thread whose window is read.
+    #[arg(long)]
+    pub thread: String,
+    /// Which window to read, counting from one.
+    #[arg(long)]
+    pub window: i64,
+    /// Where to start reading, counting from zero.
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+    /// How many messages to read.
+    #[arg(long, default_value_t = 100)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ContextSearchArgs {
+    /// The thread whose windows are searched.
+    #[arg(long)]
+    pub thread: String,
+    /// What to search for.
+    pub query: String,
+    /// How many matches to return.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -2063,6 +2246,64 @@ mod tests {
         assert_eq!(args.cd, Some(PathBuf::from(".")));
         assert!(!args.ignore_user_config);
         assert!(!args.strict_config);
+    }
+
+    #[test]
+    fn kanban_parses_its_board_verbs() {
+        let cli = Cli::try_parse_from(["phoenix", "kanban", "list", "--goal", "goal-1", "--json"])
+            .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::List(list) = args.command else {
+            panic!("expected kanban list");
+        };
+        assert_eq!(list.goal.as_deref(), Some("goal-1"));
+        assert!(list.json);
+
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "kanban",
+            "add",
+            "Write the report",
+            "--goal-title",
+            "Docs",
+            "--priority",
+            "3",
+        ])
+        .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Add(add) = args.command else {
+            panic!("expected kanban add");
+        };
+        assert_eq!(add.title, "Write the report");
+        assert_eq!(add.goal_title.as_deref(), Some("Docs"));
+        assert_eq!(add.priority, 3);
+        assert_eq!(add.state, "pending");
+
+        let cli = Cli::try_parse_from(["phoenix", "kanban", "move", "task-1", "ready"]).unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Move(moved) = args.command else {
+            panic!("expected kanban move");
+        };
+        assert_eq!(moved.task, "task-1");
+        assert_eq!(moved.state, "ready");
+
+        let cli =
+            Cli::try_parse_from(["phoenix", "kanban", "assign", "task-1", "--owner", "bot-a"])
+                .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Assign(assign) = args.command else {
+            panic!("expected kanban assign");
+        };
+        assert_eq!(assign.owner.as_deref(), Some("bot-a"));
+        assert!(!assign.clear);
     }
 
     #[test]

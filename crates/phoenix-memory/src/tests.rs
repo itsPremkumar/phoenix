@@ -1769,6 +1769,130 @@ async fn the_belief_ledger_marks_a_contested_belief() {
     assert!(block.contains("not facts"));
 }
 
+// ---- the claim grounding and the sentinel ------------------------------------
+
+#[tokio::test]
+async fn a_claim_backed_by_the_evidence_is_supported() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![
+        crate::grounding::Evidence::new("tool_output", "cargo test: 42 passed; 0 failed"),
+        crate::grounding::Evidence::new("file", "the test suite lives in crates/"),
+    ];
+    let grounding = grounder.ground("the test suite passes with 42 tests", &evidence);
+    assert!(grounding.is_supported(), "{grounding:?}");
+    assert!(grounding.summary().contains("supported"));
+}
+
+#[tokio::test]
+async fn a_claim_the_evidence_contradicts_is_reported_as_contradicted() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![crate::grounding::Evidence::new(
+        "test_output",
+        "cargo test: 3 failed; 39 passed",
+    )];
+    let grounding = grounder.ground("the test suite passes", &evidence);
+    assert!(grounding.is_contradicted(), "{grounding:?}");
+    assert!(grounding.summary().contains("CONTRADICTED"));
+}
+
+#[tokio::test]
+async fn a_claim_the_evidence_says_nothing_about_is_ungrounded() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![crate::grounding::Evidence::new(
+        "tool_output",
+        "cargo test: 42 passed; 0 failed",
+    )];
+    let grounding = grounder.ground("the deployment is scheduled for friday", &evidence);
+    assert!(matches!(
+        grounding,
+        crate::grounding::Grounding::Ungrounded { considered: 1 }
+    ));
+}
+
+#[tokio::test]
+async fn a_report_says_which_of_its_claims_are_not_grounded() {
+    let grounder = crate::grounding::ClaimGrounder::new();
+    let evidence = vec![crate::grounding::Evidence::new(
+        "test_output",
+        "cargo test: 42 passed; 0 failed",
+    )];
+    let claims = vec![
+        "the test suite passes".to_string(),
+        "the deployment is scheduled for friday".to_string(),
+    ];
+    let report = grounder.ground_report(&claims, &evidence);
+    assert_eq!(report.total, 2);
+    assert_eq!(report.grounded, 1);
+    assert_eq!(report.ungrounded, 1);
+    assert_eq!(report.contradicted, 0);
+    assert!((report.coverage() - 0.5).abs() < 1e-9);
+    assert!(report.summary().contains("1 of 2"));
+}
+
+#[tokio::test]
+async fn the_sentinel_repairs_an_index_that_drifted() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "an indexable observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    // The record survives but its index entry does not.
+    service
+        .store()
+        .delete_memory_fts(&item.id)
+        .await
+        .unwrap();
+
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert_eq!(report.records_missing_from_index, 1);
+    assert!(report.index_entries_rebuilt > 0);
+    assert!(!report.is_clean());
+
+    // The record is findable by keyword again.
+    let hits = service.search("indexable observation", Some("workspace"), 5).await.unwrap();
+    assert_eq!(hits.len(), 1);
+}
+
+#[tokio::test]
+async fn the_sentinel_reports_a_whole_store_as_clean() {
+    let service = service().await;
+    service
+        .write(MemoryWrite::new(MemoryType::Note, "a healthy observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert!(report.is_clean(), "{report:?}");
+    assert!(report.summary().contains("whole"));
+}
+
+#[tokio::test]
+async fn the_sentinel_expires_the_records_that_outlived_their_window() {
+    let service = service().await;
+    let item = service
+        .write(MemoryWrite::new(MemoryType::Note, "a short-lived observation").in_scope("workspace"))
+        .await
+        .unwrap();
+    let expired = chrono::Utc::now() - chrono::Duration::days(400);
+    service
+        .store()
+        .update_memory_record(
+            &item.id,
+            &phoenix_storage::MemoryRecordPatch {
+                expires_at: Some(expired.to_rfc3339()),
+                ..phoenix_storage::MemoryRecordPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    let sentinel = crate::sentinel::Sentinel::new(service.clone());
+    let report = sentinel.repair("workspace").await.unwrap();
+    assert!(report.records_expired >= 1);
+    let record = service.get(&item.id).await.unwrap().unwrap();
+    assert_eq!(record.state, MemoryState::Expired);
+}
+
 // ---- the multi-agent consensus -----------------------------------------------
 
 #[tokio::test]

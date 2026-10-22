@@ -233,14 +233,14 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Isolated probing | PARTIAL | `phoenix worktree` gives a candidate an isolated workspace. |
 | Eight-question contrast | NOT_STARTED | — |
 | Composition with baseline retention | PARTIAL | Promotion keeps the previous version so it can be restored. |
-| Evidence-gated experience library | NOT_STARTED | — |
+| Evidence-gated experience library | PARTIAL | The memory subsystem has an experience library: a situation, an action, an outcome and the runs that are the evidence. An experience is gated — one successful run is an anecdote, not a rule, and it may only be applied once it has enough supporting evidence. |
 | Promotion ladder | PARTIAL | Candidate → approval → promote → rollback exists; the static-validation, probe, regression, shadow and canary rungs do not. |
 | Atomic activation & one-step rollback | IMPLEMENTED | `phoenix evolution promote`/`rollback` with the previous version retained. |
 | Budget enforcement | IMPLEMENTED | The evolution run is bounded by iterations, time, token and cost. |
 | Production posture | PARTIAL | The subsystem is off until a target is named. |
 | Kill switch | PARTIAL | The workforce fleet kill switch exists; no harness-specific switch does. |
 | Harness Lab UI | NOT_STARTED | — |
-| Experience library maintenance | NOT_STARTED | — |
+| Experience library maintenance | PARTIAL | A maintenance pass retires the experiences that no longer have the evidence to be applied, disabling them rather than deleting them, and the sentinel runs it on its interval. |
 | Adaptive recursion | NOT_STARTED | — |
 | Bounded parallel exploration | NOT_STARTED | — |
 | Cross-domain/cross-model transfer tests | NOT_STARTED | — |
@@ -279,7 +279,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Session | PARTIAL | `phoenix threads`, `phoenix queue`, `phoenix trace`, `phoenix exec --resume/--fork`. |
 | Skills | IMPLEMENTED | `phoenix skills` and the `skill`/`skill_manage` tools. |
 | MCP | IMPLEMENTED | `phoenix mcp {list,refresh,resources,call}`. |
-| Self-healing | NOT_STARTED | — |
+| Self-healing | PARTIAL | The memory subsystem heals itself: the sentinel rebuilds a drifted full-text index, re-embeds the records whose vector came from a model that is no longer configured, expires the records that outlived their window, clears the working-memory slots that were never cleared, and retires the experiences that stopped working. It repairs the memory, not the agent: a run that fails is classified, not retried into a loop. |
 | World | NOT_STARTED | — |
 
 ## 12. Memory systems (advanced)

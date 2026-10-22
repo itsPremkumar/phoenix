@@ -516,6 +516,63 @@ async fn the_failure_report_groups_the_failed_runs() {
 }
 
 #[tokio::test]
+async fn a_claim_is_grounded_in_the_evidence() {
+    let (client, _store, _dir) = Client::new().await;
+    let response = client
+        .post(
+            "/api/memory/ground",
+            json!({
+                "claim": "the test suite passes",
+                "evidence": [{
+                    "kind": "test_output",
+                    "content": "cargo test: 42 passed; 0 failed"
+                }]
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["data"]["verdict"], "supported");
+    assert!(body["summary"].as_str().unwrap().contains("supported"));
+}
+
+#[tokio::test]
+async fn a_claim_the_evidence_contradicts_is_refused() {
+    let (client, _store, _dir) = Client::new().await;
+    let response = client
+        .post(
+            "/api/memory/ground",
+            json!({
+                "claim": "the test suite passes",
+                "evidence": [{
+                    "kind": "test_output",
+                    "content": "cargo test: 3 failed; 39 passed"
+                }]
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["data"]["verdict"], "contradicted");
+}
+
+#[tokio::test]
+async fn the_repair_pass_reports_whether_the_store_is_whole() {
+    let (client, _store, _dir) = Client::new().await;
+    client
+        .post(
+            "/api/memory/records",
+            json!({"content": "a healthy observation"}),
+        )
+        .await;
+    let response = client.post("/api/memory/repair", json!({})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert!(body["data"].is_object());
+    assert!(body["summary"].as_str().is_some());
+}
+
+#[tokio::test]
 async fn a_record_can_be_forgotten() {
     let (client, _store, _dir) = Client::new().await;
     let body = body_json(

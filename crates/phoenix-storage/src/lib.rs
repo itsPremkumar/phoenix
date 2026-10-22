@@ -8,6 +8,7 @@ pub mod batches;
 pub mod board;
 pub mod capability;
 pub mod cognitive;
+pub mod context_windows;
 pub mod contracts;
 pub mod effects;
 pub mod engines;
@@ -46,6 +47,9 @@ pub use board::BoardMessage;
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use context_windows::{
+    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
+};
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,

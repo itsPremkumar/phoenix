@@ -13,6 +13,7 @@ pub mod capability_mesh;
 pub mod captures;
 pub mod checkpoints;
 pub mod contracts;
+pub mod context_windows;
 pub mod effects;
 pub mod engines;
 pub mod estop;

@@ -2207,6 +2207,9 @@ pub struct AgentConfig {
     /// The project context file settings.
     #[serde(default)]
     pub context_files: ContextFilesConfig,
+    /// The context window archive.
+    #[serde(default)]
+    pub context_archive: ContextArchiveConfig,
 }
 
 /// The scheduler settings.
@@ -2276,6 +2279,51 @@ impl Default for ContextFilesConfig {
     }
 }
 
+/// The context window archive.
+///
+/// Compaction shortens a conversation so the model can keep working in a window that
+/// fits. The archive keeps what compaction throws away: the complete set of messages the
+/// model was holding when the window filled up, the request that opened it, and the
+/// account of the work it did. A task that spans ten windows can read the first one back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextArchiveConfig {
+    /// Whether the full context window is archived when the conversation is compacted.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How many new messages must accumulate before the next window is archived.
+    ///
+    /// A window is a *checkpoint*, not a turn. Without this the archive would hold one
+    /// near-identical window per turn, and the sequence would say nothing.
+    #[serde(default = "default_context_archive_window_span")]
+    pub window_span: usize,
+    /// How many archived windows a thread keeps. The oldest are dropped.
+    #[serde(default = "default_context_archive_max_windows")]
+    pub max_windows: usize,
+    /// How many of the newest windows the carried lineage names.
+    ///
+    /// The lineage is the model's own record of the windows that came before, so it is
+    /// what lets a continuing task know what it has already done.
+    #[serde(default = "default_context_archive_lineage_windows")]
+    pub lineage_windows: usize,
+    /// Whether the model may read the archive back through the `context_history`,
+    /// `context_window_read` and `context_history_search` tools.
+    #[serde(default = "default_true")]
+    pub retrieve_enabled: bool,
+}
+
+impl Default for ContextArchiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            window_span: default_context_archive_window_span(),
+            max_windows: default_context_archive_max_windows(),
+            lineage_windows: default_context_archive_lineage_windows(),
+            retrieve_enabled: true,
+        }
+    }
+}
+
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
@@ -2297,6 +2345,7 @@ impl Default for AgentConfig {
             personality: None,
             personalities: BTreeMap::new(),
             context_files: ContextFilesConfig::default(),
+            context_archive: ContextArchiveConfig::default(),
         }
     }
 }
@@ -2620,6 +2669,11 @@ pub struct OrchestratorConfig {
     /// keep signalling that it is alive after the progress budget is spent.
     #[serde(default = "default_heartbeat_seconds")]
     pub heartbeat_seconds: u64,
+    /// Run each delegated child in its own detached git worktree. The child's filesystem tools
+    /// are re-rooted there, so its edits cannot race the parent. The worktree is kept for the
+    /// parent to inspect or merge. Off by default; the workspace must be a git repository.
+    #[serde(default)]
+    pub delegation_worktree: bool,
     /// Collaboration mode: `single`, `pair` (worker + reviewer) or `swarm` (keyed plan DAG).
     #[serde(default = "default_collaboration_mode")]
     pub collaboration: String,
@@ -2661,6 +2715,7 @@ impl Default for OrchestratorConfig {
             subagent_model: None,
             subagent_provider: None,
             heartbeat_seconds: default_heartbeat_seconds(),
+            delegation_worktree: false,
             collaboration: default_collaboration_mode(),
             guardian: false,
             tui: TuiConfig::default(),
@@ -2791,6 +2846,18 @@ fn default_micro_compaction_keep_recent() -> usize {
 
 fn default_micro_compaction_min_bytes() -> usize {
     1_024
+}
+
+fn default_context_archive_window_span() -> usize {
+    40
+}
+
+fn default_context_archive_max_windows() -> usize {
+    64
+}
+
+fn default_context_archive_lineage_windows() -> usize {
+    20
 }
 
 fn default_code_timeout_ms() -> u64 {
@@ -3093,6 +3160,7 @@ api_token = "a-long-test-token-value"
         assert_eq!(defaults.orchestrator.max_concurrency, 4);
         assert!(!defaults.orchestrator.enable_subagents);
         assert_eq!(defaults.orchestrator.max_delegation_depth, 2);
+        assert!(!defaults.orchestrator.delegation_worktree);
         let mut invalid = defaults;
         invalid.orchestrator.max_concurrency = 129;
         assert!(invalid
