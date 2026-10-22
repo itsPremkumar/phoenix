@@ -17,3 +17,7 @@ phoenix.toml
 *.log
 .vscode/
 .idea/
+
+# Local git worktrees and reference checkouts — never commit
+/.worktrees/
+/goose-reference/

@@ -92,9 +92,96 @@ pub enum Command {
     Secrets(SecretsArgs),
     /// Detect the AI access this machine already has and write a working configuration.
     Onboard(OnboardArgs),
+    /// Inspect, validate, render and run declarative recipes.
+    #[command(visible_alias = "recipes")]
+    Recipe(RecipeArgs),
+    /// Serve the Agent Client Protocol over stdio.
+    Acp(AcpArgs),
     /// Run the lightweight terminal interface.
     Tui,
 }
+
+/// Arguments for `phoenix recipe`.
+#[derive(Debug, Args)]
+pub struct RecipeArgs {
+    #[command(subcommand)]
+    pub command: RecipeSubcommand,
+}
+
+/// The `phoenix recipe` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum RecipeSubcommand {
+    /// List the recipes the search path finds.
+    List {
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one recipe: its parameters, its sub-recipes and its validation report.
+    Show {
+        /// The recipe name, or a path to a recipe file.
+        name: String,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate one recipe and report the problems.
+    Validate {
+        /// The recipe name, or a path to a recipe file.
+        name: String,
+    },
+    /// Render a recipe with its parameters resolved.
+    Render {
+        /// The recipe name, or a path to a recipe file.
+        name: String,
+        /// Parameters, as `key=value`.
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        params: Vec<String>,
+        /// Print the raw JSON instead of YAML.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compile a recipe into its plan graph.
+    Plan {
+        /// The recipe name, or a path to a recipe file.
+        name: String,
+        /// Parameters, as `key=value`.
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        params: Vec<String>,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a recipe: every step runs as a real agent turn.
+    Run {
+        /// The recipe name, or a path to a recipe file.
+        name: String,
+        /// Parameters, as `key=value`.
+        #[arg(long = "param", value_name = "KEY=VALUE")]
+        params: Vec<String>,
+        /// Print the raw JSON instead of a report.
+        #[arg(long)]
+        json: bool,
+        /// The thread to run in. A new thread is created when this is omitted.
+        #[arg(long)]
+        thread: Option<String>,
+    },
+    /// Create a new recipe file.
+    Create {
+        /// The recipe's title.
+        title: String,
+        /// What the recipe does.
+        #[arg(long)]
+        description: Option<String>,
+        /// The directory to write the file into. Defaults to `.phoenix/recipes`.
+        #[arg(long)]
+        directory: Option<String>,
+    },
+}
+
+/// Arguments for `phoenix acp`.
+#[derive(Debug, Args)]
+pub struct AcpArgs {}
 
 /// Arguments for `phoenix secrets`.
 #[derive(Debug, Args)]
@@ -465,7 +552,6 @@ pub struct AuthRevokeArgs {
     #[arg(value_name = "TOKEN_ID")]
     pub token_id: String,
 }
-
 
 #[derive(Debug, Args)]
 pub struct SkillsArgs {
@@ -906,6 +992,28 @@ pub enum ThreadsSubcommand {
     Unarchive(ThreadsArchiveArgs),
     /// Delete a thread and its history.
     Delete(ThreadsDeleteArgs),
+    /// Export a thread as JSON, Markdown or HTML.
+    Export(ThreadsExportArgs),
+    /// Import a thread from a JSON export.
+    Import(ThreadsImportArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsExportArgs {
+    /// The thread to export.
+    pub thread_id: String,
+    /// The export format.
+    #[arg(long, default_value = "markdown")]
+    pub format: String,
+    /// Write to this file instead of standard output.
+    #[arg(long, short)]
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ThreadsImportArgs {
+    /// The JSON export to import.
+    pub file: String,
 }
 
 #[derive(Debug, Args)]

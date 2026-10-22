@@ -26,11 +26,13 @@ use tokio_util::sync::CancellationToken;
 mod approvals;
 mod interim;
 pub mod middleware;
+pub mod recipes;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
+pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
@@ -192,6 +194,15 @@ impl AgentRunner {
     /// scoped per thread; they are never persisted.
     pub fn approvals(&self) -> &Arc<ApprovalStore> {
         &self.approvals
+    }
+
+    /// The tool registry this runner dispatches through.
+    ///
+    /// A caller that needs to run a command *under this runner's policy* — a recipe's
+    /// success check, for instance — must go through the registry rather than spawn a
+    /// process itself, so the allowlist, the jail and the sandbox still apply.
+    pub fn tool_registry(&self) -> &ToolRegistry {
+        &self.tools
     }
 
     /// Clone this runner for one task assigned to a bot profile. The bot's model overrides the
@@ -3195,7 +3206,8 @@ fn delegation_tool_name(prefix: &str, bot: &BotRow) -> String {
     format!("{prefix}{}{suffix}", &slug[..slug.len().min(available)])
 }
 
-fn extract_message_text(parts_json: &str) -> Option<String> {
+/// The concatenated text of a message's parts.
+pub fn extract_message_text(parts_json: &str) -> Option<String> {
     let parts: serde_json::Value = serde_json::from_str(parts_json).ok()?;
     let chunks = parts
         .as_array()?

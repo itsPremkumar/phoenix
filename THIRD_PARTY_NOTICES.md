@@ -36,3 +36,20 @@ Phoenix adds no Terax Cargo dependency, does not link its Tauri application or I
 Rig (`0xPlaygrounds/rig`) was reviewed for architecture at commit `a9b6ff9b989d605c978e3dceb1e5dbfc8022503c` (workspace version `0.45.0`, 2026-10-19). It is MIT-licensed, copyright Playgrounds Analytics Inc.
 
 No Rig source file is copied into Phoenix and no Rig crate is a Cargo dependency. Rig's catalog/capability checks, retryability and `retry-after` handling, explicit fallback, agent hooks and structured-output contract informed the Phoenix-native design recorded in [`docs/research/rig/`](docs/research/rig/). The implementation was written against Phoenix's own types, configuration, policy, approvals, storage and event model. The license review, dependency audit and file-level provenance are in [`docs/research/rig/RIG_REUSE_AND_LICENSE.md`](docs/research/rig/RIG_REUSE_AND_LICENSE.md).
+
+## Goose
+
+Goose (`block/goose`) was reviewed at commit `7143dddf732be1b259f2fde83f225b44d10caf71` (2026-10-21). The repository ships the Apache License 2.0 text; that text is retained at [`licenses/Apache-2.0-Goose.txt`](licenses/Apache-2.0-Goose.txt).
+
+**No Goose source file is copied into Phoenix, and no Goose crate is a Cargo dependency.** Phoenix's implementations are written against Phoenix's own types, configuration, policy, storage and event model. What Phoenix took from Goose is the *shape of the problem* — the recipe format, the Agent Client Protocol's method set, and the cross-provider tool-schema normalization — and the design record of that review is in [`docs/GOOSE_PARITY_PROGRAM.md`](docs/GOOSE_PARITY_PROGRAM.md).
+
+The adaptations, all rewritten for Phoenix's boundaries:
+
+- `crates/phoenix-recipes/src/manifest.rs` adopts Goose's recipe schema — the same top-level keys, the same parameter requirements and input types, the same retry and success-check model — so a recipe written for the reference implementation loads here unchanged. Phoenix adds the `tools`, `agents`, `outputs` and `steps` keys, accepts `goose_provider`/`goose_model` as aliases, and reports unknown keys as warnings rather than failing.
+- `crates/phoenix-recipes/src/validate.rs` adopts the reference implementation's validation rules (the parameter count and size limits, the file-parameter-without-default rule, the optional-parameter-needs-default rule, the declared-versus-referenced parameter checks) and adds Phoenix's own rules for the keys it introduces.
+- `crates/phoenix-recipes/src/template.rs` implements a small, safe template engine rather than embedding a general-purpose template language: `{{ parameter }}`, conditionals, loops and a directory-sandboxed `{% include %}`, with an undefined variable as an error rather than an empty string.
+- `crates/phoenix-recipes/src/plan.rs` compiles a recipe into Phoenix's own plan-graph shape (`{"nodes": …, "edges": …}`), which the existing workflow engine already executes.
+- `crates/phoenix-acp/` implements the Agent Client Protocol method set Phoenix answers: `initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`, `session/list`, `session/delete`, `session/fork`, `session/close`, `session/update`, `session/request_permission` and the `fs/*` pair. The wire shapes follow the protocol, not the reference implementation's internals.
+- `crates/phoenix-models/src/schema.rs` adopts the reference implementation's tool-schema normalization goals — resolving `$ref`, collapsing `oneOf`/`anyOf`, dropping the keywords a provider does not understand — and reports every change it makes, so a tool that lost a constraint is visible.
+
+Phoenix does **not** take Goose's agent loop, its provider stack, its TUI, its extension manager, its local-inference runtime, its live-voice or dictation surfaces, its scheduler, its desktop application, or its gateway. Phoenix already has its own agent loop, provider layer, terminal interface, MCP client, scheduler and self-evolution engine, and those remain authoritative.

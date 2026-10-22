@@ -1,0 +1,29 @@
+title: Research the Phoenix codebase
+description: Reads the workspace and reports the architecture with evidence.
+
+instructions: |
+  ## Step 1: Map the crates
+  List the crates under `crates/` and what each one owns. Focus on {{ focus }}.
+
+  ## Step 2: Report
+  Summarize the architecture. Name a file for every claim.
+
+parameters:
+  - key: focus
+    input_type: string
+    requirement: optional
+    default: architecture
+    description: What to focus on.
+
+settings:
+  max_turns: 20
+
+outputs:
+  - path: reports/phoenix-architecture.md
+    description: The written report.
+
+retry:
+  max_retries: 1
+  checks:
+    - type: shell
+      command: test -f reports/phoenix-architecture.md

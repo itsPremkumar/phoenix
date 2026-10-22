@@ -3,6 +3,7 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod acp;
 mod app_server;
 mod app_server_client;
 mod artifacts;
@@ -31,6 +32,8 @@ mod models;
 mod onboard;
 mod plugins;
 mod queue;
+mod recipe;
+mod recipe_run;
 mod sandbox;
 mod serve;
 mod secrets;
@@ -327,6 +330,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         threads::archive(&a.thread_id, true).await
                     }
                     cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
+                    cli::ThreadsSubcommand::Export(a) => {
+                        threads::export(&a.thread_id, &a.format, a.output.as_deref()).await
+                    }
+                    cli::ThreadsSubcommand::Import(a) => threads::import(&a.file).await,
                 };
             match result {
                 Ok(()) => Ok(()),
@@ -456,6 +463,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Onboard(args)) => match onboard::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Recipe(args)) => match recipe::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Acp(_)) => match acp::run().await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

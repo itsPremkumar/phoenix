@@ -9,6 +9,7 @@ pub mod contracts;
 pub mod effects;
 pub mod engines;
 pub mod evolution;
+pub mod export;
 pub mod groups;
 pub mod identity;
 pub mod operations;
@@ -29,6 +30,10 @@ pub use automations::{AutomationRow, AutomationRunRow};
 pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use export::{
+    build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
+};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
