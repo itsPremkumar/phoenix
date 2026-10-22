@@ -8,6 +8,7 @@ pub mod code_exec;
 pub mod code_index;
 pub mod deep_research;
 pub mod lifecycle;
+pub mod repo_map;
 pub mod sandbox;
 pub mod search;
 pub mod spill;

@@ -1524,6 +1524,7 @@ dependencies = [
  "http",
  "phoenix-a2a",
  "phoenix-agent",
+ "phoenix-apply-patch",
  "phoenix-automations",
  "phoenix-checkpoint",
  "phoenix-config",
@@ -1563,6 +1564,9 @@ dependencies = [
 [[package]]
 name = "phoenix-apply-patch"
 version = "0.1.0"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "phoenix-arch-tests"

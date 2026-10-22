@@ -30,6 +30,7 @@ mod approvals;
 mod interim;
 pub mod compaction;
 pub mod context_files;
+pub mod lifecycle;
 pub mod micro;
 pub mod middleware;
 pub mod personality;
@@ -2790,6 +2791,20 @@ impl AgentRunner {
                 id: thread_id.to_string(),
             });
         }
+        // The emergency stop is checked before the run is created. A sentinel has to stop
+        // the work that has not started, not only the work that is already in flight, and
+        // the run must not exist if the turn was refused.
+        if let Some(estop) = self.store.global_estop().await? {
+            return Err(PhoenixError::Unavailable(format!(
+                "the emergency stop is holding: {}",
+                estop.reason
+            )));
+        }
+        // The turn's intent is evaluated once, here, and the rest of the turn acts on this
+        // answer. Evaluating it again per step is how a system ends up dispatching work it
+        // was never asked for: the word "verify" in a file name reads as a request to
+        // verify exactly like the word "verify" in "verify the build".
+        let directive = lifecycle::evaluate(content);
         let model_id = self
             .config
             .default_model
@@ -2833,6 +2848,25 @@ impl AgentRunner {
             run_id.to_string(),
             cancellation.clone(),
         );
+        // The evaluation is recorded so that a reader can see what the turn was taken to
+        // be asking for, and so that nothing later re-evaluates it and disagrees.
+        self.store
+            .append_event(&EventRow {
+                id: EventId::new().to_string(),
+                run_id: run_id.to_string(),
+                seq: 0,
+                kind: "lifecycle.directive".into(),
+                severity: Severity::Info.as_str().into(),
+                message: directive.reason.clone(),
+                payload: serde_json::json!({
+                    "intent": directive.intent.as_str(),
+                    "dispatch_verification": directive.dispatch_verification,
+                    "evidence": directive.evidence,
+                })
+                .to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await;
         self.audit
             .run_started(
                 &run_id.to_string(),
