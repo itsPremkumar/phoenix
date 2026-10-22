@@ -27,6 +27,14 @@ const POOL_SIZE: usize = 4;
 pub(crate) const MEMORY_ITEM_COLUMNS: &str = "id, kind, scope, workspace, agent_id, content, summary, source_kind, source_ref, confidence, salience, tags, created_at, updated_at, expires_at, content_hash, superseded_by, metadata, memory_key, provenance, state, importance, uncertainty, valid_from, valid_to, observed_at, accessed_at, access_count, embedding, embedding_dim, embedding_model, affect_valence, affect_arousal, success_count, failure_count, last_reinforced_at";
 
 /// Embedded migration scripts. Each tuple is (name, sql).
+/// The names of the migrations, in the order they are applied.
+///
+/// The name is a migration's identity: the runner records the names it has applied and
+/// skips them by name, so two migrations with one name would mean the second never
+/// ran. The names are published so a runtime self-check can say so loudly.
+pub fn migration_names() -> Vec<&'static str> {
+    MIGRATIONS.iter().map(|(name, _)| *name).collect()
+}
 const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0001_init",

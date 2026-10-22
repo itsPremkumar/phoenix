@@ -22,6 +22,7 @@ pub mod groups;
 pub mod hashline;
 pub mod harness;
 pub mod inventory;
+pub mod invariants;
 pub mod lifecycle;
 pub mod memory;
 pub mod mods;

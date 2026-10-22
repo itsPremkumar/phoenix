@@ -314,7 +314,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | APEX locking | NOT_STARTED | The executive decisions are made in one process; there is no distributed lock. |
 | APEX strategy | NOT_STARTED | The strategy resolution and the execution planning it feeds do not exist. |
 | Autonomous upkeep | PARTIAL | The skill curator is an upkeep pass. |
-| APEX invariants | NOT_STARTED | There is no InvariantRegistry of named self-checks that fail loudly. |
+| APEX invariants | IMPLEMENTED | GET /api/invariants runs the named runtime self-checks and fails loudly: a broken invariant answers with a service-unavailable rather than a report nobody reads. The checks are the failure taxonomy being complete, the migrations having distinct names, and the tools having distinct names. A check that panics is a failure, not an absence of one. The registry is in `phoenix-core/src/invariants.rs` and is exercised there; the route that runs the checks is the thin part. |
 | RSI (recursive self-improvement) | IMPLEMENTED | See Predictive RSI: the forecast is advisory, it never changes what a run does, and a forecast that was never checked is reported as unproven. |
 | Self-improvement verification | PARTIAL | The evolution gate compares against a baseline dataset. |
 | Self-tuning | NOT_STARTED | See section 9. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 112 |
+| IMPLEMENTED | 113 |
 | PARTIAL | 120 |
-| NOT_STARTED | 60 |
+| NOT_STARTED | 59 |
 | EXCLUDED | 2 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
