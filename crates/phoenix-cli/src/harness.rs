@@ -21,16 +21,19 @@ use phoenix_harness::{HarnessRunSettings, HarnessService, SurfaceSpec, Substrate
 
 /// The configuration the CLI uses.
 ///
-/// A broken configuration is **reported**, not silently defaulted: a harnessing run spends
-/// real money, and a typo in `phoenix.toml` that quietly fell back to the defaults would run
-/// against the wrong base harness, in the wrong directory, with the wrong model.
+/// A **missing** configuration file is fine -- the defaults are used. A **broken** one is
+/// reported, not silently defaulted: a harnessing run spends real money, and a typo in
+/// `phoenix.toml` that quietly fell back to the defaults would run against the wrong base
+/// harness, in the wrong directory, with the wrong model.
 fn load_config() -> Result<Config> {
-    Config::load().map_err(|error| {
-        anyhow::anyhow!(
+    match Config::load() {
+        Ok(config) => Ok(config),
+        Err(phoenix_config::ConfigError::NotFound(_)) => Ok(Config::default()),
+        Err(error) => Err(anyhow::anyhow!(
             "the configuration could not be loaded: {error}. Fix phoenix.toml, or point \
              PHOENIX_CONFIG at the file to use."
-        )
-    })
+        )),
+    }
 }
 
 /// The harness settings, with the command-line overrides applied.
@@ -98,6 +101,12 @@ pub struct Overrides {
     pub substrate: Option<String>,
     /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
     pub channel: Option<String>,
+    /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+    pub benchmark: Option<String>,
+    /// The WorkBuddy subset: `office`, `web` or `code`.
+    pub subset: Option<String>,
+    /// Where the dataset repositories live.
+    pub dataset_root: Option<String>,
 }
 
 /// The paths the run needs.
@@ -129,9 +138,10 @@ async fn service(
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     let paths = paths(config, overrides)?;
 
-    if !paths.tasks.is_file() {
+    if overrides.benchmark.is_none() && !paths.tasks.is_file() {
         bail!(
-            "there is no task file at {}; write one with a list of tasks, or pass --tasks",
+            "there is no task file at {}; write one with a list of tasks, pass --tasks, or pass \
+             --benchmark with the dataset root",
             paths.tasks.display()
         );
     }
@@ -143,8 +153,36 @@ async fn service(
         );
     }
 
-    let tasks = FileTaskSet::load(&paths.tasks)
-        .with_context(|| format!("could not read the task file {}", paths.tasks.display()))?;
+    let tasks = match &overrides.benchmark {
+        Some(benchmark) => {
+            let root = overrides
+                .dataset_root
+                .clone()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("vendor/datasets"));
+            let roots = phoenix_harness::benchmarks::DatasetRoots {
+                jobbench: root.join("job-bench-eval").join("dataset").join("main"),
+                lab: root.join("harvey-labs").join("tasks"),
+                workbuddy: root.join("workbuddy-bench"),
+            };
+            phoenix_harness::benchmarks::to_task_set(benchmark, overrides.subset.as_deref(), &roots)
+                .map_err(|error| anyhow::anyhow!("{error}"))?
+        }
+        None => {
+            if !paths.tasks.is_file() {
+                bail!(
+                    "there is no task file at {}; write one with a list of tasks, pass --tasks, or \
+                     pass --benchmark with the dataset root",
+                    paths.tasks.display()
+                );
+            }
+            FileTaskSet::load(&paths.tasks)
+                .with_context(|| format!("could not read the task file {}", paths.tasks.display()))?
+        }
+    };
+    if tasks.tasks.is_empty() {
+        bail!("there are no tasks to run");
+    }
     let rubric = match &overrides.rubric {
         Some(path) => Some(
             FragmentRubric::load(Path::new(path))
@@ -749,8 +787,27 @@ pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
         );
     }
 
-    let tasks = FileTaskSet::load(&paths.tasks)
-        .with_context(|| format!("could not read the task file {}", paths.tasks.display()))?;
+    let tasks = match &overrides.benchmark {
+        Some(benchmark) => {
+            let root = overrides
+                .dataset_root
+                .clone()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("vendor/datasets"));
+            let roots = phoenix_harness::benchmarks::DatasetRoots {
+                jobbench: root.join("job-bench-eval").join("dataset").join("main"),
+                lab: root.join("harvey-labs").join("tasks"),
+                workbuddy: root.join("workbuddy-bench"),
+            };
+            phoenix_harness::benchmarks::to_task_set(benchmark, overrides.subset.as_deref(), &roots)
+                .map_err(|error| anyhow::anyhow!("{error}"))?
+        }
+        None => FileTaskSet::load(&paths.tasks)
+            .with_context(|| format!("could not read the task file {}", paths.tasks.display()))?,
+    };
+    if tasks.tasks.is_empty() {
+        bail!("there are no tasks to run");
+    }
     let surface = phoenix_harness::phoenix_surface();
     let base_tree = phoenix_harness::tree::read_tree(&surface, &paths.base, None);
     if base_tree.is_empty() {

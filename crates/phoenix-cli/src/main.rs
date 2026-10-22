@@ -421,6 +421,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     task,
                     substrate,
                     channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     seed,
@@ -449,6 +452,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             model,
                             substrate,
                             channel,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
                         },
                     )
                     .await
@@ -478,6 +484,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 cli::HarnessSubcommand::Demo {
                     task,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     tasks,
@@ -494,6 +503,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             library,
                             tasks,
                             base,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
                             ..Default::default()
                         },
                     )
@@ -502,6 +514,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cli::HarnessSubcommand::Sweep {
                     substrate,
                     channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     seed,
@@ -530,6 +545,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         model,
                         substrate,
                         channel,
+                        benchmark,
+                        subset,
+                        dataset_root: Some(dataset_root),
                     })
                     .await
                 }

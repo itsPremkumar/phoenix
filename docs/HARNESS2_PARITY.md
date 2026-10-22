@@ -248,7 +248,9 @@ base harness, in the wrong directory, with the wrong model.
 network, nothing spent. It is how the wiring is checked.
 
 `phoenix harness tasks` lists a benchmark's tasks and their domains from a dataset
-repository, and applies a train/test split.
+repository, and applies a train/test split. The same discovery feeds a **run**: `--benchmark jb`
+turns the dataset into the task set, so a discovered benchmark can be harnessed without
+copying its task list into a JSON file.
 
 The task file is a JSON list of tasks, or an object with a `tasks` key:
 
@@ -339,7 +341,7 @@ run is refused before it can spend anything.
 | Reference | Status | Why |
 |---|---|---|
 | The JobBench, LAB and WorkBuddy **runners** | not ported | They are third-party code, in three third-party repositories, under their own licences. The upstream ships them as `third_party/` with patches applied -- it does not own them either. What **is** ported is everything around them: the task discovery (`benchmarks.rs`), the split handling, the prompt profiles, the seam they plug into, and the judges. An adapter that implements `BenchmarkAdapter` can drive a dataset the user has. |
-| The upstream's `benchmarks/{jobbench,lab,workbuddy}.py` adapters | partly ported | Their portable half -- task discovery, domains, the prompt profile, the deliverable extraction and the judge shape -- is here. Their runner-specific half is not, because it is the third-party code above. |
+| The upstream's `benchmarks/{jobbench,lab,workbuddy}.py` adapters | partly ported | Their portable half -- task discovery, domains, the prompt profile, the deliverable extraction and the judge shape -- is here, and the discovery feeds a run directly. Their runner-specific half is not, because it is the third-party code above. |
 | The `claude_cli` and `opencode` proposer channels | ported | Both are implemented: `ClaudeCliProposer` and `OpenCodeProposer`, with the upstream's argv, environment and reply contracts. |
 | The OpenCode and Codex **substrates** | ported | `OpenCodeSubstrate` and `CodexSubstrate`, with their install modes, their CLI contracts and their trajectory renderers. |
 | The reference's `runmark.py` trial markers | ported in part | The harness fingerprint is ported (`report::harness_fingerprint`), and the resume path checks it before reusing a cached selection. The reference's on-disk completion markers are not, because Phoenix's runs are recorded in SQLite instead. |

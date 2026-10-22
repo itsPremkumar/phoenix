@@ -336,6 +336,15 @@ pub enum HarnessSubcommand {
         /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
         #[arg(long)]
         channel: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -401,6 +410,15 @@ pub enum HarnessSubcommand {
         /// The task id. The first task of the file is used when omitted.
         #[arg(long)]
         task: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -428,6 +446,15 @@ pub enum HarnessSubcommand {
         /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
         #[arg(long)]
         channel: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,

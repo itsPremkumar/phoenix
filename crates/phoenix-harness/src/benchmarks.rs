@@ -210,6 +210,100 @@ fn toml_metadata_field(body: &str, field: &str) -> Option<String> {
     None
 }
 
+/// The task set of a benchmark, ready to run.
+///
+/// The discovery gives the ids and the domains; this reads each task's instructions and
+/// points at its source material, so a discovered benchmark can be handed straight to the
+/// file-based adapter and run.
+pub fn to_task_set(
+    bench: &str,
+    subset: Option<&str>,
+    roots: &DatasetRoots,
+) -> Result<crate::benchmark::FileTaskSet> {
+    let discovered = discover(bench, subset, roots)?;
+    let mut tasks = Vec::new();
+    for (task_id, domain) in &discovered {
+        let (prompt, source) = read_task(bench, subset, roots, task_id)?;
+        tasks.push(crate::benchmark::FileTask {
+            id: task_id.clone(),
+            domain: domain.clone(),
+            prompt,
+            source,
+        });
+    }
+    Ok(crate::benchmark::FileTaskSet { tasks })
+}
+
+/// Read one task's instructions and its source material.
+fn read_task(
+    bench: &str,
+    subset: Option<&str>,
+    roots: &DatasetRoots,
+    task_id: &str,
+) -> Result<(String, Option<std::path::PathBuf>)> {
+    match bench {
+        "jb" => {
+            let dir = roots
+                .jobbench
+                .join(task_id)
+                .join("task_folder");
+            let instructions = dir.join("TASK_INSTRUCTIONS.txt");
+            let prompt = std::fs::read_to_string(&instructions).map_err(|error| {
+                HarnessError::Config(format!(
+                    "could not read the JobBench instructions {}: {error}",
+                    instructions.display()
+                ))
+            })?;
+            Ok((prompt, Some(dir)))
+        }
+        "lab" => {
+            let dir = roots.lab.join(task_id);
+            let task_json = dir.join("task.json");
+            let body = std::fs::read_to_string(&task_json).map_err(|error| {
+                HarnessError::Config(format!(
+                    "could not read the LAB task {}: {error}",
+                    task_json.display()
+                ))
+            })?;
+            let document: serde_json::Value = serde_json::from_str(&body).map_err(|error| {
+                HarnessError::Config(format!("{}: {error}", task_json.display()))
+            })?;
+            let prompt = document
+                .get("prompt")
+                .or_else(|| document.get("instruction"))
+                .or_else(|| document.get("instructions"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| body.clone());
+            Ok((prompt, Some(dir)))
+        }
+        "wb" => {
+            let subset = subset.ok_or_else(|| {
+                HarnessError::Config(
+                    "the workbuddy benchmark needs a subset: office | web | code".to_string(),
+                )
+            })?;
+            let dir = roots
+                .workbuddy
+                .join("datasets")
+                .join(format!("wb-bench-{subset}-v1.0"))
+                .join("tasks")
+                .join(task_id);
+            let instructions = dir.join("instruction.md");
+            let prompt = std::fs::read_to_string(&instructions).map_err(|error| {
+                HarnessError::Config(format!(
+                    "could not read the WorkBuddy instructions {}: {error}",
+                    instructions.display()
+                ))
+            })?;
+            Ok((prompt, Some(dir)))
+        }
+        other => Err(HarnessError::Config(format!(
+            "unknown benchmark {other:?}; expected one of {BENCHMARKS:?}"
+        ))),
+    }
+}
+
 /// Apply a train/test split to a discovered task set.
 ///
 /// With no split file, only `all` is available: a split the caller has not provided is not
@@ -409,5 +503,49 @@ mod tests {
     fn an_unknown_benchmark_is_refused() {
         let roots = DatasetRoots::default();
         assert!(discover("nope", None, &roots).is_err());
+    }
+
+    #[test]
+    fn a_discovered_benchmark_becomes_a_runnable_task_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = DatasetRoots {
+            jobbench: dir.path().join("jb").join("dataset").join("main"),
+            lab: dir.path().join("lab").join("tasks"),
+            workbuddy: dir.path().join("wb"),
+        };
+        let task = roots
+            .jobbench
+            .join("office")
+            .join("writer")
+            .join("task_folder");
+        std::fs::create_dir_all(&task).unwrap();
+        std::fs::write(task.join("TASK_INSTRUCTIONS.txt"), "review the contract").unwrap();
+
+        let set = to_task_set("jb", None, &roots).unwrap();
+        assert_eq!(set.tasks.len(), 1);
+        assert_eq!(set.tasks[0].id, "office/writer");
+        assert_eq!(set.tasks[0].domain, "office");
+        assert_eq!(set.tasks[0].prompt, "review the contract");
+        assert!(set.tasks[0].source.is_some());
+    }
+
+    #[test]
+    fn a_lab_task_becomes_a_runnable_task_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = DatasetRoots {
+            jobbench: dir.path().join("jb"),
+            lab: dir.path().join("lab").join("tasks"),
+            workbuddy: dir.path().join("wb"),
+        };
+        let task = roots.lab.join("practice").join("case-1");
+        std::fs::create_dir_all(&task).unwrap();
+        std::fs::write(
+            task.join("task.json"),
+            r#"{"prompt":"write the memo","other":"ignored"}"#,
+        )
+        .unwrap();
+        let set = to_task_set("lab", None, &roots).unwrap();
+        assert_eq!(set.tasks.len(), 1);
+        assert_eq!(set.tasks[0].prompt, "write the memo");
     }
 }
