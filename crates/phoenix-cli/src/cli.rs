@@ -53,6 +53,8 @@ pub enum Command {
     Mcp(McpArgs),
     /// Read and post inter-agent board messages.
     Board(BoardArgs),
+    /// Work the kanban board over goals and tasks.
+    Kanban(KanbanArgs),
     /// Report workspace changes as they happen.
     Watch(WatchArgs),
     /// Line up the next instruction for a thread.
@@ -65,6 +67,10 @@ pub enum Command {
     Artifacts(ArtifactsArgs),
     /// Read the side-effect journal and reconcile what it cannot explain.
     Effects(EffectsArgs),
+    /// Raise, release and read the global pause sentinel.
+    Estop(EstopArgs),
+    /// Read the repair queue and classify a failure.
+    Repair(RepairArgs),
     /// Show the failure taxonomy: the class of a failure and the rule that produced it.
     Failures(FailuresArgs),
     /// Inspect persisted threads.
@@ -348,6 +354,21 @@ pub enum HarnessSubcommand {
         /// The task id. The first task of the stream is used when omitted.
         #[arg(long)]
         task: Option<String>,
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -387,6 +408,12 @@ pub enum HarnessSubcommand {
         /// The base harness directory.
         #[arg(long)]
         base: Option<String>,
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -407,6 +434,15 @@ pub enum HarnessSubcommand {
         /// The task id. The first task of the file is used when omitted.
         #[arg(long)]
         task: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -428,6 +464,21 @@ pub enum HarnessSubcommand {
     },
     /// Run the harnessing loop over the whole task stream.
     Sweep {
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -500,6 +551,24 @@ pub enum HarnessSubcommand {
         /// The task file.
         #[arg(long)]
         tasks: Option<String>,
+    },
+    /// List the tasks of a benchmark, with their domains.
+    Tasks {
+        /// The benchmark: `jb`, `lab` or `wb`.
+        #[arg(long, default_value = "jb")]
+        benchmark: String,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
+        /// The split: `all`, `train` or `test`.
+        #[arg(long, default_value = "all")]
+        split: String,
+        /// The split file, for a train/test split.
+        #[arg(long)]
+        split_file: Option<String>,
     },
     /// Show the configured harnessing settings.
     Config {
@@ -744,6 +813,12 @@ pub enum MemorySubcommand {
     Dream(MemoryScopeArgs),
     /// Report what the agents in a shared scope agree on, and where they differ.
     Consensus(MemoryScopeArgs),
+    /// Read or record what the agent believes.
+    #[command(subcommand)]
+    Belief(MemoryBeliefSubcommand),
+    /// Read or record what worked, with the evidence behind it.
+    #[command(subcommand)]
+    Experience(MemoryExperienceSubcommand),
 }
 
 /// The arguments of a database backup or restore.
@@ -771,6 +846,78 @@ pub struct MemoryDecideArgs {
     /// Why the operator accepted or refused it.
     #[arg(long)]
     pub note: Option<String>,
+}
+
+/// The belief commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryBeliefSubcommand {
+    /// List what the agent believes and how sure it is.
+    List(MemoryScopeArgs),
+    /// Record a proposition the agent holds.
+    Claim(MemoryBeliefClaimArgs),
+    /// Withdraw a belief.
+    Retract(MemoryIdArgs),
+}
+
+/// The arguments of a belief claim.
+#[derive(Debug, Args)]
+pub struct MemoryBeliefClaimArgs {
+    /// The proposition.
+    pub proposition: String,
+    /// What the proposition is about, so beliefs about the same subject group together.
+    #[arg(long)]
+    pub subject: Option<String>,
+    /// How sure the agent is, from 0 to 1.
+    #[arg(long, default_value_t = 0.6)]
+    pub confidence: f64,
+    /// Why the agent holds it.
+    #[arg(long)]
+    pub reason: Option<String>,
+    /// The scope the belief belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The experience commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryExperienceSubcommand {
+    /// List the experiences that have enough evidence to be applied.
+    List(MemoryScopeArgs),
+    /// Record what worked.
+    Record(MemoryExperienceRecordArgs),
+    /// Report whether applying an experience worked.
+    Outcome(MemoryExperienceOutcomeArgs),
+}
+
+/// The arguments of an experience record.
+#[derive(Debug, Args)]
+pub struct MemoryExperienceRecordArgs {
+    /// The situation the experience applies to.
+    pub situation: String,
+    /// What was done.
+    pub action: String,
+    /// What happened.
+    #[arg(long, default_value = "recorded")]
+    pub outcome: String,
+    /// Whether it worked.
+    #[arg(long, default_value_t = true)]
+    pub success: bool,
+    /// The evidence the experience needs before it may be applied.
+    #[arg(long, default_value_t = 2)]
+    pub min_evidence: i64,
+    /// The scope the experience belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of an experience outcome.
+#[derive(Debug, Args)]
+pub struct MemoryExperienceOutcomeArgs {
+    /// The experience.
+    pub id: String,
+    /// Whether applying it worked.
+    #[arg(long, default_value_t = true)]
+    pub success: bool,
 }
 
 /// The arguments of a backup.
@@ -942,6 +1089,8 @@ pub struct MemoryPreferenceSetArgs {
 pub enum SkillsSubcommand {
     /// List managed skills, their usage, pin state and current content hash.
     List,
+    /// List the bundled office catalogue, with each skill's activation criteria.
+    Catalogue,
     /// List background learning proposals waiting for review.
     Pending,
     /// Apply one reviewed learning proposal.
@@ -1204,6 +1353,70 @@ pub enum EffectsSubcommand {
     },
 }
 
+/// The arguments for `phoenix estop`.
+#[derive(Debug, Args)]
+pub struct EstopArgs {
+    #[command(subcommand)]
+    pub command: EstopSubcommand,
+}
+
+/// The subcommands of `phoenix estop`.
+#[derive(Debug, Subcommand)]
+pub enum EstopSubcommand {
+    /// Show the sentinel that is holding, and the ones that were released.
+    Status {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Raise the sentinel: no new run starts until it is released.
+    Raise {
+        /// Why the sentinel is being raised.
+        reason: String,
+        /// The scope: global or owner.
+        #[arg(long, default_value = "global")]
+        scope: String,
+    },
+    /// Release the sentinel.
+    Clear {
+        /// The sentinel to release. The one that is holding, when this is not given.
+        id: Option<String>,
+        /// The note left when the sentinel is released.
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// The arguments for `phoenix repair`.
+#[derive(Debug, Args)]
+pub struct RepairArgs {
+    #[command(subcommand)]
+    pub command: RepairSubcommand,
+}
+
+/// The subcommands of `phoenix repair`.
+#[derive(Debug, Subcommand)]
+pub enum RepairSubcommand {
+    /// List the repairs waiting for a human.
+    Queue {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a repair somebody has picked up.
+    Resolve {
+        /// The handoff's identifier.
+        id: String,
+        /// How the work was closed.
+        resolution: String,
+    },
+    /// Classify what a test run printed, and say whether a fix is known.
+    Classify {
+        /// The output of the test run. Read from standard input when it is not given.
+        output: Option<String>,
+    },
+}
+
 /// The arguments for `phoenix checkpoint`.
 #[derive(Debug, Args)]
 pub struct CheckpointArgs {
@@ -1310,6 +1523,121 @@ pub struct BoardPostArgs {
     pub from: Option<String>,
     /// The message body.
     pub content: String,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanArgs {
+    #[command(subcommand)]
+    pub command: KanbanSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum KanbanSubcommand {
+    /// List task cards, grouped by state.
+    List(KanbanListArgs),
+    /// Add a task card to a goal.
+    Add(KanbanAddArgs),
+    /// Move a card between the operator-owned states.
+    Move(KanbanMoveArgs),
+    /// Set or clear a card's owner.
+    Assign(KanbanAssignArgs),
+    /// Show one card.
+    Show(KanbanShowArgs),
+    /// Create a goal to hold cards.
+    Goal(KanbanGoalArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanListArgs {
+    /// Only cards belonging to this goal.
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Only cards in this state.
+    #[arg(long)]
+    pub state: Option<String>,
+    /// The maximum number of cards to read.
+    #[arg(long, default_value_t = 200)]
+    pub limit: usize,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanAddArgs {
+    /// The card title.
+    pub title: String,
+    /// The goal that owns the card.
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Create a new active goal with this title instead of naming one with `--goal`.
+    #[arg(long)]
+    pub goal_title: Option<String>,
+    /// The card body.
+    #[arg(long)]
+    pub description: Option<String>,
+    /// The starting state: pending, ready or blocked.
+    #[arg(long, default_value = "pending")]
+    pub state: String,
+    /// Higher values are claimed first.
+    #[arg(long, default_value_t = 0)]
+    pub priority: i64,
+    /// The kind of worker the card needs.
+    #[arg(long)]
+    pub role: Option<String>,
+    /// The acceptance criterion the worker must measure.
+    #[arg(long)]
+    pub acceptance: Option<String>,
+    /// How many attempts the scheduler may make.
+    #[arg(long, default_value_t = 1)]
+    pub max_attempts: i64,
+    /// Assign the card to this agent immediately.
+    #[arg(long)]
+    pub owner: Option<String>,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanMoveArgs {
+    /// The card id.
+    pub task: String,
+    /// The new state: pending, ready or blocked.
+    pub state: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanAssignArgs {
+    /// The card id.
+    pub task: String,
+    /// The agent that owns the card.
+    #[arg(long)]
+    pub owner: Option<String>,
+    /// Clear the owner instead.
+    #[arg(long)]
+    pub clear: bool,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanShowArgs {
+    /// The card id.
+    pub task: String,
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct KanbanGoalArgs {
+    /// The goal title.
+    pub title: String,
+    /// The goal body.
+    #[arg(long)]
+    pub description: Option<String>,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1916,6 +2244,64 @@ mod tests {
         assert_eq!(args.cd, Some(PathBuf::from(".")));
         assert!(!args.ignore_user_config);
         assert!(!args.strict_config);
+    }
+
+    #[test]
+    fn kanban_parses_its_board_verbs() {
+        let cli = Cli::try_parse_from(["phoenix", "kanban", "list", "--goal", "goal-1", "--json"])
+            .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::List(list) = args.command else {
+            panic!("expected kanban list");
+        };
+        assert_eq!(list.goal.as_deref(), Some("goal-1"));
+        assert!(list.json);
+
+        let cli = Cli::try_parse_from([
+            "phoenix",
+            "kanban",
+            "add",
+            "Write the report",
+            "--goal-title",
+            "Docs",
+            "--priority",
+            "3",
+        ])
+        .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Add(add) = args.command else {
+            panic!("expected kanban add");
+        };
+        assert_eq!(add.title, "Write the report");
+        assert_eq!(add.goal_title.as_deref(), Some("Docs"));
+        assert_eq!(add.priority, 3);
+        assert_eq!(add.state, "pending");
+
+        let cli = Cli::try_parse_from(["phoenix", "kanban", "move", "task-1", "ready"]).unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Move(moved) = args.command else {
+            panic!("expected kanban move");
+        };
+        assert_eq!(moved.task, "task-1");
+        assert_eq!(moved.state, "ready");
+
+        let cli =
+            Cli::try_parse_from(["phoenix", "kanban", "assign", "task-1", "--owner", "bot-a"])
+                .unwrap();
+        let Some(Command::Kanban(args)) = cli.command else {
+            panic!("expected kanban");
+        };
+        let KanbanSubcommand::Assign(assign) = args.command else {
+            panic!("expected kanban assign");
+        };
+        assert_eq!(assign.owner.as_deref(), Some("bot-a"));
+        assert!(!assign.clear);
     }
 
     #[test]

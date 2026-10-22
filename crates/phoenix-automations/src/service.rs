@@ -20,10 +20,9 @@ use phoenix_storage::{AutomationRow, AutomationRunRow, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::job::{
-    AutomationJob, AutomationRun, AutomationState, DeliveryMode, Payload, RunStatus,
-    SessionTarget, MAX_AGENT_TIMEOUT_SECONDS, MAX_ARGV_ENTRIES, MAX_ARGV_ENTRY_BYTES,
-    MAX_COMMAND_TIMEOUT_SECONDS, MAX_NAME_BYTES, MAX_OUTPUT_BYTES, MAX_PAYLOAD_TEXT_BYTES,
-    MAX_TOOL_ALLOWLIST,
+    AutomationJob, AutomationRun, AutomationState, DeliveryMode, Payload, RunStatus, SessionTarget,
+    MAX_AGENT_TIMEOUT_SECONDS, MAX_ARGV_ENTRIES, MAX_ARGV_ENTRY_BYTES, MAX_COMMAND_TIMEOUT_SECONDS,
+    MAX_NAME_BYTES, MAX_OUTPUT_BYTES, MAX_PAYLOAD_TEXT_BYTES, MAX_TOOL_ALLOWLIST,
 };
 use crate::schedule::{Schedule, ScheduleError};
 
@@ -108,6 +107,13 @@ pub struct CreateAutomation {
     /// The owning account.
     #[serde(default)]
     pub owner_id: Option<String>,
+    /// The structured execution contract.
+    ///
+    /// When present, the contract is checked against the job before the job is armed.
+    /// A contract that cannot be satisfied is a configuration error, not a job that
+    /// fails at 3am.
+    #[serde(default)]
+    pub spec: Option<crate::spec::ExecutionSpec>,
 }
 
 /// The outcome of one execution of an automation.
@@ -235,10 +241,7 @@ impl Preflight {
                 }
             };
             if !alive {
-                unreachable.push(format!(
-                    "{} ({})",
-                    endpoint.provider, endpoint.base_url
-                ));
+                unreachable.push(format!("{} ({})", endpoint.provider, endpoint.base_url));
             }
         }
         if unreachable.is_empty() {
@@ -299,9 +302,20 @@ impl AutomationService {
         job.delivery = request.delivery;
         job.delivery_url = request.delivery_url.clone();
         job.keep_after_run = request.keep_after_run;
+        job.spec = request.spec.clone();
 
         validate_job(&job)?;
         job.schedule.validate()?;
+
+        // The preflight is fail-closed and it runs *before* the job is armed. A contract
+        // that asks for a capability the job does not have, or that names a version this
+        // build does not understand, is a mistake in the configuration. Refusing it here
+        // is the whole point: the alternative is discovering it at 3am.
+        if let Some(spec) = &job.spec {
+            spec.preflight(&job.tools, &[]).map_err(|error| {
+                AutomationError::Invalid(PhoenixError::Invalid(error.to_string()))
+            })?;
+        }
 
         // A job that cannot be scheduled is stored disabled with the reason recorded, rather
         // than silently disappearing. The operator can fix it and re-enable it.
@@ -323,7 +337,11 @@ impl AutomationService {
     ///
     /// The stagger is derived from the job's identity, so two jobs with the same expression
     /// do not fire at the same second, and the same job always fires at the same offset.
-    pub fn next_occurrence(&self, job: &AutomationJob, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn next_occurrence(
+        &self,
+        job: &AutomationJob,
+        now: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
         let occurrence = job.schedule.next_after(now).ok()??;
         match job.schedule.stagger_window() {
             Some(window) if !window.is_zero() => {
@@ -346,7 +364,10 @@ impl AutomationService {
         owner: Option<&str>,
         include_disabled: bool,
     ) -> Result<Vec<AutomationJob>> {
-        let rows = self.store.list_automations(owner, include_disabled, 500).await?;
+        let rows = self
+            .store
+            .list_automations(owner, include_disabled, 500)
+            .await?;
         rows.into_iter().map(|row| row_to_job(&row)).collect()
     }
 
@@ -410,11 +431,7 @@ impl AutomationService {
     /// The proposal only applies to a job with pacing bounds, and it is clamped into those
     /// bounds, so a paced job can neither disappear nor stall. A failed or skipped run
     /// discards the proposal: the normal schedule takes over.
-    pub async fn propose_next_check(
-        &self,
-        id: &str,
-        delay_seconds: u64,
-    ) -> Result<AutomationJob> {
+    pub async fn propose_next_check(&self, id: &str, delay_seconds: u64) -> Result<AutomationJob> {
         let Some(mut job) = self.get(id).await? else {
             return Err(AutomationError::NotFound(id.to_string()));
         };
@@ -466,7 +483,10 @@ impl AutomationService {
                 .next_run_at
                 .clone()
                 .unwrap_or_else(|| now.to_rfc3339());
-            let receipt = self.store.take_automation_receipt(&job.id, &occurrence).await?;
+            let receipt = self
+                .store
+                .take_automation_receipt(&job.id, &occurrence)
+                .await?;
             if receipt.status == "completed" {
                 // The occurrence was already consumed. Do not replay it.
                 self.finish_consumed_occurrence(&job).await?;
@@ -486,10 +506,7 @@ impl AutomationService {
             running.spawn(async move {
                 let _permit = permit.acquire_owned().await.ok();
                 let result = service.run_job(&job, "scheduled").await;
-                let _ = service
-                    .store
-                    .complete_automation_receipt(&receipt_id)
-                    .await;
+                let _ = service.store.complete_automation_receipt(&receipt_id).await;
                 (job, result)
             });
         }
@@ -558,7 +575,8 @@ impl AutomationService {
                 Some(executor) => executor.execute(job).await,
                 None => ExecutionOutcome::skipped("no automation executor is attached"),
             },
-        };        let finished_at = Utc::now();
+        };
+        let finished_at = Utc::now();
         let duration_ms = (finished_at - started_at).num_milliseconds().max(0);
         let output = outcome.output.as_deref().map(|value| {
             let mut value = value.to_string();
@@ -614,11 +632,13 @@ impl AutomationService {
                 updated.state.schedule_error_count = 0;
             }
             RunStatus::Error => {
-                updated.state.consecutive_errors = updated.state.consecutive_errors.saturating_add(1);
+                updated.state.consecutive_errors =
+                    updated.state.consecutive_errors.saturating_add(1);
                 updated.state.consecutive_skipped = 0;
             }
             RunStatus::Skipped => {
-                updated.state.consecutive_skipped = updated.state.consecutive_skipped.saturating_add(1);
+                updated.state.consecutive_skipped =
+                    updated.state.consecutive_skipped.saturating_add(1);
             }
         }
 
@@ -731,11 +751,9 @@ pub fn local_endpoints(config: &phoenix_config::Config) -> Vec<LocalEndpoint> {
             continue;
         }
         let is_local = provider.kind == phoenix_core::ProviderKind::Ollama
-            || provider
-                .base_url
-                .contains("127.0.0.1")
-                || provider.base_url.contains("localhost")
-                || provider.base_url.contains("[::1]");
+            || provider.base_url.contains("127.0.0.1")
+            || provider.base_url.contains("localhost")
+            || provider.base_url.contains("[::1]");
         if !is_local {
             continue;
         }
@@ -762,7 +780,9 @@ pub fn local_endpoints(config: &phoenix_config::Config) -> Vec<LocalEndpoint> {
 pub async fn probe_local_endpoint(endpoint: &LocalEndpoint) -> bool {
     let Ok(address) = endpoint.address.parse::<std::net::SocketAddr>() else {
         // A host that is not a literal address is resolved by the connect call.
-        return tokio::net::TcpStream::connect(&endpoint.address).await.is_ok();
+        return tokio::net::TcpStream::connect(&endpoint.address)
+            .await
+            .is_ok();
     };
     tokio::time::timeout(
         std::time::Duration::from_millis(750),
@@ -895,9 +915,18 @@ pub fn job_to_row(job: &AutomationJob) -> Result<AutomationRow> {
         owner_id: job.owner_id.clone(),
         state_json,
         pacing_json,
+        spec_json: job
+            .spec
+            .as_ref()
+            .map(|spec| serde_json::to_string(spec))
+            .transpose()
+            .map_err(|error| AutomationError::Invalid(PhoenixError::Internal(error.to_string())))?,
         next_run_at: job.state.next_run_at.clone(),
         last_run_at: job.state.last_run_at.clone(),
-        last_status: job.state.last_status.map(|status| status.as_str().to_string()),
+        last_status: job
+            .state
+            .last_status
+            .map(|status| status.as_str().to_string()),
         consecutive_errors: job.state.consecutive_errors as i64,
         created_at: job.created_at.clone(),
         updated_at: job.updated_at.clone(),
@@ -925,10 +954,7 @@ pub fn row_to_job(row: &AutomationRow) -> Result<AutomationJob> {
     let session_target = match row.session_target.as_str() {
         "main" => SessionTarget::Main,
         "custom" => SessionTarget::Custom {
-            name: row
-                .thread_id
-                .clone()
-                .unwrap_or_else(|| "automation".into()),
+            name: row.thread_id.clone().unwrap_or_else(|| "automation".into()),
         },
         _ => SessionTarget::Isolated,
     };
@@ -952,9 +978,14 @@ pub fn row_to_job(row: &AutomationRow) -> Result<AutomationJob> {
         delivery_url: row.delivery_url.clone(),
         owner_id: row.owner_id.clone(),
         state,
-        pacing: row.pacing_json.as_deref().and_then(|json| {
-            serde_json::from_str::<crate::job::PacingBounds>(json).ok()
-        }),
+        pacing: row
+            .pacing_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<crate::job::PacingBounds>(json).ok()),
+        spec: row
+            .spec_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<crate::spec::ExecutionSpec>(json).ok()),
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
     })
@@ -1049,6 +1080,7 @@ mod tests {
             delivery_url: None,
             keep_after_run: false,
             owner_id: Some("owner-1".into()),
+            spec: None,
         }
     }
 
@@ -1092,9 +1124,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let service = service(&dir, None);
         let mut request = request("bad", Schedule::cron("0 7 * * *"));
-        request.payload = Payload::SystemEvent {
-            text: "   ".into(),
-        };
+        request.payload = Payload::SystemEvent { text: "   ".into() };
         assert!(matches!(
             service.create(request).await.unwrap_err(),
             AutomationError::InvalidPayload(_)
@@ -1129,6 +1159,55 @@ mod tests {
         let run = service.run_now(&job.id).await.unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Ok);
         assert!(service.get(&job.id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_job_with_a_broken_contract_is_never_armed() {
+        // The preflight runs at creation, so a contract that cannot be satisfied is
+        // refused before the job is ever scheduled.
+        let dir = tempfile::tempdir().unwrap();
+        let service = service(&dir, None);
+        let mut spec = crate::spec::ExecutionSpec::new("Report the open commitments");
+        // The contract permits a capability the job is not allowed to use.
+        spec.allowed_capabilities = vec!["shell_exec".to_string()];
+        let mut request = request(
+            "broken",
+            Schedule::Cron {
+                expr: "0 9 * * *".to_string(),
+                stagger_seconds: None,
+            },
+        );
+        request.spec = Some(spec);
+        let error = service.create(request).await.unwrap_err();
+        assert!(
+            error.to_string().contains("shell_exec"),
+            "the refusal should name the capability, got: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_with_a_valid_contract_is_created_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = service(&dir, None);
+        let mut spec = crate::spec::ExecutionSpec::new("Report the open commitments");
+        spec.no_result_text = Some("No open commitments.".to_string());
+        let mut request = request(
+            "digest",
+            Schedule::Cron {
+                expr: "0 9 * * *".to_string(),
+                stagger_seconds: None,
+            },
+        );
+        request.spec = Some(spec);
+        let job = service.create(request).await.unwrap();
+        assert!(job.enabled);
+        let stored = service.get(&job.id).await.unwrap().unwrap();
+        let stored_spec = stored.spec.expect("the contract is persisted");
+        assert_eq!(stored_spec.goal, "Report the open commitments");
+        assert_eq!(
+            stored_spec.no_result_text.as_deref(),
+            Some("No open commitments.")
+        );
     }
 
     #[tokio::test]
@@ -1345,7 +1424,10 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(
-            service.propose_next_check(&unpaced.id, 120).await.unwrap_err(),
+            service
+                .propose_next_check(&unpaced.id, 120)
+                .await
+                .unwrap_err(),
             AutomationError::NoPacing
         ));
 

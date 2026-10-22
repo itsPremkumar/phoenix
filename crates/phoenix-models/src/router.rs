@@ -70,6 +70,11 @@ pub struct ModelRouter {
     usage_sink: Option<Arc<dyn UsageSink>>,
     metrics: Option<Arc<Metrics>>,
     default_model: Option<String>,
+    /// Which model each complexity tier uses.
+    ///
+    /// Optional: without it the router uses the default model for everything, which is
+    /// the behaviour Phoenix has always had.
+    tier_selection: Option<crate::smart_routing::TierSelection>,
     strict_capabilities: bool,
     /// The chain an auxiliary request walks.
     auxiliary: AuxiliaryRouter,
@@ -218,6 +223,7 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: config.default_model.clone(),
+            tier_selection: None,
             strict_capabilities: config.agent.strict_capabilities,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig {
                 routes: config
@@ -270,6 +276,7 @@ impl ModelRouter {
             usage_sink,
             metrics,
             default_model: None,
+            tier_selection: None,
             strict_capabilities: false,
             auxiliary: AuxiliaryRouter::new(AuxiliaryConfig::default()),
         }
@@ -283,6 +290,39 @@ impl ModelRouter {
 
     pub fn registry(&self) -> &ModelRegistry {
         &self.registry
+    }
+
+    /// Use a tier selection when a request names no model.
+    ///
+    /// The tier is chosen by how hard the request is, so a simple request goes to a
+    /// cheap model and a reasoning request goes to the strongest one. A request that
+    /// names its model is never overridden: an explicit choice is an explicit choice.
+    pub fn with_tier_selection(mut self, selection: crate::smart_routing::TierSelection) -> Self {
+        self.tier_selection = Some(selection);
+        self
+    }
+
+    /// The model a request would use, and why.
+    ///
+    /// The reason is returned so the choice can be explained. A routing decision that
+    /// cannot be explained is a routing decision nobody can debug when the bill
+    /// arrives.
+    pub fn resolve_model(
+        &self,
+        req: &ChatRequest,
+    ) -> (String, Option<crate::smart_routing::ComplexityTier>) {
+        if !req.model.is_empty() {
+            return (req.model.clone(), None);
+        }
+        if let Some(selection) = &self.tier_selection {
+            let shape = crate::smart_routing::shape_of(req);
+            let score = crate::smart_routing::score(&shape);
+            let tier = score.tier();
+            if let Some(model) = selection.model_for_score(&score) {
+                return (model.to_string(), Some(tier));
+            }
+        }
+        (self.default_model.clone().unwrap_or_default(), None)
     }
 
     pub fn default_model(&self) -> Option<&str> {
@@ -428,12 +468,15 @@ impl ModelRouter {
     }
 
     fn resolve_requested_model(&self, req: &ChatRequest) -> PResult<String> {
-        if !req.model.is_empty() {
-            return Ok(req.model.clone());
+        // The tier selection picks the model when the request names none, so a request
+        // that names a model is still answered by exactly that model.
+        let (model_id, _tier) = self.resolve_model(req);
+        if model_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "no model specified and no default configured".into(),
+            ));
         }
-        self.default_model.clone().ok_or_else(|| {
-            PhoenixError::Invalid("no model specified and no default configured".into())
-        })
+        Ok(model_id)
     }
 
     async fn try_model(
@@ -582,6 +625,12 @@ impl ModelRouter {
         req: ChatRequest,
         run_id: Option<String>,
     ) -> PResult<ChatStream> {
+        let (model_id, _tier) = self.resolve_model(&req);
+        if model_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "no model specified and no default configured".into(),
+            ));
+        }
         self.stream_traced(req, run_id)
             .await
             .map(|(stream, _)| stream)

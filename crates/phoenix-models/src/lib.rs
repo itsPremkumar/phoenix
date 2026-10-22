@@ -15,6 +15,8 @@ pub mod provider;
 pub mod registry;
 pub mod retry;
 pub mod router;
+pub mod selection;
+pub mod smart_routing;
 pub mod structured;
 pub mod types;
 
@@ -45,6 +47,11 @@ pub use provider::{ChatProvider, UsageRecord, UsageSink};
 pub use registry::{adapter_configs, ModelRegistry};
 pub use retry::RetryPolicy;
 pub use router::{ModelRouter, RouterAttempt, RouterTrace};
+pub use selection::{ModelPreferences, ModelSelectionPolicy, SelectionError, UserModelPreference};
+pub use smart_routing::{
+    score as score_complexity, ComplexityScore, ComplexityTier, Dimension, DimensionScore,
+    RequestShape, TierSelection,
+};
 pub use structured::{
     extract_json_text, json_schema_format, parse_structured, parse_structured_response,
     with_json_schema,

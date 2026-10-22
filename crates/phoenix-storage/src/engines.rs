@@ -65,8 +65,7 @@ pub struct ExtractionHealth {
 }
 
 const UTILITY_COLUMNS: &str = "memory_id, hits, helpful, unhelpful, updated_at";
-const HEALTH_COLUMNS: &str =
-    "scope, status, source, model, captured, rejected, last_at";
+const HEALTH_COLUMNS: &str = "scope, status, source, model, captured, rejected, last_at";
 
 fn utility_row(row: &Row<'_>) -> rusqlite::Result<MemoryUtility> {
     Ok(MemoryUtility {
@@ -167,11 +166,7 @@ impl crate::Store {
     ///
     /// The verdict is the measurement: a procedure that worked is one the loop can try
     /// again, and one that failed is one it should not.
-    pub async fn record_procedure_verdict(
-        &self,
-        id: &str,
-        success: bool,
-    ) -> Result<bool> {
+    pub async fn record_procedure_verdict(&self, id: &str, success: bool) -> Result<bool> {
         let pool = self.pool.clone();
         let id = id.trim().to_string();
         tokio::task::spawn_blocking(move || {
@@ -223,7 +218,10 @@ impl crate::Store {
                 .then_with(|| left.2.id.cmp(&right.2.id))
         });
         scored.truncate(limit.clamp(1, 50));
-        Ok(scored.into_iter().map(|(_, _, procedure)| procedure).collect())
+        Ok(scored
+            .into_iter()
+            .map(|(_, _, procedure)| procedure)
+            .collect())
     }
 
     /// Capture a reminder.
@@ -323,9 +321,7 @@ impl crate::Store {
         model: Option<&str>,
         captured: bool,
     ) -> Result<ExtractionHealth> {
-        if !["healthy", "degraded", "disabled", "unknown"]
-            .contains(&status.trim())
-        {
+        if !["healthy", "degraded", "disabled", "unknown"].contains(&status.trim()) {
             return Err(PhoenixError::Invalid(format!(
                 "unknown extraction status `{}`",
                 status.trim()
@@ -394,9 +390,11 @@ impl crate::Store {
                     .next()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?
                 {
-                    Some(row) => Ok(Some(
-                        health_row(row).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-                    )),
+                    Some(row) => {
+                        Ok(Some(health_row(row).map_err(|error| {
+                            PhoenixError::Storage(error.to_string())
+                        })?))
+                    }
                     None => Ok(None),
                 }
             })
@@ -469,7 +467,10 @@ mod tests {
         assert_eq!(recalled[0].id, "proc-1");
 
         // A verdict is recorded as a measurement.
-        assert!(store.record_procedure_verdict("proc-1", true).await.unwrap());
+        assert!(store
+            .record_procedure_verdict("proc-1", true)
+            .await
+            .unwrap());
         let recalled = store
             .recall_procedures("workspace", "the parser fails on the config", 5)
             .await
@@ -495,7 +496,11 @@ mod tests {
     async fn the_extraction_health_starts_unknown_and_is_recorded() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("engines.db")).unwrap();
-        assert!(store.get_extraction_health("workspace").await.unwrap().is_none());
+        assert!(store
+            .get_extraction_health("workspace")
+            .await
+            .unwrap()
+            .is_none());
         let health = store
             .record_extraction_health("workspace", "healthy", Some("review"), Some("model"), true)
             .await

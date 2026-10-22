@@ -143,12 +143,17 @@ impl BenchPrompts {
 
 /// The delivery channels the always-on text can use.
 ///
-/// The upstream method defines four more (`workspace_agents_md`, `home_dir_jinja`,
-/// `workspace_config`, `codex_root`) for the OpenCode and Codex substrates. They are not
-/// implemented here, and they are not offered as a token either: a mode a caller can name
-/// but no substrate honours would quietly change what the agent receives. The upstream
-/// surfaces are carried as *prompt* data; the delivery channels are Phoenix's.
-pub const INSTALL_MODES: &[&str] = &["phoenix_native"];
+/// The upstream method defines the same four non-Phoenix channels for the OpenCode and
+/// Codex substrates, and they are implemented here: `workspace_agents_md`, `home_dir_jinja`,
+/// `workspace_config` and `codex_root`, alongside `phoenix_native`. The upstream surfaces
+/// are carried as *prompt* data; the delivery channels are implemented.
+pub const INSTALL_MODES: &[&str] = &[
+    "phoenix_native",
+    "workspace_agents_md",
+    "home_dir_jinja",
+    "workspace_config",
+    "codex_root",
+];
 
 /// Static description of one (benchmark, substrate) cell. A value, not a code path.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -293,6 +298,20 @@ pub enum InstallMode {
     /// prompt, the skills land in the project's skill directory, and the hooks are installed
     /// into the tool registry's policy.
     PhoenixNative,
+    /// The tree is staged as an OpenCode workspace: the always-on text is appended to
+    /// `AGENTS.md`, the skills and sub-agents go under `.opencode/`, and the helper scripts
+    /// stay at the root.
+    WorkspaceAgentsMd,
+    /// The tree is composed into a single Jinja prompt template at `_composed/prompt.j2`,
+    /// for a container agent that renders it with the task instruction substituted at the
+    /// very end.
+    HomeDirJinja,
+    /// The tree is staged as an OpenCode workspace configuration: the always-on text is
+    /// composed into the configuration, and the tool gate is written alongside it.
+    WorkspaceConfig,
+    /// The tree is staged at the workspace root, which is where the Codex CLI looks for
+    /// `AGENTS.md`, `.agents`, `scripts` and `.codex`.
+    CodexRoot,
 }
 
 impl InstallMode {
@@ -300,6 +319,10 @@ impl InstallMode {
     pub fn as_str(&self) -> &'static str {
         match self {
             InstallMode::PhoenixNative => "phoenix_native",
+            InstallMode::WorkspaceAgentsMd => "workspace_agents_md",
+            InstallMode::HomeDirJinja => "home_dir_jinja",
+            InstallMode::WorkspaceConfig => "workspace_config",
+            InstallMode::CodexRoot => "codex_root",
         }
     }
 
@@ -307,6 +330,10 @@ impl InstallMode {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "phoenix_native" => Some(InstallMode::PhoenixNative),
+            "workspace_agents_md" => Some(InstallMode::WorkspaceAgentsMd),
+            "home_dir_jinja" => Some(InstallMode::HomeDirJinja),
+            "workspace_config" => Some(InstallMode::WorkspaceConfig),
+            "codex_root" => Some(InstallMode::CodexRoot),
             _ => None,
         }
     }
