@@ -27,7 +27,7 @@ it.
 | | Hermes | Phoenix |
 |---|---|---|
 | Source files | ~1,100 Python (excluding tests) | ~130 Rust |
-| Tool catalogue | 55 core / 115+ registered | 56 built-in specs across 5 modules |
+| Tool catalogue | 55 core / 115+ registered | 78 built-in tools |
 | Toolsets | 55+ | 8 named toolsets |
 | Storage | SQLite + FTS5 + 2 more DBs + JSON + files | SQLite only |
 | Surfaces | TUI + web + gateway + ACP + CLI | CLI + TUI + web app + gateway + ACP |
@@ -810,8 +810,10 @@ because H1's session-search work is a prerequisite for H10's evals.
 | H5.5 kanban verbs | done | `crates/phoenix-cli/src/kanban.rs` |
 | H6.1 `cronjob_manage` | done | `crates/phoenix-tools/src/lib.rs` |
 | H6.2 utility catalogue | done | `crates/phoenix-tools/src/utility.rs` (13 tools) |
-| H6.3 browser toolset | done | `crates/phoenix-tools/src/browser.rs` |
+| H6.3 browser toolset | done | `crates/phoenix-tools/src/browser.rs` (15 tools) |
 | H6.4 code/vision/audio tools | done | `crates/phoenix-tools/src/{code_exec,vision,audio}.rs` |
+| H6.5 kanban toolset | done | `crates/phoenix-tools/src/kanban.rs` (13 tools) |
+| H6.6 process control | done | `crates/phoenix-tools/src/process.rs` |
 | H7.1 environment trait | done | `crates/phoenix-environments/src/lib.rs` |
 | H7.2 Docker backend | done | the network is off by default |
 | H7.3 SSH / Singularity backends | done | `crates/phoenix-environments/src/lib.rs` |

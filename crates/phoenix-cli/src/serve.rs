@@ -71,6 +71,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
     spawn_memory_maintenance(&config, &store, cancellation.clone());
+    spawn_memory_sentinel(&config, &store, cancellation.clone());
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
     let automations = build_automation_service(&config, store.clone(), models.clone(), tools.clone());
@@ -365,6 +366,59 @@ fn spawn_memory_maintenance(
             })
         },
     );
+}
+
+/// Spawn the memory sentinel.
+///
+/// The sentinel is the memory subsystem repairing itself: it rebuilds the
+/// full-text index where it has drifted, re-embeds the records whose vector came
+/// from a model that is no longer configured, expires the records that outlived
+/// their window, clears the working-memory slots that were never cleared, and
+/// retires the experiences that stopped working.
+///
+/// It never removes a live record and never invents one. Every write it makes is
+/// either a rebuild of something derived from the records or a mark of something
+/// that has expired.
+fn spawn_memory_sentinel(
+    config: &Config,
+    store: &Store,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    if !config.memory.consolidation_enabled {
+        return;
+    }
+    let interval = Duration::from_secs(
+        config.memory.consolidation_interval_hours.clamp(1, 24 * 365) * 3600,
+    );
+    let scope = config.memory.scope_name();
+    // The embedder is built here, before the task is spawned, because the task
+    // outlives the borrow of the configuration.
+    let embedder = phoenix_memory::embedder_for(config);
+    let store = store.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = ticker.tick() => {
+                    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                        .with_retention_days(0)
+                        .with_embedder(embedder.clone());
+                    let sentinel = phoenix_memory::Sentinel::new(memory);
+                    match sentinel.repair(&scope).await {
+                        Ok(report) if !report.is_clean() => {
+                            tracing::info!(scope=%scope, "{}", report.summary());
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, scope=%scope, "the memory sentinel pass failed");
+                        }
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {

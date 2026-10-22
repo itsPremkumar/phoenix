@@ -34,10 +34,8 @@ pub fn router() -> Router<AppState> {
         // The agent-memory subsystem owns `/api/memory/beliefs`; this is the narrower
         // automatic-capture report the memory engines keep.
         .route("/api/memory/extraction/health", get(extraction_health))
-        // The agent-memory subsystem owns `/api/memory/beliefs`, where a belief is
-        // claimed and listed. This is a different operation with a different answer:
-        // it checks a set of claims against a ground truth and says which ones the
-        // evidence covers. It lives under its own path so the two do not collide.
+        // The belief records live at `/api/memory/beliefs`; this is the check of a claim
+        // against a ground truth, which is a different thing.
         .route("/api/memory/beliefs/check", post(check_beliefs))
 }
 

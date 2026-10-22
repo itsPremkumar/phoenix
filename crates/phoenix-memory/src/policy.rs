@@ -326,6 +326,92 @@ impl Affect {
     pub fn intensity(&self) -> f64 {
         self.arousal.clamp(0.0, 1.0)
     }
+
+    /// Infer the tone of a text.
+    ///
+    /// The model may state a tone when it writes a memory, but it usually will not,
+    /// and a memory whose tone is always neutral never uses the affect dimension at
+    /// all. This is a small lexical inference: it reads the emotional words in the
+    /// text and gives a record a tone, so a memory about a failure fades more slowly
+    /// than a memory about a preference.
+    ///
+    /// It is deliberately crude. A record that states its own tone keeps that tone.
+    pub fn infer(text: &str) -> Self {
+        let lowered = text.to_lowercase();
+        let mut valence = 0.0f64;
+        let mut arousal = 0.0f64;
+        let mut count = 0usize;
+        for (word, weight) in POSITIVE_WORDS {
+            if contains_word(&lowered, word) {
+                valence += weight;
+                arousal += weight * 0.4;
+                count += 1;
+            }
+        }
+        for (word, weight) in NEGATIVE_WORDS {
+            if contains_word(&lowered, word) {
+                valence -= weight;
+                arousal += weight * 0.6;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Affect::neutral();
+        }
+        // The tone is the average of the emotional words, not their sum: a long
+        // sentence is not more emotional than a short one.
+        let scale = count as f64;
+        Affect {
+            valence: (valence / scale).clamp(-1.0, 1.0),
+            arousal: (arousal / scale).clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// The words that read as pleasant.
+const POSITIVE_WORDS: &[(&str, f64)] = &[
+    ("works", 0.6),
+    ("working", 0.5),
+    ("fixed", 0.7),
+    ("passes", 0.7),
+    ("passed", 0.7),
+    ("success", 0.8),
+    ("succeeded", 0.8),
+    ("resolved", 0.6),
+    ("improved", 0.6),
+    ("faster", 0.5),
+    ("better", 0.5),
+    ("complete", 0.5),
+    ("clean", 0.4),
+    ("good", 0.4),
+];
+
+/// The words that read as unpleasant.
+const NEGATIVE_WORDS: &[(&str, f64)] = &[
+    ("failed", 0.8),
+    ("fails", 0.8),
+    ("failure", 0.9),
+    ("error", 0.6),
+    ("crash", 0.8),
+    ("broke", 0.7),
+    ("broken", 0.7),
+    ("timeout", 0.6),
+    ("timed out", 0.7),
+    ("denied", 0.6),
+    ("rejected", 0.6),
+    ("regression", 0.7),
+    ("corrupt", 0.9),
+    ("lost", 0.6),
+    ("stuck", 0.6),
+    ("hang", 0.6),
+    ("hangs", 0.6),
+    ("bad", 0.4),
+];
+
+/// Whether the text contains a word, as a whole word.
+fn contains_word(text: &str, word: &str) -> bool {
+    text.split(|character: char| !character.is_alphanumeric())
+        .any(|token| token == word)
 }
 
 /// The retention policy for one memory type.
