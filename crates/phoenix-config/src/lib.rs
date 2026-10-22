@@ -1957,6 +1957,24 @@ pub struct MemoryConfig {
     pub retrieval_limit: usize,
     #[serde(default = "default_memory_context_budget_bytes")]
     pub context_budget_bytes: usize,
+    /// The size of a memory chunk, in characters.
+    ///
+    /// A long memory is a poor search unit: one vector for ten thousand characters means
+    /// a question about one paragraph matches the whole thing weakly, so the memory is
+    /// chunked on write and the chunks are indexed on their own.
+    #[serde(default = "default_chunk_chars")]
+    pub chunk_chars: usize,
+    /// The overlap between two chunks, in characters.
+    ///
+    /// A boundary that falls inside the only sentence that carries the answer loses it,
+    /// so consecutive chunks share text.
+    #[serde(default = "default_chunk_overlap")]
+    pub chunk_overlap: usize,
+    /// The directory the daily logs are written to.
+    ///
+    /// The log is a markdown file per day, meant to be read and not to be queried.
+    #[serde(default = "default_daily_logs_dir")]
+    pub daily_logs_dir: PathBuf,
 }
 
 impl Default for MemoryConfig {
@@ -1969,6 +1987,9 @@ impl Default for MemoryConfig {
             retrieval_enabled: true,
             retrieval_limit: default_memory_retrieval_limit(),
             context_budget_bytes: default_memory_context_budget_bytes(),
+            chunk_chars: default_chunk_chars(),
+            chunk_overlap: default_chunk_overlap(),
+            daily_logs_dir: default_daily_logs_dir(),
         }
     }
 }
@@ -2307,6 +2328,18 @@ fn default_approval_policy() -> String {
 
 fn default_cache_ttl_secs() -> u32 {
     300
+}
+
+fn default_chunk_chars() -> usize {
+    1_200
+}
+
+fn default_chunk_overlap() -> usize {
+    200
+}
+
+fn default_daily_logs_dir() -> PathBuf {
+    PathBuf::from("memory")
 }
 
 fn default_decision_mode() -> String {

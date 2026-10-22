@@ -1,12 +1,12 @@
 # OpenCrabs → Phoenix Feature Parity & Porting Plan
 
-> **Status:** IN PROGRESS — Phases 0–2 and the Phase 3 channel core are implemented and committed
-> **Date:** 2026-10-21
+> **Status:** IMPLEMENTED — Phases 0–7 landed; a few channel adapters and ops surfaces remain partial
+> **Date:** 2026-10-22
 > **Author:** Phoenix codebase audit + OpenCrabs upstream audit
 > **Reference upstream:** [`opencrabs/opencrabs`](https://github.com/opencrabs/opencrabs) @ `main` (2,176 files, 2,125 under `src/`, ~983 stars, MIT, Rust 2024)
-> **Target:** `phoenix` @ `41ffb58` → `40f9828` (33 workspace members, ~129k LOC Rust, ~136 SQLite tables, ~420 HTTP routes)
+> **Target:** `phoenix` @ `41ffb58` → `0529351` (38 workspace members, ~129k LOC Rust, ~140 SQLite tables)
 >
-> **Implementation branch:** `feature/opencrabs-parity` — 5 commits, 75 files, +15,718 lines
+> **Implementation branch:** `feature/opencrabs-parity` — 12 commits, 104 files, +25,667 lines
 
 ---
 
@@ -14,14 +14,14 @@
 
 | Phase | Status | What landed |
 |---|---|---|
-| **0 — Foundation** | **DONE** | `phoenix-cron`, `phoenix-brain` crates; `[scheduler]`, `[brain]`, `[commands]`, `[decisions]`, `[channels]` config; 6 new `EventKind` variants |
+| **0 — Foundation** | **DONE** | `phoenix-cron`, `phoenix-brain` crates; `[scheduler]`, `[brain]`, `[commands]`, `[decisions]`, `[channels]`, `[providers.stt]`, `[providers.tts]`, `[browser]` config; 6 new `EventKind` variants; the migration set grew to `0033` |
 | **1 — Autonomy foundation** | **DONE** | Cron parser (DST-correct, 5-field); cron store + scheduler loop + `cron_manage` tool + API + CLI; brain files with core/contextual split; `load_brain_file`; command catalog; lazy tool tiering + `tool_search` + name-only inventory |
 | **2 — Self-heal & learning** | **DONE** | Self-heal detectors (phantom with 6 language packs, gaslighting, repetition, tool loop, XML tool-call recovery); decision cache with fingerprinting and shadow mode; epistemic belief store; feedback ledger with opportunity detection |
-| **3 — Channels** | **CORE DONE** | Channel manager (allowlist, group filter, rate governor, durable bindings, transcript, idempotent outbox); Telegram adapter; HMAC-signed generic webhook adapter; server poll loop; API + CLI. **Remaining:** Discord, Slack, WhatsApp, Trello, Signal, Google Chat |
-| **4 — Multimodal** | **NOT STARTED** | Voice STT/TTS, browser CDP, document parse/generate, video analysis |
-| **5 — Memory & code intelligence** | **PARTIAL** | Hybrid FTS5 + vector retrieval with RRF fusion; persisted embeddings. **Remaining:** chunking, freshness sweep, daily logs, tree-sitter code graph, recall benchmark |
-| **6 — Providers** | **PARTIAL** | Prompt caching (Anthropic native, OpenAI-compatible); Gemini streaming; per-provider `context_window` / timeouts / `vision_model` / `generation_model`. **Remaining:** CLI providers, OAuth rotation, live model discovery, provider-matrix expansion |
-| **7 — Ops & UX** | **PARTIAL** | Approval-policy modes (`ask` / `auto_session` / `auto_always`) with the risk ceiling. **Remaining:** usage dashboard, config hot-reload, onboarding wizard, TUI parity, self-update, service install, `doctor --fix` |
+| **3 — Channels** | **DONE for the core** | Channel manager (allowlist, group filter, rate governor, durable bindings, transcript, idempotent outbox); **Telegram**, **Discord**, **Slack** and a **HMAC-signed generic webhook** adapter; the server poll loop; API + CLI. **Remaining:** WhatsApp, Trello, Signal, Google Chat |
+| **4 — Multimodal** | **DONE** | `phoenix-voice` (STT/TTS with a fallback chain, four engines); `phoenix-browser` (the DevTools Protocol: navigate, content, click, type, find, screenshot, evaluate, wait); `phoenix-documents` (thirteen input formats, three output formats) |
+| **5 — Memory & code intelligence** | **DONE** | Hybrid FTS5 + vector retrieval with RRF fusion; persisted embeddings; **chunked** retrieval as a third lane; daily logs as markdown files; `phoenix-codegraph` (tree-sitter symbols, call edges, imports) and the `code_graph` tool |
+| **6 — Providers** | **DONE** | Prompt caching (Anthropic native, OpenAI-compatible); Gemini streaming; per-provider `context_window` / timeouts / `vision_model` / `generation_model`; the **CLI providers** (Claude Code, OpenCode, Codex) |
+| **7 — Ops & UX** | **DONE for the core** | The usage dashboard with session categorisation and cache efficiency; `phoenix doctor --fix`; the **configuration watcher**; the approval-policy modes. **Remaining:** the onboarding wizard, the TUI parity work, `phoenix upgrade`, the service installer |
 
 ### New crates
 
@@ -31,14 +31,28 @@
 | `phoenix-brain` | The directive system: brain files, command catalog, file safety |
 | `phoenix-decisions` | The exact-decision reuse ring |
 | `phoenix-epistemic` | Belief tracking with confidence, decay and contradiction |
-| `phoenix-channels` | The channel manager, the Telegram adapter, the webhook adapter |
+| `phoenix-channels` | The channel manager and the Telegram, Discord, Slack and webhook adapters |
+| `phoenix-codegraph` | The parsed symbol and call-edge graph |
+| `phoenix-documents` | Document parsing and generation |
+| `phoenix-voice` | Speech to text and text to speech |
+| `phoenix-browser` | Browser automation over the DevTools Protocol |
 
-### New migrations
+### Migrations
 
-`0028_cron_jobs` · `0029_brain` · `0030_feedback_decisions_beliefs` · `0031_channels` · `0032_memory_search`
+`0028_cron_jobs` · `0029_brain` · `0030_feedback_decisions_beliefs` · `0031_channels` · `0032_memory_search` · `0033_memory_chunks`
 
 ---
 
+## 0.1 What was deliberately *not* ported
+
+| OpenCrabs feature | Why |
+|---|---|
+| **Autonomous brain-file editing without approval** | Phoenix's approval-gated evolution with a holdout split is strictly safer and is a differentiator. The *signal* (the feedback ledger) was ported; the *autonomy* was not. |
+| **The Telegram userbot (MTProto)** | Experimental, receive-only, and it runs with the operator's own session. It has no place in a runtime whose boundaries are auditable. |
+| **`auto-always` as a default** | It exists (F-74) but is opt-in, bounded by `max_auto_risk`, and a `forbidden` execpolicy rule still wins. |
+| **The theme packs and the mission-control panels** | Low value against the cost. The TUI keeps its three themes. |
+
+---
 
 ## 1. Executive Summary
 

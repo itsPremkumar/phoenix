@@ -40,6 +40,16 @@ owner_role = "owner"
 url = "phoenix.db"
 
 [memory]
+# The size of a chunk, in characters. A long memory is a poor search unit: one vector for
+# ten thousand characters means a question about one paragraph matches the whole thing
+# weakly, so the memory is chunked on write and the chunks are indexed on their own.
+chunk_chars = 1200
+# The overlap between two chunks. A boundary never falls inside the only sentence that
+# carries the answer.
+chunk_overlap = 200
+# The directory the daily logs are written to. The log is a markdown file per day, meant to
+# be read and not to be queried.
+daily_logs_dir = "memory"
 # The embedding model, recorded with every stored vector so a change of model is visible
 # rather than silently wrong. The search has two lanes: a keyword lane (FTS5, ranked by
 # BM25) and a semantic lane (the persisted embeddings, ranked by cosine). The two are
@@ -428,3 +438,70 @@ respond_to = "auto"
 # context_window = 200000
 # vision_model = "claude-sonnet-4-5"
 # generation_model = ""
+
+# ── The speech engines ─────────────────────────────────────────────
+# The engines are tried in the order they are listed, and the first one that answers
+# wins: a chain is a preference order, not a vote. An engine that is down is an ordinary
+# event, not an exception.
+#
+# The `local_whisper` engine runs a `whisper` binary on this machine, and
+# `local_piper` runs a `piper` one. Neither needs a key, and neither reaches the network.
+[providers.stt]
+[[providers.stt.engines]]
+engine = "local_whisper"
+model = "base"
+
+[[providers.stt.engines]]
+engine = "groq"
+base_url = "https://api.groq.com/openai/v1"
+api_key = "env:GROQ_API_KEY"
+model = "whisper-large-v3-turbo"
+
+[providers.tts]
+[[providers.tts.engines]]
+engine = "openai_compatible"
+base_url = "https://api.openai.com/v1"
+api_key = "env:OPENAI_API_KEY"
+model = "gpt-4o-mini-tts"
+voice = "alloy"
+
+# ── The browser ────────────────────────────────────────────────────
+# A browser is a full-privilege surface: it holds the operator's cookies and their
+# session. It is started with a fresh profile, so it starts with no credentials, and it
+# is expected to run under the OS sandbox. Chromium only: Firefox does not speak the
+# DevTools Protocol, and a tool that fails at the first click is worse than one that says
+# so.
+[browser]
+enabled = false
+# The path to the browser binary. Empty means auto-detect a Chromium one.
+binary = ""
+headless = true
+debug_port = 9222
+command_timeout_ms = 30000
+# The hosts the browser may reach. Empty means every host.
+allowed_hosts = []
+
+# ── The Discord and Slack channels ─────────────────────────────────
+# Both poll the provider's API rather than holding a socket open. A gateway protocol
+# that is subtly wrong fails *quietly* -- the bot simply never answers -- and polling is
+# dull and honest: the messages that arrive are the messages that are there.
+[channels.discord]
+enabled = false
+bot_token = "env:DISCORD_BOT_TOKEN"
+# The channel ids to watch.
+allowed_chats = []
+allowed_users = []
+respond_to = "mention"
+
+[channels.slack]
+enabled = false
+bot_token = "env:SLACK_BOT_TOKEN"
+# The conversation ids to watch.
+allowed_chats = []
+allowed_users = []
+respond_to = "mention"
+
+# ── The chunked retrieval ──────────────────────────────────────────
+# A long memory is a poor search unit: one vector for ten thousand characters means a
+# question about one paragraph matches the whole thing weakly. The memory is chunked on
+# write, and the chunks are indexed on their own.
