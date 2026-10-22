@@ -3,6 +3,7 @@ pub mod board;
 pub mod brain;
 pub mod capability;
 pub mod channels;
+pub mod chunks;
 pub mod cognitive;
 pub mod cron;
 pub mod effects;
@@ -29,6 +30,7 @@ pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityR
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use channels::{ChannelBinding, ChannelMessage, OutboxEntry};
 pub use memory_search::{fuse, rrf_score, DEFAULT_RRF_K};
+pub use chunks::{Chunk, DEFAULT_CHUNK_CHARS, DEFAULT_CHUNK_OVERLAP, MAX_CHUNK_CHARS};
 pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use feedback::{
     FeedbackEvent, FeedbackKind, FeedbackOpportunity, FeedbackStats, StoredBelief, StoredDecision,

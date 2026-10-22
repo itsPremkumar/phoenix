@@ -135,6 +135,10 @@ pub struct MemoryService {
     /// The name is recorded with every vector, so a change of model is visible rather
     /// than silently wrong.
     embedding_model: Option<String>,
+    /// The size of a memory chunk, in characters.
+    chunk_chars: usize,
+    /// The overlap between two chunks, in characters.
+    chunk_overlap: usize,
     retention_days: Option<u64>,
 }
 
@@ -144,6 +148,8 @@ impl MemoryService {
             store,
             embedder: None,
             embedding_model: None,
+            chunk_chars: phoenix_storage::DEFAULT_CHUNK_CHARS,
+            chunk_overlap: phoenix_storage::DEFAULT_CHUNK_OVERLAP,
             retention_days: None,
         }
     }
@@ -157,6 +163,13 @@ impl MemoryService {
     /// Attach a semantic embedder to enable the semantic lane of the hybrid search.
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
         self.embedder = Some(embedder);
+        self
+    }
+
+    /// Set the chunk size and the overlap between chunks.
+    pub fn with_chunking(mut self, chunk_chars: usize, chunk_overlap: usize) -> Self {
+        self.chunk_chars = chunk_chars.clamp(200, phoenix_storage::MAX_CHUNK_CHARS);
+        self.chunk_overlap = chunk_overlap.min(self.chunk_chars.saturating_sub(1));
         self
     }
 
@@ -213,6 +226,20 @@ impl MemoryService {
         )?;
         let id = row.id.clone();
         self.store.insert_memory(&row).await?;
+        // The memory is chunked and the chunks are indexed, so a long memory is found
+        // through the paragraph that answers the question rather than through the whole
+        // document.
+        let chunks = self
+            .store
+            .replace_memory_chunks(
+                &id,
+                &row.content,
+                self.chunk_chars,
+                self.chunk_overlap,
+            )
+            .await
+            .unwrap_or(0);
+        let _ = chunks;
         // The embedding is computed once, here, and persisted. A vector that is
         // recomputed on every query is a vector that is paid for on every query.
         if let Some(embedder) = &self.embedder {
@@ -451,9 +478,18 @@ impl MemoryService {
             None => (Vec::new(), Vec::new()),
         };
 
+        // The chunk lane. A long memory is found through the paragraph that answers the
+        // question, not through the whole document.
+        let chunk_hits = self
+            .store
+            .search_memory_chunks(query, candidates)
+            .await
+            .unwrap_or_default();
+        let chunk_ids: Vec<String> = chunk_hits.iter().map(|(id, _)| id.clone()).collect();
+
         // The fused ranking.
         let fused = phoenix_storage::fuse(
-            &[keyword_ids, vector_ids],
+            &[keyword_ids, chunk_ids, vector_ids],
             phoenix_storage::DEFAULT_RRF_K,
         );
 
@@ -474,9 +510,16 @@ impl MemoryService {
             let row = keyword_rows
                 .iter()
                 .chain(vector_rows.iter().map(|(row, _)| row))
-                .find(|row| row.id == id);
-            let Some(row) = row else {
-                continue;
+                .find(|row| row.id == id)
+                .cloned();
+            let row = match row {
+                Some(row) => row,
+                // A chunk hit whose memory was not in the document lane: the memory is
+                // fetched by id.
+                None => match self.store.get_memory(&id).await {
+                    Ok(Some(row)) => row,
+                    _ => continue,
+                },
             };
             // The fused rank is the primary signal. The salience and the confidence are
             // small tie-breakers, so a memory the operator marked as important is not
@@ -538,6 +581,43 @@ impl MemoryService {
         scored.truncate(candidates);
         let ids = scored.iter().map(|(row, _)| row.id.clone()).collect();
         (ids, scored)
+    }
+
+    /// Write a turn to the day's log.
+    ///
+    /// The daily log is a **file**, not a table: it is meant to be read by a person, with
+    /// a text editor or a `cat`, without a database and without a query. The database
+    /// keeps a row so the log can be found, but the log itself is markdown.
+    pub async fn write_daily_log(
+        &self,
+        directory: &std::path::Path,
+        entry: &str,
+    ) -> Result<()> {
+        let now = chrono::Utc::now();
+        let day = phoenix_storage::chunks::day_of(now);
+        std::fs::create_dir_all(directory)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let path = directory.join(format!("{day}.md"));
+        let mut existing = std::fs::read_to_string(&path).unwrap_or_default();
+        if !existing.is_empty() && !existing.ends_with('\n') {
+            existing.push('\n');
+        }
+        if existing.is_empty() {
+            existing.push_str(&format!("# {day}\n\n"));
+        }
+        existing.push_str(entry);
+        if !existing.ends_with('\n') {
+            existing.push('\n');
+        }
+        std::fs::write(&path, existing)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        self.store.append_daily_log(directory, &day, entry).await?;
+        Ok(())
+    }
+
+    /// The days that have a log.
+    pub async fn daily_logs(&self) -> Result<Vec<(String, String, i64)>> {
+        self.store.list_daily_logs().await
     }
 
     /// Remove a memory by id.

@@ -59,7 +59,7 @@ impl crate::Store {
                         "SELECT provider, model, COUNT(*), \
                                 COALESCE(SUM(input_tokens), 0), \
                                 COALESCE(SUM(output_tokens), 0), \
-                                COALESCE(SUM(COALESCE(cached_input_tokens, 0)), 0), \
+                                COALESCE(SUM(COALESCE(cached, 0)), 0), \
                                 COALESCE(SUM(cost_micros), 0), \
                                 COALESCE(SUM(latency_ms), 0) \
                          FROM usage_records \
