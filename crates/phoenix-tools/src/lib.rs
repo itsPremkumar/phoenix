@@ -7,7 +7,9 @@ pub mod code_exec;
 pub mod code_index;
 pub mod deep_research;
 pub mod handlers;
+pub mod kanban;
 pub mod lifecycle;
+pub mod process;
 pub mod sandbox;
 pub mod search;
 pub mod spill;
@@ -889,6 +891,8 @@ impl ToolRegistry {
                 .with_max_output_bytes(4 * 1024)
                 .with_categories(&["shell", "process"]),
             );
+            // The control plane for the sessions the shell tools started.
+            specs.push(process::spec());
             specs.push(
                 ToolSpec::new(
                     "exec_command",
@@ -2151,6 +2155,51 @@ impl ToolRegistry {
         if action == browser::Action::History && direction != "back" && direction != "forward" {
             return ToolOutput::error("`direction` must be `back` or `forward`");
         }
+        // The arguments the newer browser verbs need.
+        let scroll_selector = object
+            .get("selector")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|selector| !selector.is_empty())
+            .map(str::to_string);
+        let scroll_delta = object
+            .get("delta")
+            .and_then(Value::as_i64)
+            .unwrap_or(600)
+            .clamp(-20_000, 20_000);
+        let key = object
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if action == browser::Action::Press && key.is_empty() {
+            return ToolOutput::error("`key` must be a non-empty string");
+        }
+        let dialog_accept = object
+            .get("accept")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let dialog_text = object
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        let cdp_method = object
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if action == browser::Action::Cdp && cdp_method.is_empty() {
+            return ToolOutput::error("`method` must be a non-empty string");
+        }
+        let cdp_params = object
+            .get("params")
+            .cloned()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
         let screenshot_target = if action == browser::Action::Screenshot {
             let Some(jail) = &self.jail else {
                 return ToolOutput::error("no workspace roots are configured");
@@ -2269,6 +2318,74 @@ impl ToolRegistry {
                     ))
                 }
                 browser::Action::Close => unreachable!("close returns before the browser launches"),
+                browser::Action::Snapshot => {
+                    let snapshot = browser.snapshot()?;
+                    let elements = snapshot
+                        .get("elements")
+                        .and_then(Value::as_array)
+                        .map(|elements| elements.len())
+                        .unwrap_or(0);
+                    Ok((
+                        format!("{elements} interactive element(s) on the page."),
+                        snapshot,
+                    ))
+                }
+                browser::Action::Scroll => {
+                    let delta = scroll_delta;
+                    let moved = browser.scroll(scroll_selector.as_deref(), delta)?;
+                    Ok((
+                        format!("Scrolled the page by {delta} pixels."),
+                        json!({"scrolled": moved, "delta": delta}),
+                    ))
+                }
+                browser::Action::Back => {
+                    let moved = browser.history("back")?;
+                    Ok((
+                        "Moved back in the page history.".to_string(),
+                        json!({"moved": moved}),
+                    ))
+                }
+                browser::Action::Press => {
+                    let pressed = browser.press(&key)?;
+                    Ok((
+                        format!("Pressed `{key}`."),
+                        json!({"key": key, "pressed": pressed}),
+                    ))
+                }
+                browser::Action::Images => {
+                    let images = browser.images()?;
+                    let count = images.as_array().map(|list| list.len()).unwrap_or(0);
+                    Ok((
+                        format!("{count} image(s) on the page."),
+                        json!({"images": images, "count": count}),
+                    ))
+                }
+                browser::Action::Console => {
+                    let messages = browser.console()?;
+                    let count = messages.as_array().map(|list| list.len()).unwrap_or(0);
+                    Ok((
+                        format!("{count} console message(s)."),
+                        json!({"messages": messages, "count": count}),
+                    ))
+                }
+                browser::Action::Dialog => {
+                    let answered = browser.dialog(dialog_accept, dialog_text.as_deref())?;
+                    Ok((
+                        if answered {
+                            "The dialog was answered.".to_string()
+                        } else {
+                            "No dialog is open.".to_string()
+                        },
+                        json!({"answered": answered, "accept": dialog_accept}),
+                    ))
+                }
+                browser::Action::Cdp => {
+                    let result = browser.read_only_cdp(&cdp_method, cdp_params.clone())?;
+                    Ok((
+                        format!("`{cdp_method}` returned."),
+                        json!({"method": cdp_method, "result": result}),
+                    ))
+                }
             }
         })
         .await;

@@ -10,7 +10,6 @@ use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
 use phoenix_security::PathJail;
 use serde_json::{json, Map, Value};
 use sha1::Digest as _;
-use sha2::Digest as _;
 
 /// The largest file `fs_checksum` and `fs_copy` will read.
 const MAX_UTILITY_FILE_BYTES: u64 = 8 * 1024 * 1024;

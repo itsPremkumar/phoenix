@@ -424,8 +424,14 @@ pub async fn build_tooling(
         store.clone(),
     )))?;
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
-        store,
+        store.clone(),
     )))?;
+    // The board is agent-callable: a worker marks its card done, asks for a review, blocks
+    // for input and comments on the thread. A card is a task row, so the board adds the
+    // coordination surface and nothing else.
+    for kanban in phoenix_tools::kanban::KanbanTool::all(store) {
+        tools.register_plugin_tool(Arc::new(kanban))?;
+    }
     // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {

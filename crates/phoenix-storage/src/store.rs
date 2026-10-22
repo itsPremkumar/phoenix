@@ -144,6 +144,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0030_goal_loops",
         include_str!("../../../migrations/0030_goal_loops.sql"),
     ),
+    (
+        "0031_kanban_board",
+        include_str!("../../../migrations/0031_kanban_board.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -2787,6 +2791,240 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// Record one comment on a card.
+    ///
+    /// The kind carries the coordination meaning (`comment`, `heartbeat`, `review`,
+    /// `change_request`, `unblock`), so a reader can tell a progress note from a review
+    /// request without parsing the body.
+    pub async fn add_task_comment(
+        &self,
+        task_id: TaskId,
+        author: &str,
+        kind: &str,
+        body: &str,
+    ) -> Result<TaskCommentRow> {
+        let pool = self.pool.clone();
+        let task_id = task_id.to_string();
+        let author = author.to_string();
+        let kind = kind.to_string();
+        let body = body.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let exists: bool = c
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
+                        params![task_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if !exists {
+                    return Err(PhoenixError::NotFound {
+                        entity: "task",
+                        id: task_id.clone(),
+                    });
+                }
+                let id = EventId::new().to_string();
+                let now = chrono::Utc::now().to_rfc3339();
+                c.execute(
+                    "INSERT INTO task_comments (id, task_id, author, kind, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![id, task_id, author, kind, body, now],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(TaskCommentRow {
+                    id,
+                    task_id,
+                    author,
+                    kind,
+                    body,
+                    created_at: now,
+                })
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// The comments on one card, oldest first.
+    pub async fn list_task_comments(&self, task_id: TaskId) -> Result<Vec<TaskCommentRow>> {
+        let pool = self.pool.clone();
+        let task_id = task_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let mut stmt = c
+                    .prepare("SELECT id, task_id, author, kind, body, created_at FROM task_comments WHERE task_id = ?1 ORDER BY created_at ASC, id ASC LIMIT 500")
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![task_id], |row| {
+                        Ok(TaskCommentRow {
+                            id: row.get(0)?,
+                            task_id: row.get(1)?,
+                            author: row.get(2)?,
+                            kind: row.get(3)?,
+                            body: row.get(4)?,
+                            created_at: row.get(5)?,
+                        })
+                    })
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Attach a file or a URL to a card.
+    pub async fn add_task_attachment(
+        &self,
+        task_id: TaskId,
+        kind: &str,
+        reference: &str,
+        note: Option<&str>,
+    ) -> Result<TaskAttachmentRow> {
+        let pool = self.pool.clone();
+        let task_id = task_id.to_string();
+        let kind = kind.to_string();
+        let reference = reference.to_string();
+        let note = note.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let exists: bool = c
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
+                        params![task_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if !exists {
+                    return Err(PhoenixError::NotFound {
+                        entity: "task",
+                        id: task_id.clone(),
+                    });
+                }
+                let id = EventId::new().to_string();
+                let now = chrono::Utc::now().to_rfc3339();
+                c.execute(
+                    "INSERT INTO task_attachments (id, task_id, kind, reference, note, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![id, task_id, kind, reference, note, now],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(TaskAttachmentRow {
+                    id,
+                    task_id,
+                    kind,
+                    reference,
+                    note,
+                    created_at: now,
+                })
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// The attachments on one card, oldest first.
+    pub async fn list_task_attachments(&self, task_id: TaskId) -> Result<Vec<TaskAttachmentRow>> {
+        let pool = self.pool.clone();
+        let task_id = task_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let mut stmt = c
+                    .prepare("SELECT id, task_id, kind, reference, note, created_at FROM task_attachments WHERE task_id = ?1 ORDER BY created_at ASC, id ASC LIMIT 500")
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let rows = stmt
+                    .query_map(params![task_id], |row| {
+                        Ok(TaskAttachmentRow {
+                            id: row.get(0)?,
+                            task_id: row.get(1)?,
+                            kind: row.get(2)?,
+                            reference: row.get(3)?,
+                            note: row.get(4)?,
+                            created_at: row.get(5)?,
+                        })
+                    })
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Release a blocked card so it can be worked again.
+    ///
+    /// `Blocked` is terminal in the task state machine, so the release is an explicit,
+    /// separate operation rather than a transition: the reason is recorded as a comment and
+    /// the card returns to `ready`. A card is never released silently.
+    pub async fn unblock_task(&self, id: TaskId, reason: &str, author: &str) -> Result<()> {
+        let pool = self.pool.clone();
+        let id_string = id.to_string();
+        let reason = reason.to_string();
+        let author = author.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|c| {
+                let tx = c
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let current: Option<String> = tx
+                    .query_row(
+                        "SELECT state FROM tasks WHERE id = ?1",
+                        params![id_string],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let current = current.ok_or_else(|| PhoenixError::NotFound {
+                    entity: "task",
+                    id: id_string.clone(),
+                })?;
+                if current != TaskState::Blocked.as_str() {
+                    return Err(PhoenixError::Invalid(format!(
+                        "only a blocked task can be released; `{id_string}` is {current}"
+                    )));
+                }
+                let now = chrono::Utc::now().to_rfc3339();
+                let changed = tx
+                    .execute(
+                        "UPDATE tasks SET state = ?1, updated_at = ?2, ended_at = NULL WHERE id = ?3",
+                        params![TaskState::Ready.as_str(), now, id_string],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if changed == 0 {
+                    return Err(PhoenixError::NotFound {
+                        entity: "task",
+                        id: id_string.clone(),
+                    });
+                }
+                append_task_event_in_conn(
+                    &tx,
+                    id,
+                    "task.state_changed",
+                    Some(TaskState::Blocked),
+                    Some(TaskState::Ready),
+                    None,
+                    serde_json::json!({"reason": reason}),
+                    &now,
+                )?;
+                tx.execute(
+                    "INSERT INTO task_comments (id, task_id, author, kind, body, created_at) VALUES (?1, ?2, ?3, 'unblock', ?4, ?5)",
+                    params![
+                        EventId::new().to_string(),
+                        id_string,
+                        author,
+                        reason,
+                        now
+                    ],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
     pub async fn list_tasks_by_goal(&self, goal_id: GoalId) -> Result<Vec<TaskRow>> {
         let pool = self.pool.clone();
         let gid = goal_id.to_string();
@@ -4110,6 +4348,30 @@ pub struct TaskRow {
 pub struct TaskClaim {
     pub task: TaskRow,
     pub lease_expires_at: String,
+}
+
+/// One comment on a kanban card.
+#[derive(Debug, Clone)]
+pub struct TaskCommentRow {
+    pub id: String,
+    pub task_id: String,
+    pub author: String,
+    /// comment | heartbeat | review | change_request | unblock
+    pub kind: String,
+    pub body: String,
+    pub created_at: String,
+}
+
+/// One attachment on a kanban card.
+#[derive(Debug, Clone)]
+pub struct TaskAttachmentRow {
+    pub id: String,
+    pub task_id: String,
+    /// file | url
+    pub kind: String,
+    pub reference: String,
+    pub note: Option<String>,
+    pub created_at: String,
 }
 
 /// Bounded-by-plan result context from one completed prerequisite task.

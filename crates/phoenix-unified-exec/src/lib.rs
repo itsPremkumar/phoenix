@@ -887,6 +887,20 @@ impl SessionManager {
         }
     }
 
+    /// The ids of the tracked sessions, live or exited.
+    pub fn session_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .sessions
+            .keys()
+            .copied()
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// Number of tracked sessions (live or exited).
     pub fn len(&self) -> usize {
         self.store
