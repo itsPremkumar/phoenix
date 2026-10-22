@@ -2,9 +2,13 @@
 //!
 //! The engine is deliberately I/O-agnostic: callers provide a [`PatchFs`] implementation
 //! (the tool registry supplies a path-jailed one; tests use in-memory variants). Application
-//! is sequential and non-atomic, matching the reference behavior: earlier hunks stay applied
-//! when a later hunk fails, and the accumulated [`AppliedPatch`] delta reports what was
-//! actually committed so callers can keep turn diffs honest.
+//! runs in two phases. The prepare phase reads the pre-state and decides every change
+//! without writing, so a hunk that does not match is reported before anything is touched.
+//! The commit phase then writes, and a failed write rolls the already-committed changes
+//! back, so the patch either lands whole or does not land at all. The accumulated
+//! [`AppliedPatch`] delta reports what was actually committed — and marks itself inexact
+//! when a pre-state could not be read or the rollback itself failed — so callers can keep
+//! turn diffs honest.
 
 pub mod parser;
 

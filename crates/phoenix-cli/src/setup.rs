@@ -30,6 +30,51 @@ pub fn load_exec_policy(
     Ok((loaded.policy, loaded.warnings))
 }
 
+/// Build the trust dispatcher from the configured gate matrix.
+///
+/// The gate is off by default. When it is on, a capability that the matrix does not
+/// classify is **forbidden at every origin**, so the operator has to say what each
+/// capability is allowed to do before anything runs.
+///
+/// A malformed requirement is a configuration error rather than a silent fallback: an
+/// unrecognised word in the gate is far more likely to be a typo than an intention, and
+/// a typo that silently became "ask" would hide a permission the operator meant to
+/// forbid.
+fn build_gate(
+    gate: &phoenix_config::GateConfig,
+) -> Result<Option<Arc<phoenix_trust::Dispatcher>>, String> {
+    if !gate.enabled {
+        return Ok(None);
+    }
+    let mut matrix = phoenix_trust::OriginGateMatrix::new();
+    for (capability, by_origin) in &gate.capabilities {
+        for (origin, requirement) in by_origin {
+            let origin = phoenix_trust::Origin::parse(origin)
+                .ok_or_else(|| format!("`{capability}` names an unknown origin `{origin}`"))?;
+            let requirement = match requirement.as_str() {
+                "ungated" => phoenix_trust::GateRequirement::Ungated,
+                "gated_unless_granted" => phoenix_trust::GateRequirement::GatedUnlessGranted,
+                "forbidden" => phoenix_trust::GateRequirement::Forbidden,
+                "ask" => phoenix_trust::GateRequirement::Ask,
+                "allow" => phoenix_trust::GateRequirement::Allow,
+                other => {
+                    return Err(format!(
+                        "`{capability}` names an unknown requirement `{other}` at the {origin} origin"
+                    ));
+                }
+            };
+            matrix.set(capability, origin, requirement);
+        }
+    }
+    Ok(Some(Arc::new(phoenix_trust::Dispatcher::new(
+        phoenix_trust::HostTrustPolicy::new(),
+        matrix,
+        phoenix_trust::CapabilityOverridePolicy::new(),
+        phoenix_trust::PersistentApprovalPolicy::new(),
+        phoenix_trust::AutoApproveSetting::default(),
+    ))))
+}
+
 /// Translate validated configuration into the built-in tool policy.
 pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyConfig, String> {
     let max_auto_risk = match config.security.max_auto_risk.trim() {
@@ -54,6 +99,8 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         rules: phoenix_execpolicy::Policy::empty(),
         mcp_servers: config.tools.mcp_servers.clone(),
         hooks: config.tools.hooks.clone(),
+        claims: None,
+        gate: build_gate(&config.security.gate)?,
         web_search_enabled: config.tools.web_search,
         web_search_backend: phoenix_tools::web_search::SearchBackend::parse(
             &config.tools.web_search_backend,
@@ -62,6 +109,21 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         image_generation_enabled: config.tools.image_generation,
         image_model: config.tools.image_model.clone(),
         image_model_id: config.tools.image_model.clone(),
+        vision_enabled: config.tools.vision,
+        vision_model: config
+            .tools
+            .vision_model
+            .clone()
+            .or_else(|| config.default_model.clone()),
+        tts_enabled: config.tools.tts,
+        tts_endpoint: config.tools.tts_endpoint.clone(),
+        tts_model: config.tools.tts_model.clone(),
+        tts_voice: config.tools.tts_voice.clone(),
+        tts_api_key: config.tools.tts_api_key.clone(),
+        stt_enabled: config.tools.stt,
+        stt_endpoint: config.tools.stt_endpoint.clone(),
+        stt_model: config.tools.stt_model.clone(),
+        stt_api_key: config.tools.stt_api_key.clone(),
         deep_research_enabled: config.tools.deep_research,
         research_model: config
             .tools
@@ -75,6 +137,14 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .map(|root| root.join(".phoenix").join("outputs")),
         checkpoints_enabled: config.tools.checkpoints,
         mixture_models: config.tools.mixture_models.clone(),
+        execute_code_enabled: config.tools.execute_code,
+        python_program: config.tools.python_program.clone(),
+        node_program: config.tools.node_program.clone(),
+        code_timeout_ms: config.tools.code_timeout_ms,
+        browser_enabled: config.tools.browser,
+        browser_program: config.tools.browser_program.clone(),
+        browser_headless: Some(config.tools.browser_headless),
+        browser_timeout_ms: config.tools.browser_timeout_ms,
         syntax_guard: config.security.syntax_guard,
         checkpoint_root: config
             .security
@@ -84,7 +154,67 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             .cloned(),
         store: None,
         memory: None,
+        scheduler: None,
+        environment: None,
+        external_plugins: None,
+        enabled_toolsets: config.tools.enabled_toolsets.clone(),
+        disabled_toolsets: config.tools.disabled_toolsets.clone(),
+        tool_search: tool_search_config(config)?,
+        custom_toolsets: custom_toolsets(config),
     })
+}
+
+/// Build the tool search configuration from `[tools]`.
+///
+/// An unrecognised mode is a configuration error rather than a silent fallback: an operator
+/// who asked for the bridge and did not get it would have no way to tell.
+pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchConfig, String> {
+    let mode =
+        phoenix_tools::ToolSearchMode::parse(config.tools.tool_search.trim()).ok_or_else(|| {
+            format!(
+                "tools.tool_search `{}` is not one of off, on or auto",
+                config.tools.tool_search
+            )
+        })?;
+    Ok(phoenix_tools::ToolSearchConfig {
+        mode,
+        threshold: config.tools.tool_search_threshold,
+        search_default_limit: 8,
+        max_search_limit: 50,
+        defer: config.tools.tool_search_defer.iter().cloned().collect(),
+    })
+}
+
+/// The scheduler configuration from `[scheduler]`.
+pub fn scheduler_config(config: &Config) -> phoenix_scheduler::SchedulerConfig {
+    phoenix_scheduler::SchedulerConfig {
+        max_parallel_jobs: config.scheduler.max_parallel_jobs.max(1),
+        catch_up_missed: config.scheduler.catch_up_missed,
+        catch_up_grace_seconds: config.scheduler.catch_up_grace_seconds,
+        inactivity_timeout_seconds: config.scheduler.inactivity_timeout_seconds,
+        tick_seconds: config.scheduler.tick_seconds.max(5),
+    }
+}
+
+/// The operator-defined toolsets, in configuration order.
+pub fn custom_toolsets(config: &Config) -> Vec<phoenix_tools::Toolset> {
+    config
+        .toolsets
+        .iter()
+        .filter(|(_, toolset)| toolset.enabled)
+        .map(|(name, toolset)| {
+            phoenix_tools::Toolset::new(
+                name.clone(),
+                toolset.description.clone(),
+                &toolset.tools.iter().map(String::as_str).collect::<Vec<_>>(),
+                &toolset
+                    .includes
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
 }
 
 /// Build the containment policy from `[security]` configuration.
@@ -255,6 +385,50 @@ pub(crate) fn merge_network_hosts(
     (allowed, denied)
 }
 
+/// Load the enabled declarative packages from the plugin registry.
+///
+/// A package that the operator enabled is returned with the activation it was given: the
+/// grants recorded when it was enabled, and nothing more.
+fn load_registry_packages() -> Vec<(
+    String,
+    phoenix_plugins::PackageManifest,
+    phoenix_plugins::PluginActivation,
+)> {
+    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+    let Ok(packages) = registry.packages() else {
+        return Vec::new();
+    };
+    let mut loaded = Vec::new();
+    for package in packages {
+        if !package.enabled {
+            continue;
+        }
+        // A package whose permissions are not all granted is refused rather than mounted.
+        // Mounting it would fail the whole host, and one broken package must not keep Phoenix
+        // from starting.
+        let granted: std::collections::BTreeSet<&String> =
+            package.granted_permissions.iter().collect();
+        let missing: Vec<&String> = package
+            .manifest
+            .requested_permissions
+            .iter()
+            .filter(|permission| !granted.contains(permission))
+            .collect();
+        if !missing.is_empty() {
+            tracing::warn!(
+                plugin = %package.manifest.id,
+                "the plugin package is missing a grant and was not mounted"
+            );
+            continue;
+        }
+        let mut activation = phoenix_plugins::PluginActivation::default();
+        activation.enabled = true;
+        activation.grants = package.granted_permissions.iter().cloned().collect();
+        loaded.push((package.manifest.id.clone(), package.manifest, activation));
+    }
+    loaded
+}
+
 /// Build the guardian's approval reviewer when the operator enabled it.
 ///
 /// The reviewer decides approval requests before they reach an operator, exactly like the
@@ -324,6 +498,41 @@ pub async fn build_tooling(
     tool_policy.memory = Some(std::sync::Arc::new(memory));
     // The store records the artifact lineage of every write a tool makes.
     tool_policy.store = Some(std::sync::Arc::new(store.clone()));
+    // The scheduler backs the `cronjob_manage` tool, which manages the jobs that run
+    // unattended.
+    tool_policy.scheduler = Some(std::sync::Arc::new(phoenix_scheduler::Scheduler::new(
+        store.clone(),
+        scheduler_config(config),
+    )));
+    // The shell tools run in the configured environment. With nothing configured, the
+    // environment is the local machine and the local containment still applies.
+    if !config.environments.environments.is_empty() {
+        match config.environments.default_environment() {
+            Ok(environment) => {
+                tool_policy.environment = Some(std::sync::Arc::from(environment));
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the default execution environment is unavailable; the shell tools stay local");
+            }
+        }
+    }
+    // The external plugins run as their own processes. A plugin that will not start is
+    // reported and skipped: one broken plugin must not take the whole catalogue down.
+    if let Some(directory) = phoenix_plugins::default_plugin_directory() {
+        if directory.is_dir() {
+            let (manifests, errors) = phoenix_plugins::discover(&directory);
+            for error in errors {
+                tracing::warn!(%error, "an external plugin was not loaded");
+            }
+            let mut host = phoenix_plugins::ExternalPluginHost::new();
+            for manifest in manifests {
+                if let Err(error) = host.mount(manifest) {
+                    tracing::warn!(%error, "an external plugin could not be started");
+                }
+            }
+            tool_policy.external_plugins = Some(std::sync::Arc::new(host));
+        }
+    }
     let filesystem_plugin_id = phoenix_tools::FilesystemPlugin::ID;
     let mut plugin_config = config.plugins.clone();
     let mut linked_plugins: Vec<Arc<dyn phoenix_plugins::PhoenixPlugin>> = Vec::new();
@@ -344,6 +553,22 @@ pub async fn build_tooling(
             });
     }
     let mut plugin_host = phoenix_plugins::PluginHost::new();
+    // Declarative packages from the registry mount next to the linked plugins. A package that
+    // is disabled, or whose permissions were not granted, is never mounted.
+    for (id, manifest, activation) in load_registry_packages() {
+        if linked_plugins
+            .iter()
+            .any(|plugin| plugin.manifest().id == id)
+        {
+            // A linked plugin and a registry package may not claim the same id.
+            tracing::warn!(plugin = %id, "a linked plugin shadows the registry package");
+            continue;
+        }
+        plugin_config.insert(id.clone(), activation);
+        linked_plugins.push(std::sync::Arc::new(
+            phoenix_plugins::DeclarativePlugin::new(manifest),
+        ));
+    }
     plugin_host.mount(linked_plugins, &plugin_config).await?;
     let mut tools = phoenix_tools::ToolRegistry::plugin_host(&tool_policy)?;
     // The image generation and deep research tools need the model router to reach a provider.
@@ -370,8 +595,12 @@ pub async fn build_tooling(
         store.clone(),
     )))?;
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
-        store,
+        store.clone(),
     )))?;
+    // The agent's own view of the scheduler: it may manage automations, never anything wider.
+    tools.register_plugin_tool(Arc::new(
+        phoenix_tools::automations::AutomationManageTool::new(store.clone()),
+    ))?;
     // MCP servers are optional: a server that cannot start is reported, never fatal.
     let mcp_warnings = tools.register_mcp_tools().await;
     for warning in mcp_warnings {

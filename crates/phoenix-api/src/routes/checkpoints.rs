@@ -18,7 +18,10 @@ use crate::AppState;
 /// The checkpoint routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/checkpoints", get(list_checkpoints).post(create_checkpoint))
+        .route(
+            "/api/checkpoints",
+            get(list_checkpoints).post(create_checkpoint),
+        )
         .route("/api/checkpoints/{id}/diff", get(checkpoint_diff))
         .route("/api/checkpoints/{id}/restore", post(restore_checkpoint))
 }
@@ -66,10 +69,7 @@ async fn list_checkpoints(State(state): State<AppState>) -> Response {
                     .collect::<Vec<_>>(),
             }))
             .into_response(),
-            Err(error) => crate::api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &error.to_string(),
-            ),
+            Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -88,9 +88,13 @@ async fn create_checkpoint(
     };
     let store = match CheckpointStore::open(root) {
         Ok(store) => store,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
     };
-    let message = body.message.unwrap_or_else(|| "phoenix checkpoint".to_string());
+    let message = body
+        .message
+        .unwrap_or_else(|| "phoenix checkpoint".to_string());
     match store.create(&body.id, &message) {
         Ok(checkpoint) => Json(json!({
             "id": checkpoint.id,
@@ -115,7 +119,9 @@ async fn checkpoint_diff(State(state): State<AppState>, Path(id): Path<String>) 
     };
     let store = match CheckpointStore::open(root) {
         Ok(store) => store,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
     };
     match store.diff(&id) {
         Ok(diff) => Json(json!({"id": id, "diff": diff})).into_response(),
@@ -133,7 +139,9 @@ async fn restore_checkpoint(State(state): State<AppState>, Path(id): Path<String
     };
     let store = match CheckpointStore::open(root) {
         Ok(store) => store,
-        Err(error) => return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
     };
     match store.restore(&id) {
         Ok(changed) => Json(json!({"id": id, "restored": changed})).into_response(),

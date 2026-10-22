@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use phoenix_research::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
-    ResearchError, ResearchLimits, ResearchRequest, ResearchPass, Searcher, Source,
+    ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source,
 };
 use serde_json::{json, Value};
 
@@ -88,12 +88,20 @@ impl ModelCompleter {
 impl Completer for ModelCompleter {
     async fn complete(
         &self,
+        model: &str,
         request: &CompletionRequest,
     ) -> Result<CompletionResponse, ResearchError> {
         use phoenix_core::Message;
         use phoenix_models::ChatRequest;
+        // The model the caller names wins over the one the completer was built with, so one
+        // completer can serve a pipeline and a council.
+        let model = if model.trim().is_empty() {
+            self.model_id.clone()
+        } else {
+            model.to_string()
+        };
         let chat = ChatRequest::new(
-            self.model_id.clone(),
+            model,
             vec![
                 Message::system(request.system.clone()),
                 Message::user(request.user.clone()),
@@ -145,12 +153,13 @@ impl ResearchOutcome {
 pub async fn run(
     searcher: WebSearcher,
     completer: ModelCompleter,
+    model: &str,
     question: &str,
     thread_id: Option<&str>,
     limits: ResearchLimits,
     output_root: Option<&Path>,
 ) -> Result<ResearchOutcome, ResearchError> {
-    let engine = ResearchEngine::new(searcher, completer);
+    let engine = ResearchEngine::new(searcher, completer, model);
     let request = ResearchRequest {
         question: question.to_string(),
         limits,
@@ -185,13 +194,19 @@ fn write_artifact(
         Some(thread) if !thread.trim().is_empty() => root.join(thread),
         _ => root.to_path_buf(),
     };
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| ResearchError::Invalid(format!("cannot create the output directory: {error}")))?;
+    std::fs::create_dir_all(&directory).map_err(|error| {
+        ResearchError::Invalid(format!("cannot create the output directory: {error}"))
+    })?;
     let final_path = directory.join(format!("research-{}.md", &digest[..digest.len().min(16)]));
-    let part_path = directory.join(format!(".research-{}.part", &digest[..digest.len().min(16)]));
-    std::fs::write(&part_path, markdown)
-        .map_err(|error| ResearchError::Invalid(format!("cannot write the research report: {error}")))?;
-    std::fs::rename(&part_path, &final_path)
-        .map_err(|error| ResearchError::Invalid(format!("cannot publish the research report: {error}")))?;
+    let part_path = directory.join(format!(
+        ".research-{}.part",
+        &digest[..digest.len().min(16)]
+    ));
+    std::fs::write(&part_path, markdown).map_err(|error| {
+        ResearchError::Invalid(format!("cannot write the research report: {error}"))
+    })?;
+    std::fs::rename(&part_path, &final_path).map_err(|error| {
+        ResearchError::Invalid(format!("cannot publish the research report: {error}"))
+    })?;
     Ok(Some(final_path))
 }

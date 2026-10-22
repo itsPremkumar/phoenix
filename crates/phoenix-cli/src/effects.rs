@@ -46,11 +46,7 @@ pub async fn list(json: bool) -> Result<()> {
     for effect in &effects {
         println!(
             "  {}  {:<10} {:<22} {}  {}",
-            effect.id,
-            effect.level,
-            effect.tool,
-            effect.status,
-            effect.created_at
+            effect.id, effect.level, effect.tool, effect.status, effect.created_at
         );
     }
     Ok(())
