@@ -172,9 +172,7 @@ impl CronExpr {
     /// Returns `None` when the expression has no occurrence within the search horizon.
     pub fn next_after(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         // Start at the next whole second after `after`.
-        let mut candidate = after
-            .with_nanosecond(0)?
-            + Duration::seconds(1);
+        let mut candidate = after.with_nanosecond(0)? + Duration::seconds(1);
         let limit = after + Duration::days(SEARCH_HORIZON_DAYS);
 
         while candidate <= limit {
@@ -725,19 +723,31 @@ mod tests {
         ));
         assert!(matches!(
             CronExpr::parse("60 * * * *").unwrap_err(),
-            CronError::InvalidValue { field: "minute", .. }
+            CronError::InvalidValue {
+                field: "minute",
+                ..
+            }
         ));
         assert!(matches!(
             CronExpr::parse("5-1 * * * *").unwrap_err(),
-            CronError::InvalidValue { field: "minute", .. }
+            CronError::InvalidValue {
+                field: "minute",
+                ..
+            }
         ));
         assert!(matches!(
             CronExpr::parse("*/0 * * * *").unwrap_err(),
-            CronError::InvalidValue { field: "minute", .. }
+            CronError::InvalidValue {
+                field: "minute",
+                ..
+            }
         ));
         assert!(matches!(
             CronExpr::parse("nonsense * * * *").unwrap_err(),
-            CronError::InvalidValue { field: "minute", .. }
+            CronError::InvalidValue {
+                field: "minute",
+                ..
+            }
         ));
     }
 

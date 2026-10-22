@@ -2409,6 +2409,32 @@ pub struct SecurityConfig {
     pub max_auto_risk: String,
     #[serde(default)]
     pub denied_tools: Vec<String>,
+    /// The per-origin gate matrix.
+    ///
+    /// A capability that is not listed is **forbidden at every origin**. That is the
+    /// point: the cost of forgetting to classify a capability is a refusal, not a hole.
+    /// The gate is off by default, because turning it on refuses every capability that
+    /// has not yet been classified.
+    #[serde(default)]
+    pub gate: GateConfig,
+}
+
+/// The per-origin gate matrix, as configuration.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GateConfig {
+    /// Whether the gate is active.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The requirement for each capability, keyed by capability and then by origin.
+    ///
+    /// ```toml
+    /// [security.gate.capabilities.memory_read]
+    /// loop_run = "ungated"
+    /// product = "ungated"
+    /// automation = "ask"
+    /// ```
+    #[serde(default)]
+    pub capabilities: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for SecurityConfig {
@@ -2436,6 +2462,7 @@ impl Default for SecurityConfig {
             denied_tools: Vec::new(),
             syntax_guard: default_syntax_guard(),
             plan_lint: default_plan_lint(),
+            gate: GateConfig::default(),
         }
     }
 }

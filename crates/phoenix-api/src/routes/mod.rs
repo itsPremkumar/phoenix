@@ -25,6 +25,7 @@ pub mod projects;
 pub mod quality;
 pub mod skills;
 pub mod threads;
+pub mod tool_permissions;
 pub mod webhooks;
 pub mod war_rooms;
 pub mod workflows;

@@ -295,6 +295,12 @@ pub struct AutomationJob {
     /// The pacing bounds, when the job may propose its own next check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pacing: Option<PacingBounds>,
+    /// The structured execution contract.
+    ///
+    /// `None` keeps the free-form prompt the job always had. A contract is an opt-in
+    /// that moves the failure from 3am to the moment the job is created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<crate::spec::ExecutionSpec>,
     /// When the job was created, as an RFC 3339 timestamp.
     pub created_at: String,
     /// When the job was last changed, as an RFC 3339 timestamp.
@@ -327,6 +333,7 @@ impl AutomationJob {
             owner_id,
             state: AutomationState::default(),
             pacing: None,
+            spec: None,
             created_at: now.clone(),
             updated_at: now,
         }

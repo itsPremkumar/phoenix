@@ -18,13 +18,19 @@ use crate::AppState;
 /// The memory engine routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/memory/reminders", get(list_reminders).post(capture_reminder))
+        .route(
+            "/api/memory/reminders",
+            get(list_reminders).post(capture_reminder),
+        )
         .route("/api/memory/procedures", get(recall_procedures))
         .route(
             "/api/memory/procedures/{id}/verdict",
             post(record_procedure_verdict),
         )
-        .route("/api/memory/utility", get(list_utility).post(record_utility))
+        .route(
+            "/api/memory/utility",
+            get(list_utility).post(record_utility),
+        )
         // The agent-memory subsystem owns `/api/memory/health`; this is the narrower
         // automatic-capture report the memory engines keep.
         .route("/api/memory/extraction/health", get(extraction_health))
@@ -44,7 +50,10 @@ pub struct BeliefRequest {
 ///
 /// A claim the ground truth does not cover is `unknown`: the check never turns silence
 /// into a verdict.
-async fn check_beliefs(State(_state): State<AppState>, Json(body): Json<BeliefRequest>) -> Response {
+async fn check_beliefs(
+    State(_state): State<AppState>,
+    Json(body): Json<BeliefRequest>,
+) -> Response {
     let beliefs = phoenix_research::council::check_beliefs(&body.claims, &body.ground_truth);
     Json(json!({
         "data": beliefs
@@ -151,7 +160,10 @@ async fn capture_reminder(
             } else {
                 StatusCode::CREATED
             };
-            (status, Json(json!({"data": prospective_json(&row), "existing": existed})))
+            (
+                status,
+                Json(json!({"data": prospective_json(&row), "existing": existed})),
+            )
                 .into_response()
         }
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
@@ -183,7 +195,11 @@ async fn record_procedure_verdict(
     Path(id): Path<String>,
     Json(body): Json<VerdictRequest>,
 ) -> Response {
-    match state.store.record_procedure_verdict(&id, body.success).await {
+    match state
+        .store
+        .record_procedure_verdict(&id, body.success)
+        .await
+    {
         Ok(true) => Json(json!({"updated": true})).into_response(),
         Ok(false) => crate::api_error(StatusCode::NOT_FOUND, "procedure not found"),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
@@ -195,7 +211,11 @@ async fn list_utility(
     State(state): State<AppState>,
     Query(query): Query<UtilityQuery>,
 ) -> Response {
-    match state.store.list_memory_utility(query.limit.unwrap_or(100)).await {
+    match state
+        .store
+        .list_memory_utility(query.limit.unwrap_or(100))
+        .await
+    {
         Ok(rows) => Json(json!({
             "data": rows
                 .iter()
@@ -221,7 +241,11 @@ async fn record_utility(
     State(state): State<AppState>,
     Json(body): Json<UtilityRequest>,
 ) -> Response {
-    match state.store.record_memory_utility(&body.memory_id, body.helpful).await {
+    match state
+        .store
+        .record_memory_utility(&body.memory_id, body.helpful)
+        .await
+    {
         Ok(row) => Json(json!({
             "data": json!({
                 "memory_id": row.memory_id,

@@ -151,6 +151,11 @@ pub struct AgentRunner {
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The durable audit stream.
     audit: phoenix_storage::AuditRecorder,
+    /// Where this runner's calls come from.
+    ///
+    /// An interactive run and a scheduled automation make the same tool calls, and they
+    /// are not the same risk. The origin is what tells the gate matrix the difference.
+    origin: phoenix_tools::Origin,
     /// In-process observers/guards for model and tool calls.
     middleware: MiddlewareStack,
 }
@@ -189,7 +194,17 @@ impl AgentRunner {
             budget_observers: Vec::new(),
             audit,
             middleware: MiddlewareStack::new(),
+            origin: phoenix_tools::Origin::LoopRun,
         }
+    }
+
+    /// Record where this runner's calls come from.
+    ///
+    /// A runner that drives a scheduled automation is an `Automation` origin, and the
+    /// gate matrix treats it more strictly than an interactive run.
+    pub fn with_origin(mut self, origin: phoenix_tools::Origin) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// Install an ordered stack of in-process middleware.
@@ -411,6 +426,7 @@ impl AgentRunner {
                 cancellation: cancellation.child_token(),
                 thread_id: context.thread_id,
                 run_id: context.run_id,
+                origin: self.origin,
             })
             .await;
         if let Some(effect) = effect {
@@ -1407,9 +1423,7 @@ impl AgentRunner {
             .specs()
             .iter()
             .find(|spec| spec.name == call.name)
-            .map(|spec| {
-                phoenix_security::analyze(&call.name, spec.risk, &call.arguments)
-            });
+            .map(|spec| phoenix_security::analyze(&call.name, spec.risk, &call.arguments));
         if let Some(consequence) = &consequence {
             if !consequence.touches.is_empty() || !consequence.reversible {
                 let _ = self
@@ -1850,7 +1864,7 @@ impl AgentRunner {
             .unwrap_or(0)
     }
 
-    /// Capture a "remind me to …" request from a user turn.
+    /// Capture a "remind me to â€¦" request from a user turn.
     ///
     /// The capture is idempotent on the intent itself, so the same request is never
     /// recorded twice, and the due time is bounded: a reminder that is due in ten years
@@ -1872,7 +1886,7 @@ impl AgentRunner {
         });
     }
 
-    /// The intent of a "remind me to …" request, if the turn is one.
+    /// The intent of a "remind me to â€¦" request, if the turn is one.
     fn reminder_intent(text: &str) -> Option<String> {
         let lowered = text.to_lowercase();
         let marker = lowered.find("remind me to ")?;
@@ -2360,6 +2374,7 @@ impl AgentRunner {
                 cancellation: cancellation.clone(),
                 thread_id: Some(thread_id),
                 run_id: Some(run_id),
+                origin: self.origin,
             })
             .await;
         let (output, patch_delta) = outcome.into_parts();
@@ -2431,7 +2446,9 @@ impl AgentRunner {
                     .run_finished(
                         &run_id.to_string(),
                         phoenix_core::AuditOutcome::Succeeded,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
                     .await;
@@ -2468,7 +2485,9 @@ impl AgentRunner {
                         } else {
                             phoenix_core::AuditOutcome::Failed
                         },
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
                     .await;
@@ -2817,7 +2836,9 @@ impl AgentRunner {
         self.audit
             .run_started(
                 &run_id.to_string(),
-                self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                self.identity
+                    .as_ref()
+                    .map(|identity| identity.agent_id.to_string()),
             )
             .await;
         if self
@@ -2896,7 +2917,9 @@ impl AgentRunner {
                     .run_finished(
                         &run_id.to_string(),
                         phoenix_core::AuditOutcome::Succeeded,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run finished",
                     )
                     .await;
@@ -2947,7 +2970,9 @@ impl AgentRunner {
                         } else {
                             phoenix_core::AuditOutcome::Failed
                         },
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                         "the run did not finish",
                     )
                     .await;
@@ -3283,7 +3308,8 @@ impl AgentRunner {
         for step in 0..=step_limit {
             if cancellation.is_cancelled() {
                 return Err(PhoenixError::Cancelled);
-            }            self.check_budget_hierarchy(&budget)?;
+            }
+            self.check_budget_hierarchy(&budget)?;
             let mut request_messages = Vec::with_capacity(history.len() + 1);
             let mut system_text = self.config.agent.system_prompt.clone().unwrap_or_default();
             if !system_text.is_empty() {
@@ -3304,7 +3330,9 @@ impl AgentRunner {
                 system_text.push_str(&memory_context);
             }
             // Skill index (Codex-style): names + descriptions only; full text loads via the
-            // `skill` tool so the prompt stays bounded.
+            // `skill` tool so the prompt stays bounded. The bundled office catalogue is
+            // always present, so a workspace with no skills of its own still has a
+            // commitment system and a review checklist.
             let skill_dirs = phoenix_skills::default_skill_dirs(
                 self.config
                     .security
@@ -3312,7 +3340,7 @@ impl AgentRunner {
                     .first()
                     .map(|p| p.as_path()),
             );
-            let skills = phoenix_skills::discover_skills(&skill_dirs);
+            let skills = phoenix_skills::discover_all(&skill_dirs);
             let skill_index = phoenix_skills::render_index(&skills, 4 * 1024);
             if !skill_index.is_empty() {
                 system_text.push_str("\n\n");
@@ -3601,7 +3629,9 @@ impl AgentRunner {
                         &run_id.to_string(),
                         &call.name,
                         &call.id,
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                     )
                     .await;
                 if let Some(events) = events.as_ref() {
@@ -3723,7 +3753,9 @@ impl AgentRunner {
                         &call.name,
                         &call.id,
                         audit_outcome_for(&kind),
-                        self.identity.as_ref().map(|identity| identity.agent_id.to_string()),
+                        self.identity
+                            .as_ref()
+                            .map(|identity| identity.agent_id.to_string()),
                     )
                     .await;
                 if let Some(delta) = outcome.patch_delta() {
@@ -3792,11 +3824,8 @@ impl AgentRunner {
                         })
                         .await;
                 }
-                let mut result_message = Message::tool_result(
-                    call.id.clone(),
-                    call.name.clone(),
-                    screened.text.clone(),
-                );
+                let mut result_message =
+                    Message::tool_result(call.id.clone(), call.name.clone(), screened.text.clone());
                 // A tool that loaded an image (the `view_image` tool) hands the model the
                 // picture itself, not only a path.
                 if let Some(image) = image_part_from_output(&output) {
@@ -3907,7 +3936,7 @@ fn summarize_history(messages: &[Message]) -> String {
     }
     if messages.len() > MAX_ENTRIES {
         lines.push(format!(
-            "- (… {} more messages)",
+            "- (â€¦ {} more messages)",
             messages.len() - MAX_ENTRIES
         ));
     }
