@@ -493,6 +493,54 @@ impl EpistemicService {
             .await
     }
 
+    /// Record the outcome of following a procedure, and file it as an experience.
+    ///
+    /// The two layers are the same fact seen from two sides: a *procedure* is how to
+    /// do something, an *experience* is what happened when it was done. Recording the
+    /// outcome in both places means the procedure's confidence and the experience's
+    /// evidence gate move together, and the experience library is populated by the
+    /// work itself rather than by a separate bookkeeping step.
+    pub async fn record_procedure_outcome(
+        &self,
+        procedure_id: &str,
+        success: bool,
+        evidence: Option<&str>,
+    ) -> Result<bool> {
+        let Some(procedure) = self.service.get(procedure_id).await? else {
+            return Ok(false);
+        };
+        self.service
+            .store()
+            .record_procedure_outcome(procedure_id, success)
+            .await?;
+        // The experience that mirrors the procedure. The situation is the procedure's
+        // own description, so the experience is found when the same situation comes
+        // up again.
+        let situation = procedure
+            .summary
+            .clone()
+            .unwrap_or_else(|| procedure.content.clone());
+        let action = procedure
+            .key
+            .clone()
+            .unwrap_or_else(|| "the recorded procedure".to_string());
+        let request = ExperienceRecord {
+            scope: Some(procedure.scope.clone()),
+            situation,
+            action,
+            outcome: if success {
+                "it worked".to_string()
+            } else {
+                "it did not work".to_string()
+            },
+            evidence: evidence.map(str::to_string),
+            success,
+            min_evidence: Some(2),
+        };
+        let _ = self.record_experience(request).await;
+        Ok(true)
+    }
+
     /// Retire the experiences that no longer have the evidence to be applied.
     pub async fn maintain(&self, scope: &str) -> Result<usize> {
         self.service.store().retire_weak_experiences(scope).await

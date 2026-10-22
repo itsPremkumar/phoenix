@@ -921,6 +921,59 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// Rebuild the full-text entry of one record.
+    ///
+    /// A targeted repair is cheaper than a full rebuild: a store with one drifted
+    /// record should not pay to re-index every record it holds.
+    pub async fn reindex_memory_record(&self, record_id: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let record_id = record_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let row = connection
+                    .query_row(
+                        "SELECT content, summary, tags FROM memory_items WHERE id = ?1",
+                        params![record_id],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, String>(2)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let Some((content, summary, tags)) = row else {
+                    // The record is gone; so is its index entry.
+                    connection
+                        .execute(
+                            "DELETE FROM memory_fts WHERE record_id = ?1",
+                            params![record_id],
+                        )
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    return Ok(false);
+                };
+                let body = format!("{content} {} {tags}", summary.unwrap_or_default());
+                connection
+                    .execute(
+                        "DELETE FROM memory_fts WHERE record_id = ?1",
+                        params![record_id],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                connection
+                    .execute(
+                        "INSERT INTO memory_fts (record_id, body) VALUES (?1, ?2)",
+                        params![record_id, body],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(true)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// Rebuild the full-text index from the record table.
     pub async fn rebuild_memory_fts(&self) -> Result<usize> {
         let pool = self.pool.clone();

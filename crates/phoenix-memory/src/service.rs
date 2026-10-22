@@ -470,6 +470,14 @@ impl MemoryService {
             return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
         }
         let affect = request.affect.clamped();
+        // A record that does not state its own tone gets one inferred from its
+        // words, so the affect dimension is actually populated rather than being
+        // neutral everywhere.
+        let affect = if affect == Affect::default() {
+            Affect::infer(&request.content).clamped()
+        } else {
+            affect
+        };
 
         let now = chrono::Utc::now();
         let created_at = now.to_rfc3339();

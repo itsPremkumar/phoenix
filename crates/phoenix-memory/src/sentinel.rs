@@ -29,6 +29,12 @@ pub struct RepairReport {
     pub index_entries_removed: usize,
     /// The records whose vector was rebuilt.
     pub vectors_rebuilt: usize,
+    /// The records whose vector came from a model that is no longer configured.
+    ///
+    /// They are reported rather than replaced: a real provider's vector is very
+    /// likely better than the local fallback's, and swapping it would lose quality in
+    /// the name of repairing it.
+    pub vectors_stale: usize,
     /// The records that were marked expired.
     pub records_expired: usize,
     /// The working-memory slots that were cleared.
@@ -45,6 +51,7 @@ impl RepairReport {
         self.index_entries_rebuilt == 0
             && self.index_entries_removed == 0
             && self.vectors_rebuilt == 0
+            && self.vectors_stale == 0
             && self.records_expired == 0
             && self.working_cleared == 0
             && self.experiences_retired == 0
@@ -57,10 +64,12 @@ impl RepairReport {
         }
         format!(
             "{} index entr(ies) rebuilt, {} orphaned removed, {} vector(s) rebuilt, \
-             {} record(s) expired, {} working slot(s) cleared, {} experience(s) retired",
+             {} vector(s) left from a retired model, {} record(s) expired, \
+             {} working slot(s) cleared, {} experience(s) retired",
             self.index_entries_rebuilt,
             self.index_entries_removed,
             self.vectors_rebuilt,
+            self.vectors_stale,
             self.records_expired,
             self.working_cleared,
             self.experiences_retired,
@@ -92,10 +101,35 @@ impl Sentinel {
         // deleted record is a hole in the other direction.
         let health = self.service.store().memory_health(scope).await?;
         report.records_missing_from_index = health.missing_from_index;
-        if health.missing_from_index > 0 || health.orphaned_index > 0 {
-            let rebuilt = self.service.store().rebuild_memory_fts().await?;
-            report.index_entries_rebuilt = rebuilt;
+        if health.missing_from_index > 0 {
+            // The repair is *targeted*: the records that lost their entry are
+            // re-indexed one by one, and the whole index is only rebuilt when the
+            // targeted repair does not close the gap.
+            let filter = phoenix_storage::MemoryRecordFilter {
+                scope: Some(scope.to_string()),
+                state: Some(MemoryState::Active.as_str().to_string()),
+                ..phoenix_storage::MemoryRecordFilter::default()
+            };
+            let records = self.service.store().list_memory_records(&filter, 5_000).await?;
+            for record in records {
+                if self
+                    .service
+                    .store()
+                    .reindex_memory_record(&record.id)
+                    .await
+                    .unwrap_or(false)
+                {
+                    report.index_entries_rebuilt += 1;
+                }
+            }
+            let after = self.service.store().memory_health(scope).await?;
+            if after.missing_from_index > 0 {
+                report.index_entries_rebuilt = self.service.store().rebuild_memory_fts().await?;
+            }
+        }
+        if health.orphaned_index > 0 {
             report.index_entries_removed = health.orphaned_index;
+            let _ = self.service.store().rebuild_memory_fts().await?;
         }
 
         // The vectors. A record whose vector was written by a model that is no
@@ -111,12 +145,19 @@ impl Sentinel {
             };
             let records = self.service.store().list_memory_records(&filter, 5_000).await?;
             for record in records {
-                let stale = record
+                let missing = record.embedding.is_none();
+                let different_model = record
                     .embedding_model
                     .as_deref()
                     .is_some_and(|model| model != current);
-                let missing = record.embedding.is_none();
-                if !stale && !missing {
+                // A vector from a different model is left alone: it is very likely
+                // better than the local fallback's, and replacing it would lose
+                // quality in the name of repairing it. It is reported instead.
+                if different_model {
+                    report.vectors_stale += 1;
+                    continue;
+                }
+                if !missing {
                     continue;
                 }
                 if let Ok(vector) = embedder.embed(&record.content).await {

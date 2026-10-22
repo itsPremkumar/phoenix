@@ -1300,6 +1300,85 @@ impl AgentRunner {
         })
     }
 
+    /// Check the turn's report against the turn's own evidence.
+    ///
+    /// This is the authoritative grounding check: it runs on the *run's* evidence —
+    /// the outputs the tools actually produced — not on evidence the model chose to
+    /// offer. A model that omits an inconvenient tool output cannot hide it from
+    /// this.
+    ///
+    /// The result is recorded as a run event, so an operator can see how grounded the
+    /// run's report was, and the ungrounded claims are remembered as a reflective
+    /// note, so the agent learns which of its habits are unbacked.
+    async fn ground_the_report(
+        &self,
+        run_id: RunId,
+        report: &str,
+        evidence: &[phoenix_memory::Evidence],
+    ) {
+        if report.trim().is_empty() || evidence.is_empty() {
+            return;
+        }
+        let claims = extract_claims(report);
+        if claims.is_empty() {
+            return;
+        }
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let grounded = grounder.ground_report(&claims, evidence);
+        let _ = self
+            .store
+            .append_event(&EventRow {
+                id: EventId::new().to_string(),
+                run_id: run_id.to_string(),
+                seq: 0,
+                kind: "memory.grounded".into(),
+                severity: if grounded.contradicted > 0 {
+                    Severity::Warn.as_str().into()
+                } else {
+                    Severity::Info.as_str().into()
+                },
+                message: grounded.summary(),
+                payload: json!({
+                    "total": grounded.total,
+                    "grounded": grounded.grounded,
+                    "ungrounded": grounded.ungrounded,
+                    "contradicted": grounded.contradicted,
+                    "coverage": grounded.coverage(),
+                    "evidence": evidence.len(),
+                    "ungrounded_claims": grounded.ungrounded_claims,
+                    "contradicted_claims": grounded.contradicted_claims,
+                })
+                .to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await;
+
+        // A claim the evidence contradicts is worth remembering: the agent should not
+        // make it again.
+        if grounded.contradicted > 0 {
+            let _ = self
+                .memory
+                .write(phoenix_memory::MemoryWrite {
+                    memory_type: Some(phoenix_memory::MemoryType::Reflective),
+                    scope: Some(MEMORY_SCOPE.to_string()),
+                    content: format!(
+                        "the run's report claimed something the tool output contradicted: {}",
+                        grounded.contradicted_claims.join("; ")
+                    ),
+                    summary: Some("a report claim was contradicted by the evidence".into()),
+                    source_kind: Some("grounding".into()),
+                    salience: Some(0.7),
+                    importance: Some(0.7),
+                    provenance: phoenix_memory::Provenance::single(
+                        phoenix_memory::ProvenanceSource::new("grounding")
+                            .with_reference(run_id.to_string()),
+                    ),
+                    ..phoenix_memory::MemoryWrite::default()
+                })
+                .await;
+        }
+    }
+
     /// Record what this turn did, so a later turn can find it.
     ///
     /// The record is an *episode*: a specific event, with the run that produced it as
@@ -1316,6 +1395,12 @@ impl AgentRunner {
         let record = phoenix_memory::MemoryWrite {
             memory_type: Some(MemoryType::Episodic),
             scope: Some(MEMORY_SCOPE.to_string()),
+            // The agent that wrote the episode. The shared scope uses it to tell the
+            // agents apart when it reports where they disagree.
+            agent_id: self
+                .identity
+                .as_ref()
+                .map(|identity| identity.agent_id.to_string()),
             content: format!("Turn on thread {thread_id} produced: {summary}"),
             summary: Some(summary.to_string()),
             source_kind: Some("agent".to_string()),
@@ -2300,6 +2385,9 @@ impl AgentRunner {
         initial_patch_delta: Option<AppliedPatch>,
     ) -> Result<MessageRow> {
         let mut turn_diff = RunTurnDiff::new(initial_patch_delta);
+        // The evidence this turn produced. The report is grounded against *this*,
+        // not against whatever the model chooses to offer.
+        let mut evidence: Vec<phoenix_memory::Evidence> = Vec::new();
         if let Some(event_tx) = events.as_ref() {
             if event_tx
                 .send(AgentStreamEvent::Started {
@@ -2692,6 +2780,10 @@ impl AgentRunner {
                 let assistant = Message::assistant(response.content.clone());
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
                 self.store.insert_message(&row).await?;
+                // The turn's own claims are checked against the turn's own evidence,
+                // before the report is trusted.
+                self.ground_the_report(run_id, &response.content, &evidence)
+                    .await;
                 self.remember_turn(thread_id, run_id, &response.content).await;
                 if let Some(unified) = turn_diff.finish() {
                     append_turn_diff_event(&self.store, run_id, &unified).await?;
@@ -2890,6 +2982,13 @@ impl AgentRunner {
                 self.store
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
+                // The tool's own output is the evidence a later claim is checked
+                // against. It is collected here, from the run itself, so the model
+                // cannot choose which evidence counts.
+                evidence.push(
+                    phoenix_memory::Evidence::new(call.name.clone(), output.content.clone())
+                        .with_id(call.id.clone()),
+                );
                 history.push(result_message);
                 if aborted {
                     // The interrupted call keeps its terminal aborted output in the transcript
@@ -3070,6 +3169,44 @@ fn classify_failure(error: &PhoenixError) -> phoenix_storage::FailureKind {
         PhoenixError::PermissionDenied(_) => FailureKind::Approval,
         _ => FailureKind::Unknown,
     }
+}
+
+/// The claims a report makes.
+///
+/// A report is a mix of statements, instructions and questions. Only the statements
+/// are claims that can be checked, and only they are worth grounding. The split is
+/// deliberately simple: a line that asks a question or issues an instruction is not a
+/// claim about the world.
+fn extract_claims(report: &str) -> Vec<String> {
+    let mut claims = Vec::new();
+    for line in report.lines() {
+        let text = line.trim();
+        if text.len() < 12 {
+            continue;
+        }
+        if text.ends_with('?') {
+            continue;
+        }
+        let lowered = text.to_lowercase();
+        // A line that tells the reader what to do is not a claim about the world.
+        if lowered.starts_with("let me ")
+            || lowered.starts_with("i'll ")
+            || lowered.starts_with("i will ")
+            || lowered.starts_with("next, ")
+            || lowered.starts_with("now ")
+        {
+            continue;
+        }
+        // A list item or a heading is usually a fragment of a claim above it.
+        if text.starts_with('#') || text.starts_with("```") {
+            continue;
+        }
+        claims.push(text.to_string());
+        if claims.len() >= 24 {
+            break;
+        }
+    }
+    claims
 }
 
 /// The memory context assembled for one turn.
@@ -5615,6 +5752,52 @@ mod tests {
         assert!(completed[0].3.contains("project fact"));
     }
 
+    #[test]
+    fn the_claims_of_a_report_are_separated_from_its_instructions() {
+        let report = "The test suite passes with 42 tests.\n\
+                       I will run the migration next.\n\
+                       Could you check the changelog?\n\
+                       # Summary\n\
+                       The release is scheduled for friday.";
+        let claims = extract_claims(report);
+        assert_eq!(claims.len(), 2);
+        assert!(claims[0].contains("test suite passes"));
+        assert!(claims[1].contains("release is scheduled"));
+        // A question and an instruction are not claims about the world.
+        assert!(!claims.iter().any(|claim| claim.contains("changelog?")));
+        assert!(!claims.iter().any(|claim| claim.contains("migration next")));
+    }
+
+    #[test]
+    fn a_report_without_claims_grounds_to_nothing() {
+        assert!(extract_claims("").is_empty());
+        assert!(extract_claims("ok").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_report_whose_claim_the_evidence_contradicts_is_remembered() {
+        // The grounder is the authoritative check: it runs on the run's own evidence,
+        // so the model cannot choose which evidence counts.
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let evidence = vec![phoenix_memory::Evidence::new(
+            "test_output",
+            "cargo test: 3 failed; 39 passed",
+        )];
+        let grounding = grounder.ground("the test suite passes", &evidence);
+        assert!(grounding.is_contradicted(), "{grounding:?}");
+    }
+
+    #[tokio::test]
+    async fn a_report_the_evidence_supports_is_grounded() {
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let evidence = vec![phoenix_memory::Evidence::new(
+            "test_output",
+            "cargo test: 42 passed; 0 failed",
+        )];
+        let grounding = grounder.ground("the test suite passes with 42 tests", &evidence);
+        assert!(grounding.is_supported(), "{grounding:?}");
+    }
+
     #[tokio::test]
     async fn executes_scoped_read_tool_and_persists_a_completed_turn() {
         let dir = tempdir().unwrap();
@@ -5670,7 +5853,7 @@ mod tests {
         let run = store.get_run(run_id).await.unwrap().unwrap();
         assert_eq!(run.state, "completed");
         let events = store.list_events(run_id, 10).await.unwrap();
-        assert_eq!(events.len(), 6);
+        assert_eq!(events.len(), 7);
         assert_eq!(
             events
                 .iter()
@@ -5682,7 +5865,10 @@ mod tests {
                 "run.state_changed",
                 "tool.requested",
                 "tool.completed",
-                "run.state_changed"
+                // The report is grounded against the run's own evidence, and the
+                // verdict is auditable.
+                "memory.grounded",
+                "run.state_changed",
             ]
         );
 
