@@ -6,6 +6,7 @@
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{Dir, OpenOptions};
+use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -34,6 +35,20 @@ pub enum JailError {
     HardLinkedFile(String),
     #[error("final-component symbolic links are not permitted: {0}")]
     FinalSymlink(String),
+    #[error("destination already exists: {0}")]
+    AlreadyExists(String),
+    #[error("cannot copy a directory into itself: {0}")]
+    CopyIntoItself(String),
+    #[error("copy exceeds the {kind} limit of {limit}: {path}")]
+    CopyLimit {
+        kind: &'static str,
+        limit: u64,
+        path: String,
+    },
+    #[error("path is not a directory: {0}")]
+    NotDirectory(String),
+    #[error("unsupported filesystem entry type: {0}")]
+    UnsupportedFileType(String),
 }
 
 /// A set of allowed roots.
@@ -249,9 +264,13 @@ impl PathJail {
             let entry = match entries.next() {
                 Some(Ok(entry)) => entry,
                 Some(Err(error)) => return Err(io_error(path, error)),
-                None => return Ok((rows, false)),
+                None => {
+                    sort_dir_entries(&mut rows);
+                    return Ok((rows, false));
+                }
             };
             if rows.len() == max_entries {
+                sort_dir_entries(&mut rows);
                 return Ok((rows, true));
             }
             let file_type = entry
@@ -270,9 +289,17 @@ impl PathJail {
         }
     }
 
-    /// Write through the selected root handle. New-file creation is exclusive, while replacing
-    /// an existing file opens the final component without following a symlink. Intermediate
-    /// symlinks are allowed only when the capability implementation can keep them beneath root.
+    /// Write through the selected root handle with an atomic replace.
+    ///
+    /// The contents go to a fresh temporary file in the target's directory, are flushed to the
+    /// device, then renamed over the target. A crash or a failed write can therefore leave the
+    /// old file intact, but never a half-written one. The final component is inspected without
+    /// following symlinks and the temporary file is created with `create_new`, so a pre-staged
+    /// link cannot redirect the write. Existing permissions are copied to the replacement.
+    ///
+    /// Adapted from Terax AI's `write_atomic`
+    /// (`src-tauri/src/modules/fs/file.rs`, commit `5502f826a6476556182ddbe1466ec2ba94c0fd47`,
+    /// Apache-2.0). See `THIRD_PARTY_NOTICES.md`.
     pub fn write_file(
         &self,
         requested: impl AsRef<Path>,
@@ -285,53 +312,50 @@ impl PathJail {
             ));
         }
         let path = requested.as_ref().display().to_string();
-        let mut create_options = OpenOptions::new();
-        create_options
-            .write(true)
-            .create_new(true)
-            .follow(FollowSymlinks::No)
-            .nonblock(true);
-        let (file, created) = match directory.open_with(&relative, &create_options) {
-            Ok(file) => (file, true),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let mut replace_options = OpenOptions::new();
-                replace_options
-                    .read(true)
-                    .write(true)
-                    .follow(FollowSymlinks::No)
-                    .nonblock(true);
-                let file = directory
-                    .open_with(&relative, &replace_options)
-                    .map_err(|error| {
-                        if is_final_symlink(&directory, &relative) {
-                            JailError::FinalSymlink(path.clone())
-                        } else {
-                            io_error(path.clone(), error)
-                        }
-                    })?;
-                let metadata = file
-                    .metadata()
-                    .map_err(|error| io_error(path.clone(), error))?;
+        let existing = match directory.symlink_metadata(&relative) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err(JailError::FinalSymlink(path));
+                }
                 ensure_regular_single_link(&metadata, &path)?;
-                file.set_len(0)
-                    .map_err(|error| io_error(path.clone(), error))?;
-                (file, false)
+                Some(metadata)
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(io_error(path, error)),
         };
-        let metadata = file
-            .metadata()
-            .map_err(|error| io_error(path.clone(), error))?;
-        ensure_regular_single_link(&metadata, &path)?;
-        let mut file = file;
-        file.write_all(contents)
-            .map_err(|error| io_error(path.clone(), error))?;
-        file.flush()
-            .map_err(|error| io_error(path.clone(), error))?;
+        let created = existing.is_none();
+        let parent = relative
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let (temporary, mut file) = create_temporary_file(&directory, &parent, &path)?;
+
+        let written = (|| -> std::io::Result<()> {
+            file.write_all(contents)?;
+            file.flush()?;
+            file.sync_all()?;
+            if let Some(metadata) = &existing {
+                file.set_permissions(metadata.permissions())?;
+            }
+            Ok(())
+        })();
+        drop(file);
+        if let Err(error) = written {
+            let _ = directory.remove_file(&temporary);
+            return Err(io_error(path, error));
+        }
+        if let Err(error) = directory.rename(&temporary, &directory, &relative) {
+            let _ = directory.remove_file(&temporary);
+            return Err(io_error(path, error));
+        }
         Ok(created)
     }
 
-    fn capability_path(&self, requested: &Path) -> Result<(Arc<Dir>, PathBuf), JailError> {
+    pub(crate) fn capability_path(
+        &self,
+        requested: &Path,
+    ) -> Result<(Arc<Dir>, PathBuf), JailError> {
         if requested.as_os_str().to_string_lossy().contains('\0') {
             return Err(JailError::NulByte);
         }
@@ -357,7 +381,38 @@ impl PathJail {
     }
 }
 
-fn io_error(path: String, error: std::io::Error) -> JailError {
+/// Create an exclusive temporary file next to the target. The name is unpredictable enough to
+/// defeat a pre-staged link, and `create_new` refuses anything already at that name.
+fn create_temporary_file(
+    directory: &Dir,
+    parent: &Path,
+    display_path: &str,
+) -> Result<(PathBuf, cap_std::fs::File), JailError> {
+    for _ in 0..32 {
+        let suffix = rand::random::<u64>();
+        let candidate = parent.join(format!(
+            ".phoenix-write-{}-{suffix:016x}",
+            std::process::id()
+        ));
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No)
+            .nonblock(true);
+        match directory.open_with(&candidate, &options) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(io_error(display_path.to_string(), error)),
+        }
+    }
+    Err(JailError::Io {
+        path: display_path.to_string(),
+        message: "could not allocate a unique temporary file".into(),
+    })
+}
+
+pub(crate) fn io_error(path: String, error: std::io::Error) -> JailError {
     JailError::Io {
         path,
         message: error.to_string(),
@@ -371,7 +426,7 @@ fn is_final_symlink(directory: &Dir, relative: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn ensure_regular_single_link(
+pub(crate) fn ensure_regular_single_link(
     metadata: &cap_std::fs::Metadata,
     path: &str,
 ) -> Result<(), JailError> {
@@ -386,6 +441,92 @@ fn ensure_regular_single_link(
         }
     }
     Ok(())
+}
+
+fn sort_dir_entries(rows: &mut [(OsString, &'static str)]) {
+    rows.sort_by(|left, right| {
+        let rank = |kind: &str| match kind {
+            "directory" => 0,
+            "file" => 1,
+            _ => 2,
+        };
+        rank(left.1)
+            .cmp(&rank(right.1))
+            .then_with(|| natural_cmp(&left.0.to_string_lossy(), &right.0.to_string_lossy()))
+    });
+}
+
+/// Numeric-aware, case-insensitive ordering for workspace entry names.
+///
+/// Adapted from Terax AI's `natural_cmp` (`src-tauri/src/modules/fs/tree.rs`, commit
+/// `5502f826a6476556182ddbe1466ec2ba94c0fd47`, Apache-2.0). It is used for deterministic
+/// directory listings and recursive-copy traversal.
+pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
+    let left_folded = (!left.is_ascii()).then(|| left.to_lowercase());
+    let right_folded = (!right.is_ascii()).then(|| right.to_lowercase());
+    natural_cmp_inner(
+        left_folded.as_deref().unwrap_or(left),
+        right_folded.as_deref().unwrap_or(right),
+    )
+}
+
+fn natural_cmp_inner(left: &str, right: &str) -> Ordering {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    let mut left_index = 0;
+    let mut right_index = 0;
+
+    loop {
+        match (left.get(left_index), right.get(right_index)) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(left_byte), Some(right_byte)) => {
+                if left_byte.is_ascii_digit() && right_byte.is_ascii_digit() {
+                    let left_end = left_index
+                        + left[left_index..]
+                            .iter()
+                            .take_while(|byte| byte.is_ascii_digit())
+                            .count();
+                    let right_end = right_index
+                        + right[right_index..]
+                            .iter()
+                            .take_while(|byte| byte.is_ascii_digit())
+                            .count();
+                    let left_run = &left[left_index..left_end];
+                    let right_run = &right[right_index..right_end];
+                    let left_zeros = left_run.iter().take_while(|byte| **byte == b'0').count();
+                    let right_zeros = right_run.iter().take_while(|byte| **byte == b'0').count();
+                    let left_number = &left_run[left_zeros..];
+                    let right_number = &right_run[right_zeros..];
+
+                    let ordering = left_number.len().cmp(&right_number.len());
+                    if ordering != Ordering::Equal {
+                        return ordering;
+                    }
+                    let ordering = left_number.cmp(right_number);
+                    if ordering != Ordering::Equal {
+                        return ordering;
+                    }
+                    let ordering = left_run.len().cmp(&right_run.len());
+                    if ordering != Ordering::Equal {
+                        return ordering;
+                    }
+                    left_index = left_end;
+                    right_index = right_end;
+                } else {
+                    let ordering = left_byte
+                        .to_ascii_lowercase()
+                        .cmp(&right_byte.to_ascii_lowercase());
+                    if ordering != Ordering::Equal {
+                        return ordering;
+                    }
+                    left_index += 1;
+                    right_index += 1;
+                }
+            }
+        }
+    }
 }
 
 /// Resolve `candidate` relative to `root`.
@@ -559,6 +700,63 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn atomic_write_creates_replaces_and_cleans_up_its_temporary_file() {
+        let (dir, jail) = jail();
+        assert!(jail.write_file("sub/new.txt", b"first").unwrap());
+        assert_eq!(
+            std::fs::read(dir.path().join("sub/new.txt")).unwrap(),
+            b"first"
+        );
+        assert!(!jail.write_file("sub/new.txt", b"second").unwrap());
+        assert_eq!(
+            std::fs::read(dir.path().join("sub/new.txt")).unwrap(),
+            b"second"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("sub"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".phoenix-write-")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files were left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_carries_the_existing_mode_to_the_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, jail) = jail();
+        let target = dir.path().join("sub/file.txt");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(!jail.write_file("sub/file.txt", b"replacement").unwrap());
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    fn a_write_with_a_missing_parent_leaves_no_temporary_file() {
+        let (dir, jail) = jail();
+        assert!(jail.write_file("missing/file.txt", b"data").is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".phoenix-write-")
+            })
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
     #[cfg(windows)]
     #[test]
     fn verbatim_and_surface_forms_of_a_root_are_interchangeable() {
@@ -594,6 +792,30 @@ mod tests {
         let (entries, truncated) = jail.list_dir_bounded("sub", 1).unwrap();
         assert_eq!(entries.len(), 1);
         assert!(truncated);
+    }
+
+    #[test]
+    fn directory_listing_is_naturally_sorted_with_directories_first() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("listing/folder")).unwrap();
+        std::fs::write(dir.path().join("listing/file2.txt"), "").unwrap();
+        std::fs::write(dir.path().join("listing/file10.txt"), "").unwrap();
+        std::fs::write(dir.path().join("listing/file1.txt"), "").unwrap();
+        let jail = PathJail::single(dir.path()).unwrap();
+        let (entries, truncated) = jail.list_dir_bounded("listing", 10).unwrap();
+        let names = entries
+            .iter()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["folder", "file1.txt", "file2.txt", "file10.txt"]);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn natural_comparison_orders_numbers_by_value() {
+        let mut names = vec!["17", "170", "18", "3", "20", "171", "9"];
+        names.sort_by(|left, right| natural_cmp(left, right));
+        assert_eq!(names, ["3", "9", "17", "18", "20", "170", "171"]);
     }
 
     #[cfg(unix)]

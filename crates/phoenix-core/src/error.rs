@@ -110,6 +110,13 @@ pub enum PhoenixError {
         approval_id: String,
     },
 
+    #[error("model `{model}` does not support {capability}: {detail}")]
+    UnsupportedCapability {
+        model: String,
+        capability: String,
+        detail: String,
+    },
+
     #[error("tool `{tool}` failed: {message}")]
     Tool { tool: String, message: String },
 
@@ -143,6 +150,7 @@ impl PhoenixError {
             PhoenixError::Cancelled => ErrorClass::Cancelled,
             PhoenixError::PermissionDenied(_) => ErrorClass::Permission,
             PhoenixError::ApprovalRequired { .. } => ErrorClass::ApprovalRequired,
+            PhoenixError::UnsupportedCapability { .. } => ErrorClass::Validation,
             PhoenixError::Tool { .. } => ErrorClass::Tool,
             PhoenixError::BudgetExhausted(_) => ErrorClass::Budget,
             PhoenixError::Io(_) => ErrorClass::Io,

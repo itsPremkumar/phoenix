@@ -1,0 +1,71 @@
+import { get, send, asList, pick } from "./http";
+
+export interface Skill {
+  name: string;
+  description: string;
+  enabled: boolean;
+  version?: string;
+  source?: string;
+}
+
+/**
+ * Read the catalogue.
+ *
+ * The rows are the server's: it knows what is installed, what the curator
+ * placed where, and how often each skill was used, and it publishes the
+ * contract the list renders. The browser does not reshape them.
+ */
+export async function listSkills(): Promise<Skill[]> {
+  const d = await get<{ data?: Skill[] }>("/skills");
+  return asList(d, ["skills", "data"]) as unknown as Skill[];
+}
+
+export async function setSkillEnabled(name: string, enabled: boolean): Promise<Skill> {
+  const d = await send<Record<string, unknown>>(
+    `/skills/${encodeURIComponent(name)}`,
+    "PUT",
+    { enabled }
+  );
+  return d as unknown as Skill;
+}
+
+export async function reloadSkills(): Promise<string> {
+  const d = await send<Record<string, unknown>>("/skills/reload", "POST", {});
+  return String(pick(d, ["message", "status"], "Skills reloaded."));
+}
+
+export async function installSkill(name: string): Promise<string> {
+  const d = await send<Record<string, unknown>>("/skills/install", "POST", { name });
+  return String(pick(d, ["message", "status"], "Install requested."));
+}
+
+export interface SkillProposal {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  reason?: string;
+}
+
+export async function listProposals(): Promise<SkillProposal[]> {
+  try {
+    const d = await get<unknown>("/skills/proposals");
+    return asList(d, ["proposals", "data"]).map((p, i) => ({
+      id: String(pick(p, ["id", "proposal_id"], `proposal-${i}`)),
+      name: String(pick(p, ["name", "skill_name"], "")),
+      description: String(pick(p, ["description", "reason"], "")),
+      status: String(pick(p, ["status"], "pending")),
+      reason: typeof p.reason === "string" ? p.reason : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function approveProposal(id: string): Promise<void> {
+  await send(`/skills/proposals/${encodeURIComponent(id)}/approve`, "POST", {});
+}
+
+export async function rejectProposal(id: string): Promise<void> {
+  await send(`/skills/proposals/${encodeURIComponent(id)}/reject`, "POST", {});
+}

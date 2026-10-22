@@ -39,6 +39,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/ops/network", get(ops_network))
         .route("/api/ops/network/recheck", post(ops_network_recheck))
         .route("/api/security/audit", get(security_audit))
+        // The failure taxonomy.
+        .route("/api/failures/taxonomy", get(failure_taxonomy))
+        // The metacognitive supervision and the execution modes.
+        .route("/api/runs/{run_id}/supervision", get(run_supervision))
+        .route("/api/ops/execution-modes", get(execution_modes))
+        // The predictive RSI service.
+        .route("/api/intelligence/forecast", get(rsi_forecast))
+        .route("/api/intelligence/calibration", get(rsi_calibration))
         // Artifact lineage.
         .route("/api/artifacts", get(artifact_lineage))
         .route("/api/runs/{run_id}/artifacts", get(run_artifacts))
@@ -83,13 +91,28 @@ pub fn router() -> Router<AppState> {
         .route("/api/features", get(features))
 }
 
+/// Query for the console's run listing.
+#[derive(Debug, Deserialize)]
+pub struct RunQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 /// Query for the notification listing.
 #[derive(Debug, Deserialize)]
-pub struct NotificationQuery {
-    #[serde(default)]
+pub struct NotificationQuery {    #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Show only the records that are not read.
+    #[serde(default)]
+    pub unread_only: bool,
+    /// The kinds to show, comma separated. An empty list shows every kind.
+    #[serde(default)]
+    pub types: Option<String>,
+    /// The minimum urgency to show. Anything below it is hidden, not deleted.
+    #[serde(default)]
+    pub min_priority: Option<String>,
 }
 
 /// Body of `POST /api/notifications`.
@@ -487,32 +510,67 @@ async fn console_stats(State(state): State<AppState>) -> Response {
         .list("workspace", 1000)
         .await
         .unwrap_or_default();
+    let totals = state.store.usage_totals(None).await.unwrap_or_default();
+    // The agent roster is the one counter that can arrive unreadable: it comes
+    // from the roster rather than from a query. A failed read is reported
+    // with its reason, never as a workspace with no agents.
+    let (agents, agents_reason) = match state.store.list_bots(None, None, 1000).await {
+        Ok(bots) => (Some(bots.len() as u64), None),
+        Err(error) => (None, Some(error.public_message())),
+    };
+    let stats = phoenix_contracts::ConsoleStats {
+        runs: runs.len() as u64,
+        threads: threads.len() as u64,
+        agents,
+        total_agents_reason: agents_reason,
+        tokens: (totals.input_tokens + totals.output_tokens) as u64,
+        total_cost: phoenix_contracts::console::cost_in_currency(totals.cost_micros),
+        currency: Some(phoenix_contracts::console::CURRENCY.to_string()),
+    };
     Json(json!({
-        "threads": threads.len(),
-        "runs": runs.len(),
+        "threads": stats.threads,
+        "runs": stats.runs,
         "memories": memories.len(),
         "tools": state.tools.specs().len(),
+        "agents": stats.agents,
+        "total_agents_reason": stats.total_agents_reason,
+        "tokens": stats.tokens,
+        "total_cost": stats.total_cost,
+        "currency": stats.currency,
     }))
     .into_response()
 }
 
-async fn console_runs(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(200).await.unwrap_or_default();
-    let data = runs
-        .iter()
-        .map(|run| {
-            json!({
-                "id": run.id,
-                "thread_id": run.thread_id,
-                "state": run.state,
-                "model": run.model,
-                "tokens_in": run.tokens_in,
-                "tokens_out": run.tokens_out,
-                "cost_micros": run.cost_micros,
-                "created_at": run.created_at,
-            })
-        })
-        .collect::<Vec<_>>();
+async fn console_runs(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
+    let limit = query.limit.unwrap_or(30).clamp(1, 200);
+    let runs = state.store.list_runs(limit).await.unwrap_or_default();
+    let mut data = Vec::with_capacity(runs.len());
+    for run in &runs {
+        // The conversation's title is a join: the run holds the thread's id,
+        // and the thread holds the title. A run whose conversation is gone
+        // reports no title rather than an empty one.
+        let thread_title = match phoenix_core::ThreadId::from_str(&run.thread_id) {
+            Ok(thread_id) => state
+                .store
+                .get_thread(thread_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|thread| thread.title),
+            Err(_) => None,
+        };
+        let row = phoenix_contracts::ConsoleRun {
+            run_id: run.id.clone(),
+            thread_id: run.thread_id.clone(),
+            thread_title,
+            status: run.state.clone(),
+            model: run.model.clone(),
+            tokens: (run.tokens_in + run.tokens_out) as u64,
+            cost: phoenix_contracts::console::cost_in_currency(run.cost_micros),
+            created_at: run.created_at.clone(),
+        };
+        data.push(row);
+    }
     Json(json!({"data": data})).into_response()
 }
 
@@ -543,6 +601,116 @@ async fn console_insights(State(state): State<AppState>) -> Response {
         "insights": runs.len(),
     }))
     .into_response()
+}
+
+/// The patterns the supervisor found in one run.
+///
+/// The supervisor reads the run's own event stream: it names the loops, the thrashing and
+/// the drift, with the rule that produced each finding. It never stops the run.
+async fn run_supervision(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let run_id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let events = match state.store.list_events(run_id, 10_000).await {
+        Ok(events) => events,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    };
+    let calls = phoenix_orchestrator::supervision::calls_from_events(&events);
+    let findings = phoenix_orchestrator::supervision::supervise(&calls, None);
+    Json(json!({
+        "run_id": run_id.to_string(),
+        "calls": calls.len(),
+        "data": findings
+            .iter()
+            .map(|finding| {
+                json!({
+                    "kind": finding.kind,
+                    "detail": finding.detail,
+                    "rule": finding.rule,
+                })
+            })
+            .collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// The execution modes the backend declares.
+async fn execution_modes() -> Response {
+    let modes = phoenix_orchestrator::supervision::ExecutionMode::all()
+        .iter()
+        .map(|mode| {
+            json!({
+                "mode": mode.as_str(),
+                "meaning": mode.meaning(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": modes, "total": modes.len()})).into_response()
+}
+
+/// The advisory forecast for the next run.
+///
+/// The forecast is advisory: it never changes what a run does. It is read from the runs
+/// that finished, and the calibration is measured over the forecasts that were checked.
+async fn rsi_forecast(State(state): State<AppState>) -> Response {
+    // The wins and losses come from the persisted runs of every thread.
+    let (wins, losses) = state
+        .store
+        .count_run_outcomes()
+        .await
+        .unwrap_or((0, 0));
+    let forecast = phoenix_orchestrator::rsi::Forecast::from_outcomes(wins, losses);
+    match serde_json::to_value(&forecast) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the forecast could not be read: {error}"),
+        ),
+    }
+}
+
+/// How well the forecasts were.
+async fn rsi_calibration(State(state): State<AppState>) -> Response {
+    let recorded = state.store.list_rsi_predictions(1_000).await.unwrap_or_default();
+    let predictions: Vec<phoenix_orchestrator::rsi::Prediction> = recorded
+        .iter()
+        .map(|prediction| phoenix_orchestrator::rsi::Prediction {
+            predicted: prediction.predicted,
+            outcome: prediction.outcome,
+        })
+        .collect();
+    let calibration = phoenix_orchestrator::rsi::calibrate(&predictions);
+    match serde_json::to_value(&calibration) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the calibration could not be read: {error}"),
+        ),
+    }
+}
+
+/// The failure taxonomy: every class and the rule that produced it.
+///
+/// The rule is part of the answer. A reader who cannot see how a class was reached has to
+/// trust the classification, and a taxonomy that is trusted rather than checked is a
+/// taxonomy that decays.
+async fn failure_taxonomy() -> Response {
+    let classes = phoenix_core::NodeFailureClass::all()
+        .iter()
+        .map(|class| {
+            json!({
+                "class": class.as_str(),
+                "rule": class.rule(),
+                "retryable": class.is_retryable(),
+                "needs_human": class.needs_human(),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({"data": classes, "total": classes.len()})).into_response()
 }
 
 /// The query for the artifact lineage.
@@ -630,10 +798,47 @@ async fn list_notifications(
         .list_notifications(query.state.as_deref(), limit)
         .await
         .unwrap_or_default();
-    Json(json!({
-        "data": notifications.iter().map(notification_json).collect::<Vec<_>>()
-    }))
-    .into_response()
+    // The contract the operator's bell reads, published by the server so the
+    // browser does not have to reshape what it was sent.
+    let records = notifications
+        .iter()
+        .map(notification_contract)
+        .collect::<Vec<_>>();
+    // The order and the filter are applied here, where the records are, so
+    // the browser receives the list the operator asked for rather than
+    // reshaping the list it was given. Filtering never deletes: a hidden
+    // record is still in history and still counted.
+    let records = phoenix_contracts::sort_newest_first(records);
+    let filter = phoenix_contracts::NotificationFilter {
+        unread_only: query.unread_only,
+        kinds: query
+            .types
+            .as_deref()
+            .map(|types| {
+                types
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|kind| !kind.is_empty())
+                    .map(|kind| kind.to_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        min_priority: query.min_priority.clone(),
+    };
+    let records = phoenix_contracts::filter_notifications(records, &filter);
+    let list = phoenix_contracts::NotificationList {
+        count: records.len() as u64,
+        notifications: records,
+        valid_types: phoenix_contracts::notifications::NOTIFICATION_TYPES
+            .iter()
+            .map(|kind| kind.to_string())
+            .collect(),
+        valid_priorities: phoenix_contracts::notifications::PRIORITY_ORDER
+            .iter()
+            .map(|priority| priority.to_string())
+            .collect(),
+    };
+    Json(list).into_response()
 }
 
 async fn create_notification(
@@ -660,7 +865,7 @@ async fn create_notification(
     if let Err(error) = state.store.insert_notification(&notification).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    (StatusCode::CREATED, Json(notification_json(&notification))).into_response()
+    (StatusCode::CREATED, Json(notification_contract(&notification))).into_response()
 }
 
 async fn list_preferences(State(state): State<AppState>) -> Response {
@@ -708,13 +913,20 @@ async fn set_preferences(
 }
 
 async fn unread_count(State(state): State<AppState>) -> Response {
-    let count = state.store.count_unread_notifications().await.unwrap_or(0);
-    Json(json!({"unread": count})).into_response()
+    let count = state.store.count_unread_notifications().await.unwrap_or(0) as u64;
+    // The count the badge reads. The contract keeps the field optional so a
+    // reader can tell a reported zero from an absent one, and it carries the
+    // label so the browser does not have to invent the "99+" rule.
+    Json(phoenix_contracts::notifications::UnreadCount {
+        unread_count: Some(count),
+        badge: phoenix_contracts::unread_badge(Some(count)),
+    })
+    .into_response()
 }
 
 async fn read_all(State(state): State<AppState>) -> Response {
-    let read = state.store.read_all_notifications().await.unwrap_or(0);
-    Json(json!({"read": read})).into_response()
+    let read = state.store.read_all_notifications().await.unwrap_or(0) as u64;
+    Json(phoenix_contracts::notifications::MarkedRead { marked_read: read }).into_response()
 }
 
 async fn read_one(State(state): State<AppState>, Path(notification_id): Path<String>) -> Response {
@@ -739,7 +951,7 @@ async fn test_notification(State(state): State<AppState>) -> Response {
     if let Err(error) = state.store.insert_notification(&notification).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    (StatusCode::CREATED, Json(notification_json(&notification))).into_response()
+    (StatusCode::CREATED, Json(notification_contract(&notification))).into_response()
 }
 
 async fn benchmark_suites(State(state): State<AppState>) -> Response {
@@ -929,6 +1141,24 @@ async fn input_polish(State(_state): State<AppState>, Json(body): Json<PolishInp
 
 async fn features(State(state): State<AppState>) -> Response {
     let tools = state.tools.specs();
+    // The capabilities the operator's surfaces ask about, measured here rather
+    // than in the browser. Each one is on, off, or absent — and "off" means
+    // it was measured off, not that nobody looked.
+    let mcp = tools
+        .iter()
+        .any(|spec| spec.name.starts_with("mcp."));
+    // The batch worker is the subagent worker, and it runs when the
+    // orchestrator's worker is enabled.
+    let subagents = state.config.orchestrator.enable_subagents;
+    let capabilities = phoenix_contracts::CapabilityReport {
+        agents_api: phoenix_contracts::Capability { enabled: true },
+        browser_control: phoenix_contracts::Capability { enabled: false },
+        mcp_tasks: phoenix_contracts::Capability { enabled: mcp },
+        subagent_batches: phoenix_contracts::SubagentBatches {
+            worker_running: subagents,
+            enabled: state.config.orchestrator.enable_subagents,
+        },
+    };
     Json(json!({
         "version": phoenix_core::VERSION,
         "features": [
@@ -946,21 +1176,31 @@ async fn features(State(state): State<AppState>) -> Response {
             {"name": "channels", "available": false, "reason": "not ported by request"},
         ],
         "tools": tools.len(),
+        "agents_api": capabilities.agents_api,
+        "browser_control": capabilities.browser_control,
+        "mcp_tasks": capabilities.mcp_tasks,
+        "subagent_batches": capabilities.subagent_batches,
     }))
     .into_response()
 }
 
-fn notification_json(notification: &NotificationRow) -> Value {
-    json!({
-        "id": notification.id,
-        "kind": notification.kind,
-        "title": notification.title,
-        "body": notification.body,
-        "subject": serde_json::from_str::<Value>(&notification.subject).unwrap_or(Value::Null),
-        "state": notification.state,
-        "read_at": notification.read_at,
-        "created_at": notification.created_at,
-    })
+/// One stored notification, as the contract reads it.
+///
+/// The record is the same wherever it is published: in the list, and when one
+/// is created.
+fn notification_contract(
+    notification: &NotificationRow,
+) -> phoenix_contracts::NotificationRecord {
+    phoenix_contracts::notifications::record_from_row(
+        &notification.id,
+        &notification.kind,
+        &notification.title,
+        notification.body.as_deref(),
+        &notification.subject,
+        &notification.state,
+        notification.read_at.as_deref(),
+        &notification.created_at,
+    )
 }
 
 fn preference_json(preference: &NotificationPreferenceRow) -> Value {

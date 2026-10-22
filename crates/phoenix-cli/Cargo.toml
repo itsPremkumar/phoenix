@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "phoenix-cli"
 description = "Phoenix command line interface"
 version.workspace = true
@@ -16,21 +16,26 @@ tracing-subscriber.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 phoenix-agent.workspace = true
+phoenix-acp.workspace = true
 phoenix-api.workspace = true
 phoenix-apply-patch.workspace = true
+phoenix-automations.workspace = true
 phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-execpolicy.workspace = true
 phoenix-evolution.workspace = true
+phoenix-harness.workspace = true
 phoenix-identity.workspace = true
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
 phoenix-observability.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-plugins.workspace = true
+phoenix-recipes.workspace = true
 phoenix-runtime.workspace = true
 phoenix-sandbox.workspace = true
+phoenix-secrets.workspace = true
 phoenix-skills.workspace = true
 phoenix-learning.workspace = true
 phoenix-scheduler.workspace = true
@@ -42,15 +47,20 @@ crossterm = "0.28"
 phoenix-security.workspace = true
 phoenix-storage.workspace = true
 phoenix-tools.workspace = true
+phoenix-trust.workspace = true
 anyhow.workspace = true
+async-stream.workspace = true
 chrono.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 
 [dev-dependencies]

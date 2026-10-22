@@ -1,0 +1,23 @@
+{
+  "id": "acme.status",
+  "version": "1.0.0",
+  "api_version": 1,
+  "description": "Report the status of the Acme deployment",
+  "capabilities": ["tool.acme_status"],
+  "requested_permissions": ["tools.register"],
+  "tools": [
+    {
+      "name": "acme_status",
+      "description": "Fetch the Acme deployment status from the status endpoint",
+      "risk": "external",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "kind": "http",
+      "url": "https://status.acme.example/api/status",
+      "method": "GET"
+    }
+  ]
+}

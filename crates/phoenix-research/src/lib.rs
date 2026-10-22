@@ -21,6 +21,12 @@
 //! The engine itself is provider-agnostic: it takes a [`Searcher`] and a [`Completer`], so
 //! the same pipeline runs against a live search backend or against a recorded fixture.
 
+pub mod council;
+
+pub use council::{
+    Belief, BeliefStatus, Council, CouncilEngine, Stance, Verdict,
+};
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -125,11 +131,7 @@ impl Source {
         hasher.update(b"\n");
         hasher.update(self.title.trim().as_bytes());
         let digest = hasher.finalize();
-        digest
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
     }
 }
 
@@ -234,11 +236,7 @@ impl ResearchReport {
             };
             out.push_str(&format!(
                 "- {} {} ({})\n",
-                if claim.supported {
-                    "supported"
-                } else {
-                    "not supported"
-                },
+                if claim.supported { "supported" } else { "not supported" },
                 claim.text,
                 sources
             ));
@@ -288,9 +286,13 @@ pub trait Searcher: Send + Sync {
 /// The model the pipeline uses for verification and synthesis.
 #[async_trait]
 pub trait Completer: Send + Sync {
-    /// Answer one request.
+    /// Answer one request with the named model.
+    ///
+    /// The model is a parameter rather than part of the completer so that one completer can
+    /// serve a pipeline that asks a single model and a council that asks several.
     async fn complete(
         &self,
+        model: &str,
         request: &CompletionRequest,
     ) -> Result<CompletionResponse, ResearchError>;
 }
@@ -342,14 +344,16 @@ impl ResearchRequest {
 pub struct ResearchEngine<S: Searcher, C: Completer> {
     searcher: S,
     completer: C,
+    model: String,
 }
 
 impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
     /// Build an engine over a searcher and a model.
-    pub fn new(searcher: S, completer: C) -> Self {
+    pub fn new(searcher: S, completer: C, model: impl Into<String>) -> Self {
         Self {
             searcher,
             completer,
+            model: model.into(),
         }
     }
 
@@ -373,7 +377,10 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         // Stage 1: discovery.
         let discovery = self
             .searcher
-            .search(&format!("{question} overview"), limits.max_sources_per_pass)
+            .search(
+                &format!("{question} overview"),
+                limits.max_sources_per_pass,
+            )
             .await?;
         for mut source in discovery {
             anchors += 1;
@@ -422,7 +429,8 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         if !gaps.is_empty() && limits.max_gap_follow_ups > 0 {
             let gap_query = format!(
                 "{question} {}",
-                gaps.iter()
+                gaps
+                    .iter()
                     .map(|gap| gap.kind.as_str().replace('_', " "))
                     .collect::<Vec<_>>()
                     .join(" ")
@@ -485,16 +493,26 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         }
         let listing = sources
             .iter()
-            .map(|source| format!("[{}] {} — {}", source.anchor, source.title, source.excerpt))
+            .map(|source| {
+                format!(
+                    "[{}] {} — {}",
+                    source.anchor,
+                    source.title,
+                    source.excerpt
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let response = self
             .completer
-            .complete(&CompletionRequest {
-                system: VERIFIER_SYSTEM.to_string(),
-                user: format!("Question: {question}\n\nSources:\n{listing}"),
-                max_tokens: 1_200,
-            })
+            .complete(
+                &self.model,
+                &CompletionRequest {
+                    system: VERIFIER_SYSTEM.to_string(),
+                    user: format!("Question: {question}\n\nSources:\n{listing}"),
+                    max_tokens: 1_200,
+                },
+            )
             .await?;
         parse_claims(&response.content, sources)
     }
@@ -521,24 +539,23 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
                 format!(
                     "- {} ({})",
                     claim.text,
-                    if claim.supported {
-                        "supported"
-                    } else {
-                        "not supported"
-                    }
+                    if claim.supported { "supported" } else { "not supported" }
                 )
             })
             .collect::<Vec<_>>()
             .join("\n");
         let response = self
             .completer
-            .complete(&CompletionRequest {
-                system: SYNTHESIS_SYSTEM.to_string(),
-                user: format!(
-                    "Question: {question}\n\nSources: {listing}\n\nClaims:\n{claim_list}"
-                ),
-                max_tokens: 1_600,
-            })
+            .complete(
+                &self.model,
+                &CompletionRequest {
+                    system: SYNTHESIS_SYSTEM.to_string(),
+                    user: format!(
+                        "Question: {question}\n\nSources: {listing}\n\nClaims:\n{claim_list}"
+                    ),
+                    max_tokens: 1_600,
+                },
+            )
             .await?;
         Ok(response.content.trim().to_string())
     }
@@ -570,18 +587,14 @@ fn push_source(sources: &mut Vec<Source>, source: Source) {
 fn parse_claims(content: &str, sources: &[Source]) -> Result<Vec<Claim>, ResearchError> {
     let json = extract_json(content)
         .ok_or_else(|| ResearchError::Model("the verifier did not answer with JSON".into()))?;
-    let parsed: serde_json::Value = serde_json::from_str(json).map_err(|error| {
-        ResearchError::Model(format!("the verifier's JSON is invalid: {error}"))
-    })?;
+    let parsed: serde_json::Value = serde_json::from_str(json)
+        .map_err(|error| ResearchError::Model(format!("the verifier's JSON is invalid: {error}")))?;
     let raw = parsed
         .get("claims")
         .and_then(serde_json::Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let known: Vec<&str> = sources
-        .iter()
-        .map(|source| source.anchor.as_str())
-        .collect();
+    let known: Vec<&str> = sources.iter().map(|source| source.anchor.as_str()).collect();
     let mut claims = Vec::new();
     for item in raw {
         let text = item
@@ -648,8 +661,7 @@ fn detect_gaps(claims: &[Claim], sources: &[Source]) -> Vec<KnowledgeGap> {
         });
     }
     if sources.iter().any(|source| {
-        source.pass == ResearchPass::AdversarialContradiction
-            && source.status == CitationStatus::Unsupported
+        source.pass == ResearchPass::AdversarialContradiction && source.status == CitationStatus::Unsupported
     }) {
         gaps.push(KnowledgeGap {
             description: "a source contradicts another source and the contradiction is unresolved"
@@ -726,6 +738,7 @@ mod tests {
     impl Completer for StubCompleter {
         async fn complete(
             &self,
+            _model: &str,
             _request: &CompletionRequest,
         ) -> Result<CompletionResponse, ResearchError> {
             Ok(CompletionResponse {
@@ -742,11 +755,9 @@ mod tests {
                 answer: "{\"claims\":[{\"text\":\"the claim\",\"sources\":[\"S1\"],\"supported\":true}]}"
                     .into(),
             },
+            "test-model",
         );
-        let report = engine
-            .run(&ResearchRequest::new("is rust fast?"))
-            .await
-            .unwrap();
+        let report = engine.run(&ResearchRequest::new("is rust fast?")).await.unwrap();
         assert_eq!(report.sources.len(), 3);
         assert_eq!(report.sources[0].anchor, "S1");
         assert_eq!(report.sources[1].anchor, "S2");
@@ -762,10 +773,10 @@ mod tests {
         let engine = ResearchEngine::new(
             StubSearcher::new(),
             StubCompleter {
-                answer:
-                    "{\"claims\":[{\"text\":\"invented\",\"sources\":[\"S9\"],\"supported\":true}]}"
-                        .into(),
+                answer: "{\"claims\":[{\"text\":\"invented\",\"sources\":[\"S9\"],\"supported\":true}]}"
+                    .into(),
             },
+            "test-model",
         );
         let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
         assert!(!report.claims[0].supported);
@@ -784,12 +795,11 @@ mod tests {
             StubCompleter {
                 answer: "{\"claims\":[]}".into(),
             },
+            "test-model",
         );
         let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
         assert!(report.passes.contains(&ResearchPass::Discovery));
-        assert!(report
-            .passes
-            .contains(&ResearchPass::AdversarialContradiction));
+        assert!(report.passes.contains(&ResearchPass::AdversarialContradiction));
         assert!(report.passes.contains(&ResearchPass::StrategicSynthesis));
         assert!(!report.gaps.is_empty());
     }
@@ -798,9 +808,8 @@ mod tests {
     async fn an_empty_question_is_refused() {
         let engine = ResearchEngine::new(
             StubSearcher::new(),
-            StubCompleter {
-                answer: String::new(),
-            },
+            StubCompleter { answer: String::new() },
+            "test-model",
         );
         let error = engine.run(&ResearchRequest::new("  ")).await.unwrap_err();
         assert!(matches!(error, ResearchError::Invalid(_)));
