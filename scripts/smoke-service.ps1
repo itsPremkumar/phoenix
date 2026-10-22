@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $binary = if ($env:PHOENIX_BIN) { $env:PHOENIX_BIN } else { Join-Path $root 'target\debug\phoenix.exe' }
 if (-not (Test-Path $binary)) {
-    throw "the phoenix binary is not at $binary; build it with `cargo build -p phoenix-cli`"
+    throw "the phoenix binary is not at $binary; build it with: cargo build -p phoenix-cli"
 }
 
 $workspace = Join-Path $env:TEMP ("phoenix-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -29,7 +29,23 @@ bind = "127.0.0.1"
 port = $port
 
 [database]
-url = "$workspace/phoenix.db"
+url = '$($workspace -replace '\\','/')/phoenix.db'
+
+# A provider is required for the configuration to validate. The smoke test never
+# calls it: it is here so the server starts.
+[[providers]]
+id = "local"
+enabled = true
+kind = "open_ai_compatible"
+base_url = "http://127.0.0.1:11434/v1"
+api_key = "env:PHOENIX_SMOKE_KEY"
+
+[[models]]
+id = "local-model"
+provider = "local"
+model = "local-model"
+
+default_model = "local-model"
 
 [service]
 enabled = true
@@ -40,6 +56,7 @@ shutdown_grace_seconds = 5
 backoff_base_ms = 200
 backoff_max_ms = 1000
 "@ | Set-Content -Path (Join-Path $workspace 'phoenix.toml') -Encoding utf8
+$env:PHOENIX_SMOKE_KEY = "smoke-test-key"
 
 $env:PHOENIX_CONFIG = Join-Path $workspace 'phoenix.toml'
 $env:PHOENIX_HOME = $state
@@ -75,8 +92,8 @@ Say "the journal recorded the failure"
 $journal = Join-Path $state 'service\journal.json'
 if (-not (Test-Path $journal)) { throw "the journal was not written" }
 $parsed = Get-Content $journal -Raw | ConvertFrom-Json
-Write-Host "starts: $($parsed.totalStarts)"
-if ($parsed.totalStarts -lt 2) { throw "the supervisor did not restart the server" }
+Write-Host "starts: $($parsed.total_starts)"
+if ($parsed.total_starts -lt 2) { throw "the supervisor did not restart the server" }
 
 Say "the service stops cleanly"
 & $binary service stop
