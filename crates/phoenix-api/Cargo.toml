@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 phoenix-agent.workspace = true
+phoenix-apply-patch.workspace = true
 phoenix-a2a.workspace = true
 phoenix-automations.workspace = true
 phoenix-core.workspace = true

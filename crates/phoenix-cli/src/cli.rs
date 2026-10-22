@@ -67,6 +67,10 @@ pub enum Command {
     Artifacts(ArtifactsArgs),
     /// Read the side-effect journal and reconcile what it cannot explain.
     Effects(EffectsArgs),
+    /// Raise, release and read the global pause sentinel.
+    Estop(EstopArgs),
+    /// Read the repair queue and classify a failure.
+    Repair(RepairArgs),
     /// Show the failure taxonomy: the class of a failure and the rule that produced it.
     Failures(FailuresArgs),
     /// Inspect persisted threads.
@@ -1344,6 +1348,70 @@ pub enum EffectsSubcommand {
         /// The note that explains the verdict.
         #[arg(long)]
         note: Option<String>,
+    },
+}
+
+/// The arguments for `phoenix estop`.
+#[derive(Debug, Args)]
+pub struct EstopArgs {
+    #[command(subcommand)]
+    pub command: EstopSubcommand,
+}
+
+/// The subcommands of `phoenix estop`.
+#[derive(Debug, Subcommand)]
+pub enum EstopSubcommand {
+    /// Show the sentinel that is holding, and the ones that were released.
+    Status {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Raise the sentinel: no new run starts until it is released.
+    Raise {
+        /// Why the sentinel is being raised.
+        reason: String,
+        /// The scope: global or owner.
+        #[arg(long, default_value = "global")]
+        scope: String,
+    },
+    /// Release the sentinel.
+    Clear {
+        /// The sentinel to release. The one that is holding, when this is not given.
+        id: Option<String>,
+        /// The note left when the sentinel is released.
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// The arguments for `phoenix repair`.
+#[derive(Debug, Args)]
+pub struct RepairArgs {
+    #[command(subcommand)]
+    pub command: RepairSubcommand,
+}
+
+/// The subcommands of `phoenix repair`.
+#[derive(Debug, Subcommand)]
+pub enum RepairSubcommand {
+    /// List the repairs waiting for a human.
+    Queue {
+        /// Emit the records as JSONL.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a repair somebody has picked up.
+    Resolve {
+        /// The handoff's identifier.
+        id: String,
+        /// How the work was closed.
+        resolution: String,
+    },
+    /// Classify what a test run printed, and say whether a fix is known.
+    Classify {
+        /// The output of the test run. Read from standard input when it is not given.
+        output: Option<String>,
     },
 }
 

@@ -23,6 +23,7 @@ mod effects;
 mod evolution;
 mod exec;
 mod execpolicy;
+mod estop;
 mod failures;
 mod features;
 mod harness;
@@ -38,6 +39,7 @@ mod models;
 mod onboard;
 mod plugins;
 mod queue;
+mod repair;
 mod sandbox;
 mod serve;
 mod secrets;
@@ -293,6 +295,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 cli::CheckpointSubcommand::Restore { id } => {
                     checkpoint::restore(&checkpoint::current_root()?, &id)
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Estop(args)) => {
+            let result = match args.command {
+                cli::EstopSubcommand::Status { json } => estop::status(json).await,
+                cli::EstopSubcommand::Raise { reason, scope } => estop::raise(&reason, &scope).await,
+                cli::EstopSubcommand::Clear { id, note } => {
+                    estop::clear(id.as_deref(), note.as_deref()).await
+                }
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Repair(args)) => {
+            let result = match args.command {
+                cli::RepairSubcommand::Queue { json } => repair::queue(json).await,
+                cli::RepairSubcommand::Resolve { id, resolution } => {
+                    repair::resolve(&id, &resolution).await
+                }
+                cli::RepairSubcommand::Classify { output } => {
+                    let output = match output {
+                        Some(text) => text,
+                        None => {
+                            let mut text = String::new();
+                            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                            text
+                        }
+                    };
+                    repair::classify(&output)
                 }
             };
             match result {
