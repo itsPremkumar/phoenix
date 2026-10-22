@@ -33,8 +33,6 @@ pub const URL_TOOL: &str = "url_inspect";
 
 const ALL_TOOLS: &[&str] = &[
     FS_STAT_TOOL,
-    FS_MKDIR_TOOL,
-    FS_COPY_TOOL,
     FS_MOVE_TOOL,
     FS_DELETE_TOOL,
     FS_CHECKSUM_TOOL,
@@ -74,28 +72,6 @@ pub fn specs(workspace_available: bool) -> Vec<ToolSpec> {
             .with_max_output_bytes(4 * 1024)
             .with_categories(&["workspace", "filesystem"])
             .with_idempotent(true),
-        );
-        specs.push(
-            ToolSpec::new(
-                FS_MKDIR_TOOL,
-                "Create a directory inside a configured workspace root, including missing parents. An existing directory is not an error.",
-                json!({"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative directory path"}},"required":["path"],"additionalProperties":false}),
-                RiskLevel::Mutating,
-            )
-            .with_timeout_ms(30_000)
-            .with_max_output_bytes(4 * 1024)
-            .with_categories(&["workspace", "filesystem"]),
-        );
-        specs.push(
-            ToolSpec::new(
-                FS_COPY_TOOL,
-                "Copy one file inside the workspace. The source and destination must both resolve inside a configured root; an existing destination is overwritten.",
-                json!({"type":"object","properties":{"from":{"type":"string","description":"Source file"},"to":{"type":"string","description":"Destination file"}},"required":["from","to"],"additionalProperties":false}),
-                RiskLevel::Mutating,
-            )
-            .with_timeout_ms(30_000)
-            .with_max_output_bytes(4 * 1024)
-            .with_categories(&["workspace", "filesystem"]),
         );
         specs.push(
             ToolSpec::new(
@@ -214,8 +190,6 @@ pub fn execute(name: &str, arguments: &Value, jail: Option<&PathJail>) -> ToolOu
     };
     match name {
         FS_STAT_TOOL => fs_stat(object, jail),
-        FS_MKDIR_TOOL => fs_mkdir(object, jail),
-        FS_COPY_TOOL => fs_copy(object, jail),
         FS_MOVE_TOOL => fs_move(object, jail),
         FS_DELETE_TOOL => fs_delete(object, jail),
         FS_CHECKSUM_TOOL => fs_checksum(object, jail),
@@ -659,15 +633,6 @@ mod tests {
         std::fs::write(root.path().join("one.txt"), b"hello").unwrap();
 
         assert!(!execute(FS_STAT_TOOL, &json!({"path":"one.txt"}), Some(&jail)).is_error);
-        assert!(!execute(FS_MKDIR_TOOL, &json!({"path":"nested/dir"}), Some(&jail)).is_error);
-        assert!(
-            !execute(
-                FS_COPY_TOOL,
-                &json!({"from":"one.txt","to":"nested/dir/two.txt"}),
-                Some(&jail)
-            )
-            .is_error
-        );
         let checksum = execute(FS_CHECKSUM_TOOL, &json!({"path":"one.txt"}), Some(&jail));
         assert!(!checksum.is_error);
         assert!(checksum.content.contains("sha256 "));
@@ -682,29 +647,12 @@ mod tests {
         assert!(root.path().join("three.txt").exists());
         assert!(!root.path().join("one.txt").exists());
         assert!(!execute(FS_DELETE_TOOL, &json!({"path":"three.txt"}), Some(&jail)).is_error);
-        assert!(
-            !execute(
-                FS_DELETE_TOOL,
-                &json!({"path":"nested/dir/two.txt"}),
-                Some(&jail)
-            )
-            .is_error
-        );
-        assert!(!execute(FS_DELETE_TOOL, &json!({"path":"nested/dir"}), Some(&jail)).is_error);
 
         // Every path helper is jailed.
         for tool in [FS_STAT_TOOL, FS_DELETE_TOOL, FS_CHECKSUM_TOOL] {
             let output = execute(tool, &json!({"path":"../outside"}), Some(&jail));
             assert!(output.is_error, "{tool} accepted an escaping path");
         }
-        assert!(
-            execute(
-                FS_COPY_TOOL,
-                &json!({"from":"one.txt","to":"../x"}),
-                Some(&jail)
-            )
-            .is_error
-        );
     }
 
     #[test]

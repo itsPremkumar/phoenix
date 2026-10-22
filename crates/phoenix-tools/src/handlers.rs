@@ -91,6 +91,24 @@ async fn write_file(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_fs_write(arguments, invocation).await
 }
 
+async fn make_directory(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_fs_mkdir(arguments).await
+}
+
+async fn copy_path(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_fs_copy(arguments).await
+}
+
 async fn apply_patch(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -165,6 +183,78 @@ async fn memory_write(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     registry.execute_memory_write(arguments).await
+}
+
+async fn memory_search(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_search(arguments).await
+}
+
+async fn memory_tree(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_tree(arguments).await
+}
+
+async fn memory_forget(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_forget(arguments).await
+}
+
+async fn memory_outcome(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_outcome(arguments).await
+}
+
+async fn memory_belief(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_belief(arguments).await
+}
+
+async fn memory_experience(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_experience(arguments).await
+}
+
+async fn memory_consequence(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_consequence(arguments).await
+}
+
+async fn memory_preference(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_memory_preference(arguments).await
 }
 
 async fn session_search(request: HandlerRequest<'_>) -> ToolOutput {
@@ -316,6 +406,15 @@ async fn mixture(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_mixture(arguments).await
 }
 
+async fn council(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_council(arguments).await
+}
+
 async fn shell_exec(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -378,6 +477,8 @@ async fn tool_call(request: HandlerRequest<'_>) -> ToolOutput {
 
 builtin_handler!(FsRead, ["fs_read", "fs_list_dir"], read_files);
 builtin_handler!(FsWrite, ["fs_write"], write_file);
+builtin_handler!(FsMkdir, ["fs_mkdir"], make_directory);
+builtin_handler!(FsCopy, ["fs_copy"], copy_path);
 builtin_handler!(ApplyPatch, ["apply_patch"], apply_patch);
 builtin_handler!(Skill, ["skill"], load_skill);
 builtin_handler!(FsFind, ["fs_find"], find_files);
@@ -385,7 +486,15 @@ builtin_handler!(FsGrep, ["fs_grep"], grep_files);
 builtin_handler!(ViewImage, ["view_image"], view_image);
 builtin_handler!(UpdatePlan, ["update_plan"], update_plan);
 builtin_handler!(MemoryRead, ["memory_read"], memory_read);
+builtin_handler!(MemorySearch, ["memory_search"], memory_search);
+builtin_handler!(MemoryTree, ["memory_tree"], memory_tree);
 builtin_handler!(MemoryWrite, ["memory_write"], memory_write);
+builtin_handler!(MemoryForget, ["memory_forget"], memory_forget);
+builtin_handler!(MemoryOutcome, ["memory_outcome"], memory_outcome);
+builtin_handler!(MemoryBelief, ["memory_belief"], memory_belief);
+builtin_handler!(MemoryExperience, ["memory_experience"], memory_experience);
+builtin_handler!(MemoryConsequence, ["memory_consequence"], memory_consequence);
+builtin_handler!(MemoryPreference, ["memory_preference"], memory_preference);
 builtin_handler!(SessionSearch, ["session_search"], session_search);
 builtin_handler!(CronjobManage, ["cronjob_manage"], cronjob_manage);
 builtin_handler!(WebSearch, ["web_search"], web_search);
@@ -411,8 +520,6 @@ builtin_handler!(
     Utility,
     [
         crate::utility::FS_STAT_TOOL,
-        crate::utility::FS_MKDIR_TOOL,
-        crate::utility::FS_COPY_TOOL,
         crate::utility::FS_MOVE_TOOL,
         crate::utility::FS_DELETE_TOOL,
         crate::utility::FS_CHECKSUM_TOOL,
@@ -436,6 +543,7 @@ builtin_handler!(
 );
 builtin_handler!(Capability, ["capability"], capability);
 builtin_handler!(Mixture, ["mixture"], mixture);
+builtin_handler!(Council, ["council"], council);
 builtin_handler!(ShellExec, ["shell_exec"], shell_exec);
 builtin_handler!(ExecCommand, ["exec_command"], exec_command);
 builtin_handler!(WriteStdin, ["write_stdin"], write_stdin);
@@ -461,6 +569,8 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
     vec![
         FsRead::instance(),
         FsWrite::instance(),
+        FsMkdir::instance(),
+        FsCopy::instance(),
         ApplyPatch::instance(),
         Skill::instance(),
         FsFind::instance(),
@@ -468,7 +578,15 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         ViewImage::instance(),
         UpdatePlan::instance(),
         MemoryRead::instance(),
+        MemorySearch::instance(),
+        MemoryTree::instance(),
         MemoryWrite::instance(),
+        MemoryForget::instance(),
+        MemoryOutcome::instance(),
+        MemoryBelief::instance(),
+        MemoryExperience::instance(),
+        MemoryConsequence::instance(),
+        MemoryPreference::instance(),
         SessionSearch::instance(),
         CronjobManage::instance(),
         WebSearch::instance(),
@@ -485,6 +603,7 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         ExecuteCode::instance(),
         Capability::instance(),
         Mixture::instance(),
+        Council::instance(),
         ShellExec::instance(),
         ExecCommand::instance(),
         WriteStdin::instance(),

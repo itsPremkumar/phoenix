@@ -53,6 +53,10 @@ pub struct AppState {
     pub(crate) models: ModelRouter,
     /// Identity and authorization.
     pub(crate) auth: AuthService,
+    /// The persisted automation scheduler.
+    pub(crate) automations: phoenix_automations::AutomationService,
+    /// The provider traffic capture, when one is enabled.
+    pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
 }
 
 impl AppState {
@@ -164,6 +168,60 @@ pub fn router_with_plugin_status(
     tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
 ) -> Router {
+    router_with_automations(
+        store.clone(),
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        phoenix_automations::AutomationService::new(std::sync::Arc::new(store)),
+    )
+}
+
+/// Construct the local HTTP transport with the automation service the scheduler uses.
+///
+/// The service carries the executor, so `POST /api/automations/{id}/run` really runs the job
+/// instead of recording a skipped run. The server passes the same service the scheduler loop
+/// ticks with, so there is exactly one view of the schedule.
+pub fn router_with_automations(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    automations: phoenix_automations::AutomationService,
+) -> Router {
+    router_with_extras(
+        store,
+        config,
+        model_router,
+        tools,
+        plugin_statuses,
+        Extras {
+            automations: Some(automations),
+            capture: None,
+        },
+    )
+}
+
+/// The optional services the routes need beyond the core runtime.
+#[derive(Clone, Default)]
+pub struct Extras {
+    /// The automation service the scheduler uses.
+    pub automations: Option<phoenix_automations::AutomationService>,
+    /// The provider traffic capture, when one is enabled.
+    pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+}
+
+/// Construct the local HTTP transport with every optional service.
+pub fn router_with_extras(
+    store: Store,
+    config: Config,
+    model_router: ModelRouter,
+    tools: ToolRegistry,
+    plugin_statuses: Vec<PluginStatus>,
+    extras: Extras,
+) -> Router {
     let origins = config
         .server
         .cors_origins
@@ -176,7 +234,11 @@ pub fn router_with_plugin_status(
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
-        .with_retention_days(config.memory.retention_days);
+        .with_retention_days(config.memory.retention_days)
+        .with_decay_enabled(config.memory.decay_enabled)
+        // The embedder the configuration names makes the semantic half of hybrid
+        // retrieval work; the local embedder is the fallback when none is configured.
+        .with_embedder(phoenix_memory::embedder_for(&config));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = AuthService::new(store.clone(), &config)
@@ -242,6 +304,7 @@ pub fn router_with_plugin_status(
             "/api/goals/{goal_id}/plan/generate",
             axum::routing::post(generate_goal_plan),
         )
+        .route("/api/goals/{goal_id}/projection", get(project_goal_plan))
         .route(
             "/api/goals/{goal_id}/tasks/{task_id}/state",
             axum::routing::patch(update_goal_task_state),
@@ -279,15 +342,27 @@ pub fn router_with_plugin_status(
         .merge(routes::checkpoints::router())
         .merge(routes::inventory::router())
         .merge(routes::effects::router())
+        .merge(routes::contracts::router())
+        .merge(routes::batches::router())
+        .merge(routes::war_rooms::router())
+        .merge(routes::arena::router())
+        .merge(routes::quality::router())
+        .merge(routes::engines::router())
         .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
         .merge(routes::memory::router())
+        .merge(routes::agent_memory::router())
+        .merge(routes::audit::router())
+        .merge(routes::automations::router())
+        .merge(routes::captures::router())
         .merge(routes::skills::router())
         .merge(routes::threads::router())
+        .merge(routes::tool_permissions::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
+        .merge(routes::harness::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
@@ -319,6 +394,10 @@ pub fn router_with_plugin_status(
             memory,
             models: model_router,
             auth,
+            automations: extras.automations.unwrap_or_else(|| {
+                phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
+            }),
+            capture: extras.capture,
         });
     app
 }
@@ -964,6 +1043,7 @@ struct UsageQuery {
 /// Provider consumption: totals plus the most recent observations, optionally scoped to a run.
 async fn list_usage(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<UsageQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
@@ -974,6 +1054,15 @@ async fn list_usage(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
         },
     };
+    // A usage record belongs to the run that incurred it, so the principal's own runs
+    // decide which records it may see. A record with no run is provider-level and is
+    // hidden from a user, because there is nothing to attribute it to.
+    let owned_runs = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+    if let (Some(run_id), Some(owned)) = (run_filter.as_ref(), owned_runs.as_ref()) {
+        if !owned.iter().any(|id| id == run_id) {
+            return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
+        }
+    }
     let totals = match state.store.usage_totals(run_filter.clone()).await {
         Ok(totals) => totals,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -986,6 +1075,17 @@ async fn list_usage(
         Ok(records) => records,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
+    let records: Vec<_> = records
+        .into_iter()
+        .filter(|record| match &owned_runs {
+            // The machine identity sees everything.
+            None => true,
+            Some(ids) => record
+                .run_id
+                .as_ref()
+                .is_some_and(|run_id| ids.iter().any(|id| id == run_id)),
+        })
+        .collect();
     Json(json!({
         "scope": {"run_id": run_filter},
         "totals": {
@@ -1023,20 +1123,27 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
             "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
             "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
             "cost_micros":run.cost_micros,"cancel_requested":run.cancel_requested,
-            "error":run.error,
+            "error":run.error,"failure_class":run.failure_class,
         })).collect::<Vec<_>>()}))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
 
-async fn list_active_runs(State(state): State<AppState>) -> Response {
+async fn list_active_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the runs it owns.
+    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
     match state.store.list_active_runs().await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(|run| json!({
-            "id":run.id,"thread_id":run.thread_id,"state":run.state,
-            "created_at":run.created_at,"started_at":run.started_at,
-            "cancel_requested":run.cancel_requested,
-        })).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
+            .map(|run| json!({
+                "id":run.id,"thread_id":run.thread_id,"state":run.state,
+                "created_at":run.created_at,"started_at":run.started_at,
+                "cancel_requested":run.cancel_requested,
+            })).collect::<Vec<_>>()}))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -1065,9 +1172,21 @@ fn approval_json(row: ApprovalRow) -> Value {
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
-async fn list_pending_approvals(State(state): State<AppState>) -> Response {
+async fn list_pending_approvals(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Response {
+    // A principal only sees the approvals raised against its own runs.
+    let owned = owned_ids(
+        &state,
+        &principal,
+        phoenix_storage::OwnedResource::Approvals,
+    )
+    .await;
     match state.store.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
+        Ok(rows) => Json(json!({"data":rows.into_iter()
+            .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
+            .map(approval_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -1135,6 +1254,10 @@ async fn get_run(State(state): State<AppState>, Path(raw_id): Path<String>) -> R
             "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
             "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
             "cost_micros":run.cost_micros,"error":run.error,
+            // The class says what kind of failure it was; the rule says how the class was
+            // reached, so a reader can check it instead of trusting it.
+            "failure_class":run.failure_class,
+            "failure_rule":run.failure_class.as_deref().and_then(phoenix_core::NodeFailureClass::parse).map(|class| class.rule()),
         }))
         .into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
@@ -1443,14 +1566,34 @@ async fn update_goal_state(
         Some(next) => next,
         None => return api_error(StatusCode::BAD_REQUEST, "unknown goal state"),
     };
-    match state.store.update_goal_state(id, next).await {
-        Ok(()) => match state.store.get_goal(id).await {
-            Ok(Some(goal)) => Json(goal_json(goal)).into_response(),
-            Ok(None) => api_error(StatusCode::NOT_FOUND, "goal not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        },
-        Err(error) => phoenix_error(error),
+    if let Err(error) = state.store.update_goal_state(id, next).await {
+        return phoenix_error(error);
     }
+    let goal = match state.store.get_goal(id).await {
+        Ok(Some(goal)) => goal,
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    // The goal integrity check runs when a goal is completed: a goal whose contract is
+    // unmet, or that still has a task with no result, is reported rather than quietly
+    // closed.
+    if next == phoenix_core::GoalState::Completed {
+        if let Ok(integrity) = state.store.check_goal_integrity(id).await {
+            if !integrity.complete {
+                return Json(json!({
+                    "data": goal_json(goal),
+                    "integrity": json!({
+                        "met": integrity.met,
+                        "unmet": integrity.unmet,
+                        "tasks_without_result": integrity.tasks_without_result,
+                        "complete": false,
+                    }),
+                }))
+                .into_response();
+            }
+        }
+    }
+    Json(goal_json(goal)).into_response()
 }
 
 async fn list_goal_tasks(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
@@ -1554,6 +1697,60 @@ async fn apply_goal_flow(
         workflow_analysis: Some(workflow_analysis),
     };
     apply_goal_plan(State(state), Path(raw_id), Json(plan)).await
+}
+
+/// The projection and the lint of a goal's plan.
+///
+/// The projection is computed from the persisted plan with no model call: the operator
+/// sees the same numbers every time they ask. The lint says whether the plan may be
+/// registered as it stands.
+async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    if tasks.is_empty() {
+        return api_error(StatusCode::CONFLICT, "the goal has no persisted plan");
+    }
+    let mut plan = Vec::with_capacity(tasks.len());
+    for task in &tasks {
+        let Ok(task_id) = task.id.parse::<phoenix_core::TaskId>() else {
+            return api_error(
+                StatusCode::CONFLICT,
+                "the plan holds a task with an invalid id",
+            );
+        };
+        let dependencies = match state.store.list_task_dependencies(task_id).await {
+            Ok(dependencies) => dependencies,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+            }
+        };
+        plan.push(phoenix_orchestrator::projection::PlanTask {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            depends_on: dependencies.into_iter().map(|id| id.to_string()).collect(),
+            role: task.role.clone(),
+            acceptance: task.acceptance.clone(),
+        });
+    }
+    let projection = match phoenix_orchestrator::projection::PlanProjection::of(&plan) {
+        Ok(projection) => projection,
+        Err(reason) => return api_error(StatusCode::CONFLICT, &reason),
+    };
+    let workspace = state.config.security.workspace_roots.first().cloned();
+    let findings = phoenix_orchestrator::projection::lint_plan(&plan, workspace.as_deref());
+    Json(json!({
+        "goal_id": goal_id.to_string(),
+        "projection": projection,
+        "lint": findings,
+        "refused": phoenix_orchestrator::projection::refuses(&findings),
+    }))
+    .into_response()
 }
 
 async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
@@ -2338,12 +2535,23 @@ fn thread_json(row: phoenix_storage::ThreadRow) -> Value {
 
 fn message_json(row: MessageRow) -> Value {
     let parts: Value = serde_json::from_str(&row.parts).unwrap_or(Value::Null);
-    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"created_at":row.created_at,"run_id":row.run_id})
+    // The tool calls a message carries are part of the message. They are
+    // journaled next to the content, and a reader of the transcript needs
+    // them to show which call produced a result; publishing them here makes
+    // the stored turn readable without a second query.
+    let tool_calls: Value = row
+        .tool_calls
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    json!({"id":row.id,"thread_id":row.thread_id,"role":row.role,"parts":parts,"tool_calls":tool_calls,"created_at":row.created_at,"run_id":row.run_id})
 }
 
 fn phoenix_error(error: PhoenixError) -> Response {
     let status = match error {
-        PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
+        PhoenixError::Invalid(_) | PhoenixError::UnsupportedCapability { .. } => {
+            StatusCode::BAD_REQUEST
+        }
         PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
         PhoenixError::PermissionDenied(_) | PhoenixError::ApprovalRequired { .. } => {
             StatusCode::FORBIDDEN
@@ -4594,5 +4802,218 @@ mod tests {
                 .unwrap();
         assert_eq!(body["started"], true);
         assert!(body["thread_id"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn the_projection_measures_the_plan_and_the_lint_refuses_an_unusable_one() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[PathBuf::from(directory.path())], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/goals")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"Project the plan"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let goal: Value = serde_json::from_slice(&body).unwrap();
+        let goal_id = goal["id"].as_str().unwrap();
+
+        // A task with acceptance criteria and one without.
+        for payload in [
+            r#"{"title":"Read the sources","acceptance":"the sources are read"}"#,
+            r#"{"title":"Write the fix"}"#,
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/goals/{goal_id}/tasks"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CREATED);
+        }
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/goals/{goal_id}/projection"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["projection"]["task_count"], 2);
+        // The task without acceptance criteria refuses the plan.
+        assert_eq!(body["refused"], true);
+        let lint = body["lint"].as_array().expect("the lint is reported");
+        assert!(lint.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("acceptance criteria")));
+    }
+
+    #[tokio::test]
+    async fn subagent_batches_are_created_observed_and_completed() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/subagents/batches")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"prompts":["read the sources","write the fix"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batch_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "planning");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/subagents/batches/{batch_id}/tasks"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let tasks = body["data"].as_array().expect("tasks are listed");
+        assert_eq!(tasks.len(), 2);
+        let task_id = tasks[0]["id"].as_str().unwrap();
+
+        // Complete both tasks; the batch becomes completed.
+        for task in tasks.iter() {
+            let id = task["id"].as_str().unwrap();
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::patch(format!("/api/subagents/batches/{batch_id}/tasks/{id}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"state":"completed","result":"done"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let _ = task_id;
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/subagents/batches")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let batches = body["data"].as_array().expect("batches are listed");
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0]["state"], "completed");
+        assert_eq!(batches[0]["completed"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_war_room_records_contributions_until_the_quorum_is_met() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/war-rooms")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"question":"should we ship this?","policy":"any"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        let room_id = body["data"]["id"].as_str().unwrap();
+        assert_eq!(body["data"]["state"], "open");
+
+        // A supporting contribution meets the "any" quorum and closes the room.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/war-rooms/{room_id}/contributions"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"author":"a","stance":"supports","body":"the tests pass"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["agreed"], true);
+        assert_eq!(body["room"]["state"], "closed");
+
+        let response = app
+            .oneshot(
+                Request::get(format!("/api/war-rooms/{room_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["tally"]["supports"], 1);
+        assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }
 }

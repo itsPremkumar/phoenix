@@ -264,9 +264,152 @@ impl BudgetTracker {
     }
 }
 
+/// A daily spending limit.
+///
+/// A per-run budget bounds one run. A daily budget bounds a *day*, which is the
+/// question an operator actually asks: "how much is this installation costing me".
+///
+/// Two thresholds rather than one, because a hard stop that surprises an operator at
+/// 4pm is a worse experience than a warning at 75% of the limit. The run is warned
+/// first and paused second.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DailyBudget {
+    /// The limit for one user, in micro-dollars. `None` is unlimited.
+    pub user_daily_micros: Option<u64>,
+    /// The limit for one project, in micro-dollars. `None` is unlimited.
+    pub project_daily_micros: Option<u64>,
+    /// The fraction of the limit at which a run is warned. `0.75` warns at 75%.
+    pub warn_at: f64,
+    /// The fraction of the limit at which runs are paused. `0.90` pauses at 90%.
+    pub pause_at: f64,
+    /// The factor the reservation is multiplied by.
+    ///
+    /// A cost is estimated before it is known, so the reservation is deliberately
+    /// pessimistic. Reconcile afterwards and the overestimate corrects itself.
+    pub overestimate_factor: f64,
+}
+
+impl Default for DailyBudget {
+    fn default() -> Self {
+        Self {
+            user_daily_micros: None,
+            project_daily_micros: None,
+            warn_at: 0.75,
+            pause_at: 0.90,
+            overestimate_factor: 1.20,
+        }
+    }
+}
+
+impl DailyBudget {
+    /// A budget with no limits.
+    pub fn unlimited() -> Self {
+        Self::default()
+    }
+
+    /// The state of a day's spending against a limit.
+    pub fn state(&self, spent_micros: u64, limit_micros: Option<u64>) -> BudgetState {
+        let Some(limit) = limit_micros else {
+            return BudgetState::Unlimited;
+        };
+        if limit == 0 {
+            // A limit of zero is a limit of zero, not an unlimited budget. Treating it
+            // as unlimited would make the most restrictive setting the most permissive.
+            return BudgetState::Paused;
+        }
+        let fraction = spent_micros as f64 / limit as f64;
+        if fraction >= self.pause_at {
+            BudgetState::Paused
+        } else if fraction >= self.warn_at {
+            BudgetState::Warned
+        } else {
+            BudgetState::WithinLimit
+        }
+    }
+
+    /// The reservation to hold for a call whose cost is estimated at `micros`.
+    pub fn reserve(&self, micros: u64) -> u64 {
+        if !self.overestimate_factor.is_finite() || self.overestimate_factor <= 0.0 {
+            return micros;
+        }
+        ((micros as f64) * self.overestimate_factor).round() as u64
+    }
+}
+
+/// The state of a day's spending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetState {
+    /// No limit applies.
+    Unlimited,
+    /// Spending is within the limit.
+    WithinLimit,
+    /// Spending is past the warning threshold.
+    Warned,
+    /// Spending is past the pause threshold. New runs should not start.
+    Paused,
+}
+
+impl BudgetState {
+    /// Whether the run should be warned.
+    pub fn should_warn(&self) -> bool {
+        matches!(self, BudgetState::Warned)
+    }
+
+    /// Whether the run should be paused.
+    pub fn should_pause(&self) -> bool {
+        matches!(self, BudgetState::Paused)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daily_budget_with_no_limit_is_unlimited() {
+        let budget = DailyBudget::unlimited();
+        assert_eq!(budget.state(1_000_000, None), BudgetState::Unlimited);
+        assert!(!BudgetState::Unlimited.should_pause());
+    }
+
+    #[test]
+    fn a_daily_budget_warns_before_it_pauses() {
+        let budget = DailyBudget::default();
+        assert_eq!(budget.state(700, Some(1_000)), BudgetState::WithinLimit);
+        assert_eq!(budget.state(800, Some(1_000)), BudgetState::Warned);
+        assert!(BudgetState::Warned.should_warn());
+        assert!(!BudgetState::Warned.should_pause());
+        assert_eq!(budget.state(950, Some(1_000)), BudgetState::Paused);
+        assert!(BudgetState::Paused.should_pause());
+    }
+
+    #[test]
+    fn a_zero_daily_limit_is_a_limit_not_an_unlimited_budget() {
+        let budget = DailyBudget::default();
+        assert_eq!(budget.state(0, Some(0)), BudgetState::Paused);
+    }
+
+    #[test]
+    fn a_reservation_is_pessimistic_by_the_overestimate_factor() {
+        let budget = DailyBudget::default();
+        assert_eq!(budget.reserve(100), 120);
+        assert_eq!(budget.reserve(0), 0);
+    }
+
+    #[test]
+    fn a_broken_overestimate_factor_reserves_the_estimate_itself() {
+        let budget = DailyBudget {
+            overestimate_factor: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(budget.reserve(100), 100);
+        let budget = DailyBudget {
+            overestimate_factor: f64::NAN,
+            ..Default::default()
+        };
+        assert_eq!(budget.reserve(100), 100);
+    }
 
     #[test]
     fn most_restrictive_takes_the_tighter_limit_per_dimension() {

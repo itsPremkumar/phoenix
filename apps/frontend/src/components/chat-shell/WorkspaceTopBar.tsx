@@ -1,0 +1,235 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from "react";
+import { Search, Settings, Check, User, ExternalLink, Compass } from "lucide-react";
+import { BrandLogo } from "@/components/BrandLogo";
+import { NotificationsBell } from "@/components/sections/NotificationsBell";
+import { UpdateControl } from "@/components/UpdateControl";
+import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/operator";
+import type { WorkspaceView } from "@/lib/workspace-view";
+
+export interface WorkspaceTopBarProps {
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  onOpenView?: (view: WorkspaceView) => void;
+  gatewayOk: boolean | null;
+  /**
+   * The operator's own initials, or `null` when no name is configured.
+   *
+   * This defaulted to `"MK"`, so every visitor to a fresh install saw a
+   * stranger's initials in the account slot. `null` renders a neutral operator
+   * glyph instead. See `lib/operator.ts`.
+   */
+  userInitials?: string | null;
+  /** The operator's own name, or `null`. */
+  userName?: string | null;
+  /**
+   * Unread messages across the bot roster, or `null` when nothing measured it.
+   *
+   * `null` is not zero: the roster only carries `unread_count` when the read
+   * asked for the activity projection, so an unknown total must hide the badge
+   * rather than render a dot that claims a count nobody took.
+   */
+  unreadCount?: number | null;
+}
+
+export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
+  const {
+    onOpenSearch,
+    onOpenSettings,
+    onOpenView,
+    gatewayOk,
+    userInitials = null,
+    userName = null,
+    unreadCount = null,
+  } = props;
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  // Global Ctrl+K / Cmd+K listener
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        onOpenSearch();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onOpenSearch]);
+
+  // Click outside listener for dropdowns
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  return (
+    <header data-dense-controls="" data-lion-pet-keepout="" className="h-14 border-b border-border/60 bg-card/60 backdrop-blur-md px-4 flex items-center justify-between gap-4 shrink-0 z-30 select-none">
+      {/* Brand logo & workspace label */}
+      <div className="flex items-center gap-3 min-w-0 shrink-0">
+        <BrandLogo logoSize={28} textClassName="text-sm font-bold text-foreground tracking-tight" priority />
+        {/* The `Lead Agent › Standalone › <conversation>` breadcrumb that used
+            to sit here was removed at the operator's request — it read as a
+            "file location" in the top bar while the sidebar and the
+            conversation header already state the same placement, so it was
+            repeating navigation the shell already offered. Its three props
+            (`botLabel` / `projectLabel` / `threadLabel`) left with it rather
+            than staying as dead props, and `ChatView` no longer computes them
+            for this bar. */}
+      </div>
+
+      {/* Global omni-search bar (Ctrl+K) */}
+      <button
+        type="button"
+        onClick={onOpenSearch}
+        className="flex-1 max-w-lg mx-auto flex items-center justify-between gap-3 px-3.5 py-1.5 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground text-xs transition-all elev-1 group cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary/40"
+        aria-label="Search agents, projects, conversations"
+        title="Search agents, projects, conversations (Ctrl + K)"
+      >
+        <div className="flex items-center gap-2.5 truncate">
+          <Search className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" />
+          <span className="truncate text-[11px] font-normal">Search agents, projects, conversations...</span>
+        </div>
+        <kbd className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border/80 bg-background/80 text-[10px] font-mono text-muted-foreground">
+          <span className="text-[9px]">Ctrl</span>+<span>K</span>
+        </kbd>
+      </button>
+
+      {/* Right controls: Notifications, Settings, User avatar */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Connection status dot */}
+        <div
+          className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px] font-medium bg-muted/40 border border-border/60"
+          title={gatewayOk === false ? "Gateway is offline" : gatewayOk ? "Gateway connected" : "Connecting to Gateway..."}
+        >
+          <span
+            className={`size-2 rounded-full ${
+              gatewayOk === false
+                ? "bg-destructive animate-pulse"
+                : gatewayOk
+                ? "bg-emerald-500"
+                : "bg-amber-400 animate-pulse"
+            }`}
+          />
+          <span className="text-muted-foreground text-[10px]">
+            {gatewayOk === false ? "Offline" : gatewayOk ? "Online" : "Connecting"}
+          </span>
+        </div>
+
+        {/* Update state belongs where every view can see it: it used to mount
+            only in the per-section header, which is not rendered in the chat
+            view at all, so an available update was invisible on the screen a
+            user actually spends their time on. This bar is the one header all
+            views share. */}
+        <UpdateControl />
+
+        {/* Notification delivery belongs where every view can receive it. This
+            component is not just a panel: mounting it is what runs
+            `primeNotificationAudio()` and the 20s poll, so an agent's message
+            raises a toast and a chime only while it is on screen. It used to
+            live in the Messages section header, which does not render in the
+            chat view at all -- so on the screen a user actually spends their
+            time, a message landed, was recorded, and was announced nowhere.
+            That is the same trap `UpdateControl` above already had.
+            It is also the ONLY bell in this bar now: a second, hand-rolled
+            `<Bell>` toggle used to sit beside it carrying nothing but a
+            gateway status card, so two icons both labelled "Notifications"
+            competed for the same meaning. Its gateway card and its roster
+            unread dot are passed in below as `gatewayOk` / `teamUnread` and
+            render inside this one panel instead. */}
+        <NotificationsBell gatewayOk={gatewayOk} teamUnread={unreadCount} />
+
+        {/* Settings button */}
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+          title="Open Settings"
+          aria-label="Open Settings"
+        >
+          <Settings className="size-4" />
+        </button>
+
+        {/* User avatar circle */}
+        <div className="relative" ref={profileRef}>
+          <button
+            type="button"
+            onClick={() => setProfileOpen((v) => !v)}
+            className="size-8 rounded-full bg-primary text-primary-foreground font-bold text-xs flex items-center justify-center elev-1 hover:opacity-90 transition-opacity ring-2 ring-background focus:outline-none"
+            title={userName ? `Operator: ${userName}` : `${ANONYMOUS_LABEL} — no name configured`}
+            aria-label={userName ? `Operator profile: ${userName}` : "Operator profile menu"}
+          >
+            {userInitials || ANONYMOUS_INITIALS}
+          </button>
+
+          {profileOpen && (
+            <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-card elev-3 p-2 text-xs z-50 animate-in fade-in zoom-in-95 dur-fast">
+              {/* Both lines used to be invented: the name was `"MK"`, and the
+                  role read "Operator • Lead Administrator" as a flat string
+                  regardless of whether anything had authorised anything. Alpha
+                  has no role model, so the line now says only what is true — a
+                  local operator — and an absent name falls back to the generic
+                  label with a pointer at the one place it can be set. */}
+              <div className="px-2 py-1.5 border-b border-border/60 mb-1">
+                <p className="font-semibold text-foreground text-xs">{userName || ANONYMOUS_LABEL}</p>
+                <p className="text-[10px] text-muted-foreground truncate">{ANONYMOUS_ROLE}</p>
+                {!userName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onOpenSettings();
+                    }}
+                    className="mt-1 text-[10px] text-primary hover:underline text-left"
+                  >
+                    Set your name in Settings
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
+                  onOpenSettings();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground text-left text-xs transition-colors"
+              >
+                <Settings className="size-3.5" /> Workspace Settings
+              </button>
+              {onOpenView && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    onOpenView("overview");
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground text-left text-xs transition-colors"
+                >
+                  <Compass className="size-3.5" /> Overview atlas
+                </button>
+              )}
+              {onOpenView && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    onOpenView("system");
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground text-left text-xs transition-colors"
+                >
+                  <ExternalLink className="size-3.5" /> System Monitor
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
