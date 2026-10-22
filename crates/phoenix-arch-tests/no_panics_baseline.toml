@@ -41,6 +41,9 @@
 "phoenix-cli/src/watch.rs" = 8
 "phoenix-config/src/lib.rs" = 34
 "phoenix-config/src/profile.rs" = 2
+"phoenix-contracts/src/capabilities.rs" = 2
+"phoenix-contracts/src/console.rs" = 2
+"phoenix-contracts/src/skills.rs" = 1
 "phoenix-core/src/i18n.rs" = 6
 "phoenix-core/src/ids.rs" = 4
 "phoenix-core/src/message.rs" = 2

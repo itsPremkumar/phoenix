@@ -2,14 +2,14 @@
 phoenix-a2a = 644
 phoenix-acp = 1869
 phoenix-agent = 12207
-phoenix-api = 29520
+phoenix-api = 29597
 phoenix-apply-patch = 2170
 phoenix-automations = 2958
 phoenix-checkpoint = 311
 phoenix-cli = 16501
 phoenix-code-mode = 1185
 phoenix-config = 3452
-phoenix-contracts = 452
+phoenix-contracts = 707
 phoenix-core = 3690
 phoenix-environments = 968
 phoenix-evals = 1550
