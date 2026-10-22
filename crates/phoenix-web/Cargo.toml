@@ -1,0 +1,38 @@
+[package]
+name = "phoenix-web"
+description = "Keyless live web: multi-backend search, page extraction, crawling, feeds and archives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+flate2 = "1"
+futures-util.workspace = true
+percent-encoding = "2"
+quick-xml = "0.42"
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dependencies.tokio-tungstenite]
+version = "0.30"
+optional = true
+
+[features]
+default = ["browser"]
+# `browser` drives a locally installed Chrome or Edge over the DevTools protocol so a
+# page that needs JavaScript can still be read. It is a feature so a build that never
+# renders JavaScript does not pay for the websocket stack.
+browser = ["dep:tokio-tungstenite"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

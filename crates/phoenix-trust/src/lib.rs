@@ -6,6 +6,8 @@
 //! * [`origin`] — the per-origin gate matrix, and the fold to `Forbidden`.
 //! * [`lease`] — the approval lease lifecycle, with its single-winner claim.
 //! * [`policy`] — standing approvals, per-capability overrides, auto-approval.
+//! * [`mode`] — the session permission modes, and how a mode folds into a decision.
+//! * [`messaging`] — the cross-session messaging policy.
 //! * [`evidence`] — sealed trusted requests, and the untrusted kind everybody can build.
 //! * [`actor`] — the exact actor binding a resume must match.
 //!
@@ -13,10 +15,16 @@
 //! unknown capability is external and forbidden. An unknown origin entry is forbidden.
 //! An unknown request is untrusted. Every default is the restrictive one, so the cost of
 //! forgetting to configure something is a refusal, not a hole.
+//!
+//! A *mode* is the one exception to that rule, and it earns the exception by never
+//! widening a refusal: a mode may approve what the policy only asked about, but a
+//! denial is a denial in every mode.
 
 pub mod actor;
 pub mod evidence;
 pub mod lease;
+pub mod messaging;
+pub mod mode;
 pub mod origin;
 pub mod policy;
 pub mod trust;
@@ -24,6 +32,14 @@ pub mod trust;
 pub use actor::ActorBinding;
 pub use evidence::{MintAuthority, Presents, TrustedInboundRequest, UntrustedInboundRequest};
 pub use lease::{CapabilityLease, LeaseError, LeaseState, LeaseStore};
+pub use messaging::{
+    effective_inbound, evaluate_delivery, InboundPolicy, MessageDisposition, MessagingPolicy,
+    DEFAULT_DIALOG_EXPIRY_MINUTES,
+};
+pub use mode::{
+    classify_capability, fold_mode, resolve_mode, CapabilityClass, ModeResolution, ModeSource,
+    RejectedMode, SessionMode,
+};
 pub use origin::{GateRequirement, Origin, OriginGateMatrix};
 pub use policy::{
     AutoApproveSetting, CapabilityOverridePolicy, CapabilityPermissionOverride, PermissionMode,

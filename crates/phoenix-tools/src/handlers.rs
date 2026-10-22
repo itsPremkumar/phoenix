@@ -274,6 +274,26 @@ async fn session_search(request: HandlerRequest<'_>) -> ToolOutput {
     registry.execute_session_search(arguments).await
 }
 
+async fn list_agents(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        invocation,
+        ..
+    } = request;
+    crate::sessions::list_agents(registry, arguments, invocation).await
+}
+
+async fn send_message(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        invocation,
+        ..
+    } = request;
+    crate::sessions::send_message(registry, arguments, invocation).await
+}
+
 async fn cronjob_manage(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -299,6 +319,42 @@ async fn web_extract(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     registry.execute_web_extract(arguments).await
+}
+
+async fn web_crawl(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_web_crawl(arguments).await
+}
+
+async fn web_archive(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_web_archive(arguments).await
+}
+
+async fn web_sources(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_web_sources(arguments).await
+}
+
+async fn web_browse(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    registry.execute_web_browse(arguments).await
 }
 
 async fn image_generate(request: HandlerRequest<'_>) -> ToolOutput {
@@ -528,9 +584,15 @@ builtin_handler!(MemoryExperience, ["memory_experience"], memory_experience);
 builtin_handler!(MemoryConsequence, ["memory_consequence"], memory_consequence);
 builtin_handler!(MemoryPreference, ["memory_preference"], memory_preference);
 builtin_handler!(SessionSearch, ["session_search"], session_search);
+builtin_handler!(ListAgents, ["list_agents"], list_agents);
+builtin_handler!(SendMessage, ["send_message"], send_message);
 builtin_handler!(CronjobManage, ["cronjob_manage"], cronjob_manage);
 builtin_handler!(WebSearch, ["web_search"], web_search);
 builtin_handler!(WebExtract, ["web_extract"], web_extract);
+builtin_handler!(WebCrawl, ["web_crawl"], web_crawl);
+builtin_handler!(WebArchive, ["web_archive"], web_archive);
+builtin_handler!(WebSources, ["web_sources"], web_sources);
+builtin_handler!(WebBrowse, ["web_browse"], web_browse);
 builtin_handler!(ImageGenerate, ["image_generate"], image_generate);
 builtin_handler!(VisionAnalyze, [crate::vision::VISION_TOOL], vision_analyze);
 builtin_handler!(TextToSpeech, [crate::audio::TTS_TOOL], text_to_speech);
@@ -634,9 +696,15 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         MemoryConsequence::instance(),
         MemoryPreference::instance(),
         SessionSearch::instance(),
+        ListAgents::instance(),
+        SendMessage::instance(),
         CronjobManage::instance(),
         WebSearch::instance(),
         WebExtract::instance(),
+        WebCrawl::instance(),
+        WebArchive::instance(),
+        WebSources::instance(),
+        WebBrowse::instance(),
         ImageGenerate::instance(),
         VisionAnalyze::instance(),
         TextToSpeech::instance(),

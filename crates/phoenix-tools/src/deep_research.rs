@@ -6,11 +6,13 @@
 //! returns, so a report can be checked later without re-running the research.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use phoenix_research::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
     ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source,
+    SourceContent,
 };
 use serde_json::{json, Value};
 
@@ -20,13 +22,14 @@ use crate::web_search::{self, SearchBackend};
 pub fn deep_research_spec() -> crate::ToolSpec {
     crate::ToolSpec::new(
         "deep_research",
-        "Answer a research question with a staged search: discovery, specific evidence, adversarial contradiction, fact verification and synthesis. Every source carries a deterministic [S1]-style anchor and a status (verified, unsupported, unverified or not_checked), and the gaps in the evidence are reported rather than filled in. The report is written under the thread's output directory.",
+        "Answer a research question with a staged search: discovery, specific evidence, adversarial contradiction, fact verification and synthesis. The pages the search finds are opened and read before any claim is checked against them, and a page that could not be read stays in the report marked as unread rather than being treated as evidence. Every source carries a deterministic [S1]-style anchor and a status (verified, unsupported, unverified or not_checked), and the gaps in the evidence are reported rather than filled in. The report is written under the thread's output directory.",
         json!({
             "type": "object",
             "properties": {
                 "question": {"type": "string", "description": "The research question; at most 2000 bytes"},
                 "thread_id": {"type": "string", "description": "The thread the report belongs to; used for the output path"},
                 "max_sources": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Maximum sources per stage; defaults to 5"},
+                "max_reads": {"type": "integer", "minimum": 0, "maximum": 20, "description": "Maximum pages to open and read; defaults to 8"},
                 "max_gap_follow_ups": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Bounded follow-up stages for knowledge gaps; defaults to 1"}
             },
             "required": ["question"],
@@ -66,8 +69,84 @@ impl Searcher for WebSearcher {
                 excerpt: result.snippet,
                 pass: ResearchPass::Discovery,
                 status: CitationStatus::NotChecked,
+                content: String::new(),
             })
             .collect())
+    }
+}
+
+/// A searcher that runs over the keyless live web.
+///
+/// The live web reaches far more sources than one backend does, and every one of them
+/// is free, so the research pipeline uses it when the operator enabled it.
+pub struct LiveSearcher {
+    web: Arc<phoenix_web::LiveWeb>,
+}
+
+impl LiveSearcher {
+    /// Build a searcher over the live web.
+    pub fn new(web: Arc<phoenix_web::LiveWeb>) -> Self {
+        Self { web }
+    }
+}
+
+#[async_trait]
+impl Searcher for LiveSearcher {
+    async fn search(&self, query: &str, limit: usize) -> Result<Vec<Source>, ResearchError> {
+        let mut options = self.web.options().search.clone();
+        options.limit = limit.clamp(1, 10);
+        let report = self.web.search(query, Some(options)).await;
+        if report.hits.is_empty() && !report.failures.is_empty() {
+            let reasons: Vec<String> = report
+                .failures
+                .iter()
+                .map(|(id, reason)| format!("{}: {}", id.as_str(), reason))
+                .collect();
+            return Err(ResearchError::Search(reasons.join("; ")));
+        }
+        Ok(report
+            .hits
+            .into_iter()
+            .map(|hit| Source {
+                anchor: String::new(),
+                title: hit.title,
+                url: hit.url,
+                excerpt: hit.snippet,
+                pass: ResearchPass::Discovery,
+                status: CitationStatus::NotChecked,
+                content: String::new(),
+            })
+            .collect())
+    }
+}
+
+/// A reader that opens a page with the live web.
+pub struct LiveReader {
+    web: Arc<phoenix_web::LiveWeb>,
+}
+
+impl LiveReader {
+    /// Build a reader over the live web.
+    pub fn new(web: Arc<phoenix_web::LiveWeb>) -> Self {
+        Self { web }
+    }
+}
+
+#[async_trait]
+impl phoenix_research::Reader for LiveReader {
+    async fn read(&self, url: &str) -> Result<SourceContent, ResearchError> {
+        let page = self
+            .web
+            .read(url)
+            .await
+            .map_err(|error| ResearchError::Search(error.to_string()))?;
+        if page.text.trim().is_empty() {
+            return Err(ResearchError::Search("the page had no readable text".into()));
+        }
+        Ok(SourceContent {
+            title: page.title,
+            text: page.text,
+        })
     }
 }
 
@@ -160,6 +239,40 @@ pub async fn run(
     output_root: Option<&Path>,
 ) -> Result<ResearchOutcome, ResearchError> {
     let engine = ResearchEngine::new(searcher, completer, model);
+    run_engine(engine, question, thread_id, limits, output_root).await
+}
+
+/// Run the research pipeline over the live web, and write the artifact.
+///
+/// This is the pipeline that reads the pages it cites. A report whose sources were
+/// never opened is a report about search results, and the difference is the whole
+/// point of a research tool.
+pub async fn run_live(
+    web: Arc<phoenix_web::LiveWeb>,
+    completer: ModelCompleter,
+    model: &str,
+    question: &str,
+    thread_id: Option<&str>,
+    limits: ResearchLimits,
+    output_root: Option<&Path>,
+) -> Result<ResearchOutcome, ResearchError> {
+    let engine = ResearchEngine::with_reader(
+        LiveSearcher::new(Arc::clone(&web)),
+        completer,
+        Box::new(LiveReader::new(web)),
+        model,
+    );
+    run_engine(engine, question, thread_id, limits, output_root).await
+}
+
+/// Run an engine and write the artifact.
+async fn run_engine<S: Searcher>(
+    engine: ResearchEngine<S, ModelCompleter>,
+    question: &str,
+    thread_id: Option<&str>,
+    limits: ResearchLimits,
+    output_root: Option<&Path>,
+) -> Result<ResearchOutcome, ResearchError> {
     let request = ResearchRequest {
         question: question.to_string(),
         limits,

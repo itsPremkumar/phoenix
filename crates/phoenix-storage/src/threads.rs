@@ -2,7 +2,7 @@
 //! scheduled tasks and the agent message plane.
 
 use phoenix_core::{PhoenixError, Result, ThreadId};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use crate::store::Store;
 
@@ -869,6 +869,224 @@ impl Store {
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    // ---- session posture ---------------------------------------------------
+
+    /// The permission mode a session runs under.
+    ///
+    /// A session that has never been configured runs as `default`: every gated call is
+    /// parked for a human. The mode is read as a string because the storage layer does
+    /// not know the mode vocabulary — that belongs to the trust layer, which parses it
+    /// and falls back to the conservative mode when it meets a name it does not know.
+    pub async fn thread_mode(&self, thread_id: &str) -> Result<String> {
+        let pool = self.pool.clone();
+        let thread_id = thread_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                conn.query_row(
+                    "SELECT mode FROM threads WHERE id = ?1",
+                    params![thread_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map(|mode| mode.unwrap_or_else(|| "default".to_string()))
+                .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Set the permission mode a session runs under.
+    pub async fn set_thread_mode(&self, thread_id: &str, mode: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let thread_id = thread_id.to_string();
+        let mode = mode.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let changed = conn
+                    .execute(
+                        "UPDATE threads SET mode = ?2, updated_at = datetime('now') WHERE id = ?1",
+                        params![thread_id, mode],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The name other sessions address this one by.
+    pub async fn thread_session_name(&self, thread_id: &str) -> Result<Option<String>> {
+        let pool = self.pool.clone();
+        let thread_id = thread_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                conn.query_row(
+                    "SELECT session_name FROM threads WHERE id = ?1",
+                    params![thread_id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map(|name| name.flatten())
+                .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Name this session, so another session can address it.
+    ///
+    /// A name must address exactly one session, so a name that is already taken is
+    /// refused. Two sessions under one name would make every message to it ambiguous.
+    pub async fn set_thread_session_name(&self, thread_id: &str, name: &str) -> Result<bool> {
+        let pool = self.pool.clone();
+        let thread_id = thread_id.to_string();
+        let name = name.trim().to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let taken: Option<String> = conn
+                    .query_row(
+                        "SELECT id FROM threads WHERE session_name = ?1 AND id <> ?2",
+                        params![name, thread_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                if taken.is_some() {
+                    return Err(PhoenixError::Invalid(format!(
+                        "the session name `{name}` is already taken"
+                    )));
+                }
+                let changed = conn
+                    .execute(
+                        "UPDATE threads SET session_name = ?2, updated_at = datetime('now')
+                         WHERE id = ?1",
+                        params![thread_id, name],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Fork a session.
+    ///
+    /// The fork is a new session that carries the conversation up to a point. The
+    /// original keeps its own history: a fork is a branch, not a move, so the session it
+    /// came from can still be resumed unchanged.
+    ///
+    /// `at_message_id` cuts the history at one message. `None` copies the whole
+    /// conversation.
+    pub async fn fork_thread(
+        &self,
+        source: &str,
+        new_id: &str,
+        name: Option<&str>,
+        at_message_id: Option<&str>,
+    ) -> Result<bool> {
+        let pool = self.pool.clone();
+        let source = source.to_string();
+        let new_id = new_id.to_string();
+        let name = name.map(str::to_string);
+        let at_message_id = at_message_id.map(str::to_string);
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let origin: Option<(Option<String>, Option<String>, Option<String>, String)> = conn
+                    .query_row(
+                        "SELECT title, workspace, mode, created_at FROM threads WHERE id = ?1",
+                        params![source],
+                        |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                            ))
+                        },
+                    )
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let Some((title, workspace, mode, _created)) = origin else {
+                    return Ok(false);
+                };
+                let fork_title = match &title {
+                    Some(title) => Some(format!("{title} (fork)")),
+                    None => Some("(fork)".to_string()),
+                };
+                conn.execute(
+                    "INSERT INTO threads(id, title, workspace, created_at, updated_at, mode,
+                                         session_name, forked_from, forked_at_message_id)
+                     VALUES (?1, ?2, ?3, datetime('now'), datetime('now'), ?4, ?5, ?6, ?7)",
+                    params![
+                        new_id,
+                        fork_title,
+                        workspace,
+                        mode.unwrap_or_else(|| "default".to_string()),
+                        name,
+                        source,
+                        at_message_id,
+                    ],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                // The history is copied up to the cut, in order, with fresh message ids so
+                // the fork's transcript is its own and not a second view of the original.
+                let messages = {
+                    let mut stmt = conn
+                        .prepare(
+                            "SELECT id, role, parts, tool_calls, tool_call_id, name, created_at, run_id
+                             FROM messages
+                             WHERE thread_id = ?1
+                               AND (?2 IS NULL OR rowid <= (SELECT rowid FROM messages WHERE id = ?2))
+                             ORDER BY rowid ASC",
+                        )
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let rows = stmt
+                        .query_map(params![source, at_message_id], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, Option<String>>(3)?,
+                                row.get::<_, Option<String>>(4)?,
+                                row.get::<_, Option<String>>(5)?,
+                                row.get::<_, String>(6)?,
+                                row.get::<_, Option<String>>(7)?,
+                            ))
+                        })
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    rows.collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+                };
+                for (index, message) in messages.into_iter().enumerate() {
+                    conn.execute(
+                        "INSERT INTO messages(id, thread_id, role, parts, tool_calls, tool_call_id,
+                                              name, created_at, run_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![
+                            format!("{new_id}-m{index}"),
+                            new_id,
+                            message.1,
+                            message.2,
+                            message.3,
+                            message.4,
+                            message.5,
+                            message.6,
+                            message.7,
+                        ],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                }
+                Ok(true)
             })
         })
         .await

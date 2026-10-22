@@ -13,6 +13,7 @@ pub mod cognitive;
 pub mod companies;
 pub mod context_windows;
 pub mod contracts;
+pub mod cross_session;
 pub mod effects;
 pub mod engines;
 pub mod epistemic;
@@ -55,6 +56,7 @@ pub use board::BoardMessage;
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use export::{
     build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
     ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,

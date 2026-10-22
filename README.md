@@ -8,7 +8,7 @@ The Rust workspace contains persistent threads/messages/runs, provider routing, 
 
 The local server drains active HTTP work on Ctrl+C (and Ctrl+Break on Windows; SIGTERM on Unix), with a 30-second shutdown deadline. Runs left in flight by an earlier process are reconciled at startup: each non-terminal run becomes `failed` (or `cancelled` when a stop had been requested) with a `run.recovered` audit event, so `GET /api/runs` never reports ghost work.
 
-The reusable plugin kernel is in [`crates/phoenix-plugins/`](crates/phoenix-plugins/): linked Rust extensions can register typed services and policy-governed tools under explicit grants, deterministic dependencies and reversible lifecycle cleanup. The CLI mounts the linked filesystem-tools plugin from TOML settings, and `GET /api/plugins` reports its startup state. SQLite remains the only durable database for this local setup. Provider and broader application capability conversion, external plugin loading, sandboxed WASM, install/upgrade lifecycle and plugin management UI are future work. See [`docs/PLUGIN_SYSTEM_RESEARCH.md`](docs/PLUGIN_SYSTEM_RESEARCH.md) for research and phased design.
+The reusable plugin kernel is in [`crates/phoenix-plugins/`](crates/phoenix-plugins/): linked Rust extensions can register typed services and policy-governed tools under explicit grants, deterministic dependencies and reversible lifecycle cleanup. The CLI mounts the linked filesystem-tools plugin from TOML settings, and `GET /api/plugins` reports its startup state. **SurrealDB is the primary database** for this local setup; SQLite remains the migration source and the store for the repositories that have not been ported yet. Provider and broader application capability conversion, external plugin loading, sandboxed WASM, install/upgrade lifecycle and plugin management UI are future work. See [`docs/PLUGIN_SYSTEM_RESEARCH.md`](docs/PLUGIN_SYSTEM_RESEARCH.md) for research and phased design.
 
 The HTTP API can be protected with `[server] api_token = "env:PHOENIX_API_TOKEN"` (or a `file:` secret reference). When configured, all `/api/*` routes require `Authorization: Bearer …`; the local web app asks for the token and retains it only for the browser session.
 
@@ -41,6 +41,12 @@ Local workspace memory is available at `GET/POST /api/memory` and `DELETE /api/m
 **The audit stream** is a second, narrower view of what Phoenix did: metadata only, with a stable outcome vocabulary (`started`, `succeeded`, `failed`, `cancelled`, `timed_out`, `blocked`, `unknown`), readable across every run through a cursor. `GET /api/audit` and `phoenix audit list|show` read it. An audit record never holds a prompt, a tool argument or a model reply.
 
 **Credential plans** migrate a credential that is still lying in plaintext. `phoenix secrets plan <provider> --from-env NAME` writes a plan; `phoenix secrets validate|apply` checks it. The contract is strict because a credential migration writes to the machine's secrets: nothing is written before everything validates, a dry run changes nothing, a failed write restores the snapshots, and `--scrub` removes the plaintext from the file it came from.
+
+**Session permission modes** are in [`crates/phoenix-trust/src/mode.rs`](crates/phoenix-trust/src/mode.rs). A mode is the posture a session runs under, and the six names are the ones Claude Code uses: `default`, `acceptEdits`, `plan`, `auto`, `dontAsk` and `bypassPermissions`. A mode is the baseline; the operator's allow, ask and deny rules still decide everything the mode does not cover. Two rules hold everywhere. **A refusal is terminal**: a mode may turn "ask" into "allow", but it may never turn "deny" into "allow", so an operator's deny rule is a denial in every mode. And **a widening mode cannot come from a settings file**: `auto` and `bypassPermissions` are refused there and need an explicit `--permission-mode` flag, because a settings file is a file somebody can drop into a repository — the refusal is reported, not ignored. `plan` makes the session read-only, `acceptEdits` auto-approves file edits while commands still ask, `dontAsk` refuses what it would otherwise have asked about, and `auto` approves up to the configured risk ceiling. The mode is a property of the session, so it survives the process and applies to the next turn. The model may always tighten its own posture through the `switch_mode` tool; a request to widen it is parked for the operator exactly like any other call that needs a decision.
+
+**Cross-session messaging** is in [`crates/phoenix-trust/src/messaging.rs`](crates/phoenix-trust/src/messaging.rs) and [`crates/phoenix-storage/src/cross_session.rs`](crates/phoenix-storage/src/cross_session.rs). Two sessions that both run Phoenix can talk to each other: one discovers the others with `list_agents` and delivers a short note with `send_message`. A session appears in the registry only when it binds its inbox, so the registry lists the sessions that can be reached *now* and a stale one is reaped — a session that is gone but still registered is a session a message would vanish into. Three settings shape the flow: `cross_session_inbound` (`accept`, `ask` or `refuse`), `isolate_peer_machines` (a message that leaves the machine needs an explicit approval) and `dialog_expiry_minutes` (how long a held message waits; five minutes by default). A session running in `bypassPermissions` holds every inbound message for approval, because a session that never asks the operator for anything has no standing to ask the operator for this either. A held message that nobody decides about is dropped rather than delivered late. `phoenix sessions list|messages|mode` reads the plane, `phoenix exec --permission-mode … --session-name …` sets the posture of the session it starts, and `phoenix threads show` prints a session's mode and name.
+
+The whole feature set, the research behind it and the deliberate omissions are recorded in [`docs/CLAUDE_CODE_MODES_PARITY.md`](docs/CLAUDE_CODE_MODES_PARITY.md).
 
 The OpenClaw 2.0 analysis, the gap list and the deliberate omissions are recorded in [`docs/OPENCLAW_2_FEATURE_ANALYSIS.md`](docs/OPENCLAW_2_FEATURE_ANALYSIS.md).
 
@@ -104,6 +110,37 @@ Non-interactive turns run through the same persisted lifecycle without the serve
 
 The listener defaults to loopback. Do not expose Phoenix to an untrusted network because HTTP authentication and owner isolation are not implemented.
 
+## The always-on service
+
+Phoenix can run as a service that stays up. The service is a **supervisor**: a separate process that owns the Phoenix server, starts it, watches it, restarts it when it fails, probes it while it lives, and repairs the state a crash leaves behind. It is a separate process on purpose — a supervisor that lives inside the thing it supervises cannot restart that thing.
+
+```bash
+# Register the service with the operating system so it comes back by itself.
+phoenix service install
+
+# What is it doing?
+phoenix service status
+phoenix service logs
+```
+
+`phoenix service install` writes a systemd unit (Linux), a launchd property list (macOS) or a scheduled task (Windows), and the service starts at boot or at every login. `--system` installs it for the machine rather than for the current user, and `--print-only` prints the registration before it is written.
+
+What it does when things go wrong:
+
+- **The server crashes.** It is restarted after a delay that grows with every failure and is jittered, so two instances that failed together do not fail together again. The delay starts at one second and is capped at one minute.
+- **The server is alive but not answering.** The supervisor probes `GET /api/ready` every fifteen seconds. When three probes in a row fail, the server is stopped and started again. One failed probe is never enough.
+- **The server keeps failing.** The restarts are bounded: `service.max_restarts` inside `service.restart_window_seconds`. The failure that exceeds the bound is a crash loop, and the supervisor **stops and says so** rather than restarting a broken process forever. The journal remembers the loop across a reboot, so the operating system's own restart does not start it over.
+- **The disk is filling up.** The free space on the disk the database lives on is measured, and the service insists on `service.min_free_disk_mb`.
+- **The supervisor is killed.** The next supervisor finds the server it left behind and stops the orphan before it takes the port.
+- **A background worker panics.** The automation scheduler, the memory maintenance pass and the skill curator are wrapped so that a failure restarts the worker instead of leaving the service quietly missing half of what it is for.
+- **A request handler panics.** The API answers `500` rather than dropping the connection, and the process keeps running.
+
+The recovery pass reconciles the runs that were in flight when the previous process stopped, releases the task leases whose worker went away, prunes the expired memories, checkpoints the write-ahead log, rotates the logs and measures the free disk. Every action is recorded with what it did and whether it worked.
+
+`GET /api/live` and `GET /api/ready` answer without a credential, so a load balancer or a container runtime can probe the service without holding a secret. `GET /api/vitals` reports the free disk, the memory and the processor load. `phoenix service health` runs the same probe from the terminal.
+
+The `Dockerfile` and `docker-compose.yml` in the repository root run the supervisor as the container's entry point, with `restart: unless-stopped` as the outer backstop. The full guide is in [`docs/ALWAYS_ON_SERVICE.md`](docs/ALWAYS_ON_SERVICE.md).
+
 ## Build and checks
 
 - Build: `cargo build --workspace`
@@ -132,6 +169,7 @@ What has landed so far:
 - **External plugins.** A plugin that runs as its own process, not as a library in the server's address space. A `dylib` cannot be revoked once it is loaded; a process can be killed, and the tools it exposes go through the same policy as Phoenix's own. The catalog pins each entry by the SHA-256 of its source tree.
 - **The evaluation harnesses.** Not unit tests: experiments that measure properties nobody can see from the outside. The compaction recall harness takes a real transcript, generates questions about the region compaction is about to summarise away, compacts, and asks a fresh model the questions with only the post-compaction context. They run against the live system at `/api/diagnostics/evals`.
 - **A clarification tool.** The agent can ask the user a question and wait for the answer. The run parks the way an approval parks, and the operator's note on the decision *is* the answer.
+- **The keyless live web.** Phoenix reaches the live web without an account, an API key or a paid plan. `crates/phoenix-web` is the whole stack: a chain of 24 free backends behind one search, a page reader that finds a page's main content and falls back to a reader service or a local browser when the page is a shell, a bounded and polite crawler that reads `robots.txt` first, sitemap and feed discovery, the Internet Archive and the Common Crawl for the pages that are gone, and a headless browser driven over the DevTools protocol. `crates/phoenix-web/src/providers.rs` is the catalogue of every source, with the endpoint and the rate limit each one publishes. Enable it with `[tools] web = true`.
 - **A web extractor.** A search that cannot be followed is a list of titles. The page is fetched, its HTML is reduced to readable text, and a URL that points at a private address is refused.
 - **A credential pool and an auxiliary routing chain.** A provider with one key has one point of failure, so the pool steps over the failing ones. Compaction, the approval reviewer and the goal judge are side tasks, not the conversation: they get their own route, and a failure in one cannot fail the turn.
 - **A React browser application.** Seven pages, a chat that streams over SSE instead of polling, and a login surface. It is built with `npm run build` in `apps/web` and served from disk, so a frontend rebuild does not need a server rebuild.
@@ -140,6 +178,23 @@ What has landed so far:
 The surfaces are `phoenix learn`, `phoenix jobs`, `phoenix acp`, `phoenix models providers`, and the HTTP routes `/api/toolsets`, `/api/tools/visible`, `/api/sessions/search`, `/api/learning/graph`, `/api/scheduled-jobs`, `/api/threads/{id}/goals` and `/api/diagnostics/evals`.
 
 The external plugins live in the plugin directory (`$PHOENIX_PLUGIN_DIR`, or `phoenix/plugins` under the Phoenix home). Each is a directory with a `plugin.toml` and a command that speaks the host protocol over stdio.
+
+## The Letta Code layer
+
+Phoenix carries a Rust-native port of the ideas behind [Letta Code](https://github.com/letta-ai/letta-code) (Apache-2.0, Letta Inc.) — the memory-first coding agent from the creators of MemGPT and sleep-time compute. The reference checkout is in `letta-reference/`; the implementation is in [`crates/phoenix-letta/`](crates/phoenix-letta/), and the full write-up is [`docs/LETTA_CODE_LAYER.md`](docs/LETTA_CODE_LAYER.md). Everything it stores lives in **SurrealDB**, Phoenix's primary engine.
+
+What has landed:
+
+- **Memory blocks.** Named, bounded, versioned pieces of the agent's standing context. The agent may rewrite the ones that are not read-only; the operator's read-only blocks refuse the agent's write however the request is phrased. Every accepted write leaves an append-only revision behind, and a stale-version write is refused rather than silently overwriting.
+- **MemFS.** The memory filesystem: blocks projected to Markdown with a `name`/`description` header, a `MEMORY.md` index at the root and one per directory, and the constraints that keep the context finite (depth, per-file characters, total resident characters, read-only paths). The projection round-trips: what the agent edits on disk is what the agent's standing context says.
+- **The memory repository.** A git repository behind the filesystem, so memory has a history and a diff. Nothing is forced: no `--force`, no `--amend`, no reset.
+- **Subagents.** Seven built-in kinds (`fork`, `general-purpose`, `history-analyzer`, `init`, `memory`, `recall`, `reflection`) and file-defined custom ones with a `name`/`description`/`tools`/`model`/`memoryBlocks`/`skills` header. `recall` is read-only; the rest may write. A project subagent overrides a global one, which overrides a built-in.
+- **Custom commands.** Markdown files that become prompts, with `$ARGUMENTS`, `$1`, `` !`command` `` and `@file` substitutions. The shell is a decision the host makes: the expansion asks a runner the host supplies, so a command file can never run a shell the operator did not allow.
+- **Message search.** Full-text, vector and hybrid search over the whole transcript, fused by reciprocal rank fusion *inside* the database with the same constant the memory store uses.
+- **Dreaming.** A background pass that reads the recent conversation and *proposes* memory changes. It never writes; a proposal becomes a memory only when it is applied. The counter counts completed assistant steps, and an interrupted turn is not a step.
+- **Mods.** The harness's extension points, declared rather than coded. Capabilities are granted and never inferred: a mod that declares a panel without holding `ui.panels` is refused rather than quietly trimmed.
+
+The layer is **off by default** (`[letta] enabled = true` turns it on). The surfaces are `phoenix letta` and the HTTP routes under `/api/letta`.
 
 ## Skill library and background learning
 
@@ -177,7 +232,33 @@ is advertised only when the operator enabled it.
   it found instead of filling them in. Every source carries a deterministic `[S1]`-style
   anchor and a status (`verified`, `unsupported`, `unverified`, `not_checked`); a claim whose
   anchor no source carries is reported as unsupported. The report is written under
-  `.phoenix/outputs/<thread>/`. Enable it with `[tools] deep_research = true`.
+  `.phoenix/outputs/<thread>/`. Enable it with `[tools] deep_research = true`. When the live
+  web is on, the pipeline opens each page it cites before it checks a claim against it, and
+  a page it could not open stays in the report marked `not read` rather than being treated
+  as evidence.
+- **`web_search`** searches the live web over a chain of free backends — a community index,
+  the encyclopaedia, the code hosts, the paper archives, the news feeds and the search
+  engines' own machine formats. The chain stops as soon as it has enough results, so the
+  common case costs one round trip. `provider` names one backend, `kind` narrows the search
+  to a kind of source, and `mode` chooses how hard the chain tries. Enable the stack with
+  `[tools] web = true`.
+- **`web_extract`** reads a page and returns its main content. The page is fetched and
+  reduced locally; when it turns out to be a shell that needs JavaScript, a free reader
+  service renders it and a local browser is the last resort. Nothing leaves the machine
+  unless a reader service is used, and the tool says which method it used. `format` picks
+  what comes back: `text` (the default), `markdown`, `tables`, `links`, `jsonld` or
+  `meta`.
+- **`web_crawl`** crawls a site. The site's own `robots.txt` is read first and obeyed, its
+  sitemap is used when it has one, and the crawl stays on the host and inside the page
+  budget. Enable it with `[tools] web_crawl = true`.
+- **`web_archive`** searches the Internet Archive and the Common Crawl for a page that is
+  gone or has changed. Enable it with `[tools] web_archive = true`.
+- **`web_browse`** opens a page in a headless browser on this machine and returns the text
+  it renders, for the pages that build themselves with JavaScript. Enable it with
+  `[tools] web_render = true`.
+- **`web_sources`** lists the free live sources the web tools can reach, with the endpoint
+  of each and the rate limit it publishes. Every entry needs no account, no key and no
+  payment.
 - **`code_index`** answers "where is this defined" without pulling a file into the context
   window: the name, the kind, the signature, the `path:line` and the one-line documentation
   above it. A function body is never returned.
@@ -228,6 +309,10 @@ operator's list, and the endpoint stays closed while no secret is configured.
 - [`docs/RUST_VS_PYTHON_DECISIONS.md`](docs/RUST_VS_PYTHON_DECISIONS.md) — language boundaries.
 - [`docs/LANGUAGE_BOUNDARIES_REPORT.md`](docs/LANGUAGE_BOUNDARIES_REPORT.md) — detailed Rust, Python, TypeScript, PowerShell and data-format analysis.
 - [`docs/STORAGE_ARCHITECTURE_PLAN.md`](docs/STORAGE_ARCHITECTURE_PLAN.md) — database and storage inventory, responsibilities, deployment profiles, and rollout plan.
+- [`docs/TURSO_ADOPTION_PLAN.md`](docs/TURSO_ADOPTION_PLAN.md) — phased, gated plan to evaluate the Turso Rust database (MVCC, async I/O, native vectors) against SQLite, with a contract suite, an isolated benchmark and a reversible cutover.
+- [`docs/TURSO_FEASIBILITY_REPORT.md`](docs/TURSO_FEASIBILITY_REPORT.md) — measured evidence from Turso 0.8.3 run against real Phoenix databases: what works, what does not, and the proven remediations.
+- [`docs/adr/ADR-011-turso-evaluation.md`](docs/adr/ADR-011-turso-evaluation.md) — the proposed decision: Turso is evaluated behind a numeric gate, not adopted.
+- [`docs/adr/ADR-012-surrealdb-primary-database.md`](docs/adr/ADR-012-surrealdb-primary-database.md) — **SurrealDB is Phoenix's primary database**: the decision, the staged port, and the properties the schema had to satisfy.
 - [`docs/ALPHA_BACKEND_ANALYSIS.md`](docs/ALPHA_BACKEND_ANALYSIS.md) — source-grounded backend assessment and build order.
 - [`docs/IMPLEMENTATION_ROADMAP.md`](docs/IMPLEMENTATION_ROADMAP.md) — phased implementation plan.
 - [`docs/PLUGIN_SYSTEM_RESEARCH.md`](docs/PLUGIN_SYSTEM_RESEARCH.md) — Alpha/DeepSeek Harness research, plugin security boundaries, current kernel and follow-on phases.

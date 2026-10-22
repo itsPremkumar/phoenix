@@ -294,6 +294,10 @@ pub fn builtin_toolsets() -> Vec<Toolset> {
             &[
                 "web_search",
                 "web_extract",
+                "web_crawl",
+                "web_archive",
+                "web_sources",
+                "web_browse",
                 "image_generate",
                 "deep_research",
                 "browser_navigate",

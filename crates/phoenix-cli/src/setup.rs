@@ -83,6 +83,17 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
             format!("security.max_auto_risk `{value}` is not a valid risk level")
         })?),
     };
+    // The `auto` mode's ceiling is its own. It is not the base policy's ceiling,
+    // because that one applies in every mode.
+    let auto_mode_max_risk = match config.permissions.auto_max_risk.as_deref() {
+        None => None,
+        Some(value) => Some(phoenix_core::RiskLevel::parse(value.trim()).ok_or_else(|| {
+            format!(
+                "permissions.auto_max_risk `{value}` is not a valid risk level: read_only | \
+                 mutating | destructive | external | privileged"
+            )
+        })?),
+    };
     Ok(phoenix_tools::ToolPolicyConfig {
         roots: config.security.workspace_roots.clone(),
         read_only: config.security.read_only,
@@ -96,6 +107,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         default_timeout_ms: config.tools.default_timeout_ms,
         default_max_output_bytes: config.tools.default_max_output_bytes,
         max_auto_risk,
+        auto_mode_max_risk,
         rules: phoenix_execpolicy::Policy::empty(),
         mcp_servers: config.tools.mcp_servers.clone(),
         hooks: config.tools.hooks.clone(),
@@ -162,6 +174,19 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         disabled_toolsets: config.tools.disabled_toolsets.clone(),
         tool_search: tool_search_config(config)?,
         custom_toolsets: custom_toolsets(config),
+        web: phoenix_tools::web::WebStackConfig {
+            enabled: config.tools.web,
+            search_providers: config.tools.web_providers.clone(),
+            search_mode: config.tools.web_search_mode.clone(),
+            searxng_url: config.tools.web_searxng_url.clone(),
+            user_agent: config.tools.web_user_agent.clone(),
+            crawl_enabled: config.tools.web_crawl,
+            archive_enabled: config.tools.web_archive,
+            render_enabled: config.tools.web_render,
+            crawl_max_pages: config.tools.web_crawl_max_pages,
+        },
+        messaging: config.messaging_policy(),
+        machine_id: config.messaging.machine_id.clone(),
     })
 }
 

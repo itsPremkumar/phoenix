@@ -24,16 +24,17 @@ feature that only exists in a test or a migration is not evidence of a working c
 | 5-pass search pipeline | IMPLEMENTED | `crates/phoenix-research/src/lib.rs` runs discovery, specific evidence, adversarial contradiction, fact verification and synthesis as bounded stages. |
 | Targeted knowledge-gap filling | IMPLEMENTED | `phoenix-research` names the gap kinds (`missing_metric`, `missing_benchmark`, `missing_trade_off`, `unresolved_contradiction`, `unsupported_claim`) and runs at most one bounded follow-up stage. |
 | Adversarial source juxtaposition | PARTIAL | The pipeline runs a dedicated contradiction stage and keeps contradicting sources; it does not yet pair them into explicit supporting/falsifying pairs. |
-| Explicit citation contract | IMPLEMENTED | `Citation` anchors are deterministic (`S1`, `S2`, â€¦) and every source carries `verified`/`unsupported`/`unverified`/`not_checked`; an anchor that no source carries is dropped and the claim is reported as unsupported. |
+| Explicit citation contract | IMPLEMENTED | `Citation` anchors are deterministic (`S1`, `S2`, …) and every source carries `verified`/`unsupported`/`unverified`/`not_checked`; an anchor that no source carries is dropped and the claim is reported as unsupported. |
 | `deep_research` tool | IMPLEMENTED | `crates/phoenix-tools/src/deep_research.rs`; opt-in through `[tools] deep_research`, writes the report under `.phoenix/outputs/<thread>/`. |
-| AgentEye live-source plane | IMPLEMENTED | `crates/phoenix-tools/src/agent_eye.rs` carries the curated multi-provider catalogue over eight domains, each source a named function row; `plan()` turns a query into a bounded fan-out whose every target passes the allowlist, and `fetch_refusal` names why a private, loopback, link-local, metadata or non-web fetch is refused. `POST /api/live-sources/plan` serves the plan. |
+| AgentEye live-source plane | IMPLEMENTED | `crates/phoenix-web` is the plane: 24 keyless backends (a community index, the encyclopaedia, the code hosts, the paper archives, the news feeds, the search engines' machine formats) behind one search chain, a page reader, a bounded crawler, `robots.txt` and sitemap handling, the Internet Archive and the Common Crawl, and a local headless browser. `crates/phoenix-web/src/providers.rs` is the curated catalogue; every entry is free and none needs a key. `crates/phoenix-tools/src/agent_eye.rs` carries the curated multi-provider catalogue over eight domains, each source a named function row; `plan()` turns a query into a bounded fan-out whose every target passes the allowlist, and `fetch_refusal` names why a private, loopback, link-local, metadata or non-web fetch is refused. `POST /api/live-sources/plan` serves the plan. |
+| Research reads the pages it cites | IMPLEMENTED | `phoenix-research` gained a `Reader` trait: the pipeline opens each source before it checks a claim against it, and a source that could not be read stays in the report marked `not read` rather than being treated as evidence. |
 | `deep-research` subagent preset | PARTIAL | The preset exists with its own turn budget and soul text (`crates/phoenix-agent/src/presets.rs`, `GET /api/presets`); the delegation path does not yet run presets to their recorded budget. |
 
 ## 2. Swarm orchestration & multi-agent workforce
 
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
-| Bot roster & SOUL protocol | IMPLEMENTED | `crates/phoenix-storage/src/workforce.rs`, `/api/bots`, `crates/phoenix-orchestrator` â€” bot profiles, isolated prompts, per-bot inboxes. |
+| Bot roster & SOUL protocol | IMPLEMENTED | `crates/phoenix-storage/src/workforce.rs`, `/api/bots`, `crates/phoenix-orchestrator` — bot profiles, isolated prompts, per-bot inboxes. |
 | Transactional bot forge | PARTIAL | Bot creation and lifecycle are transactional; the forge's smoke-test-before-alive step and rollback-on-failure are not. |
 | Work journal & blocker roll-up | PARTIAL | Bots keep an event journal; the "anything waiting on me?" roll-up across the roster is not ported. |
 | Secret-scanned bot templates | IMPLEMENTED | `GET /api/bots/{id}/template` and `POST /api/bots/template/import` move a bot as a `.alphabot.json` template through a scanner at both doors. The scanner names the field and the kind of secret, never the value. |
@@ -68,7 +69,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 |---|---|---|
 | Autonomous one-prompt planner | PARTIAL | `POST /api/goals/{id}/plan/generate` proposes a plan; it is not a general planner for any prompt. |
 | Lifecycle directives | IMPLEMENTED | The turn's intent is evaluated once, at the top of the turn, and the rest of the turn acts on that answer. POST /api/lifecycle/intent shows the evaluation: a turn that asks for a check dispatches a verification, and a turn that merely mentions one does not. The evaluation is recorded on the run as lifecycle.directive so nothing later re-evaluates it and disagrees. |
-| 8-dimension plan mode | IMPLEMENTED | POST /api/quality/plan reads the plan against the eight dimensions â€” clarity, safety, feasibility, reversibility, resource intensity, architectural impact, empirical evidence and mission alignment â€” and names what it saw. A dimension that is missing keeps the plan from being ready. |
+| 8-dimension plan mode | IMPLEMENTED | POST /api/quality/plan reads the plan against the eight dimensions — clarity, safety, feasibility, reversibility, resource intensity, architectural impact, empirical evidence and mission alignment — and names what it saw. A dimension that is missing keeps the plan from being ready. |
 | Mission hierarchy & work-queue DAG | PARTIAL | Goals, tasks and dependency edges exist; the macro hierarchy is not. |
 | Continuous goal engine & integrity gate | PARTIAL | A goal's state and acceptance are persisted; the integrity gate is not. |
 | Run acceptance evidence | PARTIAL | The review queue records an operator verdict and a reason; measured file readback, artifact digests and test results are not attached. |
@@ -76,7 +77,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Boulder checkpointing & safe durable replay | PARTIAL | Runs are recovered at startup and the worktree command isolates work; multi-session snapshots and crash-resume are not. |
 | Effect journal & reconciliation console | IMPLEMENTED | crates/phoenix-storage/src/effects.rs records every call that can change something outside the process before it runs, accounts for it when it returns, and marks it unknown when the process died in between. GET /api/side-effects, GET /api/side-effects/summary and POST /api/side-effects/{id}/reconcile expose the journal, and phoenix effects {list,reconcile} drives it. Only a digest of the arguments is stored. |
 | Mod kernel console | IMPLEMENTED | GET /api/mods reads the ordered policy chain end to end: the chain and the mods that contributed it, the durable hold queue, and the audit ledger. POST /api/mods/preview shows what the chain would decide about a command and the trace of every rule it read, without applying anything. |
-| Multimodal | PARTIAL | `view_image` and image attachments exist; the T1â†’T2â†’T3 capability routing does not. |
+| Multimodal | PARTIAL | `view_image` and image attachments exist; the T1→T2→T3 capability routing does not. |
 | Subagents | PARTIAL | `delegate_to_*`, `spawn_subagent_to_*`, `list_subagents` and `collect_subagent` exist with a depth cap; the durable batch submission (`batch_task`/`batch_status`/`cancel_batch`) does not. |
 | File uploads | PARTIAL | The API accepts uploads into thread-scoped paths; the all-or-nothing staging with `.upload-*.part` and sandbox sync is not. |
 | Thread management | IMPLEMENTED | Branch, fork, resume, review, archive, unarchive, delete and owner isolation. |
@@ -85,7 +86,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Scheduled tasks | PARTIAL | `ThreadScheduledTaskRow` and the cron surface exist; the pre-flight wake gate, incident tracking and auto-pause do not. |
 | Side effects | IMPLEMENTED | See the effect journal above: the pending effects of a recovered run are marked unknown and wait for a human verdict. |
 | System monitor | IMPLEMENTED | `GET /api/system/vitals`, `/capabilities`, `/history`, `/alerts`, `/processes`, `/network/interfaces`. |
-| War rooms | IMPLEMENTED | POST /api/war-rooms opens a staged group deliberation with a quorum policy (ny, majority, supermajority, ll); contributions are recorded in rounds and the room closes when the quorum is met. The tally is read from what was recorded. |
+| War rooms | IMPLEMENTED | POST /api/war-rooms opens a staged group deliberation with a quorum policy (any, majority, supermajority, all); contributions are recorded in rounds and the room closes when the quorum is met. The tally is read from what was recorded. |
 | Teams | PARTIAL | Groups and swarms cover most of it; a team operations surface is not ported. |
 | Companies | IMPLEMENTED | `crates/phoenix-storage/src/companies.rs` and `routes/company.rs` carry companies with slug and charter, departments, a roster over real bot profiles, and figures. Every figure records its `actual`/`budgeted`/`projected`/`quote` basis; an unparsed basis is refused with a 400, and a read that did not name a basis reports that it mixed bases instead of pretending one basis. |
 | Skills workshop | PARTIAL | The skill library, `skill_manage`, proposals and the curator exist; the static scan and the admin approve gate for the workshop are not. |
@@ -97,7 +98,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | GitHub webhooks | IMPLEMENTED | POST /api/webhooks/github verifies the payload with the configured shared secret (HMAC-SHA256, constant-time comparison) before reading it, narrows the event to the configured list, and starts a turn in a new thread. The endpoint is closed while no secret is configured. |
 | MCP tasks | PARTIAL | The MCP client and server exist; the durable lease-based task runtime does not. |
 | Agent messages | IMPLEMENTED | `message_agent`, `agent_inbox`, `acknowledge_agent_message` and the durable inbox. |
-| Assistants compat | PARTIAL | /v1/assistants, /v1/threads, their messages and their runs are served over bots, threads, messages and runs (crates/phoenix-storage/src/assistants.rs, outes/assistants.rs): an assistant is a bot profile, and a run's status is read from the native row at read time, so there is no second clock. Run execution stays with the pipeline's own queue; the compat surface does not force an execution it cannot honestly perform. |
+| Assistants compat | PARTIAL | /v1/assistants, /v1/threads, their messages and their runs are served over bots, threads, messages and runs (crates/phoenix-storage/src/assistants.rs, routes/assistants.rs): an assistant is a bot profile, and a run's status is read from the native row at read time, so there is no second clock. Run execution stays with the pipeline's own queue; the compat surface does not force an execution it cannot honestly perform. |
 | Goal contracts | IMPLEMENTED | POST /api/goals/{id}/contract writes the criteria a goal must meet and how each one is verified; GET /api/goals/{id}/contract reads them back with the integrity check. |
 | Goal integrity | IMPLEMENTED | The integrity check reads the contract and the task results and names the criteria that are backed by evidence, the ones that are not and the tasks that carry no result. Completing a goal reports the check instead of closing quietly. |
 | Group coordination | PARTIAL | The group surface exists; the coordination panel and activity view are not. |
@@ -108,7 +109,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Sentinel repair loop | IMPLEMENTED | When the repair loop is bounded out or the failure is one no automatic fix is known for, the work is handed to a human rather than dropped. GET /api/repair/handoffs is the queue, POST /api/repair/handoffs/{id}/resolve closes one, and every attempt is recorded with the class it was given. |
 | Kibitzer metacognitive supervision | IMPLEMENTED | GET /api/runs/{id}/supervision reads the run's own event stream and names the loops, the thrashing and the drift, with the rule that produced each finding. The supervisor reports; it never stops a run. |
 | Dynamic workflow plane | PARTIAL | The workflow surface (`routes/workflows.rs`) and the task DAG exist; intent perception, typed graph patches and saga compensation do not. |
-| Workflow fork, dry run & templates | PARTIAL | Threads fork; a side-effect-free dry run and the `draft â†’ verified â†’ promoted` template gate do not. |
+| Workflow fork, dry run & templates | PARTIAL | Threads fork; a side-effect-free dry run and the `draft → verified → promoted` template gate do not. |
 | Execution modes | IMPLEMENTED | Seven paradigms are declared and reported by GET /api/ops/execution-modes: interactive, non-interactive, autonomous, workflow, swarm, background and review. |
 | Failure classification | IMPLEMENTED | Nineteen `NodeFailureClass` values, each with the rule that produced it, stored on the run next to the message. `phoenix failures` and `GET /api/failures/taxonomy` publish the taxonomy; a failure that matches no rule is `unknown`. |
 | Company OS | IMPLEMENTED | See Companies. |
@@ -157,7 +158,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Smart command approval gate | IMPLEMENTED | The execpolicy risk heuristic, the approval flow, session grants and auto-review decide every shell call. |
 | Emergency stop (Estop) | IMPLEMENTED | POST /api/estop raises a global pause sentinel and POST /api/estop/{id}/clear releases it. The sentinel is a stored row, not a flag in memory, so it survives the restart it is most likely needed for, and a run checks it before the run is created, so a refused turn leaves no run behind. |
 | Trajectory flight recorder | IMPLEMENTED | Run events, tool lifecycle events and redacted payloads are persisted per run. |
-| Universal artifact lineage | IMPLEMENTED | `crates/phoenix-storage/src/artifacts.rs` â€” SHA-256 digests chained per path, with `/api/artifacts` and `phoenix artifacts`. |
+| Universal artifact lineage | IMPLEMENTED | `crates/phoenix-storage/src/artifacts.rs` — SHA-256 digests chained per path, with `/api/artifacts` and `phoenix artifacts`. |
 | Deterministic token budgeting & cost telemetry | IMPLEMENTED | The budget tracker is checked before every model and tool call; usage and cost are persisted per request and per run. |
 | Deterministic security audit | IMPLEMENTED | `GET /api/security/audit` runs the local offline checks and reports findings with severity and evidence. |
 
@@ -184,7 +185,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Projects tab | PARTIAL | The project surface exists in the API; the browser view does not. |
 | Persistent project instructions | IMPLEMENTED | A project carries instructions that every turn of every attached thread reads. The read is owner-scoped: the project's own instructions are read for every thread and an instruction that names an owner is read only for that owner's threads. The instructions are carried on the request as user-level guidance, so the conversation keeps the user's own words, and they grant no tool and no permission. An instruction that matches a hostile pattern is refused rather than carried. `GET/POST /api/projects/{id}/instructions` and `GET/POST /api/projects/{id}/instruction-threads`. |
 | Bot detail page | PARTIAL | The API reports the bot; the page does not exist. |
-| Free local real-time voice | EXCLUDED | Voice is out of scope for the Phoenix runtime: it needs an audio capture and playback path that the local-first design does not carry. Recorded in `CODEX_PARITY_PROGRAM.md` Â§14.1 as an exclusion for the same reason. |
+| Free local real-time voice | EXCLUDED | Voice is out of scope for the Phoenix runtime: it needs an audio capture and playback path that the local-first design does not carry. Recorded in `CODEX_PARITY_PROGRAM.md` §14.1 as an exclusion for the same reason. |
 | Milo the lion companion | NOT_STARTED | The inline companion is a desktop element that roams and can be petted; Phoenix has no such surface. |
 | Self-healing Windows startup | NOT_STARTED | The sandbox setup command prepares containment; there is no watchdog or tray. |
 | Guarded GitHub source auto-update | NOT_STARTED | Phoenix does not update itself from a published release; the git shadow checkpoints record the tree, they do not advance it. |
@@ -208,7 +209,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Memory extraction health | PARTIAL | `GET /api/memory/health` and `phoenix memory health` report what the store captured and from where, how much of it has faded, whether the full-text index still matches the records, and whether the contradictions have been settled. The report names the problems it finds. A per-source extraction *rate* against an expected volume is not measured. |
 | Coding-task repository memory | PARTIAL | The scope axis isolates a repository or a task from the workspace, and the record store keeps them apart; the automatic capture of a coding task's repository state is not. |
 | L1 secret protection | PARTIAL | Tool payloads and transcripts are redacted before they are persisted, and a preference carries an explicit sensitivity and consent that are enforced on the read path; there is no dedicated secret-pattern pass over memory records. |
-| Prospective reminders | PARTIAL | Prospective memory rows exist with their trigger and due time, and the `prospective` type is in the taxonomy; the "remind me to â€¦" capture and its natural-language due time are not. |
+| Prospective reminders | PARTIAL | Prospective memory rows exist with their trigger and due time, and the `prospective` type is in the taxonomy; the "remind me to …" capture and its natural-language due time are not. |
 | ReasoningBank | PARTIAL | The skill library records use and pins, and a procedure memory now carries measured wins and attempts: `record_procedure_outcome` moves its confidence on the evidence, and the `memory_outcome` tool reports it. |
 | APEX executive control plane | IMPLEMENTED | `crates/phoenix-orchestrator/src/apex.rs` with `/api/apex/*`: one autonomy contract gates the cycle, a decision may be recorded while the plane is `awaiting_approval` (a decision is not its own execution), the emergency stop engages and releases and clears the locks, and the status projection is readable. Cycles run through `POST /api/apex/cycle`. |
 | Durable runtime | PARTIAL | Run recovery at startup and the queue are durable; connectivity as state and the per-effect `UNKNOWN` ledger are not. |
@@ -219,22 +220,22 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Swarm modes | PARTIAL | Four strategies exist; Alpha's ten topologies are not. |
 | Swarm worker types | PARTIAL | The scheduler, the subagent worker and the bot worker exist; the isolated coding worktree worker does not. |
 | Subagent types | PARTIAL | Seven focus roles exist; the named deep-* subagent presets do not. |
-| Memory subsystems | PARTIAL | The cognitive, working, procedural, prospective, affective, reflective and parametric tiers exist, and the shared/agent/workspace/project scopes isolate them; the dreaming, scenario, utility, fabric, fusion and wiki tiers do not. The dreaming pass exists and only links â€” it never removes or rewrites a record. The shared scope also has a consensus report: it groups the records by subject, says which statements several agents made and which they did not, and writes the divergences into the same conflict table the single-agent detector uses. |
+| Memory subsystems | PARTIAL | The cognitive, working, procedural, prospective, affective, reflective and parametric tiers exist, and the shared/agent/workspace/project scopes isolate them; the dreaming, scenario, utility, fabric, fusion and wiki tiers do not. The dreaming pass exists and only links — it never removes or rewrites a record. The shared scope also has a consensus report: it groups the records by subject, says which statements several agents made and which they did not, and writes the divergences into the same conflict table the single-agent detector uses. |
 | Alpha-to-Alpha peer network | PARTIAL | See Peer network. |
 | Free model gateways & fail-closed routing | PARTIAL | See section 3. |
 | System One computer control | PARTIAL | See section 3. |
 
-## 10. HarnessÂ² (recursive harness improvement)
+## 10. Harness² (recursive harness improvement)
 
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
-| Immutable harness bundles | IMPLEMENTED | crates/phoenix-evolution/src/bundles.rs stores bundles content-addressed, with a lineage carried by ase_bundle_id; applying never overwrites an existing bundle, and a bundle's parts are checked against their digests. |
+| Immutable harness bundles | IMPLEMENTED | crates/phoenix-evolution/src/bundles.rs stores bundles content-addressed, with a lineage carried by base_bundle_id; applying never overwrites an existing bundle, and a bundle's parts are checked against their digests. |
 | Two bounded proposals | IMPLEMENTED | `crates/phoenix-orchestrator/src/proposals.rs` carries two scopes, general and task, each proposal bound to a hypothesis and a falsification condition: a proposal that cannot say how it would be proven wrong is not accepted as a proposal. |
 | Isolated probing | PARTIAL | `phoenix worktree` gives a candidate an isolated workspace. |
 | Eight-question contrast | IMPLEMENTED | `crates/phoenix-orchestrator/src/contrast.rs` judges by eight deterministic validators, the `confounded` verdict outranks every other, and a comparison resting on a single run is flagged. The same answers give the same verdict. |
 | Composition with baseline retention | PARTIAL | Promotion keeps the previous version so it can be restored. |
-| Evidence-gated experience library | PARTIAL | The memory subsystem has an experience library: a situation, an action, an outcome and the runs that are the evidence. An experience is gated â€” one successful run is an anecdote, not a rule, and it may only be applied once it has enough supporting evidence. |
-| Promotion ladder | PARTIAL | Candidate â†’ approval â†’ promote â†’ rollback exists; the static-validation, probe, regression, shadow and canary rungs do not. |
+| Evidence-gated experience library | PARTIAL | The memory subsystem has an experience library: a situation, an action, an outcome and the runs that are the evidence. An experience is gated — one successful run is an anecdote, not a rule, and it may only be applied once it has enough supporting evidence. |
+| Promotion ladder | PARTIAL | Candidate → approval → promote → rollback exists; the static-validation, probe, regression, shadow and canary rungs do not. |
 | Atomic activation & one-step rollback | IMPLEMENTED | `phoenix evolution promote`/`rollback` with the previous version retained. |
 | Budget enforcement | IMPLEMENTED | The evolution run is bounded by iterations, time, token and cost. |
 | Production posture | PARTIAL | The subsystem is off until a target is named. |
@@ -299,7 +300,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | L1 secret protection | PARTIAL | See section 9. |
 | Prospective reminders | PARTIAL | See section 9. |
 | ReasoningBank | PARTIAL | See section 9. |
-| Dreaming consolidation | PARTIAL | The consolidation pipeline runs on an interval in the server and promotes strong episodes into facts and reinforced short-term records into long-term ones; the "dreaming" pass that reorganises the memory unattended exists too, and it only links â€” it never removes or rewrites a record. It is not Alpha's offline dream cycle. |
+| Dreaming consolidation | PARTIAL | The consolidation pipeline runs on an interval in the server and promotes strong episodes into facts and reinforced short-term records into long-term ones; the "dreaming" pass that reorganises the memory unattended exists too, and it only links — it never removes or rewrites a record. It is not Alpha's offline dream cycle. |
 | Memory consolidation (lossy) | PARTIAL | Deduplication, expiry and the per-type item cap are lossy consolidations and they run; the pass that deliberately discards is not. |
 | Honest memory consolidation | PARTIAL | Consolidation is proposed before it is applied: `phoenix memory plan` computes what the pass *would* do and changes nothing, and the operator applies or refuses it with `phoenix memory decide`. Every action is re-checked against the live store when it is applied, so a stale plan is applied partially rather than wrongly. A consolidation is not yet proposed for approval *by the system* before it is even planned. |
 
@@ -399,7 +400,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 142 |
+| IMPLEMENTED | 143 |
 | PARTIAL | 133 |
 | NOT_STARTED | 17 |
 | EXCLUDED | 2 |

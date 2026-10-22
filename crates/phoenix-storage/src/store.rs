@@ -237,6 +237,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0052_context_windows.sql"),
     ),
     (
+        "0052_session_modes",
+        include_str!("../../../migrations/0052_session_modes.sql"),
+    ),
+    (
         "0053_project_instructions",
         include_str!("../../../migrations/0053_project_instructions.sql"),
     ),
@@ -2683,6 +2687,78 @@ impl Store {
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok((updated == 1).then_some(expires))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
+    }
+
+    /// Release the tasks whose worker lease has expired.
+    ///
+    /// A lease is a promise that a worker is still working on the task. When the worker
+    /// is gone the promise is void, and the task has to go back into the queue or it
+    /// waits for a worker that is not coming. The claim path performs the same
+    /// transition for the tasks it happens to meet; this one sweeps the whole table, so
+    /// a task is not left waiting when no worker is claiming.
+    pub async fn recover_expired_task_leases(&self) -> Result<usize> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                let now = chrono::Utc::now();
+                let now_text = now.to_rfc3339();
+                let expired = {
+                    let mut statement = tx
+                        .prepare("SELECT id, state, attempts, max_attempts, cancel_requested FROM tasks WHERE state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?1)")
+                        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    let rows = statement
+                        .query_map(params![now_text], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?, row.get::<_, bool>(4)?))
+                        })
+                        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    rows.collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|e| PhoenixError::Storage(e.to_string()))?
+                };
+                let mut released = 0usize;
+                for (raw_id, raw_state, attempts, max_attempts, cancel_requested) in expired {
+                    let task_id: TaskId = raw_id
+                        .parse()
+                        .map_err(|e: phoenix_core::ids::IdParseError| PhoenixError::Storage(e.to_string()))?;
+                    let from = TaskState::parse(&raw_state).ok_or_else(|| {
+                        PhoenixError::Storage(format!("invalid persisted task state: {raw_state}"))
+                    })?;
+                    let next = if cancel_requested {
+                        TaskState::Cancelled
+                    } else if attempts < max_attempts {
+                        TaskState::Retrying
+                    } else {
+                        TaskState::Failed
+                    };
+                    from.transition_to(next)?;
+                    tx.execute(
+                        "UPDATE tasks SET state = ?1, error = CASE WHEN ?4 = 1 THEN 'cancelled by operator after worker lease expired' ELSE 'worker lease expired' END, owner_agent = NULL, lease_expires_at = NULL, updated_at = ?2, ended_at = CASE WHEN ?1 IN ('failed', 'cancelled') THEN ?2 ELSE ended_at END WHERE id = ?3",
+                        params![next.as_str(), now_text, raw_id, i64::from(cancel_requested)],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    append_task_event_in_conn(
+                        &tx,
+                        task_id,
+                        "task.lease_reclaimed",
+                        Some(from),
+                        Some(next),
+                        None,
+                        serde_json::json!({"attempts":attempts,"max_attempts":max_attempts,"cancel_requested":cancel_requested,"reclaimed_by":"recovery"}),
+                        &now.to_rfc3339(),
+                    )?;
+                    if next.is_terminal() {
+                        resolve_task_routes_in_conn(&tx, task_id, None, &now_text)?;
+                    }
+                    released += 1;
+                }
+                tx.commit().map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(released)
             })
         })
         .await

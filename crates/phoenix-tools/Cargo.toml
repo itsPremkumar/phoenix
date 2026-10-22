@@ -22,6 +22,7 @@ phoenix-office.workspace = true
 phoenix-python.workspace = true
 phoenix-security.workspace = true
 phoenix-trust.workspace = true
+phoenix-web.workspace = true
 phoenix-checkpoint.workspace = true
 phoenix-plugins.workspace = true
 phoenix-research.workspace = true

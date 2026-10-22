@@ -46,6 +46,18 @@ pub async fn show(id: &str) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("thread not found"))?;
     println!("thread: {}", thread_row.id);
     println!("title:  {}", thread_row.title.unwrap_or_default());
+    // The posture is part of the session's identity: the mode says what it may do, and
+    // the name says how another session reaches it.
+    let mode = store.thread_mode(&thread_row.id).await.unwrap_or_default();
+    println!(
+        "mode:   {} ({})",
+        mode,
+        phoenix_trust::SessionMode::parse(&mode)
+            .map(|mode| mode.label())
+            .unwrap_or("an unknown posture")
+    );
+    let name = store.thread_session_name(&thread_row.id).await.unwrap_or(None);
+    println!("name:   {}", name.unwrap_or_else(|| "-".to_string()));
     let runs = store.list_runs_for_thread(thread, 100).await?;
     println!("runs:   {}", runs.len());
     for run in runs {

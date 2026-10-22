@@ -57,6 +57,12 @@ pub struct AppState {
     pub(crate) automations: phoenix_automations::AutomationService,
     /// The provider traffic capture, when one is enabled.
     pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+    /// The stateful-agent layer, when it is enabled.
+    ///
+    /// It is optional because it opens its own store and its own memory
+    /// repository. An installation that did not turn it on does not get one, and
+    /// the routes that need it answer "unavailable" rather than pretending.
+    pub(crate) letta: Option<phoenix_letta::LettaService>,
 }
 
 impl AppState {
@@ -200,6 +206,7 @@ pub fn router_with_automations(
         Extras {
             automations: Some(automations),
             capture: None,
+            letta: None,
         },
     )
 }
@@ -211,6 +218,8 @@ pub struct Extras {
     pub automations: Option<phoenix_automations::AutomationService>,
     /// The provider traffic capture, when one is enabled.
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
+    /// The stateful-agent layer, when it is enabled.
+    pub letta: Option<phoenix_letta::LettaService>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -244,10 +253,12 @@ pub fn router_with_extras(
     let auth = AuthService::new(store.clone(), &config)
         .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
-    let app = Router::new()
-        .route("/", get(index))
+    let app = Router::new()        .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
+        .route("/api/live", get(live))
+        .route("/api/ready", get(ready))
+        .route("/api/vitals", get(vitals))
         .route("/api/models", get(models))
         .route("/api/tools", get(list_tools))
         .route("/api/tools/visible", get(list_visible_tools))
@@ -373,6 +384,7 @@ pub fn router_with_extras(
         .merge(routes::audit::router())
         .merge(routes::automations::router())
         .merge(routes::captures::router())
+        .merge(routes::sessions::router())
         .merge(routes::skills::router())
         .merge(routes::recipes::router())
         .merge(routes::threads::router())
@@ -383,6 +395,7 @@ pub fn router_with_extras(
         .merge(routes::evolution::router())
     .merge(routes::evolution_adaptive::router())
         .merge(routes::harness::router())
+        .merge(routes::letta::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
             move |headers: HeaderMap, request, next: Next| {
@@ -405,10 +418,20 @@ pub fn router_with_extras(
             },
         ))
         .layer(cors)
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(handle_panic))
         .with_state(AppState {
             store: store.clone(),
             config: config.clone(),
-            agent: AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone()),
+            agent: {
+                // The stateful-agent layer rides the agent runner, so the agent
+                // sees its own memory blocks and the transcript search tool.
+                let runner =
+                    AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
+                match extras.letta.clone() {
+                    Some(service) => runner.with_letta(service),
+                    None => runner,
+                }
+            },
             tools,
             plugin_statuses,
             memory,
@@ -418,8 +441,31 @@ pub fn router_with_extras(
                 phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
             }),
             capture: extras.capture,
+            letta: extras.letta,
         });
     app
+}
+
+/// Turn a panicking request handler into a failed request.
+///
+/// Without this layer a panic in a handler ends the request and takes the connection
+/// with it: the client sees a dropped socket rather than an answer, and the reason is
+/// in a log nobody is reading. With it, the client gets a `500` and the reason is
+/// still in the log. The process keeps running either way — that is the point of the
+/// supervisor — but a failed request is a much better failure than a dropped one.
+fn handle_panic(panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    let detail = if let Some(message) = panic.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = panic.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "the handler failed".to_string()
+    };
+    tracing::error!(detail = %detail, "a request handler panicked; the service is still running");
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the request handler failed",
+    )
 }
 
 /// Resolve the caller's principal and enforce the configured access policy.
@@ -434,12 +480,15 @@ async fn authenticate(
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
     let is_api = request.uri().path().starts_with("/api/");
     let is_preflight = request.method() == axum::http::Method::OPTIONS;
+    // The liveness and readiness probes answer without a credential, so the supervisor
+    // and a load balancer can ask them without holding a secret.
+    let is_probe = is_unauthenticated_probe_route(request.uri().path());
 
     let cookies = parse_cookies(&headers);
     let principal = match auth.resolve(&headers, &cookies).await {
         Ok(principal) => principal,
         Err(error) => {
-            if !is_api || is_preflight {
+            if !is_api || is_preflight || is_probe {
                 return next.run(request).await;
             }
             let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
@@ -453,7 +502,7 @@ async fn authenticate(
 
     if is_api && !is_preflight {
         // The public authentication endpoints must stay reachable before an account exists.
-        if !is_public_auth_route(request.uri().path()) {
+        if !is_public_auth_route(request.uri().path()) && !is_probe {
             let authenticated = principal.is_authenticated();
             if auth_enabled && !authenticated {
                 let mut response = api_error(StatusCode::UNAUTHORIZED, "authentication required");
@@ -507,6 +556,17 @@ fn is_public_auth_route(path: &str) -> bool {
             | "/api/v1/auth/roles"
             | "/api/v1/auth/logout"
     )
+}
+
+/// The routes that answer without a credential.
+///
+/// A liveness probe and a readiness probe are asked by the thing that keeps the
+/// service alive — the supervisor, a load balancer, a container runtime — and that
+/// thing frequently has no credential to give. Neither route says anything about the
+/// work Phoenix does: one reports that the process is running, the other reports
+/// whether the database answers. Neither names a model, a thread or a secret.
+fn is_unauthenticated_probe_route(path: &str) -> bool {
+    matches!(path, "/api/live" | "/api/ready")
 }
 
 fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
@@ -599,6 +659,69 @@ async fn health(State(state): State<AppState>) -> Response {
         Ok(()) => Json(json!({"status":"ok", "version": phoenix_core::VERSION})).into_response(),
         Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     }
+}
+
+/// The liveness probe.
+///
+/// The route answers as long as the process is running and able to serve a request. It
+/// touches nothing else on purpose: a liveness probe that depends on the database
+/// restarts a healthy process because a disk was busy.
+async fn live() -> Response {
+    Json(json!({"status": "ok"})).into_response()
+}
+
+/// The readiness probe.
+///
+/// The route answers `200` when the process can actually do its job, and `503` when it
+/// cannot. The supervisor reads the difference: a server that is alive but not ready is
+/// a server that is starting up or is broken, and both are worth knowing about.
+async fn ready(State(state): State<AppState>) -> Response {
+    match state.store.health_check().await {
+        Ok(()) => Json(json!({"status": "ready", "version": phoenix_core::VERSION})).into_response(),
+        Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    }
+}
+
+/// The resource vitals.
+///
+/// The route reports what the machine is doing: the free disk, the memory, the
+/// processor load and whether this process is still there. It is the same information
+/// the supervisor watches, made available over HTTP for a deployment that is observed
+/// from outside.
+async fn vitals(State(state): State<AppState>) -> Response {
+    let database = state.config.database.url.clone();
+    let watched = std::path::Path::new(&database)
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let disk = phoenix_vitals::disk_space(&watched);
+    let sampled = tokio::task::spawn_blocking(|| {
+        (
+            phoenix_vitals::memory_usage(),
+            phoenix_vitals::cpu_usage(),
+        )
+    })
+    .await;
+    let (memory, cpu) = match sampled {
+        Ok(sampled) => sampled,
+        Err(error) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the vitals could not be sampled: {error}"),
+            )
+        }
+    };
+    let process = phoenix_vitals::process_exists(std::process::id());
+    Json(json!({
+        "collected_at": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
+        "process_alive": process,
+        "disk": disk,
+        "memory": memory,
+        "cpu": cpu,
+    }))
+    .into_response()
 }
 
 async fn models(State(state): State<AppState>) -> Json<Value> {
@@ -2607,6 +2730,51 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn the_router_is_built_without_a_route_collision() {
+        // A route that answers the same path as another route makes the router panic
+        // when it is built, and the server dies on startup. The panic is loud, but it
+        // is loud at the worst possible moment, so the construction is a test.
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let _app = router(store, config, models, tools);
+    }
+
+    #[tokio::test]
+    async fn the_liveness_and_readiness_probes_answer_without_a_credential() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let mut config = Config::default();
+        config.server.api_token = Some(phoenix_security::Secret::new("phoenix-test-token-123456"));
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        for path in ["/api/live", "/api/ready"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "{path} answers without a credential"
+            );
+        }
+
+        // The vitals report names the machine, so it keeps the credential.
+        let vitals = app
+            .clone()
+            .oneshot(Request::get("/api/vitals").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(vitals.status(), StatusCode::UNAUTHORIZED);
+    }
 
     #[tokio::test]
     async fn configured_bearer_token_protects_api_and_rejects_invalid_credentials() {

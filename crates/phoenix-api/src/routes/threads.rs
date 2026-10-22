@@ -127,6 +127,9 @@ pub fn router() -> Router<AppState> {
             "/api/threads/{thread_id}/uploads/{filename}",
             delete(delete_upload),
         )
+        .route("/api/threads/{thread_id}/mode", get(get_mode).put(set_mode))
+        .route("/api/threads/{thread_id}/name", get(get_name).put(set_name))
+        .route("/api/threads/{thread_id}/fork", post(fork_thread))
 }
 
 /// Body of `POST /api/threads/search`.
@@ -1338,6 +1341,157 @@ async fn delete_upload(
     {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "upload not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+/// Read the permission mode a session runs under.
+async fn get_mode(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let raw = state
+        .store
+        .thread_mode(&id.to_string())
+        .await
+        .unwrap_or_else(|_| "default".to_string());
+    let mode = phoenix_trust::SessionMode::parse(&raw)
+        .unwrap_or(phoenix_trust::SessionMode::Default);
+    Json(json!({
+        "thread_id": id.to_string(),
+        "mode": mode.as_str(),
+        "label": mode.label(),
+    }))
+    .into_response()
+}
+
+/// Set the permission mode a session runs under.
+///
+/// The mode is set by the operator, so it may be any mode — including the ones a
+/// settings file may not name.
+async fn set_mode(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let Some(requested) = body.get("mode").and_then(Value::as_str) else {
+        return api_error(StatusCode::BAD_REQUEST, "`mode` is required");
+    };
+    let Some(mode) = phoenix_trust::SessionMode::parse(requested) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "`{requested}` is not a permission mode; use one of: {}",
+                phoenix_trust::SessionMode::all()
+                    .iter()
+                    .map(|mode| mode.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    };
+    match state
+        .store
+        .set_thread_mode(&id.to_string(), mode.as_str())
+        .await
+    {
+        Ok(true) => Json(json!({
+            "thread_id": id.to_string(),
+            "mode": mode.as_str(),
+            "label": mode.label(),
+        }))
+        .into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+/// Read the name other sessions address this one by.
+async fn get_name(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let name = state
+        .store
+        .thread_session_name(&id.to_string())
+        .await
+        .unwrap_or(None);
+    Json(json!({"thread_id": id.to_string(), "name": name})).into_response()
+}
+
+/// Name this session, so another session can address it.
+async fn set_name(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let Some(name) = body.get("name").and_then(Value::as_str) else {
+        return api_error(StatusCode::BAD_REQUEST, "`name` is required");
+    };
+    if name.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the session name must not be empty");
+    }
+    match state
+        .store
+        .set_thread_session_name(&id.to_string(), name)
+        .await
+    {
+        Ok(true) => Json(json!({"thread_id": id.to_string(), "name": name.trim()})).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => {
+            let message = error.to_string();
+            if message.contains("already taken") {
+                api_error(StatusCode::CONFLICT, &message)
+            } else {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &message)
+            }
+        }
+    }
+}
+
+/// Fork a session.
+///
+/// The fork is a new session that carries the conversation up to a point. The original
+/// keeps its own history, so the session it came from can still be resumed unchanged.
+async fn fork_thread(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let id = match ThreadId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let new_id = ThreadId::new();
+    let name = body.get("name").and_then(Value::as_str);
+    let at_message_id = body.get("at_message_id").and_then(Value::as_str);
+    match state
+        .store
+        .fork_thread(
+            &id.to_string(),
+            &new_id.to_string(),
+            name,
+            at_message_id,
+        )
+        .await
+    {
+        Ok(true) => Json(json!({
+            "thread_id": new_id.to_string(),
+            "forked_from": id.to_string(),
+            "name": name,
+        }))
+        .into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }

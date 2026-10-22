@@ -159,6 +159,7 @@ async fn dispatch(
             store
                 .create_thread(thread_id, Some(&title), current_workspace().as_deref())
                 .await?;
+            apply_configured_posture(config, &store, thread_id).await?;
             execute_turn(args, config, store, thread_id, prompt, output_schema, audit).await
         }
         Some(ExecSubcommand::Resume(resume)) => {
@@ -285,7 +286,56 @@ fn security_overrides(args: &ExecArgs) -> Vec<String> {
     if args.bypass_approvals_and_sandbox {
         overrides.push("dangerously-bypass-approvals-and-sandbox".to_string());
     }
+    if let Some(mode) = args.permission_mode {
+        overrides.push(format!("permission-mode={}", mode.as_str()));
+    }
     overrides
+}
+
+/// Apply the session posture a run asked for.
+///
+/// The mode is written to the session rather than held in the process, so it survives
+/// the turn and applies to the next one too. A resumed session keeps the posture it
+/// already had; a flag overrides it.
+async fn apply_session_posture(
+    args: &ExecArgs,
+    store: &Store,
+    thread_id: ThreadId,
+) -> Result<()> {
+    if let Some(mode) = args.permission_mode {
+        store
+            .set_thread_mode(&thread_id.to_string(), mode.as_str())
+            .await?;
+    }
+    if let Some(name) = args.session_name.as_deref() {
+        store
+            .set_thread_session_name(&thread_id.to_string(), name)
+            .await
+            .map_err(|error| anyhow::anyhow!("the session name was refused: {error}"))?;
+    }
+    Ok(())
+}
+
+/// Apply the posture a *new* session starts with.
+///
+/// A configuration file that names a mode the session may not start in is reported
+/// rather than ignored: an operator who wrote `bypassPermissions` in a settings file
+/// and got `default` would have no way to tell.
+async fn apply_configured_posture(config: &Config, store: &Store, thread_id: ThreadId) -> Result<()> {
+    if let Some(requested) = config.permissions_default_mode_request() {
+        if let Some(mode) = config.permissions_default_mode() {
+            store
+                .set_thread_mode(&thread_id.to_string(), mode.as_str())
+                .await?;
+        } else {
+            eprintln!(
+                "warning: `permissions.default_mode = \"{}\"` is ignored; that mode widens what \
+                 the operator's rules allow, so it needs an explicit --permission-mode flag",
+                requested.as_str()
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
@@ -640,6 +690,9 @@ async fn execute_turn(
     audit: Vec<String>,
 ) -> Result<i32> {
     let usage_sink = Arc::new(StoreUsageSink::new(store.clone()));
+    // The posture the run asked for is written to the session before the turn starts,
+    // so the very first decision of the turn is made under it.
+    apply_session_posture(args, &store, thread_id).await?;
     // The provider capture is opt-in and always redacted.
     let capture = phoenix_models::build_capture(config);
     let models = match capture.as_ref() {
@@ -660,6 +713,15 @@ async fn execute_turn(
     let reviewer = setup::guardian_approval_reviewer(config, &models);
     let mut agent = AgentRunner::new(store.clone(), config.clone(), models, tools)
         .with_auto_review(args.approve_for_me);
+    // The stateful-agent layer is opt-in; a turn without it has no memory blocks
+    // and no transcript search.
+    match phoenix_letta::service_from_config(config).await {
+        Ok(Some(service)) => agent = agent.with_letta(service),
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "the stateful-agent layer could not be opened; it stays unavailable");
+        }
+    }
     if let Some(reviewer) = reviewer {
         agent = agent.with_approval_reviewer(reviewer);
     }

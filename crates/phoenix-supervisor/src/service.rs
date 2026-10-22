@@ -1,0 +1,397 @@
+//! Registering the service with the operating system.
+//!
+//! An always-on service has to come back by itself. The mechanism differs per
+//! platform, and the differences are not cosmetic: a systemd unit is not a launchd
+//! property list, and neither of them is a Windows scheduled task. What they have in
+//! common is the contract, and this module keeps the contract in one place:
+//!
+//! * the service starts the supervisor, not the server;
+//! * the supervisor is restarted when it fails, by the operating system;
+//! * the supervisor is told to stop cleanly, so it can stop the server cleanly too;
+//! * the registration is removed as cleanly as it was created.
+//!
+//! Nothing here is executed automatically. The rendered unit is a file an operator can
+//! read before it is installed, and the installer reports exactly what it did.
+
+use std::path::{Path, PathBuf};
+
+use phoenix_config::{RestartPolicy, ServiceScope};
+
+/// The operating system the service is registered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceManager {
+    /// A systemd user unit.
+    SystemdUser,
+    /// A systemd system unit.
+    SystemdSystem,
+    /// A launchd property list.
+    Launchd,
+    /// A Windows scheduled task.
+    WindowsTaskScheduler,
+    /// A container, restarted by the container runtime.
+    Container,
+    /// No registration: the operator runs the supervisor themselves.
+    Manual,
+}
+
+impl ServiceManager {
+    /// The stable label used in reports.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ServiceManager::SystemdUser => "systemd-user",
+            ServiceManager::SystemdSystem => "systemd-system",
+            ServiceManager::Launchd => "launchd",
+            ServiceManager::WindowsTaskScheduler => "windows-task-scheduler",
+            ServiceManager::Container => "container",
+            ServiceManager::Manual => "manual",
+        }
+    }
+
+    /// The manager this platform uses for a scope.
+    pub fn detect(scope: ServiceScope) -> Self {
+        if cfg!(target_os = "windows") {
+            return ServiceManager::WindowsTaskScheduler;
+        }
+        if cfg!(target_os = "macos") {
+            return ServiceManager::Launchd;
+        }
+        match scope {
+            ServiceScope::System => ServiceManager::SystemdSystem,
+            ServiceScope::User => ServiceManager::SystemdUser,
+        }
+    }
+}
+
+/// What the registration is made of.
+#[derive(Debug, Clone)]
+pub struct ServiceSpec {
+    /// The program the supervisor is started with.
+    pub program: PathBuf,
+    /// The arguments the supervisor is started with.
+    pub args: Vec<String>,
+    /// The working directory.
+    pub working_dir: Option<PathBuf>,
+    /// The environment the supervisor is given.
+    pub environment: Vec<(String, String)>,
+    /// The restart policy the registration should ask for.
+    pub restart_policy: RestartPolicy,
+    /// How long the operating system waits before it restarts the supervisor, in seconds.
+    pub restart_seconds: u64,
+    /// The user the service runs as, for a machine-wide registration.
+    pub user: Option<String>,
+    /// The name of the registration.
+    pub label: String,
+    /// The log directory, for the platforms that can be told where to write.
+    pub log_dir: Option<PathBuf>,
+}
+
+/// A rendered registration.
+#[derive(Debug, Clone)]
+pub struct Registration {
+    /// The manager the registration belongs to.
+    pub manager: ServiceManager,
+    /// Where the registration is written.
+    pub path: PathBuf,
+    /// The contents of the registration.
+    pub contents: String,
+    /// The command that starts the service, when the manager has one.
+    ///
+    /// The command is carried rather than parsed out of the contents: a command line
+    /// that is rebuilt by reading a text file is a command line that breaks when the
+    /// text is reworded.
+    pub command: Option<String>,
+    /// What the operator has to do to make it take effect.
+    pub activation: String,
+    /// What the operator has to do to remove it.
+    pub removal: String,
+}
+
+/// Render the registration for a manager.
+pub fn render(manager: ServiceManager, spec: &ServiceSpec) -> Registration {
+    match manager {
+        ServiceManager::SystemdUser => render_systemd(spec, false),
+        ServiceManager::SystemdSystem => render_systemd(spec, true),
+        ServiceManager::Launchd => render_launchd(spec),
+        ServiceManager::WindowsTaskScheduler => render_task_scheduler(spec),
+        ServiceManager::Container => render_container(spec),
+        ServiceManager::Manual => Registration {
+            manager,
+            path: PathBuf::new(),
+            contents: String::new(),
+            command: None,
+            activation: "run `phoenix service run` yourself".to_string(),
+            removal: "stop the supervisor with a Ctrl+C or `phoenix service stop`".to_string(),
+        },
+    }
+}
+
+/// Render a systemd unit.
+fn render_systemd(spec: &ServiceSpec, machine_wide: bool) -> Registration {
+    let mut unit = String::new();
+    unit.push_str("[Unit]\n");
+    unit.push_str("Description=Phoenix always-on agent runtime\n");
+    unit.push_str("Documentation=https://github.com/itsPremkumar/phoenix\n");
+    unit.push_str("After=network-online.target\n");
+    unit.push_str("Wants=network-online.target\n");
+    unit.push_str("\n[Service]\n");
+    unit.push_str("Type=simple\n");
+    unit.push_str(&format!("ExecStart={}\n", command_line(spec)));
+    if let Some(directory) = &spec.working_dir {
+        unit.push_str(&format!("WorkingDirectory={}\n", directory.display()));
+    }
+    for (key, value) in &spec.environment {
+        unit.push_str(&format!("Environment=\"{}={}\"\n", key, value));
+    }
+    if let Some(user) = &spec.user {
+        if machine_wide {
+            unit.push_str(&format!("User={user}\n"));
+            unit.push_str(&format!("Group={user}\n"));
+        }
+    }
+    unit.push_str(&format!(
+        "Restart={}\n",
+        match spec.restart_policy {
+            RestartPolicy::Never => "no",
+            RestartPolicy::OnFailure => "on-failure",
+            RestartPolicy::Always => "always",
+        }
+    ));
+    unit.push_str(&format!("RestartSec={}\n", spec.restart_seconds.max(1)));
+    // A supervisor that is asked to stop has to be given time to stop the server it
+    // owns, so the stop timeout is longer than the supervisor's own grace period.
+    unit.push_str("TimeoutStopSec=60\n");
+    unit.push_str("KillSignal=SIGTERM\n");
+    unit.push_str("\n[Install]\n");
+    unit.push_str(if machine_wide {
+        "WantedBy=multi-user.target\n"
+    } else {
+        "WantedBy=default.target\n"
+    });
+    let (path, activation, removal) = if machine_wide {
+        (
+            PathBuf::from("/etc/systemd/system/phoenix.service"),
+            "run `systemctl daemon-reload && systemctl enable --now phoenix`".to_string(),
+            "run `systemctl disable --now phoenix` and delete the unit file".to_string(),
+        )
+    } else {
+        (
+            systemd_user_dir().join("phoenix.service"),
+            "run `systemctl --user daemon-reload && systemctl --user enable --now phoenix`"
+                .to_string(),
+            "run `systemctl --user disable --now phoenix` and delete the unit file".to_string(),
+        )
+    };
+    Registration {
+        manager: if machine_wide {
+            ServiceManager::SystemdSystem
+        } else {
+            ServiceManager::SystemdUser
+        },
+        path,
+        contents: unit,
+        command: None,
+        activation,
+        removal,
+    }
+}
+
+/// Render a launchd property list.
+fn render_launchd(spec: &ServiceSpec) -> Registration {
+    let mut plist = String::new();
+    plist.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    plist.push_str(
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+    );
+    plist.push_str("<plist version=\"1.0\">\n<dict>\n");
+    plist.push_str(&format!("  <key>Label</key>\n  <string>{}</string>\n", spec.label));
+    plist.push_str("  <key>ProgramArguments</key>\n  <array>\n");
+    plist.push_str(&format!("    <string>{}</string>\n", xml_escape(&spec.program.display().to_string())));
+    for argument in &spec.args {
+        plist.push_str(&format!("    <string>{}</string>\n", xml_escape(argument)));
+    }
+    plist.push_str("  </array>\n");
+    plist.push_str("  <key>RunAtLoad</key>\n  <true/>\n");
+    plist.push_str("  <key>KeepAlive</key>\n  <true/>\n");
+    if let Some(directory) = &spec.working_dir {
+        plist.push_str(&format!(
+            "  <key>WorkingDirectory</key>\n  <string>{}</string>\n",
+            xml_escape(&directory.display().to_string())
+        ));
+    }
+    if !spec.environment.is_empty() {
+        plist.push_str("  <key>EnvironmentVariables</key>\n  <dict>\n");
+        for (key, value) in &spec.environment {
+            plist.push_str(&format!(
+                "    <key>{}</key>\n    <string>{}</string>\n",
+                xml_escape(key),
+                xml_escape(value)
+            ));
+        }
+        plist.push_str("  </dict>\n");
+    }
+    if let Some(log_dir) = &spec.log_dir {
+        plist.push_str(&format!(
+            "  <key>StandardOutPath</key>\n  <string>{}</string>\n",
+            xml_escape(&log_dir.join("supervisor.log").display().to_string())
+        ));
+        plist.push_str(&format!(
+            "  <key>StandardErrorPath</key>\n  <string>{}</string>\n",
+            xml_escape(&log_dir.join("supervisor.err.log").display().to_string())
+        ));
+    }
+    plist.push_str("</dict>\n</plist>\n");
+    let path = launchd_dir().join(format!("{}.plist", spec.label));
+    Registration {
+        manager: ServiceManager::Launchd,
+        path,
+        contents: plist,
+        command: None,
+        activation: "run `launchctl load -w <the property list>`".to_string(),
+        removal: "run `launchctl unload -w <the property list>` and delete it".to_string(),
+    }
+}
+
+/// Render the Windows scheduled task command.
+fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
+    let program = spec.program.display().to_string();
+    let arguments = if spec.args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", spec.args.join(" "))
+    };
+    let task_command = format!("\"{program}\"{arguments}");
+    let mut contents = String::new();
+    contents.push_str(&format!(
+        "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONLOGON /RL LIMITED /F\n",
+        spec.label, task_command
+    ));
+    contents.push_str("\n");
+    contents.push_str("The scheduled task starts the supervisor at every logon.\n");
+    contents.push_str("To start it now:\n");
+    contents.push_str(&format!(
+        "schtasks /Run /TN \"{}\"\n",
+        spec.label
+    ));
+    contents.push_str("\nTo remove it:\n");
+    contents.push_str(&format!(
+        "schtasks /Delete /TN \"{}\" /F\n",
+        spec.label
+    ));
+    Registration {
+        manager: ServiceManager::WindowsTaskScheduler,
+        path: PathBuf::new(),
+        contents,
+        command: Some(task_command),
+        activation: "run the `schtasks` command above from an elevated prompt".to_string(),
+        removal: "run `schtasks /Delete /TN \"<the task name>\" /F`".to_string(),
+    }
+}
+
+/// Render the container registration.
+fn render_container(spec: &ServiceSpec) -> Registration {
+    let mut contents = String::new();
+    contents.push_str("services:\n");
+    contents.push_str("  phoenix:\n");
+    contents.push_str("    image: phoenix:latest\n");
+    contents.push_str("    restart: unless-stopped\n");
+    contents.push_str("    command: [\"service\", \"run\"]\n");
+    contents.push_str("    environment:\n");
+    for (key, value) in &spec.environment {
+        contents.push_str(&format!("      - {key}={value}\n"));
+    }
+    if let Some(directory) = &spec.working_dir {
+        contents.push_str(&format!("    working_dir: {}\n", directory.display()));
+    }
+    contents.push_str("    healthcheck:\n");
+    contents.push_str("      test: [\"CMD\", \"phoenix\", \"service\", \"health\"]\n");
+    contents.push_str("      interval: 30s\n");
+    contents.push_str("      timeout: 5s\n");
+    contents.push_str("      retries: 3\n");
+    contents.push_str("    stop_grace_period: 60s\n");
+    Registration {
+        manager: ServiceManager::Container,
+        path: PathBuf::new(),
+        contents,
+        command: None,
+        activation: "run `docker compose up -d`".to_string(),
+        removal: "run `docker compose down`".to_string(),
+    }
+}
+
+/// The command line a unit runs.
+fn command_line(spec: &ServiceSpec) -> String {
+    let program = spec.program.display().to_string();
+    if spec.args.is_empty() {
+        program
+    } else {
+        format!("{} {}", program, spec.args.join(" "))
+    }
+}
+
+/// Escape the characters that are not allowed in an XML text node.
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// The systemd user configuration directory.
+pub fn systemd_user_dir() -> PathBuf {
+    if let Ok(config) = std::env::var("XDG_CONFIG_HOME") {
+        if !config.trim().is_empty() {
+            return PathBuf::from(config).join("systemd").join("user");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home)
+            .join(".config")
+            .join("systemd")
+            .join("user");
+    }
+    PathBuf::from(".config/systemd/user")
+}
+
+/// The launchd agent directory.
+pub fn launchd_dir() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join("Library").join("LaunchAgents");
+    }
+    PathBuf::from("Library/LaunchAgents")
+}
+
+/// The Windows startup folder, for a per-user registration.
+pub fn windows_startup_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("Startup");
+    }
+    PathBuf::from("Startup")
+}
+
+/// Write a registration to disk.
+pub fn write_registration(registration: &Registration) -> std::io::Result<()> {
+    if registration.path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    if let Some(parent) = registration.path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&registration.path, &registration.contents)
+}
+
+/// Remove a registration from disk.
+pub fn remove_registration(path: &Path) -> std::io::Result<bool> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    std::fs::remove_file(path)?;
+    Ok(true)
+}

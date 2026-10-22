@@ -84,8 +84,22 @@ pub struct Config {
     pub agent: AgentConfig,
     #[serde(default)]
     pub memory: MemoryConfig,
+    /// The settings for the stateful-agent layer: memory blocks, the memory
+    /// filesystem, subagents, custom commands, message search, dreaming and mods.
+    ///
+    /// The layer is off unless it is turned on, because it opens its own store and
+    /// its own repository, and an installation that did not ask for those should
+    /// not get them.
+    #[serde(default)]
+    pub letta: LettaConfig,
     #[serde(default)]
     pub security: SecurityConfig,
+    /// The permission posture sessions run under.
+    #[serde(default)]
+    pub permissions: PermissionsConfig,
+    /// The cross-session messaging settings.
+    #[serde(default)]
+    pub messaging: MessagingConfig,
     #[serde(default)]
     pub observability: ObservabilityConfig,
     #[serde(default)]
@@ -116,6 +130,9 @@ pub struct Config {
     /// Settings for the automation scheduler.
     #[serde(default)]
     pub automations: AutomationsSettings,
+    /// Settings for the always-on service: the supervisor that keeps the server alive.
+    #[serde(default)]
+    pub service: ServiceConfig,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
@@ -336,6 +353,391 @@ impl Default for AutomationsSettings {
             enabled: true,
             tick_seconds: default_automations_tick_seconds(),
         }
+    }
+}
+
+/// What the supervisor does when the process it watches dies.
+///
+/// The distinction between the policies is the difference between a service that comes
+/// back and a service that stays down. `Never` is for an operator who wants to decide
+/// every restart by hand. `OnFailure` is for a process that exits cleanly when it has
+/// nothing to do. `Always` is for an agent that must answer at any hour.
+///
+/// The configuration spells them `never`, `on_failure` and `always`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestartPolicy {
+    /// Never restart. The service stays down until an operator starts it again.
+    Never,
+    /// Restart only after a failure. A clean exit is treated as a deliberate stop.
+    OnFailure,
+    /// Always restart, including after a clean exit.
+    Always,
+}
+
+impl RestartPolicy {
+    /// The stable label used in reports and in the generated service unit.
+    pub fn as_str(&self) -> &'static str {        match self {
+            RestartPolicy::Never => "never",
+            RestartPolicy::OnFailure => "on-failure",
+            RestartPolicy::Always => "always",
+        }
+    }
+
+    /// Parse the label.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "never" | "no" | "off" => Some(RestartPolicy::Never),
+            "on-failure" | "on_failure" | "onfailure" | "failure" => Some(RestartPolicy::OnFailure),
+            "always" | "yes" | "on" => Some(RestartPolicy::Always),
+            _ => None,
+        }
+    }
+}
+
+impl Default for RestartPolicy {
+    /// The always-on default: an agent that must answer at any hour comes back.
+    fn default() -> Self {
+        RestartPolicy::Always
+    }
+}
+
+/// Where the service is registered with the operating system.
+///
+/// A per-user registration starts when the operator logs in and needs no privileges. A
+/// machine-wide registration starts when the machine boots and needs an administrator to
+/// install it, but it is the only kind that survives a reboot nobody is around for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceScope {
+    /// A per-user registration.
+    User,
+    /// A machine-wide registration.
+    System,
+}
+
+impl ServiceScope {
+    /// The stable label used in reports and in the generated service unit.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ServiceScope::User => "user",
+            ServiceScope::System => "system",
+        }
+    }
+
+    /// Parse the label.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "user" | "per-user" | "login" => Some(ServiceScope::User),
+            "system" | "machine" | "system-wide" => Some(ServiceScope::System),
+            _ => None,
+        }
+    }
+}
+
+impl Default for ServiceScope {
+    /// The default is the scope that needs no privileges to install.
+    fn default() -> Self {
+        ServiceScope::User
+    }
+}
+
+/// Settings for the always-on service.
+///
+/// The service is a supervisor: it owns the Phoenix server process, restarts it when it
+/// dies, probes it while it lives, and repairs the state it leaves behind. Every bound
+/// here is a bound on how long the service may keep trying, because a service that
+/// retries forever without telling anybody is not self-healing, it is a loop that
+/// outlives the operator's attention.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceConfig {
+    /// Whether the always-on supervisor is enabled.
+    ///
+    /// The supervisor is opt-in: it runs a second process, and a second process is a
+    /// second thing to understand. `phoenix service install` turns it on.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Whether the registration starts the service by itself.
+    ///
+    /// This is the auto-start switch. It is on by default because a service that has to
+    /// be started by hand after a reboot is not an always-on service.
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    /// Where the service is registered.
+    #[serde(default)]
+    pub scope: ServiceScope,
+    /// What the supervisor does when the process it watches dies.
+    #[serde(default)]
+    pub restart_policy: RestartPolicy,
+    /// How many restarts are allowed inside the restart window.
+    ///
+    /// Reaching the bound is a crash loop, and a crash loop is reported rather than
+    /// retried: the condition is surfaced to the operator instead of being hidden
+    /// behind an endless restart.
+    #[serde(default = "default_service_max_restarts")]
+    pub max_restarts: u32,
+    /// The window the restarts are counted in, in seconds.
+    #[serde(default = "default_service_restart_window_seconds")]
+    pub restart_window_seconds: u64,
+    /// The first restart delay, in milliseconds.
+    #[serde(default = "default_service_backoff_base_ms")]
+    pub backoff_base_ms: u64,
+    /// The longest restart delay, in milliseconds.
+    #[serde(default = "default_service_backoff_max_ms")]
+    pub backoff_max_ms: u64,
+    /// How much the delay grows after each failure.
+    #[serde(default = "default_service_backoff_multiplier")]
+    pub backoff_multiplier: f64,
+    /// How much of the delay is randomised, between `0.0` and `1.0`.
+    ///
+    /// Jitter is what keeps two instances that failed at the same moment from failing
+    /// at the same moment again.
+    #[serde(default = "default_service_backoff_jitter")]
+    pub backoff_jitter: f64,
+    /// How often the supervisor probes the server, in seconds.
+    #[serde(default = "default_service_health_interval_seconds")]
+    pub health_check_interval_seconds: u64,
+    /// How long one probe may take, in seconds.
+    #[serde(default = "default_service_health_timeout_seconds")]
+    pub health_check_timeout_seconds: u64,
+    /// How many probes in a row must fail before the server is restarted.
+    #[serde(default = "default_service_health_failure_threshold")]
+    pub health_check_failure_threshold: u32,
+    /// How long the server may take to become ready before it is considered failed, in seconds.
+    #[serde(default = "default_service_startup_grace_seconds")]
+    pub startup_grace_seconds: u64,
+    /// How long the server may take to stop before it is killed, in seconds.
+    #[serde(default = "default_service_shutdown_grace_seconds")]
+    pub shutdown_grace_seconds: u64,
+    /// How much free disk the service insists on, in megabytes.
+    ///
+    /// Below this the service refuses to start, because a database that cannot be
+    /// written is a service that cannot answer.
+    #[serde(default = "default_service_min_free_disk_mb")]
+    pub min_free_disk_mb: u64,
+    /// Where the supervisor writes its logs.
+    ///
+    /// Empty means the log directory inside the Phoenix state directory.
+    #[serde(default)]
+    pub log_dir: String,
+    /// How large one log file may grow before it is rotated, in bytes.
+    #[serde(default = "default_service_log_max_bytes")]
+    pub log_max_bytes: u64,
+    /// How many rotated log files are kept.
+    #[serde(default = "default_service_log_max_files")]
+    pub log_max_files: u32,
+    /// How often the recovery pass runs, in seconds. Zero disables the pass.
+    #[serde(default = "default_service_recovery_interval_seconds")]
+    pub recovery_interval_seconds: u64,
+    /// How often the database is checkpointed, in seconds. Zero disables the pass.
+    #[serde(default = "default_service_vacuum_interval_seconds")]
+    pub vacuum_interval_seconds: u64,
+}
+
+fn default_service_max_restarts() -> u32 {
+    10
+}
+
+fn default_service_restart_window_seconds() -> u64 {
+    300
+}
+
+fn default_service_backoff_base_ms() -> u64 {
+    1_000
+}
+
+fn default_service_backoff_max_ms() -> u64 {
+    60_000
+}
+
+fn default_service_backoff_multiplier() -> f64 {
+    2.0
+}
+
+fn default_service_backoff_jitter() -> f64 {
+    0.5
+}
+
+fn default_service_health_interval_seconds() -> u64 {
+    15
+}
+
+fn default_service_health_timeout_seconds() -> u64 {
+    5
+}
+
+fn default_service_health_failure_threshold() -> u32 {
+    3
+}
+
+fn default_service_startup_grace_seconds() -> u64 {
+    30
+}
+
+fn default_service_shutdown_grace_seconds() -> u64 {
+    30
+}
+
+fn default_service_min_free_disk_mb() -> u64 {
+    512
+}
+
+fn default_service_log_max_bytes() -> u64 {
+    64 * 1024 * 1024
+}
+
+fn default_service_log_max_files() -> u32 {
+    10
+}
+
+fn default_service_recovery_interval_seconds() -> u64 {
+    300
+}
+
+fn default_service_vacuum_interval_seconds() -> u64 {
+    3_600
+}
+
+impl Default for ServiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            autostart: true,
+            scope: ServiceScope::User,
+            restart_policy: RestartPolicy::Always,
+            max_restarts: default_service_max_restarts(),
+            restart_window_seconds: default_service_restart_window_seconds(),
+            backoff_base_ms: default_service_backoff_base_ms(),
+            backoff_max_ms: default_service_backoff_max_ms(),
+            backoff_multiplier: default_service_backoff_multiplier(),
+            backoff_jitter: default_service_backoff_jitter(),
+            health_check_interval_seconds: default_service_health_interval_seconds(),
+            health_check_timeout_seconds: default_service_health_timeout_seconds(),
+            health_check_failure_threshold: default_service_health_failure_threshold(),
+            startup_grace_seconds: default_service_startup_grace_seconds(),
+            shutdown_grace_seconds: default_service_shutdown_grace_seconds(),
+            min_free_disk_mb: default_service_min_free_disk_mb(),
+            log_dir: String::new(),
+            log_max_bytes: default_service_log_max_bytes(),
+            log_max_files: default_service_log_max_files(),
+            recovery_interval_seconds: default_service_recovery_interval_seconds(),
+            vacuum_interval_seconds: default_service_vacuum_interval_seconds(),
+        }
+    }
+}
+
+impl ServiceConfig {
+    /// Validate the service bounds.
+    ///
+    /// Every bound is checked here, at load time, so an unbounded service is refused
+    /// before it can run rather than discovered when it is looping at three in the
+    /// morning.
+    pub fn validate(&self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        if self.max_restarts > 1_000 {
+            errors.push(ValidationError {
+                path: "service.max_restarts".into(),
+                message: "must be between 0 and 1000".into(),
+            });
+        }
+        if !(1..=86_400).contains(&self.restart_window_seconds) {
+            errors.push(ValidationError {
+                path: "service.restart_window_seconds".into(),
+                message: "must be between 1 and 86400 seconds".into(),
+            });
+        }
+        if !(1..=600_000).contains(&self.backoff_base_ms) {
+            errors.push(ValidationError {
+                path: "service.backoff_base_ms".into(),
+                message: "must be between 1 and 600000 milliseconds".into(),
+            });
+        }
+        if !(1..=3_600_000).contains(&self.backoff_max_ms) {
+            errors.push(ValidationError {
+                path: "service.backoff_max_ms".into(),
+                message: "must be between 1 and 3600000 milliseconds".into(),
+            });
+        }
+        if self.backoff_max_ms < self.backoff_base_ms {
+            errors.push(ValidationError {
+                path: "service.backoff_max_ms".into(),
+                message: "must not be smaller than service.backoff_base_ms".into(),
+            });
+        }
+        if !(1.0..=10.0).contains(&self.backoff_multiplier) {
+            errors.push(ValidationError {
+                path: "service.backoff_multiplier".into(),
+                message: "must be between 1.0 and 10.0".into(),
+            });
+        }
+        if !(0.0..=1.0).contains(&self.backoff_jitter) {
+            errors.push(ValidationError {
+                path: "service.backoff_jitter".into(),
+                message: "must be between 0.0 and 1.0".into(),
+            });
+        }
+        if !(1..=3_600).contains(&self.health_check_interval_seconds) {
+            errors.push(ValidationError {
+                path: "service.health_check_interval_seconds".into(),
+                message: "must be between 1 and 3600 seconds".into(),
+            });
+        }
+        if !(1..=600).contains(&self.health_check_timeout_seconds) {
+            errors.push(ValidationError {
+                path: "service.health_check_timeout_seconds".into(),
+                message: "must be between 1 and 600 seconds".into(),
+            });
+        }
+        if !(1..=100).contains(&self.health_check_failure_threshold) {
+            errors.push(ValidationError {
+                path: "service.health_check_failure_threshold".into(),
+                message: "must be between 1 and 100".into(),
+            });
+        }
+        if self.startup_grace_seconds > 3_600 {
+            errors.push(ValidationError {
+                path: "service.startup_grace_seconds".into(),
+                message: "must be between 0 and 3600 seconds".into(),
+            });
+        }
+        if !(1..=600).contains(&self.shutdown_grace_seconds) {
+            errors.push(ValidationError {
+                path: "service.shutdown_grace_seconds".into(),
+                message: "must be between 1 and 600 seconds".into(),
+            });
+        }
+        if self.min_free_disk_mb > 1_048_576 {
+            errors.push(ValidationError {
+                path: "service.min_free_disk_mb".into(),
+                message: "must be between 0 and 1048576 megabytes".into(),
+            });
+        }
+        if self.log_max_bytes > 1024 * 1024 * 1024 {
+            errors.push(ValidationError {
+                path: "service.log_max_bytes".into(),
+                message: "must be between 0 and 1073741824 bytes".into(),
+            });
+        }
+        if self.log_max_files > 1_000 {
+            errors.push(ValidationError {
+                path: "service.log_max_files".into(),
+                message: "must be between 0 and 1000 files".into(),
+            });
+        }
+        if self.recovery_interval_seconds > 86_400 {
+            errors.push(ValidationError {
+                path: "service.recovery_interval_seconds".into(),
+                message: "must be between 0 and 86400 seconds".into(),
+            });
+        }
+        if self.vacuum_interval_seconds > 86_400 {
+            errors.push(ValidationError {
+                path: "service.vacuum_interval_seconds".into(),
+                message: "must be between 0 and 86400 seconds".into(),
+            });
+        }
+        errors
     }
 }
 
@@ -1046,7 +1448,12 @@ impl Config {
         path.is_file().then_some(path)
     }
 
-    fn discover_path() -> Result<PathBuf, ConfigError> {
+    /// Find the configuration file this build would load.
+    ///
+    /// The path is public because the always-on service has to hand it to the server
+    /// it supervises: a supervisor that runs from a different working directory would
+    /// otherwise start a server that reads a different configuration.
+    pub fn discover_path() -> Result<PathBuf, ConfigError> {
         if let Ok(env) = std::env::var("PHOENIX_CONFIG") {
             return Ok(env.into());
         }
@@ -1104,6 +1511,54 @@ impl Config {
         // Recursive agent harnessing settings. A run that cannot be bounded is refused at
         // load time, exactly like the evolution subsystem's.
         errs.extend(self.harness.validate());
+        // The permission posture. An unrecognised mode name is refused rather than
+        // silently falling back to the conservative one: an operator who wrote
+        // `acceptEdits` and got `default` would have no way to tell.
+        if let Some(raw) = self.permissions.default_mode.as_deref() {
+            if phoenix_trust::SessionMode::parse(raw).is_none() {
+                errs.push(ValidationError {
+                    path: "permissions.default_mode".into(),
+                    message: format!(
+                        "`{raw}` is not a permission mode; use one of: {}",
+                        phoenix_trust::SessionMode::all()
+                            .iter()
+                            .map(|mode| mode.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                });
+            }
+        }
+        // The `auto` mode's own ceiling. An unrecognised risk level is refused rather
+        // than silently falling back to the conservative one.
+        if let Some(raw) = self.permissions.auto_max_risk.as_deref() {
+            if phoenix_core::RiskLevel::parse(raw.trim()).is_none() {
+                errs.push(ValidationError {
+                    path: "permissions.auto_max_risk".into(),
+                    message: format!(
+                        "`{raw}` is not a risk level; use one of: read_only | mutating | \
+                         destructive | external | privileged"
+                    ),
+                });
+            }
+        }
+        // The cross-session messaging policy. The same rule: an unrecognised inbound
+        // policy is a configuration error, not a silent change of behaviour.
+        if phoenix_trust::InboundPolicy::parse(&self.messaging.cross_session_inbound).is_none() {
+            errs.push(ValidationError {
+                path: "messaging.cross_session_inbound".into(),
+                message: "must be one of accept, ask or refuse".into(),
+            });
+        }
+        if self.messaging.dialog_expiry_minutes == Some(0) {
+            errs.push(ValidationError {
+                path: "messaging.dialog_expiry_minutes".into(),
+                message: "a held message must wait at least one minute".into(),
+            });
+        }
+        // The always-on service settings. A supervisor without bounds is a loop that
+        // outlives the operator, so the bounds are refused at load time.
+        errs.extend(self.service.validate());
         // Tool catalogue settings. An unrecognised tool search mode is refused rather than
         // silently falling back: an operator who asked for the bridge and did not get it
         // would have no way to tell.
@@ -1844,8 +2299,83 @@ impl Default for ServerConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
+    /// The path of the SQLite file. Kept for the repositories that have not moved to
+    /// the primary engine yet.
     #[serde(default = "default_database_url")]
     pub url: String,
+    /// Which engine opens the database.
+    ///
+    /// `surreal` is the primary store. `sqlite` is the migration source, and the
+    /// store for the repositories that have not been ported yet.
+    #[serde(default)]
+    pub engine: DatabaseEngine,
+    /// The SurrealDB settings, used when the engine is `surreal`.
+    #[serde(default)]
+    pub surreal: SurrealDatabaseConfig,
+}
+
+/// Which engine opens the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseEngine {
+    /// The SQLite file. The migration source, and the fallback.
+    Sqlite,
+    /// SurrealDB. The primary store.
+    Surreal,
+}
+
+impl Default for DatabaseEngine {
+    fn default() -> Self {
+        Self::Surreal
+    }
+}
+
+/// The SurrealDB settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SurrealDatabaseConfig {
+    /// The namespace. One per installation.
+    #[serde(default = "default_namespace")]
+    pub namespace: String,
+    /// The database inside the namespace. One per installation.
+    #[serde(default = "default_surreal_database")]
+    pub database: String,
+    /// The user to sign in as. `root` owns the schema.
+    #[serde(default)]
+    pub username: Option<String>,
+    /// The password to sign in with. Never written to the log.
+    #[serde(default, skip_serializing)]
+    pub password: Option<String>,
+    /// The directory the local datastore lives in, when Phoenix owns the data.
+    ///
+    /// When this is `None`, Phoenix connects to a SurrealDB server named by
+    /// `endpoint` instead, and the server is the single owner of the datastore.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The SurrealDB server, when the data is owned by a server rather than by
+    /// Phoenix.
+    #[serde(default)]
+    pub endpoint: Option<String>,
+}
+
+fn default_namespace() -> String {
+    "phoenix".into()
+}
+
+fn default_surreal_database() -> String {
+    "phoenix".into()
+}
+
+impl Default for SurrealDatabaseConfig {
+    fn default() -> Self {
+        Self {
+            namespace: default_namespace(),
+            database: default_surreal_database(),
+            username: None,
+            password: None,
+            path: None,
+            endpoint: None,
+        }
+    }
 }
 
 fn default_database_url() -> String {
@@ -1856,6 +2386,8 @@ impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
             url: default_database_url(),
+            engine: DatabaseEngine::default(),
+            surreal: SurrealDatabaseConfig::default(),
         }
     }
 }
@@ -2055,6 +2587,48 @@ pub struct ToolsConfig {
     /// to the configured default model.
     #[serde(default)]
     pub research_model: Option<String>,
+    /// Whether the keyless live web stack is available. Off by default: it reaches the
+    /// network.
+    ///
+    /// Every source the stack reaches is free: no account, no key and no payment is
+    /// needed to turn this on.
+    #[serde(default)]
+    pub web: bool,
+    /// Whether a site may be crawled. Off by default: a crawl reads many pages.
+    #[serde(default)]
+    pub web_crawl: bool,
+    /// Whether the web's archives may be searched. Off by default.
+    #[serde(default)]
+    pub web_archive: bool,
+    /// Whether a page may be rendered in a local browser. Off by default: it starts a
+    /// browser process.
+    #[serde(default)]
+    pub web_render: bool,
+    /// The backends a search may use, when the operator names them.
+    ///
+    /// An empty list means the chain decides, which is the right default: the chain
+    /// stops as soon as it has enough results, and a search that names no backend
+    /// costs one round trip instead of twenty.
+    #[serde(default)]
+    pub web_providers: Vec<String>,
+    /// How hard a search tries: `fast`, `standard` or `exhaustive`.
+    #[serde(default = "default_web_search_mode")]
+    pub web_search_mode: String,
+    /// The base URL of a self-hosted metasearch instance.
+    ///
+    /// A self-hosted instance removes the rate limits the public instances impose, and
+    /// it is the only way to reach a hundred engines at once.
+    #[serde(default)]
+    pub web_searxng_url: Option<String>,
+    /// The user agent the live web stack identifies itself as.
+    ///
+    /// The default names Phoenix and gives a contact address, which the large public
+    /// APIs require. Wikimedia in particular answers `403` to an anonymous agent.
+    #[serde(default)]
+    pub web_user_agent: Option<String>,
+    /// The most pages one crawl may read.
+    #[serde(default = "default_web_crawl_max_pages")]
+    pub web_crawl_max_pages: usize,
     /// The toolsets the model may see. `None` means every toolset is active; a list narrows
     /// the catalogue to the union of the named toolsets.
     #[serde(default)]
@@ -2164,6 +2738,15 @@ impl Default for ToolsConfig {
             stt_api_key: None,
             deep_research: false,
             research_model: None,
+            web: false,
+            web_crawl: false,
+            web_archive: false,
+            web_render: false,
+            web_providers: Vec::new(),
+            web_search_mode: default_web_search_mode(),
+            web_searxng_url: None,
+            web_user_agent: None,
+            web_crawl_max_pages: default_web_crawl_max_pages(),
             enabled_toolsets: None,
             disabled_toolsets: Vec::new(),
             tool_search: default_tool_search_mode(),
@@ -2456,6 +3039,265 @@ impl Default for AgentConfig {
     }
 }
 
+/// The settings for the stateful-agent layer.
+///
+/// The layer is the part of Phoenix that gives an agent a *memory it owns* rather
+/// than a memory it merely has: named blocks it can rewrite, a filesystem of
+/// memories with a history, subagents with their own identity, and a background
+/// pass that turns a conversation into a lesson.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LettaConfig {
+    /// Whether the layer runs at all.
+    ///
+    /// It is off by default because it opens its own store and its own memory
+    /// repository. An installation that did not ask for those should not get them.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Where the memory repository lives.
+    ///
+    /// When this is `None`, the layer uses `$PHOENIX_HOME/memory`.
+    #[serde(default)]
+    pub memory_root: Option<String>,
+    /// The memory filesystem layout: `root_marker` or `legacy_only`.
+    #[serde(default = "default_letta_memory_layout")]
+    pub memory_layout: String,
+    /// The constraints the memory filesystem is held to.
+    #[serde(default)]
+    pub memory_constraints: LettaConstraintsConfig,
+    /// The dreaming settings.
+    #[serde(default)]
+    pub dreaming: LettaDreamingConfig,
+    /// The subagent settings.
+    #[serde(default)]
+    pub subagents: LettaSubagentConfig,
+    /// The message search settings.
+    #[serde(default)]
+    pub search: LettaSearchConfig,
+    /// The mod settings.
+    #[serde(default)]
+    pub mods: LettaModsConfig,
+}
+
+impl Default for LettaConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            memory_root: None,
+            memory_layout: default_letta_memory_layout(),
+            memory_constraints: LettaConstraintsConfig::default(),
+            dreaming: LettaDreamingConfig::default(),
+            subagents: LettaSubagentConfig::default(),
+            search: LettaSearchConfig::default(),
+            mods: LettaModsConfig::default(),
+        }
+    }
+}
+
+/// The default memory filesystem layout.
+fn default_letta_memory_layout() -> String {
+    "root_marker".to_string()
+}
+
+/// The constraints the memory filesystem is held to.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LettaConstraintsConfig {
+    /// The deepest a memory file may sit.
+    #[serde(default = "default_letta_max_depth")]
+    pub max_depth: usize,
+    /// The most characters one memory file may hold.
+    #[serde(default = "default_letta_max_file_characters")]
+    pub max_file_characters: usize,
+    /// The most characters the always-resident memory may hold together.
+    #[serde(default = "default_letta_max_core_characters")]
+    pub max_core_memory_characters: usize,
+    /// The paths the agent may not change.
+    #[serde(default)]
+    pub read_only_files: Vec<String>,
+}
+
+impl Default for LettaConstraintsConfig {
+    fn default() -> Self {
+        Self {
+            max_depth: default_letta_max_depth(),
+            max_file_characters: default_letta_max_file_characters(),
+            max_core_memory_characters: default_letta_max_core_characters(),
+            read_only_files: Vec::new(),
+        }
+    }
+}
+
+/// The default depth of the memory filesystem.
+fn default_letta_max_depth() -> usize {
+    2
+}
+
+/// The default character limit of one memory file.
+fn default_letta_max_file_characters() -> usize {
+    20_000
+}
+
+/// The default character limit of the always-resident memory.
+fn default_letta_max_core_characters() -> usize {
+    65_536
+}
+
+/// The dreaming settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LettaDreamingConfig {
+    /// Whether dreaming runs.
+    #[serde(default)]
+    pub enabled: bool,
+    /// What makes it run: `steps`, `compaction`, `scheduled` or `manual`.
+    #[serde(default = "default_letta_dream_trigger")]
+    pub trigger: String,
+    /// How many assistant steps trigger a dream.
+    #[serde(default = "default_letta_dream_interval")]
+    pub interval_steps: u32,
+    /// Whether a compaction triggers a dream.
+    #[serde(default = "default_true")]
+    pub on_compaction: bool,
+    /// Whether a second pass reviews the proposals before they are offered.
+    #[serde(default = "default_true")]
+    pub review_before_apply: bool,
+    /// The most proposals one run may produce.
+    #[serde(default = "default_letta_max_proposals")]
+    pub max_proposals: usize,
+}
+
+impl Default for LettaDreamingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            trigger: default_letta_dream_trigger(),
+            interval_steps: default_letta_dream_interval(),
+            on_compaction: true,
+            review_before_apply: true,
+            max_proposals: default_letta_max_proposals(),
+        }
+    }
+}
+
+/// The default dream trigger.
+fn default_letta_dream_trigger() -> String {
+    "steps".to_string()
+}
+
+/// The default dream interval, in assistant steps.
+fn default_letta_dream_interval() -> u32 {
+    20
+}
+
+/// The default number of proposals one dream may make.
+fn default_letta_max_proposals() -> usize {
+    16
+}
+
+/// The subagent settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LettaSubagentConfig {
+    /// The most subagents that may run at once.
+    #[serde(default = "default_letta_max_concurrent_subagents")]
+    pub max_concurrent: usize,
+    /// The most steps a subagent may take.
+    #[serde(default = "default_letta_max_subagent_steps")]
+    pub max_steps: u32,
+    /// The most depth a chain of subagents may reach.
+    #[serde(default = "default_letta_max_subagent_depth")]
+    pub max_depth: u8,
+    /// Whether a subagent may be started in the background.
+    #[serde(default = "default_true")]
+    pub background: bool,
+}
+
+impl Default for LettaSubagentConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent: default_letta_max_concurrent_subagents(),
+            max_steps: default_letta_max_subagent_steps(),
+            max_depth: default_letta_max_subagent_depth(),
+            background: true,
+        }
+    }
+}
+
+/// The default number of concurrent subagents.
+fn default_letta_max_concurrent_subagents() -> usize {
+    4
+}
+
+/// The default number of steps a subagent may take.
+fn default_letta_max_subagent_steps() -> u32 {
+    64
+}
+
+/// The default depth of a chain of subagents.
+fn default_letta_max_subagent_depth() -> u8 {
+    2
+}
+
+/// The message search settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LettaSearchConfig {
+    /// Whether messages are indexed for search.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// How many results a search returns.
+    #[serde(default = "default_letta_search_limit")]
+    pub limit: usize,
+    /// Which halves a search runs: `lexical`, `vector` or `hybrid`.
+    #[serde(default = "default_letta_search_mode")]
+    pub mode: String,
+}
+
+impl Default for LettaSearchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            limit: default_letta_search_limit(),
+            mode: default_letta_search_mode(),
+        }
+    }
+}
+
+/// The default number of search results.
+fn default_letta_search_limit() -> usize {
+    20
+}
+
+/// The default search mode.
+fn default_letta_search_mode() -> String {
+    "hybrid".to_string()
+}
+
+/// The mod settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LettaModsConfig {
+    /// Whether mods are loaded.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The capabilities a mod may hold when it names none.
+    ///
+    /// This is empty by default. A mod that names no capability gets no surface,
+    /// because a mod that did not ask for anything should not get anything.
+    #[serde(default)]
+    pub allowed_capabilities: Vec<String>,
+}
+
+impl Default for LettaModsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allowed_capabilities: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryConfig {
@@ -2563,6 +3405,139 @@ impl Default for MemoryConfig {
             model_conflict_detection: false,
             model_summarization: false,
         }
+    }
+}
+
+/// The permission posture sessions run under.
+///
+/// A mode is the baseline a session runs under: it decides what happens to a call the
+/// operator's rules did not already decide. The settings here say which mode a session
+/// starts in; a mode that widens what the operator's rules allow is ignored here and
+/// needs an explicit flag, because a settings file is a file somebody can drop into a
+/// repository.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionsConfig {
+    /// The mode a session starts in.
+    ///
+    /// One of `default`, `acceptEdits`, `plan`, `auto`, `dontAsk` or
+    /// `bypassPermissions`. `auto` and `bypassPermissions` are refused here and need
+    /// an explicit flag.
+    #[serde(default)]
+    pub default_mode: Option<String>,
+    /// The risk ceiling the `auto` mode approves unattended.
+    ///
+    /// This is deliberately *not* `security.max_auto_risk`. That setting is the base
+    /// policy's ceiling, and it applies in every mode. The `auto` mode's ceiling is
+    /// the posture of one mode, so an operator can widen it there without widening
+    /// every session.
+    #[serde(default)]
+    pub auto_max_risk: Option<String>,
+}
+
+/// The cross-session messaging settings.
+///
+/// Two sessions that both run Phoenix can talk to each other. These settings say what
+/// happens to a message that arrives, and whether a message that leaves this machine
+/// needs an explicit approval.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessagingConfig {
+    /// What a session does with a message it did not ask for: `accept`, `ask` or
+    /// `refuse`.
+    #[serde(default = "default_cross_session_inbound")]
+    pub cross_session_inbound: String,
+    /// Whether a message that leaves this machine needs an explicit approval.
+    #[serde(default)]
+    pub isolate_peer_machines: bool,
+    /// How many minutes a held message waits for a human decision.
+    #[serde(default)]
+    pub dialog_expiry_minutes: Option<u32>,
+    /// This host's machine identifier. The isolation boundary for messaging.
+    ///
+    /// An empty identifier means "this machine", so a single-machine deployment never
+    /// isolates anything by accident.
+    #[serde(default)]
+    pub machine_id: String,
+}
+
+fn default_cross_session_inbound() -> String {
+    "accept".to_string()
+}
+
+/// The default search mode: the chain stops as soon as it has enough results.
+fn default_web_search_mode() -> String {
+    "standard".to_string()
+}
+
+/// The default crawl budget: ten pages.
+fn default_web_crawl_max_pages() -> usize {
+    10
+}
+
+impl Default for MessagingConfig {
+    fn default() -> Self {
+        Self {
+            cross_session_inbound: default_cross_session_inbound(),
+            isolate_peer_machines: false,
+            dialog_expiry_minutes: None,
+            machine_id: String::new(),
+        }
+    }
+}
+
+impl Config {
+    /// The session mode the configuration asks for.
+    ///
+    /// The answer is `None` when the configuration names no mode, and `None` also when
+    /// it names a mode that cannot be set from a settings file: the two widening modes
+    /// are refused, and the refusal is reported by the caller rather than hidden here.
+    pub fn permissions_default_mode(&self) -> Option<phoenix_trust::SessionMode> {
+        let raw = self.permissions.default_mode.as_deref()?;
+        let mode = phoenix_trust::SessionMode::parse(raw)?;
+        if !mode.settable_from_settings() {
+            return None;
+        }
+        Some(mode)
+    }
+
+    /// The mode the configuration asked for, and whether it may be honoured.
+    ///
+    /// The second half of the answer matters: a configuration that names
+    /// `bypassPermissions` is not the same as a configuration that names nothing, and
+    /// the operator should be told which one they wrote.
+    pub fn permissions_default_mode_request(&self) -> Option<phoenix_trust::SessionMode> {
+        let raw = self.permissions.default_mode.as_deref()?;
+        phoenix_trust::SessionMode::parse(raw)
+    }
+
+    /// The risk ceiling the `auto` mode approves unattended.
+    ///
+    /// `None` means the `auto` mode widens nothing, which is the conservative answer:
+    /// a mode with no ceiling of its own is no more permissive than the base policy.
+    pub fn permissions_auto_max_risk(&self) -> Option<phoenix_core::RiskLevel> {
+        let raw = self.permissions.auto_max_risk.as_deref()?;
+        phoenix_core::RiskLevel::parse(raw)
+    }
+
+    /// The cross-session messaging policy.
+    ///
+    /// An unrecognised inbound policy is a configuration error, caught by
+    /// [`Config::validate`] at load time, so the fallback here is only reached when the
+    /// configuration was never validated. The expiry falls back to the trust layer's
+    /// default.
+    pub fn messaging_policy(&self) -> phoenix_trust::MessagingPolicy {
+        let mut policy = phoenix_trust::MessagingPolicy::default();
+        if let Some(inbound) =
+            phoenix_trust::InboundPolicy::parse(&self.messaging.cross_session_inbound)
+        {
+            policy.inbound = inbound;
+        }
+        policy.isolate_peer_machines = self.messaging.isolate_peer_machines;
+        if let Some(minutes) = self.messaging.dialog_expiry_minutes {
+            policy.dialog_expiry_minutes = minutes;
+        }
+        policy
     }
 }
 
@@ -3024,6 +3999,66 @@ pub struct ValidationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unrecognised_permission_mode_is_a_configuration_error() {
+        let mut config = Config::default();
+        config.permissions.default_mode = Some("something_new".into());
+        // A name the trust layer does not know is refused rather than silently
+        // falling back to the conservative mode.
+        let errors = config.validate();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == "permissions.default_mode"),
+            "the mode was not refused: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn a_widening_mode_is_read_but_not_honoured() {
+        let mut config = Config::default();
+        config.permissions.default_mode = Some("bypassPermissions".into());
+        // The name is valid, so the posture is not a configuration error; it is simply
+        // not honoured, because a settings file may not widen what the rules allow.
+        assert!(
+            !config
+                .validate()
+                .iter()
+                .any(|error| error.path == "permissions.default_mode"),
+            "a widening mode must not be a configuration error"
+        );
+        assert_eq!(
+            config.permissions_default_mode_request(),
+            Some(phoenix_trust::SessionMode::BypassPermissions)
+        );
+        assert_eq!(config.permissions_default_mode(), None);
+    }
+
+    #[test]
+    fn an_unrecognised_inbound_policy_is_a_configuration_error() {
+        let mut config = Config::default();
+        config.messaging.cross_session_inbound = "maybe".into();
+        let errors = config.validate();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == "messaging.cross_session_inbound"),
+            "the policy was not refused: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn the_messaging_policy_reads_the_configuration() {
+        let mut config = Config::default();
+        config.messaging.cross_session_inbound = "ask".into();
+        config.messaging.isolate_peer_machines = true;
+        config.messaging.dialog_expiry_minutes = Some(9);
+        let policy = config.messaging_policy();
+        assert_eq!(policy.inbound, phoenix_trust::InboundPolicy::Ask);
+        assert!(policy.isolate_peer_machines);
+        assert_eq!(policy.expiry_seconds(), 540);
+    }
 
     #[test]
     fn the_context_archive_section_parses_and_defaults_to_the_same_values() {

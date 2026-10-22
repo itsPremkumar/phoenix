@@ -20,6 +20,13 @@ use tokio_util::sync::CancellationToken;
 /// the gate matrix is what tells them apart.
 pub use phoenix_trust::Origin;
 
+/// The permission mode a session runs under.
+///
+/// The mode is the baseline a call is judged against. It is re-exported here so a
+/// caller that already reaches the trust layer through the tool lifecycle does not
+/// need a second edge to it.
+pub use phoenix_trust::SessionMode;
+
 /// Authorization state carried into an invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalState {
@@ -49,6 +56,12 @@ pub struct ToolInvocation {
     pub run_id: Option<phoenix_core::RunId>,
     /// Where the call came from. It decides how the capability is gated.
     pub origin: Origin,
+    /// The permission mode the session runs under.
+    ///
+    /// The mode is the baseline the call is judged against: it may approve what the
+    /// policy only asked about, and it may refuse what the policy allowed. It may never
+    /// approve what the policy refused.
+    pub mode: phoenix_trust::SessionMode,
 }
 
 /// The context an invocation runs in.
@@ -77,6 +90,9 @@ impl ToolInvocation {
             // An interactive call is the common case, and it is the least restricted
             // origin. A caller that is not one must say so.
             origin: Origin::LoopRun,
+            // A call that does not say which mode it runs under runs under the
+            // conservative one: every gated call waits for a human.
+            mode: phoenix_trust::SessionMode::Default,
         }
     }
 
@@ -99,6 +115,12 @@ impl ToolInvocation {
 
     pub fn with_approval(mut self, approval: ApprovalState) -> Self {
         self.approval = approval;
+        self
+    }
+
+    /// Record the permission mode the session runs under.
+    pub fn with_mode(mut self, mode: phoenix_trust::SessionMode) -> Self {
+        self.mode = mode;
         self
     }
 
