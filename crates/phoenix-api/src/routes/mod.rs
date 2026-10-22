@@ -3,8 +3,11 @@
 //! Each module owns one domain. The shared [`crate::AppState`] carries the services every
 //! route needs, and [`crate::Principal`] is the resolved identity of the caller.
 
+pub mod agent_memory;
 pub mod audit;
+pub mod arena;
 pub mod auth;
+pub mod batches;
 pub mod automations;
 pub mod capability_mesh;
 pub mod captures;
@@ -19,8 +22,11 @@ pub mod inventory;
 pub mod memory;
 pub mod operations;
 pub mod projects;
+pub mod quality;
 pub mod skills;
 pub mod threads;
+pub mod tool_permissions;
 pub mod webhooks;
+pub mod war_rooms;
 pub mod workflows;
 pub mod workforce;

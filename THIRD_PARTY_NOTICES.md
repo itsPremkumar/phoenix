@@ -56,3 +56,32 @@ Copyright (c) The Swarm Corporation. The upstream repository contains an Apache 
 Prime Agent (`PrimeIntellect-ai/prime-agent`) was inspected at `main`, commit `7cbffa77b38facd7c87277fa3c82bcadbe816880` (2026-10-19). Its root `LICENSE` and workspace metadata declare MIT, copyright Prime Intellect Ltd. 2025–2026; the license is preserved at [`licenses/Prime-Agent-MIT.txt`](licenses/Prime-Agent-MIT.txt).
 
 No Prime source file is copied into Phoenix. The bounded recursive delegation configuration in `crates/phoenix-config/src/lib.rs` and its use by `crates/phoenix-agent/src/lib.rs` is Phoenix-authored and retains Phoenix's durable child-run, cancellation, policy, and shared-concurrency behavior. The source inventory and compatibility decisions are in [`docs/research/prime-agent-rust-analysis.md`](docs/research/prime-agent-rust-analysis.md) and [`docs/research/prime-agent-integration-matrix.md`](docs/research/prime-agent-integration-matrix.md). Prime's Rust application includes a Python kernel runtime; neither that code nor its wire protocol is redistributed by this change.
+
+## Terax AI
+
+Terax AI (`crynta/terax-ai`) was reviewed at commit `5502f826a6476556182ddbe1466ec2ba94c0fd47` (2026-10-19). The repository declares Apache-2.0 in `src-tauri/Cargo.toml` and ships the Apache License 2.0 text; that text is retained at [`licenses/Apache-2.0-Terax-AI.txt`](licenses/Apache-2.0-Terax-AI.txt).
+
+Phoenix adapts five narrowly scoped backend mechanisms, rewritten for Phoenix's types, error model, and sandbox boundaries:
+
+- `crates/phoenix-unified-exec/src/process.rs` adapts the Windows kill-on-close job object in `src-tauri/src/modules/proc/job.rs` and adds Unix process-group termination. Phoenix attaches containment to both pipe and PTY sessions, treats a refused job assignment as a logged fallback, and keeps `ProcessTree::drop` inert on Unix because there is no equivalent kernel object.
+- `crates/phoenix-unified-exec/src/capture.rs` adapts the bounded concurrent draining and process-tree cleanup in `src-tauri/src/modules/proc/capture.rs`. Phoenix uses a 750 ms normal-exit drain grace, a 500 ms killed drain grace, per-stream byte caps, and partial output on timeout; the tool-facing structured result is unchanged apart from the added `truncated` field on timeout.
+- `crates/phoenix-unified-exec/src/lib.rs` adapts PTY resize and size readback from `src-tauri/src/modules/pty/session.rs`. Phoenix exposes them through `SessionManager::resize` and `SessionManager::pty_size` with `NotTty` and `Resize` errors.
+- `crates/phoenix-security/src/path.rs` adapts the same-directory temporary-file and rename pattern of `write_atomic` in `src-tauri/src/modules/fs/file.rs`. Phoenix keeps its existing path-jail checks, adds `sync_all`, preserves the replaced file's permissions, and rejects symlinks and multiply-linked targets before writing.
+- `crates/phoenix-security/src/fs_ops.rs` adapts the recursive copy and no-clobber intent of `src-tauri/src/modules/fs/copy.rs` into a capability-handle walk with depth, entry and byte bounds. Phoenix creates each entry with `create_new`/`create_dir`, removes a partial destination on failure, and refuses symbolic links and hard-linked files instead of recreating links. The numeric-aware ordering in `crates/phoenix-security/src/path.rs` comes from `src-tauri/src/modules/fs/tree.rs`.
+
+Phoenix adds no Terax Cargo dependency, does not link its Tauri application or IPC layer, and does not copy its terminal UI, control server, agent sessions, workspace/history registry, LSP/git/search modules, keyring storage, or window-presentation code. The source-to-Phoenix mapping, rejected components, behavior changes, and verification evidence are recorded in [`docs/TERAX_INTEGRATION_PLAN.md`](docs/TERAX_INTEGRATION_PLAN.md).
+
+## Rig (research only)
+
+Rig (`0xPlaygrounds/rig`) was reviewed for architecture at commit `a9b6ff9b989d605c978e3dceb1e5dbfc8022503c` (workspace version `0.45.0`, 2026-10-19). It is MIT-licensed, copyright Playgrounds Analytics Inc.
+
+No Rig source file is copied into Phoenix and no Rig crate is a Cargo dependency. Rig's catalog/capability checks, retryability and `retry-after` handling, explicit fallback, agent hooks and structured-output contract informed the Phoenix-native design recorded in [`docs/research/rig/`](docs/research/rig/). The implementation was written against Phoenix's own types, configuration, policy, approvals, storage and event model. The license review, dependency audit and file-level provenance are in [`docs/research/rig/RIG_REUSE_AND_LICENSE.md`](docs/research/rig/RIG_REUSE_AND_LICENSE.md).
+## Hermes Agent
+
+[NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) was inspected at commit `0b10b9f8155a7ecadd8c540b87712c791b5c8ac9` (2026-10-20). Its root `LICENSE` declares MIT, copyright Nous Research; the license text is preserved at [`licenses/Hermes-Agent-MIT.txt`](licenses/Hermes-Agent-MIT.txt).
+
+The earlier self-evolution port is recorded in [`docs/research/hermes-self-evolution-analysis.md`](docs/research/hermes-self-evolution-analysis.md) and [`docs/self-evolution-feature-parity.md`](docs/self-evolution-feature-parity.md).
+
+The broader Hermes Agent port is planned in [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](docs/HERMES_AGENT_PARITY_PROGRAM.md), with the row-by-row ledger in [`docs/HERMES_AGENT_FEATURE_MATRIX.md`](docs/HERMES_AGENT_FEATURE_MATRIX.md) and the source analysis in [`docs/research/hermes-agent-analysis.md`](docs/research/hermes-agent-analysis.md).
+
+No Hermes source file is copied into Phoenix. Phoenix re-derives Hermes's *behavioural contracts* — the learning loop, the toolset and tool-search model, the delegation contract, the compaction contract, the provider-profile contract, the plugin-host boundary and the scheduler's at-most-once invariant — in Rust, against Phoenix's own storage, policy and approval boundaries. Hermes's Python idioms are deliberately not reproduced: its `facade + siblings` file layout is a file-size ratchet rather than an architecture, and its `ContextVar` profile scoping is replaced by an explicit `ProfileScope` value that is threaded through call sites. The upstream project remains the authority for the intended behaviour; Phoenix's own crates remain authoritative for the implementation.

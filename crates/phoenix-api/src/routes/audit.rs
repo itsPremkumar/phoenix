@@ -42,10 +42,7 @@ pub struct AuditQuery {
 /// The audit events.
 async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    let kind = query
-        .kind
-        .as_deref()
-        .and_then(AuditKind::parse);
+    let kind = query.kind.as_deref().and_then(AuditKind::parse);
     let rows = if query.recent.unwrap_or(false) {
         state.store.list_recent_audit_events(limit).await
     } else {
@@ -59,11 +56,7 @@ async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) ->
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
     let cursor = rows.last().map(|row| row.seq).unwrap_or(0);
-    let latest = state
-        .store
-        .latest_audit_cursor()
-        .await
-        .unwrap_or_default();
+    let latest = state.store.latest_audit_cursor().await.unwrap_or_default();
     Json(json!({
         "data": rows.iter().map(audit_json).collect::<Vec<_>>(),
         "cursor": cursor,

@@ -757,7 +757,7 @@ async fn execute_turn(
                 ..
             } => {
                 // Codex emits file changes only once they complete.
-                if tool != "fs_write" {
+                if !matches!(tool.as_str(), "fs_write" | "fs_mkdir" | "fs_copy") {
                     let item = tool_item(&call_id, &tool, &arguments, None);
                     output.tool_started(&item);
                 }
@@ -1272,6 +1272,40 @@ fn tool_item(
                 .unwrap_or("update");
             ExecItemDetails::FileChange {
                 changes: vec![FileUpdateChange { path, kind }],
+                status: completion.map_or(PatchApplyStatus::InProgress, |completion| {
+                    patch_apply_status(completion.status)
+                }),
+            }
+        }
+        "fs_mkdir" => {
+            // A directory creation is a workspace change, so it is published as a file
+            // change rather than a generic tool call.
+            let path = completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("path"))
+                .and_then(Value::as_str)
+                .or_else(|| arguments.get("path").and_then(Value::as_str))
+                .unwrap_or("(unknown)")
+                .to_string();
+            ExecItemDetails::FileChange {
+                changes: vec![FileUpdateChange { path, kind: "add" }],
+                status: completion.map_or(PatchApplyStatus::InProgress, |completion| {
+                    patch_apply_status(completion.status)
+                }),
+            }
+        }
+        "fs_copy" => {
+            // A copy creates a new tree at the destination; the destination is the path
+            // the change is reported under.
+            let path = completion
+                .and_then(|completion| completion.structured.as_ref())
+                .and_then(|structured| structured.get("destination"))
+                .and_then(Value::as_str)
+                .or_else(|| arguments.get("destination").and_then(Value::as_str))
+                .unwrap_or("(unknown)")
+                .to_string();
+            ExecItemDetails::FileChange {
+                changes: vec![FileUpdateChange { path, kind: "add" }],
                 status: completion.map_or(PatchApplyStatus::InProgress, |completion| {
                     patch_apply_status(completion.status)
                 }),
@@ -1904,6 +1938,45 @@ mod tests {
         assert_eq!(
             json,
             r#"{"type":"item.completed","item":{"id":"call_3","type":"file_change","changes":[{"path":"sub/a.txt","kind":"add"}],"status":"completed"}}"#
+        );
+
+        // A directory creation and a copy are workspace changes too, so they are published
+        // as file-change items rather than generic tool calls.
+        let made = ToolCompletion {
+            is_error: false,
+            status: ToolCallStatus::Completed,
+            output: "created directory sub".into(),
+            structured: Some(json!({"path": "sub", "created": true})),
+        };
+        let item = tool_item("call_5", "fs_mkdir", &json!({"path": "sub"}), Some(&made));
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_5","type":"file_change","changes":[{"path":"sub","kind":"add"}],"status":"completed"}}"#
+        );
+
+        let copied = ToolCompletion {
+            is_error: false,
+            status: ToolCallStatus::Completed,
+            output: "copied a to b".into(),
+            structured: Some(json!({
+                "source": "a",
+                "destination": "b",
+                "files": 1,
+                "directories": 0,
+                "bytes": 3
+            })),
+        };
+        let item = tool_item(
+            "call_6",
+            "fs_copy",
+            &json!({"source": "a", "destination": "b"}),
+            Some(&copied),
+        );
+        let json = serde_json::to_string(&ExecEvent::ItemCompleted { item }).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"item.completed","item":{"id":"call_6","type":"file_change","changes":[{"path":"b","kind":"add"}],"status":"completed"}}"#
         );
 
         // apply_patch publishes the parsed patch as its file-change list at start, matching

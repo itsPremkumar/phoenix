@@ -13,6 +13,13 @@ use phoenix_core::{ToolDecision, ToolOutput};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+/// Where a tool call came from.
+///
+/// The origin decides how a capability is gated. A shell command inside an interactive
+/// loop run and the same command inside a scheduled automation are different risks, and
+/// the gate matrix is what tells them apart.
+pub use phoenix_trust::Origin;
+
 /// Authorization state carried into an invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalState {
@@ -40,6 +47,8 @@ pub struct ToolInvocation {
     pub thread_id: Option<phoenix_core::ThreadId>,
     /// The run the invocation belongs to.
     pub run_id: Option<phoenix_core::RunId>,
+    /// Where the call came from. It decides how the capability is gated.
+    pub origin: Origin,
 }
 
 /// The context an invocation runs in.
@@ -65,7 +74,16 @@ impl ToolInvocation {
             cancellation: CancellationToken::new(),
             thread_id: None,
             run_id: None,
+            // An interactive call is the common case, and it is the least restricted
+            // origin. A caller that is not one must say so.
+            origin: Origin::LoopRun,
         }
+    }
+
+    /// Record where the call came from.
+    pub fn with_origin(mut self, origin: Origin) -> Self {
+        self.origin = origin;
+        self
     }
 
     /// Attribute the invocation to a thread and a run.

@@ -111,6 +111,15 @@ fn touched_paths(tool: &str, arguments: &Value) -> Vec<String> {
             }
         }
     }
+    if tool == "fs_copy" {
+        for argument in ["source", "destination"] {
+            if let Some(path) = arguments.get(argument).and_then(Value::as_str) {
+                if !paths.contains(&path.to_string()) {
+                    paths.push(path.to_string());
+                }
+            }
+        }
+    }
     if tool == "shell_exec" || tool == "exec_command" {
         // A command reaches whatever it names; the arguments are recorded so the reader can
         // see them, but the effect of the command is not guessed.
@@ -210,6 +219,17 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("not known"));
+    }
+
+    #[test]
+    fn a_copy_names_its_source_and_destination() {
+        let consequence = analyze(
+            "fs_copy",
+            RiskLevel::Mutating,
+            &json!({"source": "templates/app", "destination": "src/app"}),
+        );
+        assert!(consequence.touches.contains(&"templates/app".to_string()));
+        assert!(consequence.touches.contains(&"src/app".to_string()));
     }
 
     #[test]

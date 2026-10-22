@@ -237,7 +237,11 @@ impl crate::Store {
                         || contract
                             .verification
                             .as_deref()
-                            .map(|verification| result.to_lowercase().contains(&verification.trim().to_lowercase()))
+                            .map(|verification| {
+                                result
+                                    .to_lowercase()
+                                    .contains(&verification.trim().to_lowercase())
+                            })
                             .unwrap_or(false)
                 });
             if satisfied {
@@ -334,9 +338,7 @@ impl crate::Store {
         error: Option<&str>,
     ) -> Result<bool> {
         let state = state.trim();
-        if !["pending", "running", "completed", "failed", "cancelled"]
-            .contains(&state)
-        {
+        if !["pending", "running", "completed", "failed", "cancelled"].contains(&state) {
             return Err(PhoenixError::Invalid(format!(
                 "unknown job state `{state}`"
             )));
@@ -541,16 +543,18 @@ mod tests {
         store.insert_task(&task).await.unwrap();
         // The result is written by the completion path, which needs a lease; the test is
         // about the integrity check, so the result is written directly.
-        store.pool.with_conn(|connection| {
-            connection
-                .execute(
-                    "UPDATE tasks SET result = ?2, state = 'completed' WHERE id = ?1",
-                    params![task.id, "the parser is fixed"],
-                )
-                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-            Ok(())
-        })
-        .unwrap();
+        store
+            .pool
+            .with_conn(|connection| {
+                connection
+                    .execute(
+                        "UPDATE tasks SET result = ?2, state = 'completed' WHERE id = ?1",
+                        params![task.id, "the parser is fixed"],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+            .unwrap();
         let integrity = store.check_goal_integrity(goal).await.unwrap();
         assert!(integrity.unmet.is_empty());
         assert_eq!(integrity.met.len(), 1);
@@ -580,10 +584,19 @@ mod tests {
     async fn a_job_moves_through_its_states() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("jobs.db")).unwrap();
-        let job = store.create_job("index", None, None, Some("indexing")).await.unwrap();
+        let job = store
+            .create_job("index", None, None, Some("indexing"))
+            .await
+            .unwrap();
         assert_eq!(job.state, "pending");
-        assert!(store.update_job_state(&job.id, "running", None).await.unwrap());
-        assert!(store.update_job_state(&job.id, "completed", None).await.unwrap());
+        assert!(store
+            .update_job_state(&job.id, "running", None)
+            .await
+            .unwrap());
+        assert!(store
+            .update_job_state(&job.id, "completed", None)
+            .await
+            .unwrap());
         let jobs = store.list_jobs(Some("completed"), 10).await.unwrap();
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].started_at.is_some());

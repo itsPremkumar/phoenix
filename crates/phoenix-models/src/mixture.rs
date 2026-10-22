@@ -15,8 +15,8 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
 use phoenix_core::redact;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// One model's answer.
@@ -83,7 +83,10 @@ impl Mixture {
         let mut out = String::new();
         for perspective in &self.perspectives {
             if perspective.ok {
-                out.push_str(&format!("[{}]\n{}\n\n", perspective.model, perspective.content));
+                out.push_str(&format!(
+                    "[{}]\n{}\n\n",
+                    perspective.model, perspective.content
+                ));
             } else {
                 out.push_str(&format!(
                     "[{}] failed: {}\n\n",

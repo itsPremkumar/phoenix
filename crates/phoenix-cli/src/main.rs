@@ -3,28 +3,33 @@
 //! With no subcommand, `phoenix` starts the local server (historical behavior). `phoenix exec`
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
+mod acp;
 mod app_server;
 mod app_server_client;
+mod apply;
 mod artifacts;
 mod audit;
+mod auth;
 mod automations;
 mod automation_runtime;
+mod backup;
+mod board;
 mod captures;
 mod checkpoint;
-mod effects;
-mod failures;
-mod apply;
-mod auth;
-mod board;
 mod cli;
 mod commands;
 mod doctor;
+mod effects;
 mod evolution;
 mod exec;
 mod execpolicy;
+mod failures;
 mod features;
 mod harness;
 mod ide_context;
+mod insights;
+mod jobs;
+mod learn;
 mod login;
 mod mcp;
 mod memory;
@@ -131,13 +136,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Models(args)) => {
-            let json = matches!(
-                args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
-                    json: true
-                }))
-            );
-            match models::list(json) {
+            let (json, providers) = match &args.command {
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json })) => (*json, false),
+                Some(cli::ModelsSubcommand::Providers(cli::ModelsListArgs { json })) => {
+                    (*json, true)
+                }
+                None => (false, false),
+            };
+            let outcome = if providers {
+                models::providers(json)
+            } else {
+                models::list(json)
+            };
+            match outcome {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     eprintln!("error: {error}");
@@ -148,6 +159,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::AppServer(args)) => {
             if args.print_startup_config {
                 match app_server::print_startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else if args.contracts {
+                match app_server::print_contracts() {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         eprintln!("error: {error}");
@@ -630,7 +649,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Learn(args)) => match learn::run(args) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Automations(args)) => match automations::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Jobs(args)) => match jobs::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::Insights(args)) => match insights::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
@@ -651,7 +705,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        Some(cli::Command::Captures(args)) => match captures::run(args).await {            Ok(()) => Ok(()),
+        Some(cli::Command::Captures(args)) => match captures::run(args).await {
+            Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
                 std::process::exit(1);
@@ -664,6 +719,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Acp {
+            print_startup_config,
+        }) => {
+            if print_startup_config {
+                match acp::startup_config() {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                match acp::serve().await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("error: {error}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
         Some(cli::Command::Tui) => match tui::run() {
             Ok(()) => Ok(()),
             Err(error) => {

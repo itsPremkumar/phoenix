@@ -7,8 +7,8 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 use crate::Store;
+use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 
 /// Records audit events for one process.
 #[derive(Clone)]
@@ -130,12 +130,7 @@ impl AuditRecorder {
     }
 
     /// Record a message that entered the system.
-    pub async fn message_inbound(
-        &self,
-        session_id: &str,
-        run_id: Option<&str>,
-        channel: &str,
-    ) {
+    pub async fn message_inbound(&self, session_id: &str, run_id: Option<&str>, channel: &str) {
         let event = AuditEvent::new(
             AuditKind::Message,
             AuditOutcome::Started,
@@ -184,7 +179,9 @@ mod tests {
         let store = Store::new(&dir.path().join("audit.db")).unwrap();
         let recorder = AuditRecorder::new(store.clone());
         recorder.run_started("run_1", None).await;
-        recorder.tool_started("run_1", "fs_read", "call_1", None).await;
+        recorder
+            .tool_started("run_1", "fs_read", "call_1", None)
+            .await;
         recorder
             .tool_finished("run_1", "fs_read", "call_1", AuditOutcome::Succeeded, None)
             .await;
