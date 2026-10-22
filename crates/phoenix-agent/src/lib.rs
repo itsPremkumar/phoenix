@@ -8701,7 +8701,7 @@ mod tests {
         let run = store.get_run(run_id).await.unwrap().unwrap();
         assert_eq!(run.state, "completed");
         let events = store.list_events(run_id, 10).await.unwrap();
-        assert_eq!(events.len(), 7);
+        assert_eq!(events.len(), 8);
         assert_eq!(
             events
                 .iter()
