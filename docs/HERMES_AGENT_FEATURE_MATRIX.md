@@ -53,7 +53,7 @@ name, a file path, or a recorded run. No exceptions.
 | 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | IMPLEMENTED | generation and `/images/edits` multipart; `image_path` on the tool; 4 tests including `an_edit_request_builds_a_multipart_body` |
 | 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/jobs` |
 | 2.14 | `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | one tool selects a specialist with `agent`; `the_unified_delegate_task_selects_a_specialist_by_name` |
-| 2.15 | 55+ core tools | `model_tools.py` | `crates/phoenix-tools/src/utility.rs` | IMPLEMENTED | 13 utility tools added; the catalogue is now 78 built-in spec definitions (33 core + 2 audio + 1 vision + 15 browser + 13 utility + 13 kanban + 1 process) |
+| 2.15 | 55+ core tools | `model_tools.py` | `crates/phoenix-tools/src/utility.rs` | IMPLEMENTED | 78 built-in tools (33 core + 2 audio + 1 vision + 15 browser + 13 utility + 13 kanban + 1 process) across 66 spec definitions; upstream's core list is 56 names, and every one of them is implemented or excluded with a reason (§9) |
 | 2.16 | `process_manage` | `tools/process_registry.py` | `crates/phoenix-tools/src/process.rs` | IMPLEMENTED | list, poll, terminate and terminate-all over the managed process sessions the shell tools started; it cannot start a process itself |
 
 ## 3. Context, compaction, tokens

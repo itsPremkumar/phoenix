@@ -554,6 +554,7 @@ pub fn builtin_names() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_plugins::PhoenixTool;
     use std::collections::BTreeSet;
 
     #[test]
@@ -586,6 +587,152 @@ mod tests {
             assert!(
                 builtin_handler(name).is_some(),
                 "the advertised tool `{name}` has no handler"
+            );
+        }
+    }
+
+    #[test]
+    fn the_catalogue_covers_the_upstream_core_list() {
+        // The upstream core list is `toolsets.py::_HERMES_CORE_TOOLS` at 0b10b9f8: 51
+        // names. Every one of them is served here, except the four that are deliberately
+        // excluded (they need a desktop session, third-party credentials, a
+        // site-credential vault, or arbitrary script in the page) and `clarify`, which the
+        // agent owns because it parks the run for the operator's answer.
+        const EXCLUDED: &[&str] = &[
+            "computer_use",
+            "manage_connections",
+            "browser_vault",
+            "browser_exec",
+        ];
+        // The agent owns these two: they are not tool-registry entries.
+        const AGENT_OWNED: &[&str] = &["clarify", "delegate_task"];
+        let upstream = [
+            "web_search",
+            "web_extract",
+            "terminal",
+            "process_manage",
+            "read_file",
+            "write_file",
+            "patch",
+            "search_files",
+            "vision_analyze",
+            "image_generate",
+            "skills_list",
+            "skill_view",
+            "skill_manage",
+            "browser_navigate",
+            "browser_snapshot",
+            "browser_click",
+            "browser_type",
+            "browser_scroll",
+            "browser_back",
+            "browser_press",
+            "browser_get_images",
+            "browser_vision",
+            "browser_console",
+            "browser_cdp",
+            "browser_dialog",
+            "text_to_speech",
+            "todo_list",
+            "memory",
+            "session_search",
+            "clarify",
+            "execute_code",
+            "delegate_task",
+            "cronjob_manage",
+            "kanban_show",
+            "kanban_list",
+            "kanban_complete",
+            "kanban_block",
+            "kanban_request_review",
+            "kanban_request_changes",
+            "kanban_heartbeat",
+            "kanban_comment",
+            "kanban_create",
+            "kanban_link",
+            "kanban_unblock",
+            "kanban_attach",
+            "kanban_attach_url",
+            "kanban_attachments",
+            "browser_vault",
+            "browser_exec",
+            "computer_use",
+            "manage_connections",
+        ];
+        assert_eq!(
+            upstream.len(),
+            51,
+            "the upstream core list changed; re-audit the exclusions"
+        );
+        // The upstream names that Phoenix renames map onto a Phoenix tool.
+        let renamed: &[(&str, &str)] = &[
+            ("terminal", "shell_exec"),
+            ("process_manage", "process_manage"),
+            ("read_file", "fs_read"),
+            ("write_file", "fs_write"),
+            ("patch", "apply_patch"),
+            ("search_files", "fs_grep"),
+            ("skills_list", "skill"),
+            ("skill_view", "skill"),
+            ("skill_manage", "skill"),
+            ("todo_list", "update_plan"),
+            ("memory", "memory_read"),
+            ("browser_vision", "browser_screenshot"),
+            ("kanban_show", "kanban_show"),
+            ("kanban_list", "kanban_list"),
+            ("kanban_complete", "kanban_request_review"),
+            ("kanban_block", "kanban_block"),
+            ("kanban_request_review", "kanban_request_review"),
+            ("kanban_request_changes", "kanban_request_changes"),
+            ("kanban_heartbeat", "kanban_heartbeat"),
+            ("kanban_comment", "kanban_comment"),
+            ("kanban_create", "kanban_create"),
+            ("kanban_link", "kanban_link"),
+            ("kanban_unblock", "kanban_unblock"),
+            ("kanban_attach", "kanban_attach"),
+            ("kanban_attach_url", "kanban_attach_url"),
+            ("kanban_attachments", "kanban_attachments"),
+        ];
+        // The board tools are plugin tools: they need the store, which the built-in table
+        // does not own. They are served by the plugin registry instead.
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("audit.db")).unwrap();
+        let board: std::collections::BTreeSet<String> = crate::kanban::KanbanTool::all(store)
+            .iter()
+            .map(|tool| tool.spec().name.clone())
+            .collect();
+        let served = |phoenix_name: &str| -> bool {
+            builtin_handler(phoenix_name).is_some() || board.contains(phoenix_name)
+        };
+        for (upstream_name, phoenix_name) in renamed {
+            assert!(
+                served(phoenix_name),
+                "the upstream tool `{upstream_name}` has no Phoenix tool"
+            );
+        }
+        for name in upstream {
+            if renamed
+                .iter()
+                .any(|(upstream_name, _)| **upstream_name == *name)
+                || AGENT_OWNED.contains(&name)
+                || EXCLUDED.contains(&name)
+            {
+                continue;
+            }
+            assert!(served(name), "the upstream tool `{name}` has no handler");
+        }
+        // `clarify` and `delegate_task` belong to the agent, not to the tool registry: the
+        // first parks the run for the operator's answer, the second dispatches a child run.
+        for name in AGENT_OWNED {
+            assert!(
+                builtin_handler(name).is_none() && !board.contains(*name),
+                "`{name}` belongs to the agent, not the registry"
+            );
+        }
+        for name in EXCLUDED {
+            assert!(
+                builtin_handler(name).is_none() && !board.contains(*name),
+                "`{name}` is excluded on purpose and must not be served"
             );
         }
     }
