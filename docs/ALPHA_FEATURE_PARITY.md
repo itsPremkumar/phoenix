@@ -130,7 +130,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Quality council & evidence matrix | IMPLEMENTED | The council tool asks several models to judge a question against the evidence and reports each perspective separately, with the supporting, opposing and unsure counts and whether the perspectives agreed. A perspective that could not answer is reported with its reason. |
 | Consequence simulation | IMPLEMENTED | Before a call is parked for approval, the consequence simulation names the paths it reaches, the protected ones among them and whether the change can be taken back. It is recorded as a 	ool.consequence event; a shell command's effect is reported as unknown rather than guessed. |
 | System One decision models | IMPLEMENTED | `POST /api/quality/decision` makes a decision under a typed model - `choice` over a fixed set of options, `score` inside a fixed range, or `noul`, an abstention. An answer that does not fit the model is refused with the reason rather than recorded, and the record carries the model it was made under so it cannot be read back as another model. A confidence gates the decision: below the threshold the deterministic fallback is taken - the one the caller names, or an abstention - and the answer that was refused is still recorded. |
-| Staged group deliberation (War Room) | NOT_STARTED | See War rooms. |
+| Staged group deliberation (War Room) | IMPLEMENTED | See War rooms. |
 | Cross-agent taint screening | IMPLEMENTED | Every tool output is screened for instruction-override and exfiltration patterns before it re-enters a prompt. A detected payload is redacted, the run records a 	ool.output_screened event, and the screen never quotes the payload it found. |
 | Intelligence control plane | PARTIAL | `/api/ops/*` reports health and usage; the evidence ledger, journal integrity and replay reservoir are not. |
 
@@ -270,7 +270,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Model | IMPLEMENTED | `phoenix models`. |
 | Workflow | PARTIAL | The workflow API. |
 | Autonomy / APEX | PARTIAL | `phoenix evolution`; no `/apex` family. |
-| Browser | NOT_STARTED | No browser automation. |
+| Browser | IMPLEMENTED | The opt-in browser toolset drives a real browser over the Chrome DevTools Protocol: `browser_navigate`, `browser_click`, `browser_type`, `browser_extract`, `browser_screenshot`, `browser_history` and `browser_close`. It is off by default, it launches a browser only when a call needs one, and a URL and a selector are both checked before they are used. |
 | Computer | NOT_STARTED | No desktop control. |
 | Knowledge | PARTIAL | The memory and skill surfaces, and the terminal's /skills and /tools. |
 | Experience | NOT_STARTED | — |
@@ -293,7 +293,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Procedural skill memory | PARTIAL | The skill library records proposals, revisions, pins and usage, and a procedure memory now carries measured wins and attempts that move its confidence; strength-based ranking is not. |
 | Working memory | IMPLEMENTED | The working tier is stored, bounded and keyed, and a keyed slot is overwritten in place. |
 | Affective memory | PARTIAL | Every record carries a valence and an arousal, the model judges the tone of what it writes, and a strongly felt record fades more slowly than a flat one; there is no sentiment extraction over the conversation. |
-| Codebase memory | NOT_STARTED | See Code index. |
+| Codebase memory | IMPLEMENTED | See Code index. |
 | L1 capture observability | PARTIAL | The health report says what was captured, from which source and of which type, and the turn episode is recorded with the run that produced it; a per-source capture *rate* against an expected volume is not measured. |
 | Memory extraction health | PARTIAL | See section 9. |
 | L1 secret protection | PARTIAL | See section 9. |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 108 |
+| IMPLEMENTED | 111 |
 | PARTIAL | 120 |
-| NOT_STARTED | 65 |
+| NOT_STARTED | 62 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
