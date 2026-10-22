@@ -350,6 +350,21 @@ pub enum HarnessSubcommand {
         /// The task id. The first task of the stream is used when omitted.
         #[arg(long)]
         task: Option<String>,
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -389,6 +404,12 @@ pub enum HarnessSubcommand {
         /// The base harness directory.
         #[arg(long)]
         base: Option<String>,
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -409,6 +430,15 @@ pub enum HarnessSubcommand {
         /// The task id. The first task of the file is used when omitted.
         #[arg(long)]
         task: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -430,6 +460,21 @@ pub enum HarnessSubcommand {
     },
     /// Run the harnessing loop over the whole task stream.
     Sweep {
+        /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+        #[arg(long)]
+        substrate: Option<String>,
+        /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+        #[arg(long)]
+        channel: Option<String>,
+        /// A benchmark to run instead of the task file: `jb`, `lab` or `wb`.
+        #[arg(long)]
+        benchmark: Option<String>,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
         /// The width or the depth of the recursion.
         #[arg(long)]
         k: Option<usize>,
@@ -502,6 +547,24 @@ pub enum HarnessSubcommand {
         /// The task file.
         #[arg(long)]
         tasks: Option<String>,
+    },
+    /// List the tasks of a benchmark, with their domains.
+    Tasks {
+        /// The benchmark: `jb`, `lab` or `wb`.
+        #[arg(long, default_value = "jb")]
+        benchmark: String,
+        /// The WorkBuddy subset: `office`, `web` or `code`.
+        #[arg(long)]
+        subset: Option<String>,
+        /// Where the dataset repositories live.
+        #[arg(long, default_value = "vendor/datasets")]
+        dataset_root: String,
+        /// The split: `all`, `train` or `test`.
+        #[arg(long, default_value = "all")]
+        split: String,
+        /// The split file, for a train/test split.
+        #[arg(long)]
+        split_file: Option<String>,
     },
     /// Show the configured harnessing settings.
     Config {
@@ -746,6 +809,12 @@ pub enum MemorySubcommand {
     Dream(MemoryScopeArgs),
     /// Report what the agents in a shared scope agree on, and where they differ.
     Consensus(MemoryScopeArgs),
+    /// Read or record what the agent believes.
+    #[command(subcommand)]
+    Belief(MemoryBeliefSubcommand),
+    /// Read or record what worked, with the evidence behind it.
+    #[command(subcommand)]
+    Experience(MemoryExperienceSubcommand),
 }
 
 /// The arguments of a database backup or restore.
@@ -773,6 +842,78 @@ pub struct MemoryDecideArgs {
     /// Why the operator accepted or refused it.
     #[arg(long)]
     pub note: Option<String>,
+}
+
+/// The belief commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryBeliefSubcommand {
+    /// List what the agent believes and how sure it is.
+    List(MemoryScopeArgs),
+    /// Record a proposition the agent holds.
+    Claim(MemoryBeliefClaimArgs),
+    /// Withdraw a belief.
+    Retract(MemoryIdArgs),
+}
+
+/// The arguments of a belief claim.
+#[derive(Debug, Args)]
+pub struct MemoryBeliefClaimArgs {
+    /// The proposition.
+    pub proposition: String,
+    /// What the proposition is about, so beliefs about the same subject group together.
+    #[arg(long)]
+    pub subject: Option<String>,
+    /// How sure the agent is, from 0 to 1.
+    #[arg(long, default_value_t = 0.6)]
+    pub confidence: f64,
+    /// Why the agent holds it.
+    #[arg(long)]
+    pub reason: Option<String>,
+    /// The scope the belief belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The experience commands.
+#[derive(Debug, Subcommand)]
+pub enum MemoryExperienceSubcommand {
+    /// List the experiences that have enough evidence to be applied.
+    List(MemoryScopeArgs),
+    /// Record what worked.
+    Record(MemoryExperienceRecordArgs),
+    /// Report whether applying an experience worked.
+    Outcome(MemoryExperienceOutcomeArgs),
+}
+
+/// The arguments of an experience record.
+#[derive(Debug, Args)]
+pub struct MemoryExperienceRecordArgs {
+    /// The situation the experience applies to.
+    pub situation: String,
+    /// What was done.
+    pub action: String,
+    /// What happened.
+    #[arg(long, default_value = "recorded")]
+    pub outcome: String,
+    /// Whether it worked.
+    #[arg(long, default_value_t = true)]
+    pub success: bool,
+    /// The evidence the experience needs before it may be applied.
+    #[arg(long, default_value_t = 2)]
+    pub min_evidence: i64,
+    /// The scope the experience belongs to.
+    #[arg(long)]
+    pub scope: Option<String>,
+}
+
+/// The arguments of an experience outcome.
+#[derive(Debug, Args)]
+pub struct MemoryExperienceOutcomeArgs {
+    /// The experience.
+    pub id: String,
+    /// Whether applying it worked.
+    #[arg(long, default_value_t = true)]
+    pub success: bool,
 }
 
 /// The arguments of a backup.

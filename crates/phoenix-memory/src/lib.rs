@@ -24,10 +24,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod backup;
 pub mod benchmark;
+pub mod consequence;
 pub mod consensus;
 pub mod consolidation;
 pub mod context;
 pub mod decay;
+pub mod epistemic;
 pub mod health;
 pub mod policy;
 pub mod preferences;
@@ -41,6 +43,7 @@ mod tests;
 
 pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
 pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
+pub use consequence::{Consequence, ConsequenceSimulator, Consequences};
 pub use consensus::{ConsensusService, DivergentStatement, SubjectConsensus};
 pub use consolidation::{
     ApplyReport, Conflict, ConflictVerdict, ConsolidationPlan, ConsolidationPolicy,
@@ -48,6 +51,10 @@ pub use consolidation::{
     PlannedFact, Promotion, Supersede,
 };
 pub use context::{compress, items_of, ContextAssembler, PARAMETRIC_PREFIX, UNTRUSTED_PREFIX};
+pub use epistemic::{
+    Belief, BeliefClaim, BeliefRevision, BeliefStatus, EpistemicService, Experience,
+    ExperienceRecord,
+};
 pub use decay::{daily_decay_rate, decay_factor, decayed_importance, decayed_salience};
 pub use health::{report, CaptureProfile, DecayProfile, MemoryHealth, TypeCount};
 pub use policy::{

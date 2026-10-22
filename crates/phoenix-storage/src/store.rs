@@ -213,6 +213,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0049_tool_permission_overrides.sql"),
     ),
     (
+        "0032_epistemic_layer",
+        include_str!("../../../migrations/0032_epistemic_layer.sql"),
+    ),
+    (
         "0050_estop_and_repair",
         include_str!("../../../migrations/0050_estop_and_repair.sql"),
     ),

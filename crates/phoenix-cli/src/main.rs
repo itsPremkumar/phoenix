@@ -482,6 +482,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let result = match args.command {
                 cli::HarnessSubcommand::Run {
                     task,
+                    substrate,
+                    channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     seed,
@@ -508,6 +513,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             base,
                             rubric,
                             model,
+                            substrate,
+                            channel,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
                         },
                     )
                     .await
@@ -515,6 +525,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cli::HarnessSubcommand::Check {
                     tasks,
                     base,
+                    substrate,
+                    channel,
                     k,
                     modes,
                     runs,
@@ -527,12 +539,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         library,
                         tasks,
                         base,
+                        substrate,
+                        channel,
                         ..Default::default()
                     })
                     .await
                 }
                 cli::HarnessSubcommand::Demo {
                     task,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     tasks,
@@ -549,12 +566,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             library,
                             tasks,
                             base,
+                            benchmark,
+                            subset,
+                            dataset_root: Some(dataset_root),
                             ..Default::default()
                         },
                     )
                     .await
                 }
                 cli::HarnessSubcommand::Sweep {
+                    substrate,
+                    channel,
+                    benchmark,
+                    subset,
+                    dataset_root,
                     k,
                     modes,
                     seed,
@@ -581,6 +606,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         base,
                         rubric,
                         model,
+                        substrate,
+                        channel,
+                        benchmark,
+                        subset,
+                        dataset_root: Some(dataset_root),
                     })
                     .await
                 }
@@ -621,6 +651,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ..Default::default()
                     })
                 }
+                cli::HarnessSubcommand::Tasks {
+                    benchmark,
+                    subset,
+                    dataset_root,
+                    split,
+                    split_file,
+                } => harness::tasks(benchmark, subset, Some(dataset_root), split, split_file),
                 cli::HarnessSubcommand::Config {
                     k,
                     modes,

@@ -543,6 +543,20 @@ pub struct HarnessSettings {
     pub base_harness_dir: String,
     /// The task file the tasks are read from. A JSON list of task ids.
     pub tasks_file: String,
+    /// The solver substrate: `phoenix`, `oc` (OpenCode) or `cx` (Codex).
+    pub substrate: String,
+    /// The improving-session channel: `phoenix`, `claude_cli` or `opencode`.
+    pub channel: String,
+    /// The OpenCode checkout, when the OpenCode substrate or channel is used.
+    pub opencode_dir: String,
+    /// The bun binary, when the OpenCode substrate or channel is used.
+    pub bun_path: String,
+    /// The Claude CLI binary, when the `claude_cli` channel is used.
+    pub claude_path: String,
+    /// The codex CLI binary, when the Codex substrate is used.
+    pub codex_path: String,
+    /// The Codex home directory. The custom provider comes from here.
+    pub codex_home: String,
     /// The largest number of steps one improving session may take.
     pub max_steps: usize,
     /// The wall-clock budget of one improving session, in seconds.
@@ -572,6 +586,27 @@ fn default_harness_base_harness_dir() -> String {
 fn default_harness_tasks_file() -> String {
     "harness/tasks.json".to_string()
 }
+fn default_harness_substrate() -> String {
+    "phoenix".to_string()
+}
+fn default_harness_channel() -> String {
+    "phoenix".to_string()
+}
+fn default_harness_opencode_dir() -> String {
+    "vendor/opencode".to_string()
+}
+fn default_harness_bun_path() -> String {
+    "bun".to_string()
+}
+fn default_harness_claude_path() -> String {
+    "claude".to_string()
+}
+fn default_harness_codex_path() -> String {
+    "codex".to_string()
+}
+fn default_harness_codex_home() -> String {
+    ".codex".to_string()
+}
 fn default_harness_max_steps() -> usize {
     24
 }
@@ -599,6 +634,13 @@ impl Default for HarnessSettings {
             library_dir: default_harness_library_dir(),
             base_harness_dir: default_harness_base_harness_dir(),
             tasks_file: default_harness_tasks_file(),
+            substrate: default_harness_substrate(),
+            channel: default_harness_channel(),
+            opencode_dir: default_harness_opencode_dir(),
+            bun_path: default_harness_bun_path(),
+            claude_path: default_harness_claude_path(),
+            codex_path: default_harness_codex_path(),
+            codex_home: default_harness_codex_home(),
             max_steps: default_harness_max_steps(),
             session_timeout_secs: default_harness_session_timeout(),
             always_on_max: default_harness_always_on_max(),
@@ -643,6 +685,30 @@ impl HarnessSettings {
             errors.push(ValidationError {
                 path: "harness.max_tasks".to_string(),
                 message: "max_tasks must be at least 1 when it is set".to_string(),
+            });
+        }
+        if !matches!(
+            self.substrate.as_str(),
+            "phoenix" | "oc" | "cx" | "opencode" | "codex"
+        ) {
+            errors.push(ValidationError {
+                path: "harness.substrate".to_string(),
+                message: format!(
+                    "unknown substrate {:?}; expected phoenix | oc (OpenCode) | cx (Codex)",
+                    self.substrate
+                ),
+            });
+        }
+        if !matches!(
+            self.channel.as_str(),
+            "phoenix" | "claude_cli" | "opencode"
+        ) {
+            errors.push(ValidationError {
+                path: "harness.channel".to_string(),
+                message: format!(
+                    "unknown channel {:?}; expected phoenix | claude_cli | opencode",
+                    self.channel
+                ),
             });
         }
         errors

@@ -823,6 +823,30 @@ impl ToolRegistry {
                         RiskLevel::Mutating,
                     ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["memory"]),
                 );
+                specs.push(
+                    ToolSpec::new(
+                        "memory_belief",
+                        "Read or record what you believe. A belief is your own estimate with a confidence and the evidence behind it, not a fact: a belief the evidence contradicts becomes contested rather than silently overwritten. Use `action: \"ledger\"` to read what you currently believe, and `action: \"claim\"` to record a proposition you now hold.",
+                        json!({"type":"object","properties":{"action":{"type":"string","enum":["ledger","claim","retract"],"description":"`ledger` reads the beliefs; `claim` records one; `retract` withdraws one"},"proposition":{"type":"string","description":"The proposition, for `claim`"},"subject":{"type":"string","description":"What the proposition is about, so beliefs about the same subject can be grouped"},"confidence":{"type":"number","description":"How sure you are, from 0 to 1"},"reason":{"type":"string","description":"Why you hold it"},"id":{"type":"string","description":"The belief to withdraw, for `retract`"}},"required":["action"],"additionalProperties":false}),
+                        RiskLevel::Mutating,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["memory"]),
+                );
+                specs.push(
+                    ToolSpec::new(
+                        "memory_experience",
+                        "Read or record what worked. An experience is a situation, an action and an outcome, with the evidence behind it. An experience is gated: it may only be applied once it has enough supporting evidence, so one lucky run does not become a rule.",
+                        json!({"type":"object","properties":{"action":{"type":"string","enum":["list","record","outcome"],"description":"`list` reads the applicable experiences; `record` adds one; `outcome` reports whether applying one worked"},"situation":{"type":"string","description":"The situation, for `record`"},"what_i_did":{"type":"string","description":"What was done, for `record`"},"outcome":{"type":"string","description":"What happened, for `record`"},"success":{"type":"boolean","description":"Whether it worked, for `record` and `outcome`"},"id":{"type":"string","description":"The experience, for `outcome`"}},"required":["action"],"additionalProperties":false}),
+                        RiskLevel::Mutating,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["memory"]),
+                );
+                specs.push(
+                    ToolSpec::new(
+                        "memory_consequence",
+                        "Before you act, ask the memory what the action would touch: the goals it carries, the procedures it has learned, the facts it would contradict, the experiences that failed with a similar action, and the beliefs it would contest. This is a review, not a veto: you decide.",
+                        json!({"type":"object","properties":{"action":{"type":"string","description":"What you are about to do"},"scope":{"type":"string","description":"Scope to search; defaults to `workspace`"}},"required":["action"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(16 * 1024).with_categories(&["memory"]).with_idempotent(true),
+                );
             }
         }
         // The web search tool is opt-in: it reaches the network, so it is never advertised
@@ -1709,6 +1733,9 @@ impl ToolRegistry {
             "memory_write" => self.execute_memory_write(arguments).await,
             "memory_forget" => self.execute_memory_forget(arguments).await,
             "memory_outcome" => self.execute_memory_outcome(arguments).await,
+            "memory_belief" => self.execute_memory_belief(arguments).await,
+            "memory_experience" => self.execute_memory_experience(arguments).await,
+            "memory_consequence" => self.execute_memory_consequence(arguments).await,
             "memory_preference" => self.execute_memory_preference(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "web_extract" => self.execute_web_extract(arguments).await,
@@ -3657,6 +3684,243 @@ impl ToolRegistry {
             )),
             Ok(false) => ToolOutput::error(format!("memory {id} was not found")),
             Err(error) => ToolOutput::error(format!("cannot record the outcome: {error}")),
+        }
+    }
+
+    /// Read or record what the agent believes.
+    async fn execute_memory_belief(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let action = object
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("ledger");
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        let scope = object
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("workspace");
+        match action {
+            "ledger" => match service.beliefs(scope).await {
+                Ok(beliefs) => {
+                    if beliefs.is_empty() {
+                        return ToolOutput::ok("you hold no beliefs in this scope yet");
+                    }
+                    let rendered: Vec<String> = beliefs
+                        .iter()
+                        .map(|belief| {
+                            format!(
+                                "- [{}] {} (confidence {:.2})",
+                                belief.status.as_str(),
+                                belief.proposition,
+                                belief.confidence
+                            )
+                        })
+                        .collect();
+                    ToolOutput::ok(rendered.join("\n"))
+                }
+                Err(error) => ToolOutput::error(format!("cannot read the beliefs: {error}")),
+            },
+            "claim" => {
+                let proposition = match object.get("proposition").and_then(Value::as_str) {
+                    Some(proposition) if !proposition.trim().is_empty() => proposition.to_string(),
+                    _ => return ToolOutput::error("`proposition` must be a non-empty string"),
+                };
+                let claim = phoenix_memory::BeliefClaim {
+                    scope: Some(scope.to_string()),
+                    proposition,
+                    subject: object
+                        .get("subject")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    confidence: object.get("confidence").and_then(Value::as_f64),
+                    evidence: Vec::new(),
+                    reason: object
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    agent_id: None,
+                };
+                match service.claim(claim).await {
+                    Ok(belief) => ToolOutput::ok(format!(
+                        "belief recorded: {} (confidence {:.2})",
+                        belief.proposition, belief.confidence
+                    )),
+                    Err(error) => ToolOutput::error(format!("cannot record the belief: {error}")),
+                }
+            }
+            "retract" => {
+                let id = match object.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_string(),
+                    _ => return ToolOutput::error("`id` must be a non-empty string"),
+                };
+                match service
+                    .retract(&id, object.get("reason").and_then(Value::as_str).map(str::to_string))
+                    .await
+                {
+                    Ok(true) => ToolOutput::ok(format!("belief {id} withdrawn")),
+                    Ok(false) => ToolOutput::error(format!("belief {id} was not found")),
+                    Err(error) => ToolOutput::error(format!("cannot withdraw the belief: {error}")),
+                }
+            }
+            other => ToolOutput::error(format!(
+                "`{other}` is not a known action; use ledger, claim or retract"
+            )),
+        }
+    }
+
+    /// Read or record what worked.
+    async fn execute_memory_experience(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let action = object
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let service = phoenix_memory::EpistemicService::new(memory.as_ref().clone());
+        let scope = object
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("workspace");
+        match action {
+            "list" => match service.experiences(scope).await {
+                Ok(experiences) => {
+                    let usable: Vec<&phoenix_memory::Experience> = experiences
+                        .iter()
+                        .filter(|experience| experience.is_usable())
+                        .collect();
+                    if usable.is_empty() {
+                        return ToolOutput::ok(
+                            "no experience has enough evidence to be applied yet",
+                        );
+                    }
+                    let rendered: Vec<String> = usable
+                        .iter()
+                        .map(|experience| {
+                            format!(
+                                "- {} -> {} ({} success, {} failure)",
+                                experience.situation,
+                                experience.action,
+                                experience.success_count,
+                                experience.failure_count
+                            )
+                        })
+                        .collect();
+                    ToolOutput::ok(rendered.join("\n"))
+                }
+                Err(error) => ToolOutput::error(format!("cannot read the experiences: {error}")),
+            },
+            "record" => {
+                let situation = match object.get("situation").and_then(Value::as_str) {
+                    Some(value) if !value.trim().is_empty() => value.to_string(),
+                    _ => return ToolOutput::error("`situation` must be a non-empty string"),
+                };
+                let what_i_did = match object.get("what_i_did").and_then(Value::as_str) {
+                    Some(value) if !value.trim().is_empty() => value.to_string(),
+                    _ => return ToolOutput::error("`what_i_did` must be a non-empty string"),
+                };
+                let outcome = object
+                    .get("outcome")
+                    .and_then(Value::as_str)
+                    .unwrap_or("recorded")
+                    .to_string();
+                let request = phoenix_memory::ExperienceRecord {
+                    scope: Some(scope.to_string()),
+                    situation,
+                    action: what_i_did,
+                    outcome,
+                    evidence: None,
+                    success: object
+                        .get("success")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
+                    min_evidence: None,
+                };
+                match service.record_experience(request).await {
+                    Ok(experience) => ToolOutput::ok(format!(
+                        "experience recorded: {} ({} success so far)",
+                        experience.id, experience.success_count
+                    )),
+                    Err(error) => {
+                        ToolOutput::error(format!("cannot record the experience: {error}"))
+                    }
+                }
+            }
+            "outcome" => {
+                let id = match object.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_string(),
+                    _ => return ToolOutput::error("`id` must be a non-empty string"),
+                };
+                let success = object
+                    .get("success")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                match service.record_experience_outcome(&id, success, None).await {
+                    Ok(true) => ToolOutput::ok(format!(
+                        "recorded a {} outcome for experience {id}",
+                        if success { "successful" } else { "failed" }
+                    )),
+                    Ok(false) => ToolOutput::error(format!("experience {id} was not found")),
+                    Err(error) => {
+                        ToolOutput::error(format!("cannot record the outcome: {error}"))
+                    }
+                }
+            }
+            other => ToolOutput::error(format!(
+                "`{other}` is not a known action; use list, record or outcome"
+            )),
+        }
+    }
+
+    /// Ask the memory what an action would touch.
+    async fn execute_memory_consequence(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let action = match object.get("action").and_then(Value::as_str) {
+            Some(action) if !action.trim().is_empty() => action.trim().to_string(),
+            _ => return ToolOutput::error("`action` must be a non-empty string"),
+        };
+        let Some(memory) = &self.memory else {
+            return ToolOutput::error("memory is not configured for this run");
+        };
+        let scope = object
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("workspace");
+        let simulator = phoenix_memory::ConsequenceSimulator::new(memory.as_ref().clone());
+        match simulator.simulate(scope, &action).await {
+            Ok(consequences) => {
+                if consequences.is_empty() {
+                    return ToolOutput::ok(consequences.summary());
+                }
+                let mut rendered = vec![consequences.summary()];
+                for (label, items) in [
+                    ("goals", &consequences.goals),
+                    ("procedures", &consequences.procedures),
+                    ("facts", &consequences.facts),
+                    ("earlier failures", &consequences.failed_experiences),
+                    ("beliefs", &consequences.contested_beliefs),
+                ] {
+                    if items.is_empty() {
+                        continue;
+                    }
+                    rendered.push(format!("{label}:"));
+                    for item in items {
+                        rendered.push(format!("- {} — {}", item.content, item.relevance));
+                    }
+                }
+                ToolOutput::ok(rendered.join("\n"))
+            }
+            Err(error) => ToolOutput::error(format!("cannot simulate the action: {error}")),
         }
     }
 

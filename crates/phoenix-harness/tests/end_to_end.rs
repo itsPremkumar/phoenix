@@ -570,6 +570,84 @@ async fn a_task_is_run_again_when_its_adopted_harness_changed() {
 }
 
 #[tokio::test]
+async fn a_run_is_recorded_in_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_dir = dir.path().join("base");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    phoenix_harness::tree::write_tree(
+        &phoenix_surface(),
+        &base_tree(),
+        &base_dir,
+        true,
+    )
+    .unwrap();
+
+    let runs_root = dir.path().join("runs");
+    let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
+    let choice = anon_for(&["agg1", "agg2"], "agg1", "legal/task-1", 2, "agg");
+    let store = Arc::new(
+        phoenix_storage::Store::new(&dir.path().join("phoenix.db")).expect("a store"),
+    );
+    let service = HarnessService::new(
+        adapter.clone(),
+        proposer(&choice),
+        HarnessRunSettings {
+            k: 2,
+            modes: vec!["agg".to_string()],
+            runs_root: runs_root.clone(),
+            library_root: dir.path().join("library"),
+            ..Default::default()
+        },
+    )
+    .with_store(store.clone());
+
+    let result = service.run_task("legal/task-1").await.unwrap();
+    assert_eq!(result.status, "ok", "errors: {:?}", result.errors);
+
+    // The run is in the database, with its budget ledger.
+    let runs = store.list_harness_runs(None, None, 50).await.unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].task_id, "legal/task-1");
+    assert_eq!(runs[0].domain, "legal");
+    assert_eq!(runs[0].mode, "agg");
+    assert_eq!(runs[0].k, 2);
+    let ledger: serde_json::Value =
+        serde_json::from_str(runs[0].ledger_json.as_deref().unwrap()).unwrap();
+    assert_eq!(ledger["R"], 8);
+    assert_eq!(ledger["P"], 6);
+
+    // The selection is in the database, with its reason and its experience.
+    let selections = store
+        .list_harness_selections(&runs[0].id)
+        .await
+        .unwrap();
+    assert_eq!(selections.len(), 1);
+    assert_eq!(selections[0].chosen_label, "agg1");
+    assert!(!selections[0].chosen_is_base);
+    assert!(selections[0].why.contains("complete review"));
+    let experience: serde_json::Value =
+        serde_json::from_str(selections[0].experience_json.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        experience["cue"],
+        "when a review must cover every requested section"
+    );
+
+    // The lesson is in the database, with its evidence and the adopted tree.
+    let lessons = store.list_harness_lessons("legal", "agg").await.unwrap();
+    assert_eq!(lessons.len(), 1);
+    assert_eq!(
+        lessons[0].lesson,
+        "ship a skill for the review and name it in the always-on text"
+    );
+    assert!(lessons[0].evidence.contains("complete review"));
+    let tree: serde_json::Value =
+        serde_json::from_str(lessons[0].harness_json.as_deref().unwrap()).unwrap();
+    assert!(tree
+        .get("skills/doc_review/SKILL.md")
+        .is_some_and(|body| body.as_str().unwrap().contains("doc_review")));
+}
+
+#[tokio::test]
 async fn an_offline_proposer_honours_the_harvest_path() {
     let dir = tempfile::tempdir().unwrap();
     let context = dir.path().join("context");

@@ -1703,6 +1703,26 @@ impl AgentRunner {
             }
         }
 
+        // The belief ledger: what the agent itself currently thinks, and how sure it
+        // is. It is its own estimate, not a fact, and a contested belief is marked as
+        // contested — the agent must not read a belief it no longer trusts as settled.
+        let epistemic = phoenix_memory::EpistemicService::new(self.memory.clone());
+        match epistemic.beliefs(MEMORY_SCOPE).await {
+            Ok(beliefs) => {
+                let block = phoenix_memory::EpistemicService::ledger_block(
+                    &beliefs,
+                    self.config.memory.parametric_budget_bytes.clamp(256, 8192) / 2,
+                );
+                if !block.is_empty() {
+                    used += block.len();
+                    blocks.push(block);
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, "the belief ledger could not be assembled");
+            }
+        }
+
         Ok(MemoryRecall {
             text: blocks.join("\n\n"),
             memory_ids,
@@ -2996,6 +3016,18 @@ impl AgentRunner {
                     .store
                     .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
                     .await;
+                // The failure is classified, so the operator can ask what keeps going
+                // wrong instead of reading every transcript.
+                if terminal == RunState::Failed {
+                    let kind = classify_failure(&error);
+                    if let Err(classify_error) = self
+                        .store
+                        .classify_run_failure(run_id.to_string().as_str(), kind.as_str(), None)
+                        .await
+                    {
+                        tracing::debug!(%classify_error, "the run failure could not be classified");
+                    }
+                }
                 self.audit
                     .run_finished(
                         &run_id.to_string(),
@@ -4349,10 +4381,29 @@ struct BackgroundLearningProposal {
 /// The only memory scope the runtime retrieves from.
 const MEMORY_SCOPE: &str = "workspace";
 
+/// Classify why a run failed.
+///
+/// The classification is coarse on purpose: the operator wants to know *what kind* of
+/// failure keeps happening, not a diagnosis of one run. An unclassifiable failure is
+/// `unknown` rather than being forced into a category, so the histogram stays honest.
+fn classify_failure(error: &PhoenixError) -> phoenix_storage::FailureKind {
+    use phoenix_storage::FailureKind;
+    match error {
+        PhoenixError::BudgetExhausted(_) => FailureKind::Budget,
+        PhoenixError::ApprovalRequired { .. } => FailureKind::Approval,
+        PhoenixError::Tool { .. } => FailureKind::Tool,
+        PhoenixError::Provider { .. } => FailureKind::Model,
+        PhoenixError::Timeout(_) => FailureKind::Timeout,
+        PhoenixError::Cancelled => FailureKind::Cancelled,
+        PhoenixError::NotFound { .. } => FailureKind::NotFound,
+        PhoenixError::PermissionDenied(_) => FailureKind::Approval,
+        _ => FailureKind::Unknown,
+    }
+}
+
 /// The memory context assembled for one turn.
 #[derive(Debug, Clone, Default)]
-struct MemoryRecall {
-    /// The bounded, untrusted context block.
+struct MemoryRecall {    /// The bounded, untrusted context block.
     text: String,
     /// The identifiers that contributed to it, for the run's audit trail.
     memory_ids: Vec<String>,
