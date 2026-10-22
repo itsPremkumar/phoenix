@@ -8692,7 +8692,10 @@ mod tests {
         let run = store.get_run(run_id).await.unwrap().unwrap();
         assert_eq!(run.state, "completed");
         let events = store.list_events(run_id, 10).await.unwrap();
-        assert_eq!(events.len(), 7);
+        // The turn's intent is evaluated once and recorded, the report is grounded
+        // against the run's own evidence before it is trusted, and the run finishes
+        // after both: eight events in all.
+        assert_eq!(events.len(), 8);
         assert_eq!(
             events
                 .iter()
