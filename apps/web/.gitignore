@@ -1,0 +1,7 @@
+# The frontend's build output and its dependencies are not source.
+node_modules/
+dist/
+*.tsbuildinfo
+
+# The lock file is committed, so the dependency tree is reproducible.
+!package-lock.json

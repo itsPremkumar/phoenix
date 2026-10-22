@@ -152,6 +152,20 @@ impl Default for Capabilities {
     }
 }
 
+/// How a model may move to another model after a failed request.
+///
+/// Phoenix never chooses an alternate model on its own: `Configured` only permits the
+/// operator-authored `fallbacks` list, and every switch is reported to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FallbackMode {
+    /// Never use an alternate model.
+    #[default]
+    Disabled,
+    /// Use only the ordered `fallbacks` named in configuration.
+    Configured,
+}
+
 /// A model as Phoenix knows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelDescriptor {
@@ -170,9 +184,12 @@ pub struct ModelDescriptor {
     pub pricing: Pricing,
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Ordered fallback model ids.
+    /// Ordered fallback model ids. Only consulted when `fallback_mode` is `Configured`.
     #[serde(default)]
     pub fallbacks: Vec<String>,
+    /// Whether this model may use its configured fallbacks.
+    #[serde(default)]
+    pub fallback_mode: FallbackMode,
 }
 
 impl ModelDescriptor {

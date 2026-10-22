@@ -227,6 +227,7 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
             }
         }
         PhoenixError::ApprovalRequired { .. } => NodeFailureClass::ApprovalRequired,
+        PhoenixError::UnsupportedCapability { .. } => NodeFailureClass::InvalidInput,
         PhoenixError::Tool { .. } => NodeFailureClass::ToolFailed,
         PhoenixError::BudgetExhausted(_) => NodeFailureClass::BudgetExhausted,
         PhoenixError::Io(_) => NodeFailureClass::StorageError,
@@ -241,7 +242,8 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
                 NodeFailureClass::Unknown
             }
         }
-        _ => NodeFailureClass::Unknown,
+        // Every variant is classified. A new error variant is a compile error here, so
+        // the taxonomy cannot fall behind the error space without anyone noticing.
     }
 }
 
