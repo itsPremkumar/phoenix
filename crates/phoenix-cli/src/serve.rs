@@ -6,6 +6,7 @@ use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
 use phoenix_config::Config;
 
+use crate::config_watch;
 use crate::setup;
 use crate::usage;
 
@@ -57,6 +58,24 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
+    // The configuration watcher. A configuration file that needs a restart to take effect
+    // is a configuration file that gets edited wrong: the operator changes the model,
+    // saves, and waits for the process to come back.
+    let live_config = std::sync::Arc::new(phoenix_config::LiveConfig::new(config.clone()));
+    let config_watcher = config_watch::ConfigWatcher::new(
+        config_path(),
+        live_config.clone(),
+    );
+    {
+        let watcher_shutdown = cancellation.clone();
+        tokio::spawn(async move {
+            watcher_shutdown.cancelled().await;
+        });
+    }
+    let watcher_shutdown = cancellation.clone();
+    tokio::spawn(async move {
+        config_watcher.run(watcher_shutdown).await;
+    });
     let subagent_worker = if config.orchestrator.enable_subagents {
         let mut scheduler = phoenix_orchestrator::TaskScheduler::new(
             store.clone(),
@@ -99,7 +118,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             config.clone(),
             models.clone(),
             tools.clone(),
-        );
+        ).with_live_config(live_config.clone());
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
@@ -133,7 +152,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             config.clone(),
             models.clone(),
             tools.clone(),
-        );
+        ).with_live_config(live_config.clone());
         let settings = phoenix_orchestrator::scheduler::SchedulerSettings {
             tick: Duration::from_secs(config.scheduler.tick_seconds.clamp(1, 3600)),
             max_concurrency: config.scheduler.max_concurrent_jobs.clamp(1, 32),
@@ -359,4 +378,23 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
             }}
         }
     });
+}
+
+/// The configuration file the watcher follows.
+///
+/// The path is resolved the same way the loader resolves it, so the watcher watches the
+/// file that was actually read.
+fn config_path() -> PathBuf {
+    if let Ok(path) = std::env::var("PHOENIX_CONFIG") {
+        if !path.trim().is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    for candidate in ["phoenix.toml", "config.toml", ".phoenix.toml"] {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return path;
+        }
+    }
+    PathBuf::from("phoenix.toml")
 }

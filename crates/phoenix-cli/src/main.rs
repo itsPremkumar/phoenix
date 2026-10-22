@@ -19,6 +19,7 @@ mod cli;
 mod doctor;
 mod evolution;
 mod feedback;
+mod config_watch;
 mod exec;
 mod execpolicy;
 mod features;

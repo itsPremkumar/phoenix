@@ -111,6 +111,8 @@ pub struct AgentRunner {
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The self-heal detectors, shared by every clone of the runner.
     self_heal_detectors: Arc<Vec<Box<dyn selfheal::SelfHealDetector>>>,
+    /// The reloadable configuration, when the runtime watches the file.
+    live_config: Option<Arc<phoenix_config::LiveConfig>>,
     /// The largest risk level that may be auto-approved.
     ///
     /// An auto-approval mode without a risk ceiling is a way to run anything, so the
@@ -142,6 +144,25 @@ impl AgentRunner {
             budget_observers: Vec::new(),
             self_heal_detectors: Arc::new(selfheal::default_detectors()),
             max_auto_risk,
+            live_config: None,
+        }
+    }
+
+    /// Attach a reloadable configuration.
+    ///
+    /// The settings the agent reads per turn -- the approval policy, the memory
+    /// retrieval limits, the brain files and the command catalog -- are read from
+    /// here, so a configuration reload takes effect on the next turn.
+    pub fn with_live_config(mut self, live: Arc<phoenix_config::LiveConfig>) -> Self {
+        self.live_config = Some(live);
+        self
+    }
+
+    /// The configuration this turn should use.
+    pub fn effective_config(&self) -> phoenix_config::Config {
+        match &self.live_config {
+            Some(live) => live.current(),
+            None => self.config.clone(),
         }
     }
 
@@ -1220,7 +1241,7 @@ impl AgentRunner {
             .find(|spec| spec.name == call.name)
             .map(|spec| spec.risk);
         auto_approval_decision(
-            &self.config.agent.approval_policy,
+            &self.effective_config().agent.approval_policy,
             risk,
             self.max_auto_risk,
         )

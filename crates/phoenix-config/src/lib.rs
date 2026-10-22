@@ -2862,3 +2862,42 @@ read_only = true
         assert!(config.default_model.is_none());
     }
 }
+
+/// The shared, reloadable configuration.
+///
+/// The agent reads the settings it needs per turn from here, so a reload takes effect on
+/// the next turn rather than the next process. A configuration file that needs a restart
+/// to take effect is a configuration file that gets edited wrong.
+#[derive(Clone)]
+pub struct LiveConfig {
+    inner: std::sync::Arc<std::sync::RwLock<Config>>,
+}
+
+impl LiveConfig {
+    /// A live configuration.
+    pub fn new(config: Config) -> Self {
+        Self {
+            inner: std::sync::Arc::new(std::sync::RwLock::new(config)),
+        }
+    }
+
+    /// The current configuration.
+    ///
+    /// A poisoned lock falls back to the last configuration that was read, rather than
+    /// panicking: a configuration that cannot be read is a problem for the watcher to
+    /// report, not a reason to take the agent down.
+    pub fn current(&self) -> Config {
+        match self.inner.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// Replace the configuration.
+    pub fn replace(&self, config: Config) {
+        match self.inner.write() {
+            Ok(mut guard) => *guard = config,
+            Err(poisoned) => *poisoned.into_inner() = config,
+        }
+    }
+}
