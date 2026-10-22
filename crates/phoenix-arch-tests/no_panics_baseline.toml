@@ -13,7 +13,7 @@
 "phoenix-agent/src/personality.rs" = 5
 "phoenix-agent/src/recipes.rs" = 25
 "phoenix-api/src/auth.rs" = 24
-"phoenix-api/src/lib.rs" = 531
+"phoenix-api/src/lib.rs" = 543
 "phoenix-api/src/ownership.rs" = 6
 "phoenix-api/src/routes/auth.rs" = 1
 "phoenix-api/src/routes/webhooks.rs" = 1
@@ -29,7 +29,7 @@
 "phoenix-cli/src/app_server_client.rs" = 2
 "phoenix-cli/src/apply.rs" = 24
 "phoenix-cli/src/automations.rs" = 5
-"phoenix-cli/src/cli.rs" = 77
+"phoenix-cli/src/cli.rs" = 86
 "phoenix-cli/src/doctor.rs" = 8
 "phoenix-cli/src/exec.rs" = 49
 "phoenix-cli/src/execpolicy.rs" = 8

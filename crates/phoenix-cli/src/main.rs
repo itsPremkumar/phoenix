@@ -48,6 +48,7 @@ mod sandbox;
 mod serve;
 mod secrets;
 mod sessions;
+mod service;
 mod setup;
 mod skills;
 mod threads;
@@ -60,14 +61,9 @@ use clap::{CommandFactory, Parser};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "phoenix=info,tower_http=info".into()),
-        )
-        .init();
-
     let cli = cli::Cli::parse();
+    init_tracing(&cli);
+
     match cli.command {
         None | Some(cli::Command::Serve(_)) => {
             let config = phoenix_config::Config::load()?;
@@ -780,6 +776,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Service(args)) => match service::run(args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -865,6 +869,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     }
+}
+
+/// Set the log filter and the log destination.
+///
+/// The supervisor is the one command that runs where nobody is watching, so its log
+/// goes to a file as well as to the console. Every other command logs to the console,
+/// which is where the operator is.
+fn init_tracing(cli: &cli::Cli) {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "phoenix=info,tower_http=info".into());
+    let writer = match &cli.command {
+        Some(cli::Command::Service(_)) => service::TeeWriter::with_file(&supervisor_log_path()),
+        _ => service::TeeWriter::console(),
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(writer)
+        .init();
+}
+
+/// The file the supervisor's own log is written to.
+fn supervisor_log_path() -> std::path::PathBuf {
+    let home = phoenix_supervisor::state::state_home();
+    home.join("logs").join("supervisor.log")
 }
 
 /// Generate a completion script for the full CLI (including the exec subcommands).

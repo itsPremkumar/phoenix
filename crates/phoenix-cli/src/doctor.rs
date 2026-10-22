@@ -117,6 +117,7 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
         check_automations(config, cwd).await,
         check_plugin_registry(),
         check_credentials(),
+        check_service(config),
     ];
     DoctorReport {
         schema_version: 1,
@@ -125,6 +126,64 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
         overall_status: overall_status(&checks),
         checks,
     }
+}
+
+/// Report on the always-on service.
+///
+/// The service is the thing that keeps Phoenix up, so its state is the first thing an
+/// operator asks about when the agent is not answering. The check is read-only: it
+/// reads the pid file and the journal, and it never starts or stops anything.
+fn check_service(config: Option<&Config>) -> DoctorCheck {
+    let Some(config) = config else {
+        return DoctorCheck::new(
+            "service.state",
+            "service",
+            CheckStatus::Warning,
+            "the always-on service cannot be read without a configuration",
+        )
+        .remediation("Fix the configuration, then rerun `phoenix doctor`.");
+    };
+    let paths = crate::service::service_paths(config);
+    let report = phoenix_supervisor::ServiceReport::read(&paths, config.service.autostart);
+    let mut check = DoctorCheck::new(
+        "service.state",
+        "service",
+        match report.state {
+            phoenix_supervisor::ServiceState::Running => CheckStatus::Ok,
+            phoenix_supervisor::ServiceState::CrashLooped => CheckStatus::Fail,
+            phoenix_supervisor::ServiceState::Unknown => CheckStatus::Fail,
+            phoenix_supervisor::ServiceState::Registered => CheckStatus::Warning,
+            phoenix_supervisor::ServiceState::Stopped => CheckStatus::Warning,
+        },
+        format!("the always-on service is {}", report.state.as_str()),
+    )
+    .detail(format!("the journal is at {}", report.journal_path))
+    .detail(format!("the logs are at {}", report.log_dir));
+    if let Some(pid) = report.supervisor_pid {
+        check = check.detail(format!("the supervisor is pid {pid}"));
+    }
+    if let Some(exit) = &report.last_exit {
+        check = check.detail(format!(
+            "the last server exit was {} after {}s",
+            exit.describe(),
+            exit.ran_seconds
+        ));
+    }
+    if let Some(crash_loop) = &report.crash_loop {
+        check = check.remediation(format!(
+            "the server is in a crash loop: {}. Fix the cause, then run `phoenix service start`.",
+            crash_loop.summary
+        ));
+    } else if report.state == phoenix_supervisor::ServiceState::Registered {
+        check = check.remediation(
+            "The service is registered but not running. Run `phoenix service start`.",
+        );
+    } else if report.state == phoenix_supervisor::ServiceState::Stopped {
+        check = check.remediation(
+            "The service is not running. Run `phoenix service install` to make it start by itself.",
+        );
+    }
+    check
 }
 
 fn check_config(config_result: &Result<Config, ConfigError>) -> DoctorCheck {

@@ -20,6 +20,7 @@
 
 
 
+
 [crates.phoenix-a2a]
 depends_on = [
     "phoenix-core",
@@ -78,6 +79,7 @@ depends_on = [
     "phoenix-storage",
     "phoenix-tools",
     "phoenix-trust",
+    "phoenix-vitals",
 ]
 
 [crates.phoenix-apply-patch]
@@ -128,6 +130,7 @@ depends_on = [
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage",
+    "phoenix-supervisor",
     "phoenix-tools",
     "phoenix-trust",
 ]
@@ -357,6 +360,14 @@ depends_on = [
     "phoenix-memory",
 ]
 
+[crates.phoenix-supervisor]
+depends_on = [
+    "phoenix-config",
+    "phoenix-core",
+    "phoenix-storage",
+    "phoenix-vitals",
+]
+
 [crates.phoenix-tools]
 depends_on = [
     "phoenix-apply-patch",
@@ -397,6 +408,11 @@ depends_on = [
 
 [crates.phoenix-unified-exec]
 depends_on = []
+
+[crates.phoenix-vitals]
+depends_on = [
+    "phoenix-core",
+]
 
 [crates.phoenix-web]
 depends_on = []

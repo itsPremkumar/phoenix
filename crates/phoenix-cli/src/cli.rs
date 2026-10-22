@@ -145,6 +145,68 @@ pub enum Command {
     },
     /// Run the lightweight terminal interface.
     Tui,
+    /// Run and manage the always-on service that keeps Phoenix alive.
+    #[command(visible_alias = "svc")]
+    Service(ServiceArgs),
+}
+
+/// Arguments for `phoenix service`.
+#[derive(Debug, Args)]
+pub struct ServiceArgs {
+    #[command(subcommand)]
+    pub command: ServiceSubcommand,
+}
+
+/// The `phoenix service` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum ServiceSubcommand {
+    /// Run the supervisor in the foreground.
+    ///
+    /// This is what the operating system runs. It owns the Phoenix server: it starts
+    /// it, watches it, restarts it when it fails, and stops it when it is asked to.
+    Run {
+        /// Never restart the server, whatever the configuration says.
+        #[arg(long)]
+        no_restart: bool,
+    },
+    /// Register the service so it starts by itself.
+    Install {
+        /// Register for the machine rather than for the current user.
+        #[arg(long)]
+        system: bool,
+        /// Register the service but do not start it.
+        #[arg(long)]
+        no_start: bool,
+        /// Print the registration instead of writing it.
+        #[arg(long)]
+        print_only: bool,
+    },
+    /// Remove the registration.
+    Uninstall {
+        /// Remove the machine-wide registration.
+        #[arg(long)]
+        system: bool,
+    },
+    /// Start the service.
+    Start,
+    /// Stop the service.
+    Stop,
+    /// Stop the service and start it again.
+    Restart,
+    /// Report what the service is doing.
+    Status {
+        /// Print the raw JSON instead of a report.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the service logs.
+    Logs {
+        /// How many lines of each file to print.
+        #[arg(long, default_value_t = 50)]
+        lines: usize,
+    },
+    /// Probe the running server and report whether it is healthy.
+    Health,
 }
 
 /// Arguments for `phoenix recipe`.
@@ -2555,6 +2617,43 @@ impl LocalProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_service_command_parses_its_verbs() {
+        let cli = Cli::try_parse_from(["phoenix", "service", "install", "--system"]).unwrap();
+        let Some(Command::Service(args)) = cli.command else {
+            panic!("expected service");
+        };
+        let ServiceSubcommand::Install {
+            system,
+            no_start,
+            print_only,
+        } = args.command
+        else {
+            panic!("expected service install");
+        };
+        assert!(system, "the machine-wide registration was asked for");
+        assert!(!no_start);
+        assert!(!print_only);
+
+        let cli = Cli::try_parse_from(["phoenix", "svc", "status", "--json"]).unwrap();
+        let Some(Command::Service(args)) = cli.command else {
+            panic!("expected service");
+        };
+        let ServiceSubcommand::Status { json } = args.command else {
+            panic!("expected service status");
+        };
+        assert!(json);
+
+        let cli = Cli::try_parse_from(["phoenix", "service", "run", "--no-restart"]).unwrap();
+        let Some(Command::Service(args)) = cli.command else {
+            panic!("expected service");
+        };
+        let ServiceSubcommand::Run { no_restart } = args.command else {
+            panic!("expected service run");
+        };
+        assert!(no_restart);
+    }
 
     #[test]
     fn apply_parses_a_task_id_and_working_directory() {

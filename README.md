@@ -110,6 +110,37 @@ Non-interactive turns run through the same persisted lifecycle without the serve
 
 The listener defaults to loopback. Do not expose Phoenix to an untrusted network because HTTP authentication and owner isolation are not implemented.
 
+## The always-on service
+
+Phoenix can run as a service that stays up. The service is a **supervisor**: a separate process that owns the Phoenix server, starts it, watches it, restarts it when it fails, probes it while it lives, and repairs the state a crash leaves behind. It is a separate process on purpose — a supervisor that lives inside the thing it supervises cannot restart that thing.
+
+```bash
+# Register the service with the operating system so it comes back by itself.
+phoenix service install
+
+# What is it doing?
+phoenix service status
+phoenix service logs
+```
+
+`phoenix service install` writes a systemd unit (Linux), a launchd property list (macOS) or a scheduled task (Windows), and the service starts at boot or at every login. `--system` installs it for the machine rather than for the current user, and `--print-only` prints the registration before it is written.
+
+What it does when things go wrong:
+
+- **The server crashes.** It is restarted after a delay that grows with every failure and is jittered, so two instances that failed together do not fail together again. The delay starts at one second and is capped at one minute.
+- **The server is alive but not answering.** The supervisor probes `GET /api/ready` every fifteen seconds. When three probes in a row fail, the server is stopped and started again. One failed probe is never enough.
+- **The server keeps failing.** The restarts are bounded: `service.max_restarts` inside `service.restart_window_seconds`. The failure that exceeds the bound is a crash loop, and the supervisor **stops and says so** rather than restarting a broken process forever. The journal remembers the loop across a reboot, so the operating system's own restart does not start it over.
+- **The disk is filling up.** The free space on the disk the database lives on is measured, and the service insists on `service.min_free_disk_mb`.
+- **The supervisor is killed.** The next supervisor finds the server it left behind and stops the orphan before it takes the port.
+- **A background worker panics.** The automation scheduler, the memory maintenance pass and the skill curator are wrapped so that a failure restarts the worker instead of leaving the service quietly missing half of what it is for.
+- **A request handler panics.** The API answers `500` rather than dropping the connection, and the process keeps running.
+
+The recovery pass reconciles the runs that were in flight when the previous process stopped, releases the task leases whose worker went away, prunes the expired memories, checkpoints the write-ahead log, rotates the logs and measures the free disk. Every action is recorded with what it did and whether it worked.
+
+`GET /api/live` and `GET /api/ready` answer without a credential, so a load balancer or a container runtime can probe the service without holding a secret. `GET /api/vitals` reports the free disk, the memory and the processor load. `phoenix service health` runs the same probe from the terminal.
+
+The `Dockerfile` and `docker-compose.yml` in the repository root run the supervisor as the container's entry point, with `restart: unless-stopped` as the outer backstop. The full guide is in [`docs/ALWAYS_ON_SERVICE.md`](docs/ALWAYS_ON_SERVICE.md).
+
 ## Build and checks
 
 - Build: `cargo build --workspace`

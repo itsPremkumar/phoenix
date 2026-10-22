@@ -1,0 +1,22 @@
+# The build context for the container image.
+#
+# The target directory is the largest thing in the repository and the image
+# does not need it: the binary is copied out of the build stage.
+
+target/
+.git/
+.github/
+.worktrees/
+node_modules/
+apps/frontend/.next/
+apps/web/dist/
+docs/
+runs/
+benchmarks/
+goose-reference/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+phoenix.toml
