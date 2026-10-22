@@ -283,9 +283,7 @@ pub struct RbacPolicy {
 
 impl RbacPolicy {
     /// Build a policy from an explicit role → permission map.
-    pub fn from_grants(
-        grants: BTreeMap<Role, BTreeSet<Permission>>,
-    ) -> Result<Self, AuthzError> {
+    pub fn from_grants(grants: BTreeMap<Role, BTreeSet<Permission>>) -> Result<Self, AuthzError> {
         Ok(Self { grants })
     }
 
@@ -429,12 +427,12 @@ fn parse_permission(value: &str) -> Result<BTreeSet<Permission>, AuthzError> {
             })
             .collect());
     }
-    let (resource_name, action_name) = value.split_once(':').ok_or_else(|| AuthzError::UnknownName(
-        UnknownName {
+    let (resource_name, action_name) = value.split_once(':').ok_or_else(|| {
+        AuthzError::UnknownName(UnknownName {
             kind: "permission",
             value: value.to_string(),
-        },
-    ))?;
+        })
+    })?;
     let resource: Resource = resource_name
         .parse()
         .map_err(|error: UnknownName| AuthzError::UnknownName(error))?;
@@ -487,14 +485,8 @@ mod tests {
     fn operator_may_run_tasks_but_not_administer_users() {
         let policy = RbacPolicy::default_policy();
         let operator = principal_with(&[Role::Operator]);
-        assert!(policy.allows(
-            &operator,
-            Permission::new(Resource::Tasks, Action::Execute)
-        ));
-        assert!(!policy.allows(
-            &operator,
-            Permission::new(Resource::Users, Action::Admin)
-        ));
+        assert!(policy.allows(&operator, Permission::new(Resource::Tasks, Action::Execute)));
+        assert!(!policy.allows(&operator, Permission::new(Resource::Users, Action::Admin)));
         assert!(!policy.allows(
             &operator,
             Permission::new(Resource::Settings, Action::Write)
@@ -505,14 +497,8 @@ mod tests {
     fn viewer_is_read_only() {
         let policy = RbacPolicy::default_policy();
         let viewer = principal_with(&[Role::Viewer]);
-        assert!(policy.allows(
-            &viewer,
-            Permission::new(Resource::Threads, Action::Read)
-        ));
-        assert!(!policy.allows(
-            &viewer,
-            Permission::new(Resource::Threads, Action::Write)
-        ));
+        assert!(policy.allows(&viewer, Permission::new(Resource::Threads, Action::Read)));
+        assert!(!policy.allows(&viewer, Permission::new(Resource::Threads, Action::Write)));
     }
 
     #[test]
@@ -535,10 +521,7 @@ mod tests {
         let policy = RbacPolicy::default_policy();
         let mut principal = principal_with(&[Role::Operator]);
         principal.scopes.insert("threads:read".to_string());
-        assert!(policy.allows(
-            &principal,
-            Permission::new(Resource::Threads, Action::Read)
-        ));
+        assert!(policy.allows(&principal, Permission::new(Resource::Threads, Action::Read)));
         assert!(!policy.allows(
             &principal,
             Permission::new(Resource::Tasks, Action::Execute)
@@ -555,9 +538,6 @@ mod tests {
             &operator,
             Permission::new(Resource::Threads, Action::Delete)
         ));
-        assert!(!policy.allows(
-            &operator,
-            Permission::new(Resource::Tasks, Action::Read)
-        ));
+        assert!(!policy.allows(&operator, Permission::new(Resource::Tasks, Action::Read)));
     }
 }

@@ -3,7 +3,6 @@
 use anyhow::{Context, Result};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
-use phoenix_storage::Store;
 
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
@@ -38,14 +37,24 @@ pub async fn list(json: bool) -> Result<()> {
 pub async fn show(id: &str) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false)?;
-    let thread: ThreadId = id.parse().with_context(|| format!("`{id}` is not a thread id"))?;
-    let thread_row = store.get_thread(thread).await?.ok_or_else(|| anyhow::anyhow!("thread not found"))?;
+    let thread: ThreadId = id
+        .parse()
+        .with_context(|| format!("`{id}` is not a thread id"))?;
+    let thread_row = store
+        .get_thread(thread)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("thread not found"))?;
     println!("thread: {}", thread_row.id);
     println!("title:  {}", thread_row.title.unwrap_or_default());
     let runs = store.list_runs_for_thread(thread, 100).await?;
     println!("runs:   {}", runs.len());
     for run in runs {
-        println!("  {} ({}) {}", run.id, run.state, run.model.unwrap_or_default());
+        println!(
+            "  {} ({}) {}",
+            run.id,
+            run.state,
+            run.model.unwrap_or_default()
+        );
     }
     Ok(())
 }

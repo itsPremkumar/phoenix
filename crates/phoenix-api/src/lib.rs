@@ -1,9 +1,11 @@
 //! HTTP API and embedded Phoenix workspace.
 
+pub mod auth;
+pub mod routes;
 mod workforce;
 
 use axum::{
-    extract::{Path, State},
+    extract::{FromRequestParts, Path, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -17,6 +19,7 @@ use futures_util::StreamExt;
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, GoalId, PhoenixError, RunId, TaskId, ThreadId};
+use phoenix_identity::Principal;
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
@@ -30,14 +33,96 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::auth::AuthService;
+
+/// Shared services available to every route.
 #[derive(Clone)]
-struct AppState {
-    store: Store,
-    config: Config,
-    agent: AgentRunner,
-    tools: ToolRegistry,
-    plugin_statuses: Vec<PluginStatus>,
-    memory: MemoryService,
+pub struct AppState {
+    pub(crate) store: Store,
+    pub(crate) config: Config,
+    pub(crate) agent: AgentRunner,
+    pub(crate) tools: ToolRegistry,
+    pub(crate) plugin_statuses: Vec<PluginStatus>,
+    pub(crate) memory: MemoryService,
+    /// Identity and authorization.
+    pub(crate) auth: AuthService,
+}
+
+impl AppState {
+    /// The session token presented by the caller, if any.
+    ///
+    /// A browser sends it in the session cookie; a script sends it in the `Authorization`
+    /// header.
+    pub fn session_token(&self, headers: &HeaderMap) -> Option<String> {
+        if let Some(cookie) = self.cookie_value(headers, self.auth.cookie_name()) {
+            if !cookie.is_empty() {
+                return Some(cookie);
+            }
+        }
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
+    /// Read one cookie from the request headers.
+    fn cookie_value(&self, headers: &HeaderMap, name: &str) -> Option<String> {
+        let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+        for part in raw.split(';') {
+            let part = part.trim();
+            if let Some(value) = part.strip_prefix(name) {
+                if let Some(value) = value.strip_prefix('=') {
+                    return Some(value.trim().to_string());
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The resolved identity of the caller.
+///
+/// This extractor never fails: an unauthenticated request yields the anonymous principal, and
+/// route-level permission checks decide whether that is acceptable. Routes that need an
+/// authenticated caller use [`crate::RequireAuth`] instead.
+impl FromRequestParts<AppState> for Principal {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(parts
+            .extensions
+            .get::<Principal>()
+            .cloned()
+            .unwrap_or_else(Principal::anonymous))
+    }
+}
+
+/// Extractor that rejects a request without an authenticated principal.
+#[derive(Debug, Clone, Copy)]
+pub struct RequireAuth;
+
+impl<S: Send + Sync> FromRequestParts<S> for RequireAuth {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let principal = parts.extensions.get::<Principal>();
+        match principal {
+            Some(principal) if principal.is_authenticated() => Ok(RequireAuth),
+            _ => Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "authentication required"})),
+            )
+                .into_response()),
+        }
+    }
 }
 
 /// Construct the local HTTP transport and delegate turns to the Rust agent runtime.
@@ -72,6 +157,10 @@ pub fn router_with_plugin_status(
     let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
         .with_retention_days(config.memory.retention_days);
     let api_token = config.server.api_token.clone();
+    let auth_enabled = config.auth.enabled;
+    let auth = AuthService::new(store.clone(), &config)
+        .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
+    let auth_for_middleware = auth.clone();
     let app = Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
@@ -88,6 +177,10 @@ pub fn router_with_plugin_status(
         .route("/api/runs/{run_id}", get(get_run))
         .route("/api/runs/{run_id}/children", get(list_child_runs))
         .route("/api/runs/{run_id}/cancel", axum::routing::post(cancel_run))
+        .route(
+            "/api/runs/{run_id}/resume",
+            axum::routing::post(resume_interrupted_run),
+        )
         .route("/api/runs/{run_id}/events", get(list_run_events))
         .route("/api/runs/{run_id}/events/stream", get(stream_run_events))
         .route("/api/approvals", get(list_pending_approvals))
@@ -100,6 +193,8 @@ pub fn router_with_plugin_status(
             axum::routing::post(resume_approval),
         )
         .route("/api/usage", get(list_usage))
+        .route("/api/routing/decisions", get(list_routing_decisions))
+        .route("/api/runs/{run_id}/tools", get(list_run_tool_invocations))
         .route("/api/goals", get(list_goals).post(create_goal))
         .route(
             "/api/goals/{goal_id}",
@@ -116,6 +211,10 @@ pub fn router_with_plugin_status(
         .route(
             "/api/goals/{goal_id}/plan/flow",
             axum::routing::post(apply_goal_flow),
+        )
+        .route(
+            "/api/goals/{goal_id}/plan/analysis",
+            get(analyze_persisted_goal_plan),
         )
         .route(
             "/api/goals/{goal_id}/plan/generate",
@@ -153,7 +252,29 @@ pub fn router_with_plugin_status(
             "/api/threads/{thread_id}/runs/stream",
             axum::routing::post(stream_message),
         )
+        .merge(routes::auth::router())
+        .merge(routes::skills::router())
         .merge(workforce::router())
+        .layer(middleware::from_fn(
+            move |headers: HeaderMap, request, next: Next| {
+                let static_token = api_token
+                    .as_ref()
+                    .map(|token| token.expose().to_string())
+                    .unwrap_or_default();
+                let middleware_auth = auth_for_middleware.clone();
+                async move {
+                    authenticate(
+                        headers,
+                        request,
+                        next,
+                        static_token.as_str(),
+                        middleware_auth,
+                        auth_enabled,
+                    )
+                    .await
+                }
+            },
+        ))
         .layer(cors)
         .with_state(AppState {
             store: store.clone(),
@@ -162,48 +283,98 @@ pub fn router_with_plugin_status(
             tools,
             plugin_statuses,
             memory,
+            auth,
         });
-    if let Some(token) = api_token.filter(|token| !token.is_empty()) {
-        app.layer(middleware::from_fn(
-            move |headers: HeaderMap, request, next: Next| {
-                let token = token.clone();
-                async move { authenticate_bearer(headers, request, next, token.expose()).await }
-            },
-        ))
-    } else {
-        app
-    }
+    app
 }
 
-async fn authenticate_bearer(
+/// Resolve the caller's principal and enforce the configured access policy.
+async fn authenticate(
     headers: HeaderMap,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: Next,
-    expected: &str,
+    static_token: &str,
+    auth: AuthService,
+    auth_enabled: bool,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
-    if !request.uri().path().starts_with("/api/") || request.method() == axum::http::Method::OPTIONS
-    {
-        return next.run(request).await;
+    let is_api = request.uri().path().starts_with("/api/");
+    let is_preflight = request.method() == axum::http::Method::OPTIONS;
+
+    let cookies = parse_cookies(&headers);
+    let principal = match auth.resolve(&headers, &cookies).await {
+        Ok(principal) => principal,
+        Err(error) => {
+            if !is_api || is_preflight {
+                return next.run(request).await;
+            }
+            let mut response = api_error(StatusCode::UNAUTHORIZED, &error.public_message());
+            response.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer"),
+            );
+            return response;
+        }
+    };
+
+    if is_api && !is_preflight {
+        // The public authentication endpoints must stay reachable before an account exists.
+        if !is_public_auth_route(request.uri().path()) {
+            let authenticated = principal.is_authenticated();
+            if auth_enabled && !authenticated {
+                let mut response = api_error(StatusCode::UNAUTHORIZED, "authentication required");
+                response.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    axum::http::HeaderValue::from_static("Bearer"),
+                );
+                return response;
+            }
+            if !auth_enabled && !static_token.is_empty() && !authenticated {
+                // Single-operator mode with a configured static token: the token is the only
+                // accepted credential.
+                let mut response =
+                    api_error(StatusCode::UNAUTHORIZED, "valid bearer token required");
+                response.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    axum::http::HeaderValue::from_static("Bearer"),
+                );
+                return response;
+            }
+        }
     }
-    let supplied = headers
-        .get(header::AUTHORIZATION)
+
+    request.extensions_mut().insert(principal);
+    next.run(request).await
+}
+
+/// Routes that must stay reachable without an account.
+fn is_public_auth_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/v1/auth/setup-status"
+            | "/api/v1/auth/initialize"
+            | "/api/v1/auth/register"
+            | "/api/v1/auth/login/local"
+            | "/api/v1/auth/providers"
+            | "/api/v1/auth/logout"
+    )
+}
+
+fn parse_cookies(headers: &HeaderMap) -> BTreeMap<String, String> {
+    let mut cookies = BTreeMap::new();
+    let Some(raw) = headers
+        .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-    let authenticated = supplied.is_some_and(|value| {
-        use subtle::ConstantTimeEq;
-        value.len() == expected.len() && bool::from(value.as_bytes().ct_eq(expected.as_bytes()))
-    });
-    if authenticated {
-        next.run(request).await
-    } else {
-        let mut response = api_error(StatusCode::UNAUTHORIZED, "valid bearer token required");
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            axum::http::HeaderValue::from_static("Bearer"),
-        );
-        response
+    else {
+        return cookies;
+    };
+    for part in raw.split(';') {
+        let part = part.trim();
+        if let Some((name, value)) = part.split_once('=') {
+            cookies.insert(name.trim().to_string(), value.trim().to_string());
+        }
     }
+    cookies
 }
 
 async fn index() -> Html<&'static str> {
@@ -410,6 +581,78 @@ async fn list_usage(
     .into_response()
 }
 
+#[derive(Deserialize)]
+struct RoutingQuery {
+    limit: Option<usize>,
+}
+
+/// Routing decisions taken by the capability-aware router, newest first.
+///
+/// Each record names the candidates that were considered and how the choice was made, so an
+/// operator can review whether the router sent work to the right specialist. The task itself is
+/// stored as a digest only.
+async fn list_routing_decisions(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<RoutingQuery>,
+) -> Response {
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    match state.store.list_routing_decisions(limit).await {
+        Ok(decisions) => Json(json!({
+            "data": decisions.into_iter().map(|decision| json!({
+                "id": decision.id,
+                "run_id": decision.run_id,
+                "parent_run_id": decision.parent_run_id,
+                "task_digest": decision.task_digest,
+                "required_capabilities": decision.required_capabilities,
+                "candidates": decision.candidates,
+                "selected_bot_id": decision.selected_bot_id,
+                "selected_bot_name": decision.selected_bot_name,
+                "method": decision.method,
+                "reason": decision.reason,
+                "created_at": decision.created_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+/// The write-ahead tool invocation ledger of one run.
+///
+/// A `pending` row that survived a restart is reported as `indeterminate`: the call may already
+/// have taken effect outside the process, so it is never replayed automatically.
+async fn list_run_tool_invocations(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let run_id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    match state.store.get_run(run_id).await {
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Ok(Some(_)) => {}
+    }
+    match state.store.list_tool_invocations(run_id).await {
+        Ok(invocations) => Json(json!({
+            "run_id": run_id.to_string(),
+            "data": invocations.into_iter().map(|invocation| json!({
+                "id": invocation.id,
+                "call_id": invocation.call_id,
+                "tool": invocation.tool,
+                "args_digest": invocation.args_digest,
+                "retry_safe": invocation.retry_safe,
+                "status": invocation.status.as_str(),
+                "started_at": invocation.started_at,
+                "finished_at": invocation.finished_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
 /// Execution history for one thread, newest first.
 async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let thread_id = match ThreadId::from_str(&raw_id) {
@@ -457,6 +700,20 @@ async fn cancel_run(State(state): State<AppState>, Path(raw_id): Path<String>) -
             Json(json!({"run_id":id,"cancel_requested":true})),
         )
             .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn resume_interrupted_run(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    match state.agent.resume_interrupted_run(id).await {
+        Ok(row) => (StatusCode::OK, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -797,6 +1054,52 @@ async fn list_goal_tasks(State(state): State<AppState>, Path(raw_id): Path<Strin
         Ok(tasks) => Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+/// Analyze the currently persisted task DAG for a goal.
+///
+/// The report includes the conditional branch edges with their persisted decision, the critical
+/// path, the tasks that can run right now and the tasks that can no longer run because every
+/// incoming branch was rejected. Route predicates remain an execution concern: they select a
+/// branch and never grant capabilities.
+async fn analyze_persisted_goal_plan(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    match state.store.get_goal(goal_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+    let tasks = match state.store.list_goal_task_graph_rows(goal_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    if tasks.is_empty() {
+        return api_error(StatusCode::CONFLICT, "goal has no persisted task plan");
+    }
+    if tasks.len() > phoenix_orchestrator::graph::MAX_GRAPH_NODES {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "plan exceeds graph analysis node limit",
+        );
+    }
+    let edges = match state.store.list_goal_task_dependency_edges(goal_id).await {
+        Ok(edges) => edges,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    let routes = match state.store.list_goal_task_routes(goal_id).await {
+        Ok(routes) => routes,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    match phoenix_orchestrator::inspect_goal_plan(&tasks, &edges, &routes) {
+        Ok(graph) => Json(json!({"workflow": graph.analysis})).into_response(),
+        Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, error.public_message()),
     }
 }
 
@@ -1686,6 +1989,73 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    async fn skill_proposal_api_activates_only_after_review() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/skills/proposals")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "name":"api-skill",
+                            "base_revision":0,
+                            "description":"API proposal test",
+                            "instructions":"Check the changed code and related tests.",
+                            "rationale":"Exercise the review lifecycle."
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
+        let proposal_id = body["data"]["id"].as_str().unwrap();
+
+        let response = app
+            .clone()
+            .oneshot(Request::get("/api/skills").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let active: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
+        assert!(active["data"].as_array().unwrap().is_empty());
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/skills/proposals/{proposal_id}/review"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"approve":true,"note":"Reviewed"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = app
+            .oneshot(Request::get("/api/skills").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let active: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(active["data"][0]["name"], "api-skill");
+        assert_eq!(active["data"][0]["revision"], 1);
+    }
+
+    #[tokio::test]
     async fn configured_bearer_token_protects_api_and_rejects_invalid_credentials() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
@@ -2017,6 +2387,39 @@ mod tests {
             .unwrap()
             .contains("fact_check"));
         assert_eq!(store.list_tasks_by_goal(goal_id).await.unwrap().len(), 3);
+
+        let persisted_analysis = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/goals/{goal_id}/plan/analysis"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(persisted_analysis.status(), StatusCode::OK);
+        let persisted_analysis: Value = serde_json::from_slice(
+            &to_bytes(persisted_analysis.into_body(), 32 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted_analysis["workflow"]["node_count"], 3);
+        assert_eq!(persisted_analysis["workflow"]["edge_count"], 2);
+        assert_eq!(
+            persisted_analysis["workflow"]["roots"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            persisted_analysis["workflow"]["terminals"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
 
         let invalid = app
             .oneshot(
@@ -3198,6 +3601,255 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workflow_graph_and_orchestration_telemetry_endpoints_report_persisted_state() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        // A plan with a conditional branch: the source task selects one of two targets.
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Graph inspection".into(),
+                description: None,
+                state: "draft".into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let source = TaskId::new();
+        let selected = TaskId::new();
+        let rejected = TaskId::new();
+        let make_task = |id: TaskId, title: &str| TaskRow {
+            id: id.to_string(),
+            goal_id: goal_id.to_string(),
+            parent_id: None,
+            title: title.into(),
+            description: None,
+            role: Some("coder".into()),
+            state: "pending".into(),
+            priority: 0,
+            acceptance: None,
+            result: None,
+            error: None,
+            attempts: 0,
+            max_attempts: 1,
+            model: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            owner_agent: None,
+        };
+        store
+            .apply_goal_task_plan_with_routes(
+                goal_id,
+                r#"{"version":1}"#.into(),
+                vec![
+                    make_task(source, "Classify"),
+                    make_task(selected, "Continue branch"),
+                    make_task(rejected, "Stop branch"),
+                ],
+                vec![
+                    (source, vec![]),
+                    (selected, vec![source]),
+                    (rejected, vec![source]),
+                ],
+                vec![
+                    phoenix_storage::TaskRoute {
+                        source,
+                        target: selected,
+                        condition: phoenix_storage::TaskRouteCondition::Contains {
+                            value: "continue".into(),
+                        },
+                    },
+                    phoenix_storage::TaskRoute {
+                        source,
+                        target: rejected,
+                        condition: phoenix_storage::TaskRouteCondition::NotContains {
+                            value: "continue".into(),
+                        },
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        // A swarm may only start once the goal is active.
+        store
+            .update_goal_state(goal_id, phoenix_core::GoalState::Active)
+            .await
+            .unwrap();
+
+        let analysis = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/goals/{goal_id}/plan/analysis"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(analysis.status(), StatusCode::OK);
+        let analysis = wf_json(analysis).await;
+        assert_eq!(analysis["workflow"]["node_count"], 3);
+        assert_eq!(analysis["workflow"]["edge_count"], 2);
+        assert_eq!(analysis["workflow"]["roots"].as_array().unwrap().len(), 1);
+        assert_eq!(analysis["workflow"]["critical_path_length"], 1);
+        assert_eq!(analysis["workflow"]["progress"]["undecided_edges"], 2);
+        assert_eq!(
+            analysis["workflow"]["ready_nodes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(analysis["workflow"]["dot"]
+            .as_str()
+            .unwrap()
+            .contains("contains:continue"));
+
+        // The swarm graph is scoped to the swarm's own task assignment.
+        let bot = store
+            .create_bot(
+                "graph-worker",
+                None,
+                "general",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .unwrap();
+        let created = app
+            .clone()
+            .oneshot(wf_request(
+                "POST",
+                "/api/swarms",
+                json!({
+                    "goal_id": goal_id.to_string(),
+                    "name": "graph-swarm",
+                    "strategy": "goal_dag",
+                    "max_concurrency": 2,
+                    "members": [{"bot_id": bot.id}]
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created = wf_json(created).await;
+        let swarm_id = created["data"]["id"].as_str().unwrap().to_string();
+        let started = app
+            .clone()
+            .oneshot(wf_request(
+                "POST",
+                format!("/api/swarms/{swarm_id}/start"),
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(started.status(), StatusCode::OK);
+
+        let graph = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/swarms/{swarm_id}/graph"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(graph.status(), StatusCode::OK);
+        let graph = wf_json(graph).await;
+        assert_eq!(graph["swarm_id"], swarm_id);
+        assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
+        assert_eq!(graph["workflow"]["node_count"], 3);
+        assert!(graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["condition"] == "contains:continue"));
+
+        // Routing decisions are reviewable without exposing the task text.
+        let thread_id = ThreadId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        let run_id = RunId::new();
+        store.create_run(run_id, thread_id, "run").await.unwrap();
+        store
+            .record_routing_decision(phoenix_storage::RoutingDecision {
+                run_id: Some(run_id),
+                parent_run_id: None,
+                task_digest: "digest".into(),
+                required_capabilities: vec!["domain".into()],
+                candidates: vec![phoenix_storage::RoutingCandidate {
+                    bot_id: bot.id.clone(),
+                    bot_name: bot.name.clone(),
+                    role: "general".into(),
+                    score: 7,
+                }],
+                selected_bot_id: Some(bot.id.clone()),
+                selected_bot_name: Some(bot.name.clone()),
+                method: phoenix_storage::RoutingMethod::Model,
+                reason: Some("closest role".into()),
+            })
+            .await
+            .unwrap();
+        let decisions = app
+            .clone()
+            .oneshot(
+                Request::get("/api/routing/decisions")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(decisions.status(), StatusCode::OK);
+        let decisions = wf_json(decisions).await;
+        assert_eq!(decisions["data"].as_array().unwrap().len(), 1);
+        assert_eq!(decisions["data"][0]["method"], "model");
+        assert_eq!(decisions["data"][0]["task_digest"], "digest");
+
+        // The write-ahead tool ledger of a run is inspectable.
+        store
+            .begin_tool_invocation(run_id, "call-1", "fs_write", "digest-of-arguments", false)
+            .await
+            .unwrap();
+        let ledger = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/runs/{run_id}/tools"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ledger.status(), StatusCode::OK);
+        let ledger = wf_json(ledger).await;
+        assert_eq!(ledger["data"].as_array().unwrap().len(), 1);
+        assert_eq!(ledger["data"][0]["status"], "pending");
+        assert_eq!(ledger["data"][0]["tool"], "fs_write");
+    }
+
+    #[tokio::test]
     async fn bot_routes_lifecycle_state_and_kill_switch() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
@@ -3674,6 +4326,36 @@ mod tests {
         let started = wf_json(started).await;
         assert_eq!(started["data"]["state"], "running");
         assert_eq!(started["assigned_tasks"], 2);
+
+        // A goal can gain tasks after this swarm's assignment snapshot. Swarm views must remain
+        // scoped to the assignment relation instead of leaking the whole goal's work list.
+        store
+            .insert_task(&TaskRow {
+                id: TaskId::new().to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "unassigned later task".into(),
+                description: None,
+                role: None,
+                state: "pending".into(),
+                priority: 0,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 1,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
 
         let detail = app
             .clone()

@@ -132,10 +132,7 @@ impl Store {
     /// Claim every legacy (pre-identity) row for the given owner.
     ///
     /// Returns the number of rows claimed per resource family.
-    pub async fn claim_legacy_rows(
-        &self,
-        owner: UserId,
-    ) -> Result<Vec<(OwnedResource, usize)>> {
+    pub async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
         let pool = self.pool.clone();
         let owner = owner.to_string();
         let resources = [

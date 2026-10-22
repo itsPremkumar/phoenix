@@ -6,19 +6,17 @@
 //! `mcp.<server>.<tool>`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use phoenix_core::PhoenixError;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{oneshot, Mutex};
 
 #[derive(Debug, Error)]
 pub enum McpError {
@@ -139,6 +137,7 @@ struct PendingRequest {
 
 pub struct McpClient {
     config: McpServerConfig,
+    child: Mutex<Child>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     reader_handle: tokio::task::JoinHandle<()>,
     pending: Arc<Mutex<HashMap<Value, PendingRequest>>>,
@@ -161,9 +160,15 @@ impl McpClient {
         for (key, value) in &config.env {
             cmd.env(key, value);
         }
-        let mut child = cmd.spawn().map_err(|e| McpError::Io(e))?;
-        let stdin = child.stdin.take().ok_or_else(|| McpError::Protocol("no stdin".into()))?;
-        let stdout = child.stdout.take().ok_or_else(|| McpError::Protocol("no stdout".into()))?;
+        let mut child = cmd.spawn().map_err(McpError::Io)?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| McpError::Protocol("no stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| McpError::Protocol("no stdout".into()))?;
 
         let pending = Arc::new(Mutex::new(HashMap::<Value, PendingRequest>::new()));
         let next_id = Arc::new(Mutex::new(1u64));
@@ -172,40 +177,67 @@ impl McpClient {
         let shutdown_tx = std::sync::Mutex::new(Some(shutdown_tx));
 
         let pending_clone = pending.clone();
+        let server_id = config.id.clone();
         let reader_handle = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
-            loop {
+            let exit_reason = loop {
                 tokio::select! {
-                    _ = &mut shutdown_rx => break,
+                    _ = &mut shutdown_rx => break "MCP client shut down".to_string(),
                     line = reader.next_line() => {
                         match line {
                             Ok(Some(line)) if !line.trim().is_empty() => {
-                                if let Ok(response) = serde_json::from_str::<JsonRpcResponse>(&line) {
-                                    let mut pending = pending_clone.lock().await;
-                                    if let Some(req) = pending.remove(&response.id) {
-                                        let result = match (response.result, response.error) {
-                                            (Some(result), None) => Ok(result),
-                                            (None, Some(err)) => Err(McpError::Protocol(format!(
-                                                "{} (code {})",
-                                                err.message, err.code
-                                            ))),
-                                            _ => Err(McpError::Protocol("invalid response".into())),
-                                        };
-                                        let _ = req.sender.send(result);
+                                let value = match serde_json::from_str::<Value>(&line) {
+                                    Ok(value) => value,
+                                    Err(error) => {
+                                        break format!("invalid JSON-RPC response: {error}");
                                     }
+                                };
+                                // Server notifications have no id and need no response here.
+                                let Some(id) = value.get("id").cloned() else {
+                                    continue;
+                                };
+                                let response = match serde_json::from_value::<JsonRpcResponse>(value) {
+                                    Ok(response) => response,
+                                    Err(error) => {
+                                        if let Some(request) = pending_clone.lock().await.remove(&id) {
+                                            let _ = request.sender.send(Err(McpError::Protocol(format!(
+                                                "invalid response to {}: {error}", request.method
+                                            ))));
+                                        }
+                                        continue;
+                                    }
+                                };
+                                let mut pending = pending_clone.lock().await;
+                                if let Some(request) = pending.remove(&response.id) {
+                                    let result = match (response.result, response.error) {
+                                        (Some(result), None) => Ok(result),
+                                        (None, Some(error)) => Err(McpError::Protocol(format!(
+                                            "{} failed: {} (code {})",
+                                            request.method, error.message, error.code
+                                        ))),
+                                        _ => Err(McpError::Protocol(format!(
+                                            "invalid response to {}", request.method
+                                        ))),
+                                    };
+                                    let _ = request.sender.send(result);
                                 }
                             }
-                            Ok(_) => {} // empty or whitespace-only line
-                            Ok(None) => break,
-                            Err(_) => break,
+                            Ok(Some(_)) => {} // Empty or whitespace-only line.
+                            Ok(None) => break "server closed its output stream".to_string(),
+                            Err(error) => break format!("cannot read server output: {error}"),
                         }
                     }
                 }
+            };
+            let failure = format!("{server_id}: {exit_reason}");
+            for (_, request) in pending_clone.lock().await.drain() {
+                let _ = request.sender.send(Err(McpError::Exited(failure.clone())));
             }
         });
 
         let client = Self {
             config,
+            child: Mutex::new(child),
             stdin: Arc::new(Mutex::new(Some(stdin))),
             reader_handle,
             pending,
@@ -228,25 +260,55 @@ impl McpClient {
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = self.pending.lock().await;
-            pending.insert(request.id.clone(), PendingRequest {
-                sender: tx,
-                method: request.method.clone(),
-            });
+            pending.insert(
+                request.id.clone(),
+                PendingRequest {
+                    sender: tx,
+                    method: request.method.clone(),
+                },
+            );
         }
         let mut stdin = self.stdin.lock().await;
-        if let Some(stdin) = stdin.as_mut() {
-            let line = serde_json::to_string(&request)?;
-            stdin.write_all(line.as_bytes()).await?;
-            stdin.write_all(b"\n").await?;
-            stdin.flush().await?;
+        let write_result = if let Some(stdin) = stdin.as_mut() {
+            async {
+                let line = serde_json::to_string(&request)?;
+                stdin.write_all(line.as_bytes()).await?;
+                stdin.write_all(b"\n").await?;
+                stdin.flush().await?;
+                Ok::<(), McpError>(())
+            }
+            .await
         } else {
-            return Err(McpError::NotRunning(self.config.id.clone()));
+            Err(McpError::NotRunning(self.config.id.clone()))
+        };
+        drop(stdin);
+        if let Err(error) = write_result {
+            self.pending.lock().await.remove(&request.id);
+            return Err(error);
         }
         match tokio::time::timeout(Duration::from_secs(30), rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(McpError::Protocol("response channel closed".into())),
-            Err(_) => Err(McpError::Timeout),
+            Err(_) => {
+                self.pending.lock().await.remove(&request.id);
+                Err(McpError::Timeout)
+            }
         }
+    }
+
+    async fn send_notification(&self, method: &str) -> Result<(), McpError> {
+        let line = serde_json::to_vec(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": method,
+        }))?;
+        let mut stdin = self.stdin.lock().await;
+        let Some(stdin) = stdin.as_mut() else {
+            return Err(McpError::NotRunning(self.config.id.clone()));
+        };
+        stdin.write_all(&line).await?;
+        stdin.write_all(b"\n").await?;
+        stdin.flush().await?;
+        Ok(())
     }
 
     async fn initialize(&self) -> Result<(), McpError> {
@@ -266,6 +328,7 @@ impl McpClient {
         };
         let result = self.send(request).await?;
         let _init: InitializeResult = serde_json::from_value(result)?;
+        self.send_notification("notifications/initialized").await?;
         *self.initialized.lock().await = true;
         Ok(())
     }
@@ -283,7 +346,11 @@ impl McpClient {
         Ok(list.tools)
     }
 
-    pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<CallToolResult, McpError> {
+    pub async fn call_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<CallToolResult, McpError> {
         let id = self.next_id().await;
         let request = JsonRpcRequest {
             jsonrpc: "2.0".into(),
@@ -299,8 +366,16 @@ impl McpClient {
     }
 
     pub async fn shutdown(&self) {
-        let _ = self.shutdown_tx.lock().unwrap().take().map(|tx| tx.send(()));
+        let _ = self
+            .shutdown_tx
+            .lock()
+            .unwrap()
+            .take()
+            .map(|tx| tx.send(()));
         self.reader_handle.abort();
+        let mut child = self.child.lock().await;
+        let _ = child.kill().await;
+        let _ = child.wait().await;
     }
 }
 
@@ -338,18 +413,23 @@ impl McpRegistry {
         Ok(client)
     }
 
-    pub async fn call(&self, server_id: &str, tool_name: &str, arguments: Value) -> Result<CallToolResult, McpError> {
+    pub async fn call(
+        &self,
+        server_id: &str,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<CallToolResult, McpError> {
         let client = self.start(server_id).await?;
         client.call_tool(tool_name, arguments).await
     }
 
     pub async fn list_all_tools(&self) -> HashMap<String, Vec<McpTool>> {
         let mut out = HashMap::new();
-        let configs = self.configs.lock().await;
-        for (id, config) in configs.iter() {
-            if let Ok(client) = self.start(id).await {
+        let server_ids: Vec<String> = self.configs.lock().await.keys().cloned().collect();
+        for id in server_ids {
+            if let Ok(client) = self.start(&id).await {
                 if let Ok(tools) = client.list_tools().await {
-                    out.insert(id.clone(), tools);
+                    out.insert(id, tools);
                 }
             }
         }
@@ -374,7 +454,12 @@ impl Drop for McpRegistry {
     fn drop(&mut self) {
         if let Ok(clients) = self.clients.try_lock() {
             for client in clients.values() {
-                let _ = client.shutdown_tx.lock().unwrap().take().map(|tx| tx.send(()));
+                let _ = client
+                    .shutdown_tx
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .map(|tx| tx.send(()));
             }
         }
     }
@@ -395,5 +480,25 @@ mod tests {
         let serialized = serde_json::to_string(&request).unwrap();
         let deserialized: JsonRpcRequest = serde_json::from_str(&serialized).unwrap();
         assert_eq!(deserialized.method, "initialize");
+    }
+
+    #[tokio::test]
+    async fn list_all_tools_does_not_hold_config_lock_while_starting_clients() {
+        let registry = McpRegistry::new();
+        registry
+            .register_config(McpServerConfig {
+                id: "disabled".into(),
+                command: "unused".into(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                enabled: false,
+                allowed_tools: Vec::new(),
+            })
+            .await;
+
+        let tools = tokio::time::timeout(Duration::from_secs(1), registry.list_all_tools())
+            .await
+            .expect("registry listing must not deadlock on its config lock");
+        assert!(tools.is_empty());
     }
 }

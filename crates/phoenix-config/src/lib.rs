@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use phoenix_core::{Budget, Capabilities, Pricing, ProcessSandboxMode, ProviderKind};
-use phoenix_hooks::{HookConfig, HookEvent};
+use phoenix_hooks::HookConfig;
 use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
 use phoenix_security::Secret;
@@ -80,10 +80,84 @@ pub struct Config {
     pub python: PythonConfig,
     #[serde(default)]
     pub orchestrator: OrchestratorConfig,
+    #[serde(default)]
+    pub auth: AuthConfig,
     /// Operator-selected configuration for linked plugins. Plugin code is still statically
     /// linked; this configuration never loads arbitrary files from disk.
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginActivation>,
+}
+
+/// Identity and authorization settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthConfig {
+    /// Require an authenticated principal for every `/api/*` route.
+    ///
+    /// When disabled, Phoenix runs in single-operator mode: the local static token (if any)
+    /// resolves to a service principal, and there are no user accounts.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Allow self-service account registration.
+    ///
+    /// Off by default: the first account is created with `initialize` and further accounts are
+    /// created by an owner. Turning this on exposes registration to anyone who can reach the
+    /// listener.
+    #[serde(default)]
+    pub allow_registration: bool,
+    /// Session lifetime in hours.
+    #[serde(default = "default_session_ttl_hours")]
+    pub session_ttl_hours: i64,
+    /// Name of the browser session cookie.
+    #[serde(default = "default_session_cookie")]
+    pub session_cookie: String,
+    /// Mark the session cookie `Secure`. Disable only for plain-HTTP local development.
+    #[serde(default = "default_true")]
+    pub secure_cookies: bool,
+    /// Role granted to the account created by `initialize`.
+    #[serde(default = "default_owner_role")]
+    pub owner_role: String,
+    /// Custom role grants. Each entry maps a role name to `"resource:action"` permissions.
+    ///
+    /// Empty means "use the built-in policy".
+    #[serde(default)]
+    pub roles: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow_registration: false,
+            session_ttl_hours: default_session_ttl_hours(),
+            session_cookie: default_session_cookie(),
+            secure_cookies: true,
+            owner_role: default_owner_role(),
+            roles: BTreeMap::new(),
+        }
+    }
+}
+
+fn default_session_ttl_hours() -> i64 {
+    24
+}
+
+fn default_session_cookie() -> String {
+    "phoenix_session".to_string()
+}
+
+fn default_owner_role() -> String {
+    "owner".to_string()
+}
+
+/// `sandbox_network_access` defaults to `true` (Codex keeps network restricted by default;
+/// Phoenix documents this divergence).
+fn default_sandbox_network_access() -> bool {
+    true
+}
+
+/// The generic `true` default used by boolean settings that are opt-in.
+fn default_true() -> bool {
+    true
 }
 
 /// Options controlling configuration discovery and loading.
@@ -1000,7 +1074,7 @@ pub struct SecurityConfig {
     pub sandbox_mode: phoenix_sandbox::SandboxScope,
     /// Whether sandboxed children may reach the network directly. When an allowlist is
     /// configured the local proxy is started instead and children are pointed at it.
-    #[serde(default = "default_true")]
+    #[serde(default = "default_sandbox_network_access")]
     pub sandbox_network_access: bool,
     /// Extra writable roots on top of `workspace_roots`, the working directory and the temp
     /// directory.
@@ -1150,9 +1224,6 @@ fn default_max_steps() -> u64 {
     60
 }
 fn default_interrupt_message() -> bool {
-    true
-}
-fn default_true() -> bool {
     true
 }
 fn default_retention_days() -> u64 {
@@ -1582,7 +1653,10 @@ read_only = true
         assert_eq!(config.default_model.as_deref(), Some(model_id.as_str()));
 
         config.models[0].aliases = vec!["fast".into()];
-        assert_eq!(config.resolve_model_id("fast").as_deref(), Some(model_id.as_str()));
+        assert_eq!(
+            config.resolve_model_id("fast").as_deref(),
+            Some(model_id.as_str())
+        );
         assert!(config.apply_local_provider("nonsense").is_err());
     }
 

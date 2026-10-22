@@ -1521,6 +1521,7 @@ dependencies = [
  "phoenix-agent",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-identity",
  "phoenix-memory",
  "phoenix-models",
  "phoenix-orchestrator",

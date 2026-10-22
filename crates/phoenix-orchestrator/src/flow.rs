@@ -179,13 +179,16 @@ pub fn compile_flow(
         }
         previous = current;
     }
-    let analysis = analyze_graph(&tasks)?;
+    let analysis = analyze_task_graph(&tasks)?;
     Ok(CompiledFlow { tasks, analysis })
 }
 
 const MAX_REPORTED_PATHS: usize = 256;
 
-fn analyze_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
+/// Analyze a bounded task DAG using the deterministic rules used by flow compilation.
+/// Persisted plans use this with all nodes and dependency edges from the same goal. Conditional
+/// routes are represented by their dependency edges; predicates remain an execution concern.
+pub fn analyze_task_graph(tasks: &[FlowTask]) -> Result<FlowGraphAnalysis> {
     if tasks.is_empty() || tasks.len() > MAX_FLOW_TASKS {
         return Err(invalid("graph must contain 1..64 task nodes"));
     }
@@ -498,7 +501,7 @@ mod tests {
             acceptance: None,
             priority: 0,
         };
-        assert!(analyze_graph(&[task("a", &["b"]), task("b", &["a"])]).is_err());
+        assert!(analyze_task_graph(&[task("a", &["b"]), task("b", &["a"])]).is_err());
 
         let mut nodes = vec![task("a0", &[]), task("a1", &[])];
         let mut previous = vec!["a0".to_string(), "a1".to_string()];
@@ -511,7 +514,7 @@ mod tests {
             );
             previous = current;
         }
-        let report = analyze_graph(&nodes).unwrap();
+        let report = analyze_task_graph(&nodes).unwrap();
         assert_eq!(report.paths.len(), MAX_REPORTED_PATHS);
         assert!(report.paths_truncated);
     }

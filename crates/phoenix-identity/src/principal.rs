@@ -137,7 +137,10 @@ pub enum PrincipalKind {
 impl PrincipalKind {
     /// Whether this kind of principal represents a human user.
     pub fn is_human(&self) -> bool {
-        matches!(self, PrincipalKind::Session | PrincipalKind::PersonalAccessToken)
+        matches!(
+            self,
+            PrincipalKind::Session | PrincipalKind::PersonalAccessToken
+        )
     }
 }
 

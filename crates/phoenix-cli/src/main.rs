@@ -102,7 +102,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Models(args)) => {
             let json = matches!(
                 args.command,
-                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs { json: true }))
+                Some(cli::ModelsSubcommand::List(cli::ModelsListArgs {
+                    json: true
+                }))
             );
             match models::list(json) {
                 Ok(()) => Ok(()),
@@ -140,12 +142,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
         Some(cli::Command::Threads(args)) => {
-            let result = match args.command.unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs { json: false })) {
-                cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
-                cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
-            };
+            let result =
+                match args
+                    .command
+                    .unwrap_or(cli::ThreadsSubcommand::List(cli::ThreadsListArgs {
+                        json: false,
+                    })) {
+                    cli::ThreadsSubcommand::List(a) => threads::list(a.json).await,
+                    cli::ThreadsSubcommand::Show(a) => threads::show(&a.thread_id).await,
+                };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -174,7 +181,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
     }
 }
 

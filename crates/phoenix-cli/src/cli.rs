@@ -676,7 +676,8 @@ mod tests {
         assert_eq!(args.profile.as_deref(), Some("fast"));
         assert!(args.oss);
 
-        let cli = Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["phoenix", "exec", "hi", "--local-provider", "lmstudio"]).unwrap();
         let Some(Command::Exec(args)) = cli.command else {
             panic!("expected exec");
         };
@@ -692,11 +693,15 @@ mod tests {
         assert!(list.json);
 
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "app-server"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "app-server"])
+                .unwrap()
+                .command,
             Some(Command::AppServer)
         ));
         assert!(matches!(
-            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"]).unwrap().command,
+            Cli::try_parse_from(["phoenix", "login", "--provider", "openai"])
+                .unwrap()
+                .command,
             Some(Command::Login(_))
         ));
     }
