@@ -113,7 +113,8 @@ The bound is applied in two steps, cheapest loss first:
    being lost. The window keeps its shape.
 
 Either way the window records that it was stored in part, the lineage says so, and the
-count of what was kept is kept. Nothing is silently lost.
+row keeps the count of how many messages there were before the bound. Nothing is
+silently lost.
 
 A budget of `0` disables the bound.
 
