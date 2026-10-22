@@ -531,6 +531,14 @@ impl ToolRegistry {
                 );
                 specs.push(
                     ToolSpec::new(
+                        "memory_ground_claim",
+                        "Check whether a claim you are about to make is backed by evidence. The evidence is what the run produced: the tool outputs, the records you wrote, the files you read. A claim that the evidence contradicts is worse than no claim at all, so this is worth running before you report.",
+                        json!({"type":"object","properties":{"claim":{"type":"string","description":"The claim to check"},"evidence":{"type":"array","items":{"type":"string"},"description":"The evidence to check it against: the exact outputs you are relying on"}},"required":["claim"],"additionalProperties":false}),
+                        RiskLevel::ReadOnly,
+                    ).with_timeout_ms(10_000).with_max_output_bytes(8 * 1024).with_categories(&["memory"]).with_idempotent(true),
+                );
+                specs.push(
+                    ToolSpec::new(
                         "memory_consequence",
                         "Before you act, ask the memory what the action would touch: the goals it carries, the procedures it has learned, the facts it would contradict, the experiences that failed with a similar action, and the beliefs it would contest. This is a review, not a veto: you decide.",
                         json!({"type":"object","properties":{"action":{"type":"string","description":"What you are about to do"},"scope":{"type":"string","description":"Scope to search; defaults to `workspace`"}},"required":["action"],"additionalProperties":false}),
@@ -1170,6 +1178,7 @@ impl ToolRegistry {
             "memory_belief" => self.execute_memory_belief(arguments).await,
             "memory_experience" => self.execute_memory_experience(arguments).await,
             "memory_consequence" => self.execute_memory_consequence(arguments).await,
+            "memory_ground_claim" => self.execute_memory_ground_claim(arguments).await,
             "memory_preference" => self.execute_memory_preference(arguments).await,
             "web_search" => self.execute_web_search(arguments).await,
             "image_generate" => self.execute_image_generate(arguments).await,
@@ -2249,6 +2258,47 @@ impl ToolRegistry {
                 "`{other}` is not a known action; use list, record or outcome"
             )),
         }
+    }
+
+    /// Check whether a claim is backed by evidence.
+    async fn execute_memory_ground_claim(&self, arguments: &Value) -> ToolOutput {
+        let Some(object) = arguments.as_object() else {
+            return ToolOutput::error("arguments must be a JSON object");
+        };
+        let claim = match object.get("claim").and_then(Value::as_str) {
+            Some(claim) if !claim.trim().is_empty() => claim.trim().to_string(),
+            _ => return ToolOutput::error("`claim` must be a non-empty string"),
+        };
+        let evidence: Vec<phoenix_memory::Evidence> = object
+            .get("evidence")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|text| phoenix_memory::Evidence::new("tool_output", text))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let grounder = phoenix_memory::ClaimGrounder::new();
+        let grounding = grounder.ground(&claim, &evidence);
+        ToolOutput::ok(format!(
+            "The claim is {}. {}",
+            grounding.summary(),
+            match &grounding {
+                phoenix_memory::Grounding::Supported { evidence } => evidence
+                    .iter()
+                    .map(|item| format!("- {} ({:.0}% covered)", item.kind, item.coverage * 100.0))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                phoenix_memory::Grounding::Contradicted { evidence } => evidence
+                    .iter()
+                    .map(|item| format!("- {} ({:.0}% covered)", item.kind, item.coverage * 100.0))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                phoenix_memory::Grounding::Ungrounded { .. } => String::new(),
+            }
+        ))
     }
 
     /// Ask the memory what an action would touch.

@@ -320,6 +320,8 @@ pub enum MemorySubcommand {
     /// Read or record what worked, with the evidence behind it.
     #[command(subcommand)]
     Experience(MemoryExperienceSubcommand),
+    /// Run one repair pass over the memory store.
+    Repair(MemoryScopeArgs),
 }
 
 /// The arguments of a database backup or restore.

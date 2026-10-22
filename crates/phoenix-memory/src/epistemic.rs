@@ -539,16 +539,6 @@ fn word_set(text: &str) -> std::collections::HashSet<String> {
 
 /// Whether an observation contradicts a belief.
 ///
-/// The test is *not* how much the two statements overlap — that cannot tell "the
-/// engine is sqlite" from "the engine is postgres", because they share half their
-/// words either way. The test is whether each side says something the other does
-/// not: the difference is in the specifics.
-///
-/// "The release pipeline runs on the windows runner" and "the release pipeline now
-/// runs on the linux runner" differ in *both* directions, so they contradict. "The
-/// project uses SQLite" and "the project uses SQLite for the state" differ in one
-/// direction only, so the second is an elaboration of the first.
-///
 /// The subject decides whether the two are about the same thing at all. A belief
 /// about `release.runner` is contradicted by an observation that mentions the
 /// release or the runner; a belief about `storage.engine` is not contradicted by an
@@ -556,12 +546,7 @@ fn word_set(text: &str) -> std::collections::HashSet<String> {
 fn contradicts_belief(belief: &Belief, observation: &str) -> bool {
     let observation_words = word_set(observation);
     let proposition_words = word_set(&belief.proposition);
-    let belief_only = proposition_words.difference(&observation_words).count();
-    let observation_only = observation_words.difference(&proposition_words).count();
-    if belief_only == 0 || observation_only == 0 {
-        return false;
-    }
-    match &belief.subject {
+    let same_topic = match &belief.subject {
         Some(subject) => {
             let subject_words = word_set(subject);
             subject_words
@@ -575,7 +560,9 @@ fn contradicts_belief(belief: &Belief, observation: &str) -> bool {
             let union = proposition_words.union(&observation_words).count();
             union > 0 && (shared as f64 / union as f64) >= 0.3
         }
-    }
+    };
+    same_topic
+        && crate::consolidation::statements_conflict(&belief.proposition, observation)
 }
 
 /// Whether an observation confirms a belief.

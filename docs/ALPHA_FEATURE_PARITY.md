@@ -105,7 +105,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Features | IMPLEMENTED | `phoenix features` reports the configuration-driven capability state. |
 | Predictive RSI | NOT_STARTED | No advisory forecast service or calibration metrics. |
 | Capabilities | IMPLEMENTED | The capability mesh (`routes/capability_mesh.rs`, `phoenix-storage/src/capability.rs`) records evidence-backed capabilities. |
-| Sentinel repair loop | NOT_STARTED | No autonomous repair loop with a human handoff queue. |
+| Sentinel repair loop | PARTIAL | The sentinel repairs the memory store autonomously: it rebuilds a drifted full-text index, re-embeds the records whose vector came from a model that is no longer configured, expires the records that outlived their window, clears the working-memory slots that were never cleared, and retires the experiences that stopped working. It never invents a record and never deletes a live one. There is no human handoff queue. |
 | Kibitzer metacognitive supervision | NOT_STARTED | No loop, thrash or prompt-drift detection. |
 | Dynamic workflow plane | PARTIAL | The workflow surface (`routes/workflows.rs`) and the task DAG exist; intent perception, typed graph patches and saga compensation do not. |
 | Workflow fork, dry run & templates | PARTIAL | Threads fork; a side-effect-free dry run and the `draft → verified → promoted` template gate do not. |
@@ -124,11 +124,11 @@ feature that only exists in a test or a migration is not evidence of a working c
 |---|---|---|
 | Agentic Variation Operators (AVO) | NOT_STARTED | The evolution crate mutates candidates, but it is not an operator over prompts. |
 | Mixture of Agents (MoA) | IMPLEMENTED | crates/phoenix-models/src/mixture.rs and the opt-in mixture tool ask the same question of every configured model and report each answer as a perspective. A model that could not answer is reported as a failed perspective with its reason, and secrets and private data are redacted before the answers are reported. |
-| Epistemic belief evaluation | NOT_STARTED | No claim-checking against a ground-truth base. |
+| Epistemic belief evaluation | PARTIAL | The memory subsystem has a belief layer: a proposition the agent holds, with a confidence, the evidence that supports it, the evidence that contradicts it and the reason it was last revised. Beliefs are revised rather than overwritten - a contradicted belief becomes contested and keeps its history. Claiming a belief about a subject the agent already holds one about revises that belief rather than duplicating it, and the agent's own ledger is part of its context, with a contested belief marked as contested. The contradiction test is lexical and is documented as such. |
 | Dreaming consolidation | NOT_STARTED | No idle consolidation of episodic traces into a semantic graph. |
 | Strategic discipline council | NOT_STARTED | No multi-perspective council. |
 | Quality council & evidence matrix | NOT_STARTED | No quality council. |
-| Consequence simulation | NOT_STARTED | Irreversible actions are gated by policy, not simulated. |
+| Consequence simulation | PARTIAL | memory_consequence asks the memory what a proposed action would touch: the goals it carries, the procedures it has learned, the facts it would contradict, the experiences that failed with a similar action and the beliefs it would contest. It is a review, not a veto, and it says plainly when the memory knows nothing. Irreversible actions are still gated by policy rather than by the simulation. |
 | System One decision models | NOT_STARTED | No typed `choice`/`score`/`noul` decision model. |
 | Staged group deliberation (War Room) | NOT_STARTED | See War rooms. |
 | Cross-agent taint screening | PARTIAL | Tool output and board messages are marked untrusted; there is no screening for instruction-override patterns. |
@@ -233,14 +233,14 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Isolated probing | PARTIAL | `phoenix worktree` gives a candidate an isolated workspace. |
 | Eight-question contrast | NOT_STARTED | — |
 | Composition with baseline retention | PARTIAL | Promotion keeps the previous version so it can be restored. |
-| Evidence-gated experience library | NOT_STARTED | — |
+| Evidence-gated experience library | PARTIAL | The memory subsystem has an experience library: a situation, an action, an outcome and the runs that are the evidence. An experience is gated — one successful run is an anecdote, not a rule, and it may only be applied once it has enough supporting evidence. |
 | Promotion ladder | PARTIAL | Candidate → approval → promote → rollback exists; the static-validation, probe, regression, shadow and canary rungs do not. |
 | Atomic activation & one-step rollback | IMPLEMENTED | `phoenix evolution promote`/`rollback` with the previous version retained. |
 | Budget enforcement | IMPLEMENTED | The evolution run is bounded by iterations, time, token and cost. |
 | Production posture | PARTIAL | The subsystem is off until a target is named. |
 | Kill switch | PARTIAL | The workforce fleet kill switch exists; no harness-specific switch does. |
 | Harness Lab UI | NOT_STARTED | — |
-| Experience library maintenance | NOT_STARTED | — |
+| Experience library maintenance | PARTIAL | A maintenance pass retires the experiences that no longer have the evidence to be applied, disabling them rather than deleting them, and the sentinel runs it on its interval. |
 | Adaptive recursion | NOT_STARTED | — |
 | Bounded parallel exploration | NOT_STARTED | — |
 | Cross-domain/cross-model transfer tests | NOT_STARTED | — |
@@ -279,7 +279,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Session | PARTIAL | `phoenix threads`, `phoenix queue`, `phoenix trace`, `phoenix exec --resume/--fork`. |
 | Skills | IMPLEMENTED | `phoenix skills` and the `skill`/`skill_manage` tools. |
 | MCP | IMPLEMENTED | `phoenix mcp {list,refresh,resources,call}`. |
-| Self-healing | NOT_STARTED | — |
+| Self-healing | PARTIAL | The memory subsystem heals itself: the sentinel rebuilds a drifted full-text index, re-embeds the records whose vector came from a model that is no longer configured, expires the records that outlived their window, clears the working-memory slots that were never cleared, and retires the experiences that stopped working. It repairs the memory, not the agent: a run that fails is classified, not retried into a loop. |
 | World | NOT_STARTED | — |
 
 ## 12. Memory systems (advanced)
