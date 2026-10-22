@@ -384,7 +384,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | 24 public skills | PARTIAL | The skill loader discovers any `SKILL.md`; the bundled catalogue is not shipped. |
 | Custom skills | IMPLEMENTED | A skill is a directory with a `SKILL.md`; a project can add its own. |
 | Plugin system | PARTIAL | The linked plugin kernel with manifests, grants and teardown exists; third-party middleware and router plugins do not. |
-| CLI extension management | NOT_STARTED | `phoenix plugins` lists the linked plugins; there is no install/upgrade/enable/disable. |
+| CLI extension management | IMPLEMENTED | `phoenix plugins` covers the whole package lifecycle: `install`, `enable`, `disable`, `remove` and `upgrade`. An upgrade replaces the package and keeps the enabled state, but it does not widen the grants: a package whose new manifest asks for a permission the operator has not granted is left disabled and the permission is named. The version has to increase, and the old package is moved aside first, so a copy that fails leaves a working package rather than none. |
 | Docker Compose | NOT_STARTED | — |
 | Windows desktop app | NOT_STARTED | — |
 | Bare metal dev mode | NOT_STARTED | — |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 107 |
+| IMPLEMENTED | 108 |
 | PARTIAL | 120 |
-| NOT_STARTED | 66 |
+| NOT_STARTED | 65 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can

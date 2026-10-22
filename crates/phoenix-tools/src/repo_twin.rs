@@ -293,7 +293,11 @@ fn safe_relative(path: &str) -> Result<PathBuf, String> {
         return Err("the path is empty".into());
     }
     let candidate = Path::new(&trimmed);
-    if candidate.is_absolute() {
+    // A path that names a root is refused even where the platform calls it relative:
+    // `/etc/passwd` is absolute on one system and root-relative on another, and a
+    // caller that means an absolute path should be told so rather than have it
+    // quietly reinterpreted as one under the shadow.
+    if candidate.is_absolute() || trimmed.starts_with('/') {
         return Err("the path must be relative to the root of the tree".into());
     }
     if candidate

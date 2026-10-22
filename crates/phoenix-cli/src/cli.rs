@@ -1681,6 +1681,13 @@ pub enum PluginsSubcommand {
         /// The plugin id.
         id: String,
     },
+    /// Upgrade an installed plugin package from a directory.
+    Upgrade {
+        /// The plugin id.
+        id: String,
+        /// The package directory, which must hold a `phoenix-plugin.json` manifest.
+        path: PathBuf,
+    },
     /// Remove an installed plugin package.
     Remove {
         /// The plugin id.
