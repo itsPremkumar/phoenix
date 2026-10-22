@@ -667,6 +667,101 @@ pub enum PermissionOutcome {
     Cancelled,
 }
 
+/// An answer the client gave to a request Phoenix sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerAnswer {
+    /// The client answered a permission request.
+    Permission(PermissionOutcome),
+    /// The client answered an elicitation.
+    Elicitation(ElicitationOutcome),
+}
+
+// ---------------------------------------------------------------------------
+// elicitation
+// ---------------------------------------------------------------------------
+
+/// The `elicitation/create` request Phoenix sends to the client.
+///
+/// Elicitation is how an agent asks the client to fill something in — a form, a choice, a
+/// missing piece of configuration — as opposed to a permission request, which asks the
+/// client to *allow* something.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationRequest {
+    /// The scope the answer applies to.
+    pub mode: ElicitationMode,
+    /// What the agent wants.
+    pub message: String,
+    /// The JSON Schema the answer must satisfy.
+    pub schema: Value,
+}
+
+/// Where an elicitation's answer applies.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationMode {
+    /// `form` is the only mode Phoenix uses.
+    pub mode: String,
+    /// The scope of the answer.
+    pub scope: ElicitationScope,
+}
+
+/// The scope of an elicitation's answer.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationScope {
+    /// `session` or `connection`.
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+/// The `elicitation/create` response.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationResponse {
+    /// `accept`, `decline` or `cancel`.
+    pub action: String,
+    /// The answer, when the action was `accept`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+}
+
+/// What the client decided.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElicitationOutcome {
+    /// The client filled the form in.
+    Accepted(Value),
+    /// The client declined to answer.
+    Declined,
+    /// The client cancelled.
+    Cancelled,
+}
+
+impl ElicitationOutcome {
+    /// The value the client supplied, if any.
+    pub fn content(&self) -> Option<&Value> {
+        match self {
+            ElicitationOutcome::Accepted(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// The `elicitation/create` response, as the protocol names it.
+///
+/// The outcome is carried by the response's `action` and `content` fields; this type
+/// exists so a caller can name the shape.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationOutcomeResponse {
+    /// `accept`, `decline` or `cancel`.
+    pub action: String,
+    /// The answer, when the action was `accept`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+}
+
 // ---------------------------------------------------------------------------
 // filesystem and terminal
 // ---------------------------------------------------------------------------

@@ -190,6 +190,23 @@ pub enum RecipeSubcommand {
         #[arg(long)]
         thread: Option<String>,
     },
+    /// Resume an interrupted recipe run.
+    Resume {
+        /// The run id.
+        run_id: String,
+        /// Print the raw JSON instead of a report.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the recorded recipe runs.
+    Runs {
+        /// The thread whose runs to list.
+        #[arg(long)]
+        thread: Option<String>,
+        /// Print the raw JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a new recipe file.
     Create {
         /// The recipe's title.

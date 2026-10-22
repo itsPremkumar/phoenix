@@ -209,10 +209,14 @@ impl AcpBackend for PhoenixBackend {
     }
 
     async fn read_text_file(&self, request: &ReadTextFileRequest) -> Result<String, AcpError> {
-        let path = std::path::PathBuf::from(&request.path);
-        let content = std::fs::read_to_string(&path).map_err(|error| {
-            AcpError::internal(format!("cannot read `{}`: {error}", request.path))
-        })?;
+        // The read goes through the tool registry's path jail, so an editor cannot use this
+        // method to read a file outside the configured workspace roots.
+        let content = self
+            .agent
+            .tool_registry()
+            .read_workspace_text(&request.path)
+            .await
+            .map_err(AcpError::refused)?;
         match (request.line, request.limit) {
             (None, None) => Ok(content),
             (line, limit) => {
@@ -231,15 +235,12 @@ impl AcpBackend for PhoenixBackend {
     }
 
     async fn write_text_file(&self, path: &str, content: &str) -> Result<(), AcpError> {
-        let path = std::path::PathBuf::from(path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                AcpError::internal(format!("cannot create `{}`: {error}", parent.display()))
-            })?;
-        }
-        std::fs::write(&path, content).map_err(|error| {
-            AcpError::internal(format!("cannot write `{}`: {error}", path.display()))
-        })
+        // The write goes through the same jail, and a read-only workspace refuses it.
+        self.agent
+            .tool_registry()
+            .write_workspace_text(path, content)
+            .await
+            .map_err(AcpError::refused)
     }
 }
 

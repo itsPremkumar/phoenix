@@ -276,6 +276,15 @@ impl AgentRunner {
         &self.tools
     }
 
+    /// The store this runner persists to.
+    ///
+    /// A caller that needs to record something about a run — a child session's link back to
+    /// its parent, for instance — uses the same store, so the record lands in the same
+    /// database as the run it belongs to.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// Clone this runner for one task assigned to a bot profile. The bot's model overrides the
     /// default model, its budget is merged as the *most restrictive* of host and profile limits,
     /// and its identity attributes runs and outbound messages. Tools and permissions are

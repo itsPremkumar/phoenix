@@ -21,11 +21,77 @@ use crate::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/recipes", get(list).post(save_recipe))
+        .route("/api/recipes/runs", get(list_runs))
+        .route("/api/recipes/runs/{run_id}/resume", post(resume))
         .route("/api/recipes/{name}", get(show))
         .route("/api/recipes/{name}/validate", get(validate))
         .route("/api/recipes/{name}/plan", get(plan))
         .route("/api/recipes/{name}/render", get(render))
         .route("/api/recipes/{name}/run", post(run))
+}
+
+/// The recipe runs that are not in a terminal state.
+///
+/// A run left `running` by a process that stopped is not finished: it is resumable, and
+/// this is where an operator finds it.
+async fn list_runs(State(state): State<AppState>) -> Response {
+    match state.store.list_resumable_recipe_runs(200).await {
+        Ok(runs) => Json(json!({
+            "data": runs
+                .iter()
+                .map(|run| json!({
+                    "id": run.id,
+                    "recipe": run.recipe_name,
+                    "thread_id": run.thread_id,
+                    "state": run.state,
+                    "steps": run.step_states().len(),
+                    "created_at": run.created_at,
+                    "updated_at": run.updated_at,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+/// Resume an interrupted recipe run.
+///
+/// The run's durable record says which steps finished, so the resume starts at the first
+/// step that has not.
+async fn resume(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
+    let runner = phoenix_agent::RecipeRunner::new(state.agent.clone());
+    match runner.resume(&run_id).await {
+        Ok(outcome) => {
+            let status = if outcome.succeeded {
+                StatusCode::OK
+            } else {
+                StatusCode::CONFLICT
+            };
+            (
+                status,
+                Json(json!({
+                    "run_id": run_id,
+                    "thread_id": outcome.thread_id.to_string(),
+                    "succeeded": outcome.succeeded,
+                    "output": outcome.output,
+                    "error": outcome.error,
+                    "steps": outcome
+                        .steps
+                        .iter()
+                        .map(|step| json!({
+                            "id": step.id,
+                            "attempts": step.attempts,
+                            "succeeded": step.succeeded,
+                            "error": step.error,
+                        }))
+                        .collect::<Vec<_>>(),
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => api_error(StatusCode::NOT_FOUND, &error.to_string()),
+    }
 }
 
 /// The query for `GET /api/recipes`.
@@ -131,12 +197,14 @@ async fn plan(
         Ok(values) => values,
         Err(message) => return api_error(StatusCode::BAD_REQUEST, &message),
     };
-    let recipe = match phoenix_recipes::load_recipe(&name, &values, None) {
-        Ok(recipe) => recipe,
+    // The plan carries the recipe's directory, so a sub-recipe's path resolves against
+    // the recipe's own directory.
+    let plan = match phoenix_recipes::loader::load_recipe_plan(&name, &values) {
+        Ok(plan) => plan,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    match RecipePlan::from_recipe(&recipe) {
-        Ok(plan) => Json(json!({
+    {
+        Json(json!({
             "name": name,
             "summary": plan.summary,
             "steps": plan.steps.len(),
@@ -144,8 +212,7 @@ async fn plan(
             "plan": plan.to_plan_json(),
             "graph": plan.to_graph_json(),
         }))
-        .into_response(),
-        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        .into_response()
     }
 }
 
@@ -196,11 +263,7 @@ async fn run(
         Ok(values) => values,
         Err(message) => return api_error(StatusCode::BAD_REQUEST, &message),
     };
-    let recipe = match phoenix_recipes::load_recipe(&name, &values, None) {
-        Ok(recipe) => recipe,
-        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
-    };
-    let plan = match RecipePlan::from_recipe(&recipe) {
+    let plan = match phoenix_recipes::loader::load_recipe_plan(&name, &values) {
         Ok(plan) => plan,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
@@ -209,7 +272,7 @@ async fn run(
         Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
     let runner = phoenix_agent::RecipeRunner::new(state.agent.clone());
-    match runner.run(thread_id, &plan).await {
+    match runner.run_durable(thread_id, &plan, &name).await {
         Ok(outcome) => {
             let status = if outcome.succeeded {
                 StatusCode::OK

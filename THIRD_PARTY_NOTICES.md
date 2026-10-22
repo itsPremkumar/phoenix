@@ -40,6 +40,31 @@ by SQLite. The full accounting is in [`docs/HARNESS2_PARITY.md`](docs/HARNESS2_P
 No upstream Python source is executed by Phoenix, and the upstream repository is not a
 dependency.
 
+## Goose (Block, Inc.)
+
+Phoenix's Code Mode runtime is adapted from [block/goose](https://github.com/block/goose),
+reviewed at version `1.55.0` of the vendored reference clone:
+
+- `crates/phoenix-code-mode/src/javascript.rs` adapts the sandboxed JavaScript runtime
+  from `crates/goose/src/agents/platform_extensions/javascript.rs`: the fresh Boa context
+  per program, the context-wide instruction budget, the loop-iteration and recursion
+  limits, the `tools.call` / `console` host surface, the JSON boundary with its depth and
+  item limits, the dedicated worker thread with its semaphore-bounded concurrency, the
+  cancellation drain, and the bounded output buffer.
+- The upstream `code_execution.rs` platform extension — its three operations, its
+  catalogue, its instruction text and its callback contract — was read as the reference
+  design. Phoenix's own implementation is in `crates/phoenix-tools/src/code_mode.rs` and
+  is not a copy: it dispatches inner calls through Phoenix's `ToolRegistry::invoke`, keeps
+  Phoenix's approval semantics, and adds the static read of a program and the
+  name-scoped approval that the upstream does not have.
+
+The upstream is Copyright 2026 Block, Inc. and is licensed under the Apache License 2.0;
+the licence text is retained at
+[`licenses/Apache-2.0-Goose.txt`](licenses/Apache-2.0-Goose.txt). The adaptation is
+marked in the source file's header. Phoenix adds no Goose Cargo dependency; the only new
+third-party dependency is [`boa_engine`](https://crates.io/crates/boa_engine), which is
+itself licensed under the Apache License 2.0.
+
 ## Swarms-RS
 
 Phoenix's orchestration integration adapts source behavior from [The-Swarm-Corporation/swarms-rs](https://github.com/The-Swarm-Corporation/swarms-rs), reviewed at commit `ee1e74cb6e2c94775db88dddb311f2235e3fe9e3`:

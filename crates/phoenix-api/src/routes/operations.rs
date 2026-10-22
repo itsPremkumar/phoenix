@@ -91,10 +91,16 @@ pub fn router() -> Router<AppState> {
         .route("/api/features", get(features))
 }
 
+/// Query for the console's run listing.
+#[derive(Debug, Deserialize)]
+pub struct RunQuery {
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 /// Query for the notification listing.
 #[derive(Debug, Deserialize)]
-pub struct NotificationQuery {
-    #[serde(default)]
+pub struct NotificationQuery {    #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
@@ -504,32 +510,67 @@ async fn console_stats(State(state): State<AppState>) -> Response {
         .list("workspace", 1000)
         .await
         .unwrap_or_default();
+    let totals = state.store.usage_totals(None).await.unwrap_or_default();
+    // The agent roster is the one counter that can arrive unreadable: it comes
+    // from the roster rather than from a query. A failed read is reported
+    // with its reason, never as a workspace with no agents.
+    let (agents, agents_reason) = match state.store.list_bots(None, None, 1000).await {
+        Ok(bots) => (Some(bots.len() as u64), None),
+        Err(error) => (None, Some(error.public_message())),
+    };
+    let stats = phoenix_contracts::ConsoleStats {
+        runs: runs.len() as u64,
+        threads: threads.len() as u64,
+        agents,
+        total_agents_reason: agents_reason,
+        tokens: (totals.input_tokens + totals.output_tokens) as u64,
+        total_cost: phoenix_contracts::console::cost_in_currency(totals.cost_micros),
+        currency: Some(phoenix_contracts::console::CURRENCY.to_string()),
+    };
     Json(json!({
-        "threads": threads.len(),
-        "runs": runs.len(),
+        "threads": stats.threads,
+        "runs": stats.runs,
         "memories": memories.len(),
         "tools": state.tools.specs().len(),
+        "agents": stats.agents,
+        "total_agents_reason": stats.total_agents_reason,
+        "tokens": stats.tokens,
+        "total_cost": stats.total_cost,
+        "currency": stats.currency,
     }))
     .into_response()
 }
 
-async fn console_runs(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(200).await.unwrap_or_default();
-    let data = runs
-        .iter()
-        .map(|run| {
-            json!({
-                "id": run.id,
-                "thread_id": run.thread_id,
-                "state": run.state,
-                "model": run.model,
-                "tokens_in": run.tokens_in,
-                "tokens_out": run.tokens_out,
-                "cost_micros": run.cost_micros,
-                "created_at": run.created_at,
-            })
-        })
-        .collect::<Vec<_>>();
+async fn console_runs(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
+    let limit = query.limit.unwrap_or(30).clamp(1, 200);
+    let runs = state.store.list_runs(limit).await.unwrap_or_default();
+    let mut data = Vec::with_capacity(runs.len());
+    for run in &runs {
+        // The conversation's title is a join: the run holds the thread's id,
+        // and the thread holds the title. A run whose conversation is gone
+        // reports no title rather than an empty one.
+        let thread_title = match phoenix_core::ThreadId::from_str(&run.thread_id) {
+            Ok(thread_id) => state
+                .store
+                .get_thread(thread_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|thread| thread.title),
+            Err(_) => None,
+        };
+        let row = phoenix_contracts::ConsoleRun {
+            run_id: run.id.clone(),
+            thread_id: run.thread_id.clone(),
+            thread_title,
+            status: run.state.clone(),
+            model: run.model.clone(),
+            tokens: (run.tokens_in + run.tokens_out) as u64,
+            cost: phoenix_contracts::console::cost_in_currency(run.cost_micros),
+            created_at: run.created_at.clone(),
+        };
+        data.push(row);
+    }
     Json(json!({"data": data})).into_response()
 }
 
@@ -1100,6 +1141,24 @@ async fn input_polish(State(_state): State<AppState>, Json(body): Json<PolishInp
 
 async fn features(State(state): State<AppState>) -> Response {
     let tools = state.tools.specs();
+    // The capabilities the operator's surfaces ask about, measured here rather
+    // than in the browser. Each one is on, off, or absent — and "off" means
+    // it was measured off, not that nobody looked.
+    let mcp = tools
+        .iter()
+        .any(|spec| spec.name.starts_with("mcp."));
+    // The batch worker is the subagent worker, and it runs when the
+    // orchestrator's worker is enabled.
+    let subagents = state.config.orchestrator.enable_subagents;
+    let capabilities = phoenix_contracts::CapabilityReport {
+        agents_api: phoenix_contracts::Capability { enabled: true },
+        browser_control: phoenix_contracts::Capability { enabled: false },
+        mcp_tasks: phoenix_contracts::Capability { enabled: mcp },
+        subagent_batches: phoenix_contracts::SubagentBatches {
+            worker_running: subagents,
+            enabled: state.config.orchestrator.enable_subagents,
+        },
+    };
     Json(json!({
         "version": phoenix_core::VERSION,
         "features": [
@@ -1117,6 +1176,10 @@ async fn features(State(state): State<AppState>) -> Response {
             {"name": "channels", "available": false, "reason": "not ported by request"},
         ],
         "tools": tools.len(),
+        "agents_api": capabilities.agents_api,
+        "browser_control": capabilities.browser_control,
+        "mcp_tasks": capabilities.mcp_tasks,
+        "subagent_batches": capabilities.subagent_batches,
     }))
     .into_response()
 }

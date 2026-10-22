@@ -16,8 +16,9 @@ use std::sync::OnceLock;
 use phoenix_apply_patch::AppliedPatch;
 use phoenix_core::ToolOutput;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
-use crate::{ApprovalState, InvocationContext, ToolRegistry};
+use crate::{ApprovalState, InvocationContext, Origin, ToolRegistry};
 
 /// The future a handler returns.
 pub type HandlerFuture<'a> = Pin<Box<dyn Future<Output = ToolOutput> + Send + 'a>>;
@@ -37,6 +38,13 @@ pub struct HandlerRequest<'a> {
     pub approval: ApprovalState,
     /// The thread and run the call belongs to.
     pub invocation: InvocationContext,
+    /// Cancelling this token stops the call.
+    ///
+    /// A handler that reaches other tools passes a child of it on, so that cancelling the
+    /// outer call stops the inner ones too.
+    pub cancellation: CancellationToken,
+    /// Where the call came from. It decides how the capability is gated.
+    pub origin: Origin,
 }
 
 /// One built-in tool implementation.
@@ -447,6 +455,15 @@ async fn request_permissions(request: HandlerRequest<'_>) -> ToolOutput {
     crate::execute_request_permissions(arguments)
 }
 
+async fn process_manage(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    crate::process::execute(registry, arguments).await
+}
+
 async fn tool_search(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -473,6 +490,21 @@ async fn tool_call(request: HandlerRequest<'_>) -> ToolOutput {
         ..
     } = request;
     registry.execute_tool_call(arguments, approval).await
+}
+
+async fn code_mode(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        approval,
+        invocation,
+        cancellation,
+        origin,
+        ..
+    } = request;
+    registry
+        .execute_code_mode(arguments, approval, cancellation, origin, invocation)
+        .await
 }
 
 builtin_handler!(FsRead, ["fs_read", "fs_list_dir"], read_files);
@@ -513,6 +545,14 @@ builtin_handler!(
         crate::browser::SCREENSHOT_TOOL,
         crate::browser::HISTORY_TOOL,
         crate::browser::CLOSE_TOOL,
+        crate::browser::SNAPSHOT_TOOL,
+        crate::browser::SCROLL_TOOL,
+        crate::browser::BACK_TOOL,
+        crate::browser::PRESS_TOOL,
+        crate::browser::IMAGES_TOOL,
+        crate::browser::CONSOLE_TOOL,
+        crate::browser::DIALOG_TOOL,
+        crate::browser::CDP_TOOL,
     ],
     browser
 );
@@ -553,6 +593,11 @@ builtin_handler!(
     request_permissions
 );
 builtin_handler!(
+    ProcessManage,
+    [crate::process::PROCESS_MANAGE_TOOL],
+    process_manage
+);
+builtin_handler!(
     ToolSearch,
     [crate::tool_search::TOOL_SEARCH_NAME],
     tool_search
@@ -563,6 +608,7 @@ builtin_handler!(
     tool_describe
 );
 builtin_handler!(ToolCall, [crate::tool_search::TOOL_CALL_NAME], tool_call);
+builtin_handler!(CodeMode, [crate::code_mode::CODE_MODE_TOOL], code_mode);
 
 /// Every built-in handler, in table order.
 fn all() -> Vec<Box<dyn ToolHandler>> {
@@ -608,9 +654,11 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         ExecCommand::instance(),
         WriteStdin::instance(),
         RequestPermissions::instance(),
+        ProcessManage::instance(),
         ToolSearch::instance(),
         ToolDescribe::instance(),
         ToolCall::instance(),
+        CodeMode::instance(),
     ]
 }
 
@@ -650,6 +698,7 @@ pub fn builtin_names() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_plugins::PhoenixTool;
     use std::collections::BTreeSet;
 
     #[test]
@@ -682,6 +731,152 @@ mod tests {
             assert!(
                 builtin_handler(name).is_some(),
                 "the advertised tool `{name}` has no handler"
+            );
+        }
+    }
+
+    #[test]
+    fn the_catalogue_covers_the_upstream_core_list() {
+        // The upstream core list is `toolsets.py::_HERMES_CORE_TOOLS` at 0b10b9f8: 51
+        // names. Every one of them is served here, except the four that are deliberately
+        // excluded (they need a desktop session, third-party credentials, a
+        // site-credential vault, or arbitrary script in the page) and `clarify`, which the
+        // agent owns because it parks the run for the operator's answer.
+        const EXCLUDED: &[&str] = &[
+            "computer_use",
+            "manage_connections",
+            "browser_vault",
+            "browser_exec",
+        ];
+        // The agent owns these two: they are not tool-registry entries.
+        const AGENT_OWNED: &[&str] = &["clarify", "delegate_task"];
+        let upstream = [
+            "web_search",
+            "web_extract",
+            "terminal",
+            "process_manage",
+            "read_file",
+            "write_file",
+            "patch",
+            "search_files",
+            "vision_analyze",
+            "image_generate",
+            "skills_list",
+            "skill_view",
+            "skill_manage",
+            "browser_navigate",
+            "browser_snapshot",
+            "browser_click",
+            "browser_type",
+            "browser_scroll",
+            "browser_back",
+            "browser_press",
+            "browser_get_images",
+            "browser_vision",
+            "browser_console",
+            "browser_cdp",
+            "browser_dialog",
+            "text_to_speech",
+            "todo_list",
+            "memory",
+            "session_search",
+            "clarify",
+            "execute_code",
+            "delegate_task",
+            "cronjob_manage",
+            "kanban_show",
+            "kanban_list",
+            "kanban_complete",
+            "kanban_block",
+            "kanban_request_review",
+            "kanban_request_changes",
+            "kanban_heartbeat",
+            "kanban_comment",
+            "kanban_create",
+            "kanban_link",
+            "kanban_unblock",
+            "kanban_attach",
+            "kanban_attach_url",
+            "kanban_attachments",
+            "browser_vault",
+            "browser_exec",
+            "computer_use",
+            "manage_connections",
+        ];
+        assert_eq!(
+            upstream.len(),
+            51,
+            "the upstream core list changed; re-audit the exclusions"
+        );
+        // The upstream names that Phoenix renames map onto a Phoenix tool.
+        let renamed: &[(&str, &str)] = &[
+            ("terminal", "shell_exec"),
+            ("process_manage", "process_manage"),
+            ("read_file", "fs_read"),
+            ("write_file", "fs_write"),
+            ("patch", "apply_patch"),
+            ("search_files", "fs_grep"),
+            ("skills_list", "skill"),
+            ("skill_view", "skill"),
+            ("skill_manage", "skill"),
+            ("todo_list", "update_plan"),
+            ("memory", "memory_read"),
+            ("browser_vision", "browser_screenshot"),
+            ("kanban_show", "kanban_show"),
+            ("kanban_list", "kanban_list"),
+            ("kanban_complete", "kanban_request_review"),
+            ("kanban_block", "kanban_block"),
+            ("kanban_request_review", "kanban_request_review"),
+            ("kanban_request_changes", "kanban_request_changes"),
+            ("kanban_heartbeat", "kanban_heartbeat"),
+            ("kanban_comment", "kanban_comment"),
+            ("kanban_create", "kanban_create"),
+            ("kanban_link", "kanban_link"),
+            ("kanban_unblock", "kanban_unblock"),
+            ("kanban_attach", "kanban_attach"),
+            ("kanban_attach_url", "kanban_attach_url"),
+            ("kanban_attachments", "kanban_attachments"),
+        ];
+        // The board tools are plugin tools: they need the store, which the built-in table
+        // does not own. They are served by the plugin registry instead.
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("audit.db")).unwrap();
+        let board: std::collections::BTreeSet<String> = crate::kanban::KanbanTool::all(store)
+            .iter()
+            .map(|tool| tool.spec().name.clone())
+            .collect();
+        let served = |phoenix_name: &str| -> bool {
+            builtin_handler(phoenix_name).is_some() || board.contains(phoenix_name)
+        };
+        for (upstream_name, phoenix_name) in renamed {
+            assert!(
+                served(phoenix_name),
+                "the upstream tool `{upstream_name}` has no Phoenix tool"
+            );
+        }
+        for name in upstream {
+            if renamed
+                .iter()
+                .any(|(upstream_name, _)| **upstream_name == *name)
+                || AGENT_OWNED.contains(&name)
+                || EXCLUDED.contains(&name)
+            {
+                continue;
+            }
+            assert!(served(name), "the upstream tool `{name}` has no handler");
+        }
+        // `clarify` and `delegate_task` belong to the agent, not to the tool registry: the
+        // first parks the run for the operator's answer, the second dispatches a child run.
+        for name in AGENT_OWNED {
+            assert!(
+                builtin_handler(name).is_none() && !board.contains(*name),
+                "`{name}` belongs to the agent, not the registry"
+            );
+        }
+        for name in EXCLUDED {
+            assert!(
+                builtin_handler(name).is_none() && !board.contains(*name),
+                "`{name}` is excluded on purpose and must not be served"
             );
         }
     }

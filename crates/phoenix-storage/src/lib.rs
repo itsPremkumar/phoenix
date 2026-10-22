@@ -27,6 +27,7 @@ pub mod ownership;
 pub mod project_instructions;
 pub mod projects;
 pub mod queue;
+pub mod recipes;
 pub mod repair;
 pub mod rsi;
 pub mod scheduled;
@@ -77,6 +78,7 @@ pub use projects::{
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
 pub use queue::QueuedMessage;
+pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{
@@ -85,9 +87,10 @@ pub use skills::{
 };
 pub use store::{
     ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow,
-    PendingMemoryProposalRow, Pool, RunRecoverySummary, RunRow, Store, TaskCancellationStatus,
-    TaskClaim, TaskDependencyResult, TaskEventRow, TaskReviewDecision, TaskRoute,
-    TaskRouteCondition, TaskRow, ThreadRow, UsageRecord, UsageTotals,
+    PendingMemoryProposalRow, Pool, RunRecoverySummary, RunRow, Store, TaskAttachmentRow,
+    TaskCancellationStatus, TaskClaim, TaskCommentRow, TaskDependencyResult, TaskEventRow,
+    TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRow, ThreadRow, UsageRecord,
+    UsageTotals,
 };
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,

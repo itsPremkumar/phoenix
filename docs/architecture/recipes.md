@@ -159,6 +159,72 @@ The filters are `upper`, `lower`, `trim`, `capitalize`, `default`, `length`, `tr
 `indent`, `replace`, `join`, `first`, `last`, `int` and `string`. An unknown filter is an
 error, not a silent empty.
 
+### Sub-recipes
+
+A step may name a child recipe. The child runs in **its own session**, so its turns, its
+tool calls and its output are recorded separately from the parent's, and the child's output
+is the step's output.
+
+```yaml
+steps:
+  - id: gather
+    sub_recipe: collect-sources
+
+sub_recipes:
+  - name: collect-sources
+    path: ./collect-sources.yaml
+    values:
+      target: "{{ target }}"
+```
+
+The child's path is relative to the **parent recipe's own directory**, and the child's
+directory becomes the child's base directory — so a child's own `{% include %}` resolves
+against the child's directory, not the parent's. The nesting depth is capped at four, and a
+step that names a child the recipe does not declare is refused at validation time rather
+than failing halfway through a workflow.
+
+The child's link back to the parent is recorded on the child's thread, so the lineage is
+visible in the store.
+
+### Retries and checks
+
+```yaml
+retry:
+  max_retries: 2
+  timeout_seconds: 30
+  checks:
+    - type: file_exists
+      path: reports/review.md
+    - type: file_contains
+      path: reports/review.md
+      text: "## Findings"
+    - type: shell
+      command: test -f reports/review.md
+  on_failure: rm -f reports/review.md
+```
+
+A `file_exists` and a `file_contains` check need **no shell**, so they work in a
+workspace where shell execution is disabled — which is the usual case, and the case where
+"did the agent write the report?" is the only thing a recipe needs to know. A `shell`
+check runs through the agent's tool registry, so the allowlist, the jail, the sandbox and
+the output bounds all still apply; when the shell is not allowlisted the check *fails*, and
+the reason says so and points at the shell-free checks.
+
+### Resuming a run
+
+A run's progress and its attempt counter live in the `recipe_runs` table, not in the
+process. A run that was interrupted — by a crash, a restart or an operator — is therefore
+*resumable*: the durable record says which steps finished, and a resume starts at the
+first one that has not.
+
+```powershell
+phoenix recipe runs                 # the runs that are not in a terminal state
+phoenix recipe resume <run-id>      # pick up where the run left off
+```
+
+A resume does not repeat a finished step, and a step that failed continues from the
+attempt it reached — so a resume cannot turn a bounded retry policy into an unbounded one.
+
 ## Running a recipe
 
 ```powershell
@@ -213,6 +279,8 @@ an arbitrary file as its own directory.
 | `GET /api/recipes/{name}/render` | The recipe with its parameters resolved. |
 | `POST /api/recipes/{name}/run` | Run the recipe's steps as real agent turns. |
 | `POST /api/recipes` | Save a recipe into `.phoenix/recipes`. |
+| `GET /api/recipes/runs` | The recipe runs that are not in a terminal state. |
+| `POST /api/recipes/runs/{run_id}/resume` | Resume an interrupted run. |
 
 Parameters are passed as repeated query parameters (`?param=focus=storage`) on the read
 routes, and as `{"param": ["focus=storage"]}` in the run body. The run body also accepts

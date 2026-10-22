@@ -77,6 +77,9 @@ pub struct Config {
     pub default_model: Option<String>,
     #[serde(default)]
     pub tools: ToolsConfig,
+    /// Settings for Code Mode, where the model writes a program that calls the tools.
+    #[serde(default)]
+    pub code_mode: CodeModeSettings,
     #[serde(default)]
     pub agent: AgentConfig,
     #[serde(default)]
@@ -1119,6 +1122,42 @@ impl Config {
                 message: "must be at least one tool".into(),
             });
         }
+        // Code Mode settings. An unrecognised mode is a configuration error rather than a
+        // silent fallback, for the same reason: an operator who asked for `full` and got
+        // `off` would have no way to tell.
+        if !matches!(
+            self.code_mode.mode.trim(),
+            "off" | "bridge" | "full" | "false" | "true" | "disabled" | "enabled" | "replace"
+        ) {
+            errs.push(ValidationError {
+                path: "code_mode.mode".into(),
+                message: "must be one of off, bridge or full".into(),
+            });
+        }
+        if self.code_mode.timeout_ms == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.timeout_ms".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.code_mode.max_output_bytes == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.max_output_bytes".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.code_mode.max_code_bytes == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.max_code_bytes".into(),
+                message: "must be greater than zero".into(),
+            });
+        }
+        if self.code_mode.worker_slots == 0 {
+            errs.push(ValidationError {
+                path: "code_mode.worker_slots".into(),
+                message: "must be at least one worker".into(),
+            });
+        }
         // A toolset selection that names a toolset nobody defines would silently produce an
         // empty catalogue, so it is a configuration error.
         let mut known_toolsets: std::collections::BTreeSet<&str> = [
@@ -1132,6 +1171,7 @@ impl Config {
             "web",
             "research",
             "planning",
+            "code",
             "orchestration",
         ]
         .into_iter()
@@ -2141,6 +2181,65 @@ impl Default for ToolsConfig {
             browser_timeout_ms: default_browser_timeout_ms(),
         }
     }
+}
+
+/// Settings for Code Mode, where the model writes a program that calls the tools.
+///
+/// The section is off by default. Code Mode hands the model a wider surface than a tool
+/// call — a program rather than one operation — so an operator turns it on deliberately.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeModeSettings {
+    /// How Code Mode is applied: `off`, `bridge` or `full`.
+    ///
+    /// `bridge` offers the program tool beside the ordinary tools. `full` replaces the
+    /// ordinary listing with the program tool, which is where the context saving is real.
+    #[serde(default = "default_code_mode_mode")]
+    pub mode: String,
+    /// How long one program may run, in milliseconds.
+    #[serde(default = "default_code_mode_timeout_ms")]
+    pub timeout_ms: u64,
+    /// The largest output one program may produce, in bytes.
+    #[serde(default = "default_code_mode_max_output_bytes")]
+    pub max_output_bytes: usize,
+    /// The largest program the model may submit, in bytes.
+    #[serde(default = "default_code_mode_max_code_bytes")]
+    pub max_code_bytes: usize,
+    /// How many programs may run at once.
+    #[serde(default = "default_code_mode_worker_slots")]
+    pub worker_slots: usize,
+}
+
+impl Default for CodeModeSettings {
+    fn default() -> Self {
+        Self {
+            mode: default_code_mode_mode(),
+            timeout_ms: default_code_mode_timeout_ms(),
+            max_output_bytes: default_code_mode_max_output_bytes(),
+            max_code_bytes: default_code_mode_max_code_bytes(),
+            worker_slots: default_code_mode_worker_slots(),
+        }
+    }
+}
+
+fn default_code_mode_mode() -> String {
+    "off".to_string()
+}
+
+fn default_code_mode_timeout_ms() -> u64 {
+    120_000
+}
+
+fn default_code_mode_max_output_bytes() -> usize {
+    1024 * 1024
+}
+
+fn default_code_mode_max_code_bytes() -> usize {
+    128 * 1024
+}
+
+fn default_code_mode_worker_slots() -> usize {
+    4
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3522,6 +3621,47 @@ read_only = true
                 .validate()
                 .iter()
                 .any(|error| error.path == "tools.tool_search"));
+        }
+    }
+
+    #[test]
+    fn an_unrecognised_code_mode_mode_is_refused() {
+        let mut config = Config::default();
+        config.code_mode.mode = "sometimes".into();
+        let errors = config.validate();
+        assert!(errors.iter().any(|error| error.path == "code_mode.mode"));
+    }
+
+    #[test]
+    fn a_known_code_mode_mode_is_accepted() {
+        let mut config = Config::default();
+        for mode in ["off", "bridge", "full"] {
+            config.code_mode.mode = mode.into();
+            assert!(!config
+                .validate()
+                .iter()
+                .any(|error| error.path == "code_mode.mode"));
+        }
+    }
+
+    #[test]
+    fn a_code_mode_bound_of_zero_is_refused() {
+        let mut config = Config::default();
+        config.code_mode.timeout_ms = 0;
+        config.code_mode.max_output_bytes = 0;
+        config.code_mode.max_code_bytes = 0;
+        config.code_mode.worker_slots = 0;
+        let errors = config.validate();
+        for path in [
+            "code_mode.timeout_ms",
+            "code_mode.max_output_bytes",
+            "code_mode.max_code_bytes",
+            "code_mode.worker_slots",
+        ] {
+            assert!(
+                errors.iter().any(|error| error.path == path),
+                "{path} was not refused"
+            );
         }
     }
 
