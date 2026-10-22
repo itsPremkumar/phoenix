@@ -447,6 +447,15 @@ async fn request_permissions(request: HandlerRequest<'_>) -> ToolOutput {
     crate::execute_request_permissions(arguments)
 }
 
+async fn process_manage(request: HandlerRequest<'_>) -> ToolOutput {
+    let HandlerRequest {
+        registry,
+        arguments,
+        ..
+    } = request;
+    crate::process::execute(registry, arguments).await
+}
+
 async fn tool_search(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
@@ -513,6 +522,14 @@ builtin_handler!(
         crate::browser::SCREENSHOT_TOOL,
         crate::browser::HISTORY_TOOL,
         crate::browser::CLOSE_TOOL,
+        crate::browser::SNAPSHOT_TOOL,
+        crate::browser::SCROLL_TOOL,
+        crate::browser::BACK_TOOL,
+        crate::browser::PRESS_TOOL,
+        crate::browser::IMAGES_TOOL,
+        crate::browser::CONSOLE_TOOL,
+        crate::browser::DIALOG_TOOL,
+        crate::browser::CDP_TOOL,
     ],
     browser
 );
@@ -551,6 +568,11 @@ builtin_handler!(
     RequestPermissions,
     ["request_permissions"],
     request_permissions
+);
+builtin_handler!(
+    ProcessManage,
+    [crate::process::PROCESS_MANAGE_TOOL],
+    process_manage
 );
 builtin_handler!(
     ToolSearch,
@@ -608,6 +630,7 @@ fn all() -> Vec<Box<dyn ToolHandler>> {
         ExecCommand::instance(),
         WriteStdin::instance(),
         RequestPermissions::instance(),
+        ProcessManage::instance(),
         ToolSearch::instance(),
         ToolDescribe::instance(),
         ToolCall::instance(),
