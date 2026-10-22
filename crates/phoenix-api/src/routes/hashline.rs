@@ -62,7 +62,10 @@ fn resolve(root: &Path, raw: &str) -> Result<PathBuf, String> {
         return Err("the path is empty".into());
     }
     let candidate = Path::new(raw);
-    if candidate.is_absolute() {
+    // A path that names a root is refused even where the platform calls it relative:
+    // `/etc/passwd` is absolute on one system and root-relative on another, and a
+    // caller that means an absolute path should be told so.
+    if candidate.is_absolute() || raw.starts_with('/') || raw.starts_with('\\') {
         return Err("the path must be relative to the workspace root".into());
     }
     if candidate

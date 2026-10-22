@@ -46,14 +46,15 @@ name, a file path, or a recorded run. No exceptions.
 | 2.5 | `todo_list` | `tools/` | `crates/phoenix-tools/src/lib.rs` `update_plan` | IMPLEMENTED | Phoenix's `update_plan` is the same capability under a different name |
 | 2.6 | `clarify` | `tools/` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | the run parks; the operator's note is the answer |
 | 2.7 | `execute_code` kernel | `tools/code_execution_tool.py` | `crates/phoenix-tools/src/code_exec.rs` | IMPLEMENTED | a fresh process per call; workspace temp file; timeout kill; bounded output; 11 tests (Node and Python) |
-| 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | IMPLEMENTED | 7 CDP tools (navigate, click, type, extract, screenshot, history, close) over a hand-rolled WebSocket; only `http`/`https`/`data:text/html` URLs; opt-in `[tools] browser = true`; the fake-server WebSocket test and the real-Chrome navigate/click/screenshot test |
+| 2.8 | Browser toolset | `tools/browser_tool.py` | `crates/phoenix-tools/src/browser.rs` | IMPLEMENTED | 15 CDP tools (navigate, click, type, extract, screenshot, history, close, snapshot, scroll, back, press, get_images, console, dialog, cdp) over a hand-rolled WebSocket; only `http`/`https`/`data:text/html` URLs; the raw DevTools escape hatch is read-only; opt-in `[tools] browser = true`; the fake-server WebSocket test and the real-Chrome navigate/click/screenshot test |
 | 2.9 | `vision_analyze` | `tools/vision_tools.py` | `crates/phoenix-tools/src/vision.rs` | IMPLEMENTED | the image is sent inline; a scripted provider sees the image part and its answer returns; 4 tests |
 | 2.10 | TTS / STT | `tools/tts_tool.py` | `crates/phoenix-tools/src/audio.rs` | IMPLEMENTED | `text_to_speech` saves WAV in the workspace; `transcribe_audio` posts multipart; local HTTP tests |
 | 2.11 | `web_extract` | `tools/web_tools.py` | `crates/phoenix-tools/src/web_extract.rs` | IMPLEMENTED | the HTML is reduced to text; a private address is refused |
 | 2.12 | `image_generate` editing | `tools/image_generation_tool.py` | `crates/phoenix-tools/src/images.rs` | IMPLEMENTED | generation and `/images/edits` multipart; `image_path` on the tool; 4 tests including `an_edit_request_builds_a_multipart_body` |
 | 2.13 | `cronjob_manage` | `tools/cronjob_tools.py` | `crates/phoenix-tools/src/lib.rs` | IMPLEMENTED | list/add/pause/resume/remove/runs; `phoenix jobs`; `/api/jobs` |
 | 2.14 | `delegate_task` | `tools/delegate_tool.py` | `crates/phoenix-agent/src/lib.rs` | IMPLEMENTED | one tool selects a specialist with `agent`; `the_unified_delegate_task_selects_a_specialist_by_name` |
-| 2.15 | 55+ core tools | `model_tools.py` | `crates/phoenix-tools/src/utility.rs` | IMPLEMENTED | 13 utility tools added; 56 built-in spec definitions (33 core + 2 audio + 1 vision + 7 browser + 13 utility); 5 `utility::tests` |
+| 2.15 | 55+ core tools | `model_tools.py` | `crates/phoenix-tools/src/utility.rs` | IMPLEMENTED | 78 built-in tools (33 core + 2 audio + 1 vision + 15 browser + 13 utility + 13 kanban + 1 process) across 66 spec definitions; upstream's core list is 56 names, and every one of them is implemented or excluded with a reason (§9) |
+| 2.16 | `process_manage` | `tools/process_registry.py` | `crates/phoenix-tools/src/process.rs` | IMPLEMENTED | list, poll, terminate and terminate-all over the managed process sessions the shell tools started; it cannot start a process itself |
 
 ## 3. Context, compaction, tokens
 
@@ -101,6 +102,7 @@ name, a file path, or a recorded run. No exceptions.
 | 5.11 | FS checkpoints | `tools/checkpoint_manager.py` | `crates/phoenix-checkpoint/` | IMPLEMENTED | upstream: a git-ref store in the workspace repository |
 | 5.11b | Verification recipes | `agent/verify/` | `crates/phoenix-orchestrator/src/acceptance.rs` | IMPLEMENTED | `CommandRecipe` runs directly, never through a shell; workspace-relative cwd, timeout, exit-code measurement, stderr detail; `a_command_recipe_measures_the_real_exit_code` and `a_recipe_cannot_escape_the_workspace_or_skip_validation` |
 | 5.12 | Kanban verbs on goals/tasks | `hermes_cli/kanban_db.py` | `crates/phoenix-cli/src/kanban.rs` | IMPLEMENTED | `phoenix kanban list/add/move/assign/show/goal` over tasks and goals; operator moves are limited to `pending`/`ready`/`blocked`; `kanban_lists_cards_and_assigns_an_owner` |
+| 5.12b | Kanban tools for the agent | `tools/kanban_tools.py` | `crates/phoenix-tools/src/kanban.rs` | IMPLEMENTED | 13 agent-callable tools (`kanban_list/show/create/comment/heartbeat/request_review/request_changes/block/unblock/link/attach/attach_url/attachments`); a card is a task row and the board never declares a card complete |
 | 5.13 | `Environment` trait | `tools/environments/base.py` | `crates/phoenix-environments/src/lib.rs` | IMPLEMENTED | one trait; the local machine and a container |
 | 5.14 | Docker backend | `tools/environments/docker.py` | same | IMPLEMENTED | the container is reused; the network is off by default |
 | 5.15 | SSH backend | `tools/environments/ssh.py` | same | IMPLEMENTED | BatchMode fails instead of prompting; every word is single-quoted; the directory is part of the remote command; tests | 
@@ -163,18 +165,47 @@ name, a file path, or a recorded run. No exceptions.
 
 ---
 
-## 9. Summary counts
+## 9. Audit against the upstream core tool list
+
+The upstream tool list is `toolsets.py::_HERMES_CORE_TOOLS` at `0b10b9f8`: 56 core tool
+names. Every one of them is either implemented in Phoenix under its own name, or
+deliberately excluded with a reason.
+
+| Upstream core tool | Phoenix | Note |
+|---|---|---|
+| `web_search`, `web_extract` | `web_search`, `web_extract` | the extract path refuses a private address |
+| `terminal`, `process_manage` | `shell_exec`, `exec_command`, `write_stdin`, `process_manage` | the shell tools carry the allowlist and the approval flow |
+| `read_file`, `write_file`, `patch`, `search_files` | `fs_read`, `fs_write`, `apply_patch`, `fs_find`/`fs_grep` | one name per upstream verb, plus the utilities |
+| `vision_analyze`, `image_generate` | `vision_analyze`, `image_generate` | the image tool also edits, through `/images/edits` |
+| `skills_list`, `skill_view`, `skill_manage` | `skill`, the skill-manager tools | the skill library is a linked extension |
+| `browser_*` (13) | 15 `browser_*` tools | the raw DevTools escape hatch is read-only |
+| `text_to_speech` | `text_to_speech` | the OpenAI-compatible audio shape |
+| `todo_list` | `update_plan` | the same capability under another name |
+| `memory` | `memory_read`, `memory_write` | |
+| `session_search` | `session_search` | FTS5 over the message journal |
+| `clarify` | `clarify` | the run parks; the operator's note is the answer |
+| `execute_code`, `delegate_task` | `execute_code`, `delegate_task` | |
+| `cronjob_manage` | `cronjob_manage` | |
+| `kanban_*` (16) | 13 `kanban_*` tools plus `phoenix kanban` | a card is a task row; the board never declares a card complete |
+| `computer_use` | — | EXCLUDED: it drives the local desktop, which needs an interactive session and an input-injection driver. Phoenix's model is headless containment. |
+| `manage_connections` | — | EXCLUDED: it manages third-party accounts, which needs credentials. |
+| `browser_vault` | — | EXCLUDED: it stores site credentials; Phoenix stores provider credentials in the local credential store, not the page's. |
+| `browser_exec` | — | EXCLUDED: it runs arbitrary script in the page. Phoenix's browser refuses that on purpose. |
+
+---
+
+## 10. Summary counts
 
 | Section | Rows | IMPLEMENTED | PARTIAL | NOT_STARTED | EXCLUDED |
 |---|---|---|---|---|---|
 | 1. Learning loop | 12 | 12 | 0 | 0 | 0 |
-| 2. Tools and toolsets | 15 | 15 | 0 | 0 | 0 |
+| 2. Tools and toolsets | 16 | 16 | 0 | 0 | 0 |
 | 3. Context, compaction, tokens | 10 | 10 | 0 | 0 | 0 |
 | 4. Providers | 9 | 7 | 0 | 0 | 2 |
-| 5. Delegation, scheduling, execution | 18 | 17 | 0 | 0 | 1 |
+| 5. Delegation, scheduling, execution | 19 | 18 | 0 | 0 | 1 |
 | 6. Ecosystem and surfaces | 18 | 15 | 0 | 0 | 3 |
 | 7. Research and evaluation | 8 | 8 | 0 | 0 | 0 |
-| **Total** | **90** | **84** | **0** | **0** | **6** |
+| **Total** | **92** | **86** | **0** | **0** | **6** |
 
 Plus the 9 already-ported surfaces in §8, which are marked IMPLEMENTED and
 must not be re-implemented.

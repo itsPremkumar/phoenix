@@ -25,9 +25,6 @@ const {
   allows,
   shouldSound,
   inQuietHours,
-  unreadBadge,
-  sortNewestFirst,
-  filterNotifications,
   enqueueToast,
   popToast,
   groupByDay,
@@ -171,72 +168,6 @@ test("an absent, malformed or degenerate schedule means no quiet hours", () => {
     inQuietHours(preferences({ quiet_hours_start: "noon", quiet_hours_end: "07:00" }), new Date("2026-10-03T03:00:00")),
     false,
   );
-});
-
-// ── Badge ──────────────────────────────────────────────────────────────────
-
-test("zero renders no dot at all, and the readable range caps at 99+", () => {
-  assert.equal(unreadBadge(0), "");
-  assert.equal(unreadBadge(-3), "");
-  assert.equal(unreadBadge(null), "");
-  assert.equal(unreadBadge(undefined), "");
-  assert.equal(unreadBadge(Number.NaN), "");
-  assert.equal(unreadBadge(1.7), "1");
-  assert.equal(unreadBadge(99), "99");
-  assert.equal(unreadBadge(100), "99+");
-  assert.equal(unreadBadge(10_000), "99+");
-});
-
-// ── Ordering ───────────────────────────────────────────────────────────────
-
-test("newest first, with undated records keeping their incoming position", () => {
-  const sorted = sortNewestFirst([
-    notification({ id: "old", created_at: "2026-10-01T09:00:00Z" }),
-    notification({ id: "undated" }),
-    notification({ id: "new", created_at: "2026-10-03T09:00:00Z" }),
-  ]);
-  // An undated record is *unknown age*, not *oldest* — pushing it to the
-  // bottom would assert an order the data does not carry.
-  assert.deepEqual(sorted.map((item) => item.notification_id), ["n_new", "n_old", "n_undated"]);
-});
-
-test("an all-undated list keeps its original order and never throws", () => {
-  const input = [notification({ id: "a" }), notification({ id: "b" })];
-  assert.deepEqual(sortNewestFirst(input).map((item) => item.notification_id), ["n_a", "n_b"]);
-  assert.deepEqual(sortNewestFirst(null), []);
-  assert.deepEqual(sortNewestFirst(undefined), []);
-});
-
-test("equal timestamps fall back to incoming order", () => {
-  const at = "2026-10-03T09:00:00Z";
-  const sorted = sortNewestFirst([notification({ id: "a", created_at: at }), notification({ id: "b", created_at: at })]);
-  assert.deepEqual(sorted.map((item) => item.notification_id), ["n_a", "n_b"]);
-});
-
-// ── Filtering ──────────────────────────────────────────────────────────────
-
-test("filtering hides without deleting, and leaves the source untouched", () => {
-  const sourceList = [
-    notification({ id: "read", read: true, type: "message" }),
-    notification({ id: "unread", read: false, type: "mention" }),
-    notification({ id: "quiet", read: false, priority: "low" }),
-  ];
-  const before = sourceList.length;
-
-  assert.deepEqual(filterNotifications(sourceList, { unreadOnly: true }).map((n) => n.notification_id), [
-    "n_unread",
-    "n_quiet",
-  ]);
-  assert.deepEqual(filterNotifications(sourceList, { types: ["mention"] }).map((n) => n.notification_id), ["n_unread"]);
-  assert.deepEqual(filterNotifications(sourceList, { minPriority: "high" }).map((n) => n.notification_id), []);
-  assert.equal(sourceList.length, before, "a filtered-out notification is hidden, not removed");
-});
-
-test("an empty type filter and no filter show everything", () => {
-  const sourceList = [notification({ id: "a" }), notification({ id: "b" })];
-  assert.equal(filterNotifications(sourceList, { types: [] }).length, 2);
-  assert.equal(filterNotifications(sourceList).length, 2);
-  assert.deepEqual(filterNotifications(null), []);
 });
 
 // ── Toast stack ────────────────────────────────────────────────────────────

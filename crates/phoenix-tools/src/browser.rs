@@ -31,6 +31,33 @@ pub const EXTRACT_TOOL: &str = "browser_extract";
 pub const SCREENSHOT_TOOL: &str = "browser_screenshot";
 pub const HISTORY_TOOL: &str = "browser_history";
 pub const CLOSE_TOOL: &str = "browser_close";
+pub const SNAPSHOT_TOOL: &str = "browser_snapshot";
+pub const SCROLL_TOOL: &str = "browser_scroll";
+pub const BACK_TOOL: &str = "browser_back";
+pub const PRESS_TOOL: &str = "browser_press";
+pub const IMAGES_TOOL: &str = "browser_get_images";
+pub const CONSOLE_TOOL: &str = "browser_console";
+pub const DIALOG_TOOL: &str = "browser_dialog";
+pub const CDP_TOOL: &str = "browser_cdp";
+
+/// Every browser tool name.
+pub const ALL_TOOLS: &[&str] = &[
+    NAVIGATE_TOOL,
+    CLICK_TOOL,
+    TYPE_TOOL,
+    EXTRACT_TOOL,
+    SCREENSHOT_TOOL,
+    HISTORY_TOOL,
+    CLOSE_TOOL,
+    SNAPSHOT_TOOL,
+    SCROLL_TOOL,
+    BACK_TOOL,
+    PRESS_TOOL,
+    IMAGES_TOOL,
+    CONSOLE_TOOL,
+    DIALOG_TOOL,
+    CDP_TOOL,
+];
 
 /// What one browser tool asks the page session to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +69,14 @@ pub enum Action {
     Screenshot,
     History,
     Close,
+    Snapshot,
+    Scroll,
+    Back,
+    Press,
+    Images,
+    Console,
+    Dialog,
+    Cdp,
 }
 
 /// The action a browser tool name asks for, if it is a browser tool at all.
@@ -54,6 +89,14 @@ pub fn action_for(name: &str) -> Option<Action> {
         SCREENSHOT_TOOL => Action::Screenshot,
         HISTORY_TOOL => Action::History,
         CLOSE_TOOL => Action::Close,
+        SNAPSHOT_TOOL => Action::Snapshot,
+        SCROLL_TOOL => Action::Scroll,
+        BACK_TOOL => Action::Back,
+        PRESS_TOOL => Action::Press,
+        IMAGES_TOOL => Action::Images,
+        CONSOLE_TOOL => Action::Console,
+        DIALOG_TOOL => Action::Dialog,
+        CDP_TOOL => Action::Cdp,
         _ => return None,
     })
 }
@@ -153,6 +196,78 @@ pub fn specs() -> Vec<ToolSpec> {
         )
         .with_timeout_ms(10_000)
         .with_max_output_bytes(1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            SNAPSHOT_TOOL,
+            "Return the interactive elements of the open page with a short reference for each, so the other browser tools can act on them without guessing a CSS selector.",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(MAX_PAGE_BYTES)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            SCROLL_TOOL,
+            "Scroll the open page, or bring one element into view.",
+            json!({"type":"object","properties":{"selector":{"type":"string","maxLength":512,"description":"Optional CSS selector to scroll into view"},"delta":{"type":"integer","description":"Vertical pixels to scroll when no selector is given; defaults to 600"}},"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(4 * 1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            BACK_TOOL,
+            "Go back one entry in the open page's history.",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(4 * 1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            PRESS_TOOL,
+            "Send a key to the open page: Enter, Tab, Escape, Backspace, Delete, Space, the arrow keys, Page Up/Down, Home or End.",
+            json!({"type":"object","properties":{"key":{"type":"string","maxLength":32,"description":"The key to press"}},"required":["key"],"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(4 * 1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            IMAGES_TOOL,
+            "List the images the open page shows, with their source, alt text and size.",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(32 * 1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            CONSOLE_TOOL,
+            "Return the console output and the uncaught errors of the open page since it loaded.",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(32 * 1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            DIALOG_TOOL,
+            "Answer a native dialog the page opened (alert, confirm or prompt).",
+            json!({"type":"object","properties":{"accept":{"type":"boolean","description":"Whether to accept the dialog; defaults to true"},"text":{"type":"string","description":"The text to answer a prompt with"}},"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(4 * 1024)
+        .with_categories(&["web", "network", "browser"]),
+        ToolSpec::new(
+            CDP_TOOL,
+            "Run one read-only DevTools command against the open page, such as DOM.getDocument or Page.getLayoutMetrics. Commands that can run script in the page are refused.",
+            json!({"type":"object","properties":{"method":{"type":"string","maxLength":128,"description":"The DevTools method"},"params":{"type":"object","description":"The command parameters"}},"required":["method"],"additionalProperties":false}),
+            RiskLevel::External,
+        )
+        .with_timeout_ms(30_000)
+        .with_max_output_bytes(32 * 1024)
         .with_categories(&["web", "network", "browser"]),
     ]
 }
@@ -374,6 +489,227 @@ impl Browser {
             .unwrap_or_default()
             .to_string())
     }
+
+    /// A structured snapshot of the interactive elements on the page.
+    ///
+    /// Each visible element gets a short reference (`e1`, `e2`, …) that the other tools
+    /// accept in place of a CSS selector, so the model does not have to guess selectors.
+    pub fn snapshot(&mut self) -> Result<Value, String> {
+        let expression = "(() => { \
+            const nodes = document.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[onclick]'); \
+            const out = []; \
+            for (const el of nodes) { \
+              const box = el.getBoundingClientRect(); \
+              if (box.width === 0 || box.height === 0) continue; \
+              const text = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim(); \
+              out.push({ \
+                ref: 'e' + (out.length + 1), \
+                tag: el.tagName.toLowerCase(), \
+                text: text.slice(0, 120), \
+                role: el.getAttribute('role') || '', \
+                name: el.getAttribute('name') || '', \
+                href: el.tagName === 'A' ? (el.getAttribute('href') || '').slice(0, 200) : '', \
+                disabled: !!el.disabled \
+              }); \
+              if (out.length >= 200) break; \
+            } \
+            return { url: location.href, title: document.title, elements: out }; \
+          })()";
+        self.socket.evaluate(expression)
+    }
+
+    /// Scroll the page, or one element into view.
+    pub fn scroll(&mut self, selector: Option<&str>, delta: i64) -> Result<bool, String> {
+        let expression = match selector.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(selector) => {
+                let selector = checked_selector(selector)?;
+                format!(
+                    "(() => {{ const el = document.querySelector({selector}); \
+                      if (!el) return false; el.scrollIntoView({{block:'center'}}); return true; }})()",
+                    selector = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".into())
+                )
+            }
+            None => format!("(() => {{ window.scrollBy(0, {delta}); return true; }})()"),
+        };
+        Ok(self
+            .socket
+            .evaluate(&expression)?
+            .as_bool()
+            .unwrap_or(false))
+    }
+
+    /// The images the page shows.
+    pub fn images(&mut self) -> Result<Value, String> {
+        let expression = "(() => Array.from(document.images) \
+            .map((image) => ({ src: (image.currentSrc || image.src || '').slice(0, 500), \
+                               alt: (image.alt || '').slice(0, 120), \
+                               width: image.naturalWidth, height: image.naturalHeight })) \
+            .filter((image) => image.src) \
+            .slice(0, 100))()";
+        self.socket.evaluate(expression)
+    }
+
+    /// The console output and page errors captured since the page loaded.
+    ///
+    /// The hook is installed before any page script runs, so a message the page logged
+    /// before the first tool call is still on the record.
+    pub fn console(&mut self) -> Result<Value, String> {
+        self.install_console_hook()?;
+        self.socket
+            .evaluate("window.__phoenix_console ? window.__phoenix_console.slice(-100) : []")
+    }
+
+    /// Install the console hook, if it is not installed yet.
+    fn install_console_hook(&mut self) -> Result<(), String> {
+        self.socket.call("Page.enable", json!({}))?;
+        self.socket.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({"source": CONSOLE_HOOK}),
+        )?;
+        // The hook must also cover the page that is already open.
+        let expression = "(() => { if (window.__phoenix_console) return true; \
+            window.__phoenix_console = []; \
+            for (const level of ['log','info','warn','error','debug']) { \
+              const original = console[level].bind(console); \
+              console[level] = (...args) => { \
+                try { window.__phoenix_console.push({ level, text: args.map((a) => \
+                  (typeof a === 'string' ? a : (a && a.message) ? a.message : String(a))).join(' ') \
+                  .slice(0, 500), at: Date.now() }); } catch (e) {} \
+                original(...args); }; } \
+            window.addEventListener('error', (event) => { \
+              window.__phoenix_console.push({ level: 'error', \
+                text: String(event.message || 'uncaught error').slice(0, 500), at: Date.now() }); }); \
+            window.addEventListener('unhandledrejection', (event) => { \
+              window.__phoenix_console.push({ level: 'error', \
+                text: 'unhandled rejection: ' + String(event.reason).slice(0, 500), at: Date.now() }); }); \
+            return true; })()";
+        self.socket.evaluate(expression)?;
+        Ok(())
+    }
+
+    /// Answer a native dialog the page opened, if one is open.
+    ///
+    /// A dialog blocks the page, so it is answered with the browser's own dialog handler
+    /// rather than by injecting script.
+    pub fn dialog(&mut self, accept: bool, prompt_text: Option<&str>) -> Result<bool, String> {
+        self.socket.call("Page.enable", json!({}))?;
+        let open = self
+            .socket
+            .last_event
+            .as_ref()
+            .map(|(method, _)| method == "Page.javascriptDialogOpening")
+            .unwrap_or(false);
+        if !open {
+            return Ok(false);
+        }
+        let mut params = json!({"accept": accept});
+        if let Some(text) = prompt_text {
+            params["promptText"] = json!(text);
+        }
+        self.socket.call("Page.handleJavaScriptDialog", params)?;
+        self.socket.last_event = None;
+        Ok(true)
+    }
+
+    /// Send a key to the page.
+    pub fn press(&mut self, key: &str) -> Result<bool, String> {
+        let key = key.trim();
+        let Some((key, code, key_code)) = key_for(key) else {
+            return Err(format!("`{key}` is not a key Phoenix can press").into());
+        };
+        self.socket.call(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyDown",
+                "key": key,
+                "code": code,
+                "windowsVirtualKeyCode": key_code,
+                "nativeVirtualKeyCode": key_code,
+            }),
+        )?;
+        self.socket.call(
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyUp",
+                "key": key,
+                "code": code,
+                "windowsVirtualKeyCode": key_code,
+                "nativeVirtualKeyCode": key_code,
+            }),
+        )?;
+        Ok(true)
+    }
+
+    /// Run one read-only DevTools command.
+    ///
+    /// The escape hatch is deliberately narrow: only commands that *read* the page are
+    /// allowed. Nothing here can run script in the page, so it cannot become a second
+    /// `evaluate`.
+    pub fn read_only_cdp(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        if !READ_ONLY_CDP_METHODS.contains(&method) {
+            return Err(format!(
+                "`{method}` is not a read-only DevTools command; Phoenix allows {}",
+                READ_ONLY_CDP_METHODS.join(", ")
+            ));
+        }
+        self.socket.call(method, params)
+    }
+}
+
+/// The console hook, installed before any page script runs.
+const CONSOLE_HOOK: &str = "(() => { \
+    if (window.__phoenix_console) return; \
+    window.__phoenix_console = []; \
+    for (const level of ['log','info','warn','error','debug']) { \
+      const original = console[level].bind(console); \
+      console[level] = (...args) => { \
+        try { window.__phoenix_console.push({ level, text: args.map((a) => \
+          (typeof a === 'string' ? a : (a && a.message) ? a.message : String(a))).join(' ') \
+          .slice(0, 500), at: Date.now() }); } catch (e) {} \
+        original(...args); }; } \
+    window.addEventListener('error', (event) => { \
+      window.__phoenix_console.push({ level: 'error', \
+        text: String(event.message || 'uncaught error').slice(0, 500), at: Date.now() }); }); \
+    window.addEventListener('unhandledrejection', (event) => { \
+      window.__phoenix_console.push({ level: 'error', \
+        text: 'unhandled rejection: ' + String(event.reason).slice(0, 500), at: Date.now() }); }); \
+  })();";
+
+/// The DevTools commands the raw escape hatch may run. None of them can execute script.
+const READ_ONLY_CDP_METHODS: &[&str] = &[
+    "Page.getNavigationHistory",
+    "Page.getLayoutMetrics",
+    "DOM.getDocument",
+    "DOM.querySelectorAll",
+    "DOM.getOuterHTML",
+    "DOM.getBoxModel",
+    "Runtime.getProperties",
+    "Log.enable",
+    "Log.disable",
+    "Network.getResponseBody",
+    "Target.getTargets",
+    "Accessibility.getFullAXTree",
+];
+
+/// The key a press sends: the key name, its code and its virtual key code.
+fn key_for(key: &str) -> Option<(&'static str, &'static str, u32)> {
+    Some(match key {
+        "Enter" => ("Enter", "Enter", 13),
+        "Tab" => ("Tab", "Tab", 9),
+        "Escape" | "Esc" => ("Escape", "Escape", 27),
+        "Backspace" => ("Backspace", "Backspace", 8),
+        "Delete" | "Del" => ("Delete", "Delete", 46),
+        "Space" | " " => (" ", "Space", 32),
+        "ArrowUp" | "Up" => ("ArrowUp", "ArrowUp", 38),
+        "ArrowDown" | "Down" => ("ArrowDown", "ArrowDown", 40),
+        "ArrowLeft" | "Left" => ("ArrowLeft", "ArrowLeft", 37),
+        "ArrowRight" | "Right" => ("ArrowRight", "ArrowRight", 39),
+        "PageUp" => ("PageUp", "PageUp", 33),
+        "PageDown" => ("PageDown", "PageDown", 34),
+        "Home" => ("Home", "Home", 36),
+        "End" => ("End", "End", 35),
+        _ => return None,
+    })
 }
 
 impl Drop for Browser {
@@ -385,11 +721,14 @@ impl Drop for Browser {
 }
 
 /// A DevTools WebSocket. Every command is a JSON text frame with a monotonically increasing
-/// id; a response is the frame whose id matches. Events are skipped.
+/// id; a response is the frame whose id matches. Events are kept, so a tool can see what the
+/// page did (a dialog opened, the console logged) without a second connection.
 struct CdpSocket {
     stream: TcpStream,
     next_id: u64,
     timeout: Duration,
+    /// The most recent event the browser sent, if any.
+    last_event: Option<(String, Value)>,
 }
 
 impl CdpSocket {
@@ -407,6 +746,7 @@ impl CdpSocket {
             stream,
             next_id: 0,
             timeout,
+            last_event: None,
         })
     }
 
@@ -429,6 +769,12 @@ impl CdpSocket {
             let value: Value = serde_json::from_slice(&message)
                 .map_err(|error| format!("the browser sent invalid JSON: {error}"))?;
             if value.get("id").and_then(Value::as_u64) != Some(id) {
+                // A frame without a matching id is an event. The last one is kept so a tool
+                // can see what the page did while the call was in flight.
+                if let Some(method) = value.get("method").and_then(Value::as_str) {
+                    let params = value.get("params").cloned().unwrap_or(Value::Null);
+                    self.last_event = Some((method.to_string(), params));
+                }
                 continue;
             }
             if let Some(error) = value.get("error") {

@@ -1,0 +1,18 @@
+[package]
+name = "phoenix-code-mode"
+description = "Sandboxed JavaScript runtime for Code Mode tool orchestration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+boa_engine = { version = "0.22", default-features = false, features = ["fuzz"] }
+futures-util.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

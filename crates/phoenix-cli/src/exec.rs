@@ -576,7 +576,11 @@ fn parse_thread_id(thread: &ThreadRow) -> Result<ThreadId> {
 
 /// Copy every persisted message into a fresh thread. Copies receive new ids and drop the run
 /// link; the source thread is never touched.
-async fn copy_thread_messages(store: &Store, source: ThreadId, target: ThreadId) -> Result<usize> {
+pub(crate) async fn copy_thread_messages(
+    store: &Store,
+    source: ThreadId,
+    target: ThreadId,
+) -> Result<usize> {
     let rows = store.list_messages(source, 500).await?;
     let count = rows.len();
     for row in rows {

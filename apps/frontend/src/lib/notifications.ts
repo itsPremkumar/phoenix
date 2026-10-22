@@ -35,12 +35,12 @@ export async function fetchNotifications(
   if (opts.types && opts.types.length > 0) params.set("types", opts.types.join(","));
   if (opts.limit) params.set("limit", String(opts.limit));
   const query = params.toString();
-  const d = await get<Record<string, unknown>>(`/notifications${query ? `?${query}` : ""}`);
+  const d = await get<NotificationListResponse>(`/notifications${query ? `?${query}` : ""}`);
   return {
-    notifications: (d.notifications as NotificationRecord[]) ?? [],
+    notifications: d.notifications ?? [],
     count: typeof d.count === "number" ? d.count : 0,
-    valid_types: (d.valid_types as string[]) ?? [],
-    valid_priorities: (d.valid_priorities as string[]) ?? [],
+    valid_types: d.valid_types ?? [],
+    valid_priorities: d.valid_priorities ?? [],
   };
 }
 
@@ -51,11 +51,28 @@ export async function fetchNotifications(
  * notifications" for a read that never happened — the same absent-as-zero
  * defect this repository has been correcting all session.
  */
-export async function fetchUnreadNotificationCount(): Promise<number | null> {
-  const d = await get<Record<string, unknown>>("/notifications/unread-count");
-  return typeof d.unread_count === "number" && Number.isFinite(d.unread_count)
-    ? d.unread_count
-    : null;
+/**
+ * The unread notification count, as the server reported it.
+ *
+ * `unread_count` is `null` when the server reported none. Returning `0` for
+ * a missing field would claim "you have no unread notifications" for a read
+ * that never happened.
+ *
+ * `badge` is the label the server published: `""` for zero, so no dot renders
+ * at all, and `99+` past the readable range.
+ */
+export interface UnreadNotificationCount {
+  unread_count: number | null;
+  badge: string;
+}
+
+export async function fetchUnreadNotificationCount(): Promise<UnreadNotificationCount> {
+  const d = await get<UnreadNotificationCount>("/notifications/unread-count");
+  return {
+    unread_count:
+      typeof d.unread_count === "number" && Number.isFinite(d.unread_count) ? d.unread_count : null,
+    badge: typeof d.badge === "string" ? d.badge : "",
+  };
 }
 
 export async function markNotificationRead(id: string): Promise<void> {

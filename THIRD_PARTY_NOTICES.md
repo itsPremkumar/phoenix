@@ -40,6 +40,31 @@ by SQLite. The full accounting is in [`docs/HARNESS2_PARITY.md`](docs/HARNESS2_P
 No upstream Python source is executed by Phoenix, and the upstream repository is not a
 dependency.
 
+## Goose (Block, Inc.)
+
+Phoenix's Code Mode runtime is adapted from [block/goose](https://github.com/block/goose),
+reviewed at version `1.55.0` of the vendored reference clone:
+
+- `crates/phoenix-code-mode/src/javascript.rs` adapts the sandboxed JavaScript runtime
+  from `crates/goose/src/agents/platform_extensions/javascript.rs`: the fresh Boa context
+  per program, the context-wide instruction budget, the loop-iteration and recursion
+  limits, the `tools.call` / `console` host surface, the JSON boundary with its depth and
+  item limits, the dedicated worker thread with its semaphore-bounded concurrency, the
+  cancellation drain, and the bounded output buffer.
+- The upstream `code_execution.rs` platform extension — its three operations, its
+  catalogue, its instruction text and its callback contract — was read as the reference
+  design. Phoenix's own implementation is in `crates/phoenix-tools/src/code_mode.rs` and
+  is not a copy: it dispatches inner calls through Phoenix's `ToolRegistry::invoke`, keeps
+  Phoenix's approval semantics, and adds the static read of a program and the
+  name-scoped approval that the upstream does not have.
+
+The upstream is Copyright 2026 Block, Inc. and is licensed under the Apache License 2.0;
+the licence text is retained at
+[`licenses/Apache-2.0-Goose.txt`](licenses/Apache-2.0-Goose.txt). The adaptation is
+marked in the source file's header. Phoenix adds no Goose Cargo dependency; the only new
+third-party dependency is [`boa_engine`](https://crates.io/crates/boa_engine), which is
+itself licensed under the Apache License 2.0.
+
 ## Swarms-RS
 
 Phoenix's orchestration integration adapts source behavior from [The-Swarm-Corporation/swarms-rs](https://github.com/The-Swarm-Corporation/swarms-rs), reviewed at commit `ee1e74cb6e2c94775db88dddb311f2235e3fe9e3`:
@@ -76,6 +101,23 @@ Phoenix adds no Terax Cargo dependency, does not link its Tauri application or I
 Rig (`0xPlaygrounds/rig`) was reviewed for architecture at commit `a9b6ff9b989d605c978e3dceb1e5dbfc8022503c` (workspace version `0.45.0`, 2026-10-19). It is MIT-licensed, copyright Playgrounds Analytics Inc.
 
 No Rig source file is copied into Phoenix and no Rig crate is a Cargo dependency. Rig's catalog/capability checks, retryability and `retry-after` handling, explicit fallback, agent hooks and structured-output contract informed the Phoenix-native design recorded in [`docs/research/rig/`](docs/research/rig/). The implementation was written against Phoenix's own types, configuration, policy, approvals, storage and event model. The license review, dependency audit and file-level provenance are in [`docs/research/rig/RIG_REUSE_AND_LICENSE.md`](docs/research/rig/RIG_REUSE_AND_LICENSE.md).
+
+## Goose
+
+Goose (`block/goose`) was reviewed at commit `7143dddf732be1b259f2fde83f225b44d10caf71` (2026-10-21). The repository ships the Apache License 2.0 text; that text is retained at [`licenses/Apache-2.0-Goose.txt`](licenses/Apache-2.0-Goose.txt).
+
+**No Goose source file is copied into Phoenix, and no Goose crate is a Cargo dependency.** Phoenix's implementations are written against Phoenix's own types, configuration, policy, storage and event model. What Phoenix took from Goose is the *shape of the problem* — the recipe format, the Agent Client Protocol's method set, and the cross-provider tool-schema normalization — and the design record of that review is in [`docs/GOOSE_PARITY_PROGRAM.md`](docs/GOOSE_PARITY_PROGRAM.md).
+
+The adaptations, all rewritten for Phoenix's boundaries:
+
+- `crates/phoenix-recipes/src/manifest.rs` adopts Goose's recipe schema — the same top-level keys, the same parameter requirements and input types, the same retry and success-check model — so a recipe written for the reference implementation loads here unchanged. Phoenix adds the `tools`, `agents`, `outputs` and `steps` keys, accepts `goose_provider`/`goose_model` as aliases, and reports unknown keys as warnings rather than failing.
+- `crates/phoenix-recipes/src/validate.rs` adopts the reference implementation's validation rules (the parameter count and size limits, the file-parameter-without-default rule, the optional-parameter-needs-default rule, the declared-versus-referenced parameter checks) and adds Phoenix's own rules for the keys it introduces.
+- `crates/phoenix-recipes/src/template.rs` implements a small, safe template engine rather than embedding a general-purpose template language: `{{ parameter }}`, conditionals, loops and a directory-sandboxed `{% include %}`, with an undefined variable as an error rather than an empty string.
+- `crates/phoenix-recipes/src/plan.rs` compiles a recipe into Phoenix's own plan-graph shape (`{"nodes": …, "edges": …}`), which the existing workflow engine already executes.
+- `crates/phoenix-acp/` implements the Agent Client Protocol method set Phoenix answers: `initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`, `session/list`, `session/delete`, `session/fork`, `session/close`, `session/update`, `session/request_permission` and the `fs/*` pair. The wire shapes follow the protocol, not the reference implementation's internals.
+- `crates/phoenix-models/src/schema.rs` adopts the reference implementation's tool-schema normalization goals — resolving `$ref`, collapsing `oneOf`/`anyOf`, dropping the keywords a provider does not understand — and reports every change it makes, so a tool that lost a constraint is visible.
+
+Phoenix does **not** take Goose's agent loop, its provider stack, its TUI, its extension manager, its local-inference runtime, its live-voice or dictation surfaces, its scheduler, its desktop application, or its gateway. Phoenix already has its own agent loop, provider layer, terminal interface, MCP client, scheduler and self-evolution engine, and those remain authoritative.
 ## Hermes Agent
 
 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) was inspected at commit `0b10b9f8155a7ecadd8c540b87712c791b5c8ac9` (2026-10-20). Its root `LICENSE` declares MIT, copyright Nous Research; the license text is preserved at [`licenses/Hermes-Agent-MIT.txt`](licenses/Hermes-Agent-MIT.txt).

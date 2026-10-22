@@ -1,0 +1,22 @@
+title: Collect the evidence
+description: Finds the sources for the research topic and summarises what each one says.
+
+# This recipe is the child of `research-and-report.yaml`. It runs in its own session, and
+# its output is the parent's `gather` step's output.
+prompt: |
+  Find the sources for the topic below and summarise what each one actually says.
+
+  Name every source. Do not claim something no source supports.
+
+  <topic>
+  {{ topic }}
+  </topic>
+
+parameters:
+  - key: topic
+    input_type: string
+    requirement: required
+    description: What to research.
+
+settings:
+  max_turns: 12
