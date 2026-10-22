@@ -36,6 +36,8 @@
 //!    replaced only after an explicit decision, and the previous version is always kept so it
 //!    can be restored.
 
+pub mod avo;
+pub mod bundles;
 pub mod candidate;
 pub mod config;
 pub mod constraints;
@@ -44,15 +46,20 @@ pub mod engine;
 pub mod error;
 pub mod evaluator;
 pub mod fitness;
+pub mod metacompiler;
 pub mod generator;
 pub mod promotion;
 pub mod reflection;
+pub mod recursion;
 pub mod registry;
 pub mod scheduler;
+pub mod self_tuning;
 pub mod service;
 pub mod skill;
 pub mod trace;
 
+pub use avo::{choose_operator, mutate, CompilerFeedback, Diagnostic, Mutation, Operator};
+pub use bundles::{digest_of, Bundle, BundleFile};
 pub use candidate::{select_best, Candidate, CandidateState};
 pub use config::{EvolutionConfig, EvolutionTarget, TargetKind};
 pub use constraints::{ConstraintResult, ConstraintValidator};
@@ -61,11 +68,14 @@ pub use engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionStag
 pub use error::{EvolutionError, Result};
 pub use evaluator::{EvaluationEngine, EvaluationReport, Metrics};
 pub use fitness::{FitnessScore, HeuristicJudge, Judge, LlmJudge};
+pub use metacompiler::{apply as apply_plan, compile as compile_task, verify as verify_plan, MetaEdit, MetaPlan, MetaTask};
 pub use generator::{CandidateGenerator, CandidateSource, Proposal};
 pub use promotion::{PromotionDecision, PromotionGate, RollbackManager};
 pub use reflection::{Reflection, ReflectionEngine};
+pub use recursion::{decide as decide_recursion, estimate_complexity, marginal_improvement, RecursionAction, RecursionDecision, RecursionState};
 pub use registry::{CandidateRegistry, DecisionRecord, ExperimentRecord, StoredVersion};
 pub use scheduler::EvolutionScheduler;
 pub use service::{ApprovalResult, EvolutionService, PromotionResult, RollbackResult};
+pub use self_tuning::{decide as decide_tuning, Observation, TuningAction, TuningDecision, TuningInputs, TuningPolicy};
 pub use skill::{SkillDocument, SkillParseError};
 pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};

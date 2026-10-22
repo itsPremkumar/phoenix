@@ -248,6 +248,26 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0054_recipe_runs",
         include_str!("../../../migrations/0054_recipe_runs.sql"),
     ),
+    (
+        "0055_nested_groups",
+        include_str!("../../../migrations/0055_nested_groups.sql"),
+    ),
+    (
+        "0057_companies",
+        include_str!("../../../migrations/0057_companies.sql"),
+    ),
+    (
+        "0058_peer_network",
+        include_str!("../../../migrations/0058_peer_network.sql"),
+    ),
+    (
+        "0059_bot_projects_chats",
+        include_str!("../../../migrations/0059_bot_projects_chats.sql"),
+    ),
+    (
+        "0060_assistants_compat",
+        include_str!("../../../migrations/0060_assistants_compat.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

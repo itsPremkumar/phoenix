@@ -1,5 +1,8 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
+pub mod agent_eye;
+pub mod ast_grep;
+pub mod artifact_verify;
 pub mod audio;
 pub mod automations;
 pub mod browser;
@@ -7,6 +10,7 @@ pub mod capability;
 pub mod code_exec;
 pub mod code_index;
 pub mod code_mode;
+pub mod computer;
 pub mod deep_research;
 pub mod handlers;
 pub mod kanban;

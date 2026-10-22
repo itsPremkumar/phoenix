@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 mod approvals;
 mod interim;
+pub mod experts;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
@@ -36,6 +37,7 @@ pub mod micro;
 pub mod middleware;
 pub mod recipes;
 pub mod personality;
+pub mod presets;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
