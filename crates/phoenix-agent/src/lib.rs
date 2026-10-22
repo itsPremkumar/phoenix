@@ -2174,6 +2174,43 @@ impl AgentRunner {
             .unwrap_or(0)
     }
 
+    /// The project's instructions for a thread, as request guidance.
+    ///
+    /// The instructions are read owner-scoped: the project's own instructions are read
+    /// for every thread, and an instruction that names an owner is read only for that
+    /// owner's threads. An instruction that tries to install a backdoor or route around
+    /// the sandbox is refused rather than carried, because it is authored text and not
+    /// policy.
+    async fn project_instructions(&self, thread_id: ThreadId) -> Vec<String> {
+        let Ok(Some(attachment)) = self.store.project_for_thread(&thread_id.to_string()).await
+        else {
+            return Vec::new();
+        };
+        let Ok(instructions) = self
+            .store
+            .list_project_instructions(&attachment.project_id, attachment.owner_id.as_deref())
+            .await
+        else {
+            return Vec::new();
+        };
+        let mut carried = Vec::new();
+        for instruction in instructions {
+            if let Some(pattern) = context_files::scan(&instruction.body) {
+                tracing::warn!(
+                    pattern,
+                    project = %attachment.project_id,
+                    "a project instruction matched a security pattern and was not carried"
+                );
+                continue;
+            }
+            carried.push(format!(
+                "<project-instructions project=\"{}\">\n{}\n</project-instructions>",
+                attachment.project_id, instruction.body
+            ));
+        }
+        carried
+    }
+
     /// Capture a "remind me to â€¦" request from a user turn.
     ///
     /// The capture is idempotent on the intent itself, so the same request is never
@@ -3217,6 +3254,12 @@ impl AgentRunner {
                 .transition_run_state(run_id, RunState::Failed)
                 .await;
             return Err(error);
+        }
+        // The project's instructions are carried on the request, not in the conversation:
+        // the history keeps the user's own words and the request carries the guidance.
+        // They are read owner-scoped and they grant no tool and no permission.
+        for guidance in self.project_instructions(thread_id).await {
+            user_message.parts.push(ContentPart::text(guidance));
         }
         self.store
             .transition_run_state(run_id, RunState::Ready)
