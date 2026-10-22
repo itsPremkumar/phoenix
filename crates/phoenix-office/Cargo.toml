@@ -1,0 +1,18 @@
+[package]
+name = "phoenix-office"
+description = "The office domain: commitments, signals, decisions, parked ideas and technical debt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+phoenix-core.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

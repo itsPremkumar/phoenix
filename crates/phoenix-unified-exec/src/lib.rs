@@ -20,6 +20,11 @@ use std::time::{Duration, Instant};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::{mpsc, watch};
 
+pub mod capture;
+pub mod process;
+
+use process::ProcessTree;
+
 /// Minimum wait before a session poll reports output.
 pub const MIN_YIELD_TIME_MS: u64 = 250;
 /// Windows startup is slow enough that Codex floors the first exec wait at 10 s.
@@ -217,6 +222,10 @@ pub enum ExecError {
     /// Pipe sessions accept no text input; only [`INTERRUPT`] is understood.
     StdinClosed,
     Write(String),
+    /// Only PTY sessions can be resized.
+    NotTty,
+    /// The terminal could not be resized.
+    Resize(String),
 }
 
 impl std::fmt::Display for ExecError {
@@ -228,6 +237,12 @@ impl std::fmt::Display for ExecError {
                 "this session was started without a TTY; only the interrupt character can be written",
             ),
             ExecError::Write(message) => write!(formatter, "could not write to the process: {message}"),
+            ExecError::NotTty => {
+                formatter.write_str("this session was started without a TTY; it cannot be resized")
+            }
+            ExecError::Resize(message) => {
+                write!(formatter, "could not resize the terminal: {message}")
+            }
         }
     }
 }
@@ -317,25 +332,35 @@ impl SessionState {
 enum ProcessHandle {
     Pipes {
         child: Arc<tokio::sync::Mutex<Option<tokio::process::Child>>>,
+        /// Best-effort containment for descendants. `None` when the platform refused to place
+        /// the child in a job/process group; the direct child is still killed normally.
+        tree: Option<ProcessTree>,
     },
     Pty {
         /// Kept alive for the lifetime of the session: dropping the master closes the PTY.
-        _master: Mutex<Box<dyn MasterPty + Send>>,
+        master: Mutex<Box<dyn MasterPty + Send>>,
         killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
         writer: mpsc::UnboundedSender<Vec<u8>>,
+        tree: Option<ProcessTree>,
     },
 }
 
 impl ProcessHandle {
     async fn terminate(&self) {
         match self {
-            ProcessHandle::Pipes { child } => {
+            ProcessHandle::Pipes { child, tree } => {
+                if let Some(tree) = tree {
+                    tree.terminate();
+                }
                 let mut guard = child.lock().await;
                 if let Some(child) = guard.as_mut() {
                     let _ = child.start_kill();
                 }
             }
-            ProcessHandle::Pty { killer, .. } => {
+            ProcessHandle::Pty { killer, tree, .. } => {
+                if let Some(tree) = tree {
+                    tree.terminate();
+                }
                 let _ = killer
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -346,14 +371,20 @@ impl ProcessHandle {
 
     fn terminate_blocking(&self, state: &SessionState) {
         match self {
-            ProcessHandle::Pipes { child } => {
+            ProcessHandle::Pipes { child, tree } => {
+                if let Some(tree) = tree {
+                    tree.terminate();
+                }
                 if let Ok(mut guard) = child.try_lock() {
                     if let Some(child) = guard.as_mut() {
                         let _ = child.start_kill();
                     }
                 }
             }
-            ProcessHandle::Pty { killer, .. } => {
+            ProcessHandle::Pty { killer, tree, .. } => {
+                if let Some(tree) = tree {
+                    tree.terminate();
+                }
                 let _ = killer
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -369,6 +400,34 @@ impl ProcessHandle {
         }
     }
 
+    fn resize(&self, rows: u16, cols: u16) -> Result<(), ExecError> {
+        let ProcessHandle::Pty { master, .. } = self else {
+            return Err(ExecError::NotTty);
+        };
+        master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|error| ExecError::Resize(error.to_string()))
+    }
+
+    fn pty_size(&self) -> Result<(u16, u16), ExecError> {
+        let ProcessHandle::Pty { master, .. } = self else {
+            return Err(ExecError::NotTty);
+        };
+        master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_size()
+            .map(|size| (size.rows, size.cols))
+            .map_err(|error| ExecError::Resize(error.to_string()))
+    }
+
     fn write(&self, bytes: &[u8]) -> Result<(), ExecError> {
         match self {
             ProcessHandle::Pipes { .. } => Err(ExecError::StdinClosed),
@@ -380,7 +439,7 @@ impl ProcessHandle {
 
     /// Best-effort synchronous exit refresh for pipe sessions.
     fn refresh_exit(&self, state: &SessionState) {
-        let ProcessHandle::Pipes { child } = self else {
+        let ProcessHandle::Pipes { child, .. } = self else {
             return;
         };
         let status = match child.try_lock() {
@@ -430,8 +489,17 @@ impl Session {
     }
 
     async fn terminate(&self) {
+        tracing::debug!(session_id = self.id, "terminating managed process session");
         self.process.terminate().await;
         self.state.bump();
+    }
+
+    fn resize(&self, rows: u16, cols: u16) -> Result<(), ExecError> {
+        self.process.resize(rows, cols)
+    }
+
+    fn pty_size(&self) -> Result<(u16, u16), ExecError> {
+        self.process.pty_size()
     }
 
     async fn poll(&self, input: &str, yield_time_ms: u64) -> Result<PollOutput, ExecError> {
@@ -512,6 +580,25 @@ fn allowlisted_env(request: &SpawnRequest) -> Vec<(String, String)> {
     request.env.clone()
 }
 
+/// Build the process tree for a just-spawned child. Containment is a defence-in-depth measure,
+/// not a prerequisite for running the command, so a platform refusal is logged and execution
+/// continues with the direct-child kill path.
+fn attach_process_tree(pid: Option<u32>, transport: &'static str) -> Option<ProcessTree> {
+    let pid = pid?;
+    match ProcessTree::attach(pid) {
+        Ok(tree) => Some(tree),
+        Err(error) => {
+            tracing::warn!(
+                pid,
+                transport,
+                %error,
+                "process-tree containment is unavailable for this session"
+            );
+            None
+        }
+    }
+}
+
 /// Resolve a bare program name against the spawn `PATH` (and `PATHEXT` on Windows).
 ///
 /// The PTY transport passes the program as the application name, which does not search
@@ -589,9 +676,16 @@ async fn spawn_pipes(
     for (key, value) in allowlisted_env(request) {
         command.env(key, value);
     }
+    #[cfg(unix)]
+    {
+        // A pipe child does not get a new session. Put it in its own process group so a
+        // termination can reach descendants; the direct-child kill remains the fallback.
+        command.process_group(0);
+    }
     let mut child = command.spawn().map_err(|error| {
         ExecError::Spawn(format!("could not start `{}`: {error}", request.program))
     })?;
+    let tree = attach_process_tree(child.id(), "pipes");
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let child = Arc::new(tokio::sync::Mutex::new(Some(child)));
@@ -635,7 +729,7 @@ async fn spawn_pipes(
             }
         }
     });
-    Ok(ProcessHandle::Pipes { child })
+    Ok(ProcessHandle::Pipes { child, tree })
 }
 
 fn spawn_pipe_reader<R>(mut stream: R, state: Arc<SessionState>)
@@ -684,6 +778,9 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
         ExecError::Spawn(format!("could not start `{}`: {error}", request.program))
     })?;
     drop(pair.slave);
+    // portable-pty makes the PTY child a session leader on Unix, so its pid is also the
+    // process-group id. On Windows the child is placed in a kill-on-close job.
+    let tree = attach_process_tree(child.process_id(), "pty");
     let killer = child.clone_killer();
     let mut reader = pair
         .master
@@ -736,9 +833,10 @@ fn spawn_pty(request: &SpawnRequest, state: Arc<SessionState>) -> Result<Process
         }
     });
     Ok(ProcessHandle::Pty {
-        _master: Mutex::new(pair.master),
+        master: Mutex::new(pair.master),
         killer: Mutex::new(killer),
         writer: write_tx,
+        tree,
     })
 }
 
@@ -861,6 +959,25 @@ impl SessionManager {
             .await
     }
 
+    /// Resize a PTY session's terminal. Pipe sessions return [`ExecError::NotTty`].
+    ///
+    /// Rows and columns must be positive; zero is rejected before it reaches the platform,
+    /// where it can produce a unusable terminal.
+    pub fn resize(&self, session_id: u32, rows: u16, cols: u16) -> Result<(), ExecError> {
+        if rows == 0 || cols == 0 {
+            return Err(ExecError::Resize(
+                "rows and columns must be greater than zero".into(),
+            ));
+        }
+        self.session(session_id)?.resize(rows, cols)
+    }
+
+    /// Read back the kernel's current PTY size. Primarily a diagnostic and a test hook for
+    /// [`SessionManager::resize`]; pipe sessions return [`ExecError::NotTty`].
+    pub fn pty_size(&self, session_id: u32) -> Result<(u16, u16), ExecError> {
+        self.session(session_id)?.pty_size()
+    }
+
     /// Terminate the child but keep the session's final output readable.
     pub async fn terminate(&self, session_id: u32) -> bool {
         match self.session(session_id) {
@@ -932,6 +1049,12 @@ impl SessionManager {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             store.reserve_id()
         };
+        tracing::debug!(
+            session_id = id,
+            tty = request.tty,
+            program = %request.program,
+            "starting managed process session"
+        );
         let session = match Session::spawn(id, request).await {
             Ok(session) => Arc::new(session),
             Err(error) => {
@@ -971,6 +1094,10 @@ impl SessionManager {
             victim
         };
         if let Some(victim) = victim {
+            tracing::debug!(
+                session_id = victim.id,
+                "pruning the least-recently-used managed process session"
+            );
             victim.terminate().await;
         }
         Ok(session)
@@ -1170,6 +1297,49 @@ mod tests {
         assert!(text.contains("pty-exec"), "{text}");
         assert!(!output.running);
         assert_eq!(output.exit_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn pty_sessions_can_be_resized_and_report_their_dimensions() {
+        let manager = SessionManager::with_max_empty_yield(1_000);
+        let output = manager
+            .exec_command(pty_sleeper_request(20), 250)
+            .await
+            .unwrap();
+        assert!(output.running);
+        let session_id = output.session_id;
+        manager.resize(session_id, 40, 120).unwrap();
+        assert_eq!(manager.pty_size(session_id).unwrap(), (40, 120));
+        manager.resize(session_id, 24, 80).unwrap();
+        assert_eq!(manager.pty_size(session_id).unwrap(), (24, 80));
+        manager.terminate(session_id).await;
+    }
+
+    #[tokio::test]
+    async fn resize_rejects_pipe_sessions_and_non_positive_dimensions() {
+        let manager = SessionManager::with_max_empty_yield(1_000);
+        let output = manager
+            .exec_command(sleeper_request(20), 250)
+            .await
+            .unwrap();
+        let session_id = output.session_id;
+        assert!(matches!(
+            manager.resize(session_id, 24, 80),
+            Err(ExecError::NotTty)
+        ));
+        assert!(matches!(
+            manager.pty_size(session_id),
+            Err(ExecError::NotTty)
+        ));
+        assert!(matches!(
+            manager.resize(999_999, 0, 80),
+            Err(ExecError::Resize(_))
+        ));
+        assert!(matches!(
+            manager.resize(999_999, 24, 80),
+            Err(ExecError::UnknownSession(999_999))
+        ));
+        manager.terminate(session_id).await;
     }
 
     #[tokio::test]

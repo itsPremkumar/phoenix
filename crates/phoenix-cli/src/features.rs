@@ -133,6 +133,63 @@ pub fn report(config: &Config) -> Vec<Feature> {
         ),
     });
 
+    // The hybrid half of memory retrieval.
+    features.push(Feature {
+        name: "memory.hybrid_search",
+        state: if !config.memory.retrieval_enabled {
+            FeatureState::Unavailable
+        } else if config.memory.hybrid_search {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.hybrid_search",
+        note: "the keyword index and the vector index are fused with reciprocal rank fusion"
+            .into(),
+    });
+
+    // The semantic half of memory retrieval.
+    features.push(Feature {
+        name: "memory.embeddings",
+        state: if config.memory.embedding_provider.is_some() {
+            FeatureState::Enabled
+        } else if config.memory.local_embedder {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Unavailable
+        },
+        control: "memory.local_embedder",
+        note: match &config.memory.embedding_provider {
+            Some(provider) => format!("the {provider} embedding provider is configured"),
+            None => "the built-in local embedder is in use".into(),
+        },
+    });
+
+    // The forgetting curve.
+    features.push(Feature {
+        name: "memory.decay",
+        state: if config.memory.decay_enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.decay_enabled",
+        note: "a record fades when it is not used; reinforcement resets the clock".into(),
+    });
+
+    // The consolidation pipeline.
+    features.push(Feature {
+        name: "memory.consolidation",
+        state: if config.memory.consolidation_enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "memory.consolidation_enabled",
+        note: "episodes are distilled into facts, duplicates are merged and old records expire"
+            .into(),
+    });
+
     // The skills loader.
     features.push(Feature {
         name: "skills",
@@ -232,6 +289,22 @@ pub fn report(config: &Config) -> Vec<Feature> {
         ),
     });
     features.push(Feature {
+        name: "context-archive",
+        state: if config.agent.context_archive.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "agent.context_archive.enabled",
+        note: format!(
+            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage; each window is bounded at {} byte(s)",
+            config.agent.context_archive.window_span,
+            config.agent.context_archive.max_windows,
+            config.agent.context_archive.lineage_windows,
+            config.agent.context_archive.max_window_bytes,
+        ),
+    });
+    features.push(Feature {
         name: "guardian",
         state: if config.orchestrator.guardian {
             FeatureState::Enabled
@@ -258,6 +331,21 @@ pub fn report(config: &Config) -> Vec<Feature> {
         },
         control: "orchestrator.enable_subagents",
         note: "the scheduled worker that runs the goal's tasks".into(),
+    });
+
+    // The automation scheduler.
+    features.push(Feature {
+        name: "automations",
+        state: if config.automations.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "automations.enabled",
+        note: format!(
+            "the scheduler wakes every {} second(s) and runs the automations that are due",
+            config.automations.tick_seconds
+        ),
     });
 
     features

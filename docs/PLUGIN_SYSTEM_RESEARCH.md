@@ -34,6 +34,21 @@ In-process native plugins have the host process's authority. Phoenix therefore t
 
 The host is an extension foundation. Phoenix's existing provider, tool, storage and API implementations have not all been converted to independently selectable plugins yet. There is no external plugin directory loader, signature/allowlist manager, hot reload, UI manager, WASM runtime, cross-process plugin protocol, or plugin data migration lifecycle yet; none is claimed complete.
 
+### The package registry
+
+The operator-lifecycle phase (step 5) has a bounded first slice: a **package registry** of
+*declarative* plugins. `crates/phoenix-plugins/src/registry.rs` owns a directory of packages,
+each with a `phoenix-plugin.json` manifest that is validated against the same rules as a
+linked plugin. `phoenix plugins packages|search|install|enable|disable|remove` is the whole
+lifecycle, and `crates/phoenix-plugins/src/declarative.rs` mounts an enabled package as a
+real plugin whose tools are bounded HTTP requests.
+
+The restriction is deliberate. A declarative package carries no native code, so installing one
+cannot execute anything; it starts disabled; enabling it grants exactly the permissions it
+declared; its requests pass the egress guard; and its response is bounded. A native or WASM
+package loader remains the researched future direction described above. See
+[`PLUGIN_REGISTRY.md`](PLUGIN_REGISTRY.md).
+
 ## Phased implementation
 
 1. **Kernel and initial composition (implemented):** manifests, dependency graph, scoped typed services, permissions, rollback, lifecycle diagnostics, TOML activation settings, CLI host startup, filesystem tool contribution and read-only status endpoint.

@@ -114,6 +114,9 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
         check_models(config),
         check_server(config),
         check_identity(config, cwd).await,
+        check_automations(config, cwd).await,
+        check_plugin_registry(),
+        check_credentials(),
     ];
     DoctorReport {
         schema_version: 1,
@@ -374,6 +377,135 @@ fn check_server(config: Option<&Config>) -> DoctorCheck {
         .detail(format!("bind: {bind}:{}", config.server.port))
         .remediation("Bind to 127.0.0.1 unless HTTP authentication and owner isolation exist.")
     }
+}
+
+/// Report the automation scheduler and the automations it has scheduled.
+async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
+    let Some(config) = config else {
+        return DoctorCheck::new(
+            "automations.scheduler",
+            "automations",
+            CheckStatus::Warning,
+            "skipped: configuration could not be loaded",
+        );
+    };
+    let check = DoctorCheck::new("automations.scheduler", "automations", CheckStatus::Ok, "")
+        .detail(format!("scheduler enabled: {}", config.automations.enabled))
+        .detail(format!(
+            "tick interval: {} second(s)",
+            config.automations.tick_seconds
+        ));
+    if !config.automations.enabled {
+        return check.with_status(CheckStatus::Warning).with_summary(
+            "the automation scheduler is disabled; scheduled work will not run",
+        );
+    }
+    let configured = config.database.url.clone();
+    let path = PathBuf::from(&configured);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    };
+    if !path.exists() {
+        return check.with_summary("the scheduler is on; no automations are scheduled yet");
+    }
+    let store = match Store::new(&path) {
+        Ok(store) => store,
+        Err(error) => {
+            return DoctorCheck::new(
+                "automations.scheduler",
+                "automations",
+                CheckStatus::Fail,
+                "the automation store could not be opened",
+            )
+            .detail(error.to_string())
+        }
+    };
+    let jobs = match store.list_automations(None, true, 500).await {
+        Ok(jobs) => jobs,
+        Err(error) => {
+            return DoctorCheck::new(
+                "automations.scheduler",
+                "automations",
+                CheckStatus::Fail,
+                "the scheduled automations could not be read",
+            )
+            .detail(error.to_string())
+        }
+    };
+    let enabled = jobs.iter().filter(|job| job.enabled).count();
+    let auto_disabled = jobs
+        .iter()
+        .filter(|job| !job.enabled && job.state_json.contains("auto_disabled"))
+        .count();
+    let mut check = check.with_summary(format!(
+        "{enabled} of {} automation(s) are scheduled",
+        jobs.len()
+    ));
+    for job in jobs.iter().filter(|job| !job.enabled) {
+        check = check.detail(format!("disabled: {} ({})", job.name, job.id));
+    }
+    if auto_disabled > 0 {
+        check = check.with_status(CheckStatus::Warning).detail(format!(
+            "{auto_disabled} automation(s) were auto-disabled after repeated failures"
+        ));
+    }
+    check
+}
+
+/// Report the plugin registry and the packages it holds.
+fn check_plugin_registry() -> DoctorCheck {
+    let registry = phoenix_plugins::Registry::new(crate::plugins::registry_root());
+    let mut check = DoctorCheck::new("plugins.registry", "plugins", CheckStatus::Ok, "")
+        .detail(format!("registry: {}", registry.root().display()));
+    let packages = match registry.packages() {
+        Ok(packages) => packages,
+        Err(error) => {
+            return DoctorCheck::new(
+                "plugins.registry",
+                "plugins",
+                CheckStatus::Fail,
+                "the plugin registry could not be read",
+            )
+            .detail(error.to_string())
+            .remediation("Check that the registry directory and its state file are readable.")
+        }
+    };
+    let enabled = packages.iter().filter(|package| package.enabled).count();
+    for package in &packages {
+        check = check.detail(format!(
+            "package: {} (version {}, {})",
+            package.manifest.id,
+            package.manifest.version,
+            if package.enabled { "enabled" } else { "disabled" }
+        ));
+    }
+    check.with_summary(format!(
+        "{enabled} of {} plugin package(s) are enabled",
+        packages.len()
+    ))
+}
+
+/// Report the provider credentials the machine already carries.
+///
+/// This is the same detection the onboarding flow uses, so an operator can see what is
+/// available before running `phoenix onboard`.
+fn check_credentials() -> DoctorCheck {
+    let mut check = DoctorCheck::new("models.credentials", "models", CheckStatus::Ok, "");
+    let detected = crate::onboard::detected_credential_sources();
+    for (env, provider) in &detected {
+        check = check.detail(format!("{provider}: {env} is set"));
+    }
+    if detected.is_empty() {
+        return check
+            .with_status(CheckStatus::Warning)
+            .with_summary("no provider credential was found in the environment");
+    }
+    check.with_summary(format!(
+        "{} provider credential(s) available",
+        detected.len()
+    ))
 }
 
 fn overall_status(checks: &[DoctorCheck]) -> CheckStatus {
