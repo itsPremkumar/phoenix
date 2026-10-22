@@ -2817,6 +2817,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_context_archive_section_parses_and_defaults_to_the_same_values() {
+        let raw = r#"
+            [agent.context_archive]
+            window_span = 10
+            max_windows = 5
+            lineage_windows = 3
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let archive = &config.agent.context_archive;
+        assert_eq!(archive.window_span, 10);
+        assert_eq!(archive.max_windows, 5);
+        assert_eq!(archive.lineage_windows, 3);
+        // The settings the file did not name keep their defaults.
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+    }
+
+    #[test]
+    fn the_context_archive_defaults_are_bounded() {
+        let archive = Config::default().agent.context_archive;
+        assert!(archive.enabled);
+        assert!(archive.retrieve_enabled);
+        assert!(archive.window_span > 0);
+        assert!(archive.max_windows > 0);
+        // The lineage cannot name more windows than the archive keeps.
+        assert!(archive.lineage_windows <= archive.max_windows);
+    }
+
+    #[test]
     fn the_evolution_section_uses_the_same_defaults_as_a_missing_section() {
         let raw = r#"
             [[providers]]

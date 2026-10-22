@@ -3337,6 +3337,7 @@ impl AgentRunner {
                 // Archive the window before it is replaced by the summary. This is the
                 // whole point of the archive: the summary is the account of the window,
                 // and the window itself is the evidence.
+                let mut archived_window: Option<i64> = None;
                 if archive_settings.enabled {
                     if let Some(window) = full_window.as_deref() {
                         if let Some(digest) = self
@@ -3349,6 +3350,7 @@ impl AgentRunner {
                             )
                             .await
                         {
+                            archived_window = Some(digest.seq);
                             lineage.push(digest);
                             // The new window's summary is the lineage's last entry, so the
                             // separate summary block would say the same thing twice.
@@ -3356,10 +3358,22 @@ impl AgentRunner {
                         }
                     }
                 }
-                let mut compacted = vec![Message::system(format!(
-                    "Summary of {older_count} earlier messages in this conversation:\n{summary}",
-                    older_count = older_count
-                ))];
+                // The head of the compacted history. When the window was archived, the
+                // summary lives in the lineage — one place, named, numbered — so this
+                // message points at it rather than repeating it. Otherwise the summary
+                // is stated here, as it always was.
+                let head = match archived_window {
+                    Some(seq) => Message::system(format!(
+                        "Context window {seq} of this conversation was compacted. Its \
+                         summary is in the context window lineage below; the window itself \
+                         is archived and can be read back in full."
+                    )),
+                    None => Message::system(format!(
+                        "Summary of {older_count} earlier messages in this conversation:\n{summary}",
+                        older_count = older_count
+                    )),
+                };
+                let mut compacted = vec![head];
                 compacted.extend(plan.kept);
                 history = compacted;
             }

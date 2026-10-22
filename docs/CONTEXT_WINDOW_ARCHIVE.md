@@ -157,6 +157,9 @@ phoenix context show  --thread <thread-id> --window 4
 phoenix context search --thread <thread-id> aurora
 ```
 
+And the browser's sessions page has a **Context windows** panel: it lists the windows of
+the selected session, and opening one shows its messages, exactly as the agent saw them.
+
 ---
 
 ## 6. Configuration
@@ -208,4 +211,5 @@ retrieve_enabled = true
 | The read-back tools | `crates/phoenix-agent/src/lib.rs` — `resolve_context_archive` |
 | The HTTP routes | `crates/phoenix-api/src/routes/context_windows.rs` |
 | The command line | `crates/phoenix-cli/src/context.rs` |
+| The browser panel | `apps/web/src/pages/Sessions.tsx` |
 | The configuration | `crates/phoenix-config/src/lib.rs` — `ContextArchiveConfig` |
