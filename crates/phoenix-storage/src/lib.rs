@@ -22,6 +22,7 @@ pub mod memory_records;
 pub mod mods;
 pub mod operations;
 pub mod ownership;
+pub mod project_instructions;
 pub mod projects;
 pub mod queue;
 pub mod repair;

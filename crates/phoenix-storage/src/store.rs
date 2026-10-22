@@ -224,6 +224,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0051_mod_kernel",
         include_str!("../../../migrations/0051_mod_kernel.sql"),
     ),
+    (
+        "0052_project_instructions",
+        include_str!("../../../migrations/0052_project_instructions.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.

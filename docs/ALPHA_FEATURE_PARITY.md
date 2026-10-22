@@ -124,7 +124,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 |---|---|---|
 | Agentic Variation Operators (AVO) | NOT_STARTED | The evolution crate mutates candidates, but it is not an operator over prompts. |
 | Mixture of Agents (MoA) | IMPLEMENTED | crates/phoenix-models/src/mixture.rs and the opt-in mixture tool ask the same question of every configured model and report each answer as a perspective. A model that could not answer is reported as a failed perspective with its reason, and secrets and private data are redacted before the answers are reported. |
-| Epistemic belief evaluation | IMPLEMENTED | POST /api/memory/beliefs checks claims against a ground truth the operator provides. A claim the ground truth does not cover is unknown: the check never turns silence into a verdict. |
+| Epistemic belief evaluation | IMPLEMENTED | POST /api/memory/beliefs/check checks claims against a ground truth the operator provides. A claim the ground truth does not cover is unknown: the check never turns silence into a verdict. |
 | Dreaming consolidation | NOT_STARTED | No idle consolidation of episodic traces into a semantic graph. |
 | Strategic discipline council | IMPLEMENTED | The council is the multi-perspective review: the same judgement is asked of every configured model and the report keeps the perspectives apart, so a disagreement is visible instead of averaged away. |
 | Quality council & evidence matrix | IMPLEMENTED | The council tool asks several models to judge a question against the evidence and reports each perspective separately, with the supporting, opposing and unsure counts and whether the perspectives agreed. A perspective that could not answer is reported with its reason. |
@@ -144,7 +144,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Automated test & repair | IMPLEMENTED | POST /api/repair/classify parses what a test run printed and gives it a class from the shared nineteen-class taxonomy, then says whether a fix is known for it. The classification is deterministic: the same output always gives the same class and the same proposal, or the same refusal. |
 | Repository map AST generator | IMPLEMENTED | GET /api/repo-map reads the imports of the workspace's Rust, TypeScript, JavaScript, Python and Go files, resolves them to the files they name and reports the graph: what depends on what, which modules everything leans on, and which groups of files depend on each other in a circle. The extraction is lexical rather than a full parse, and an import that names something outside the map is reported as external rather than guessed at. |
 | AST-grep search and rewrite | NOT_STARTED | `fs_grep` is a regular-expression search over file contents. |
-| Repo twin inspection | NOT_STARTED | No shadow sandbox preview. |
+| Repo twin inspection | IMPLEMENTED | `POST /api/repo-twin/preview` copies the working tree into a shadow, applies the proposed writes and removals to the copy, and reports the difference: the files that would be added, modified or removed, with the content before and after. The working tree is read and never written, and the report says so, and the shadow is deleted whether the preview worked or not. A path that climbs out of the tree is refused. |
 | Hashline line-level editing | IMPLEMENTED | `phoenix_apply_patch::hashline` addresses a line by the hash of its content, so an edit lands on exactly that line or on nothing: an anchor that two lines carry is refused as ambiguous, and a set of edits where one anchor cannot be resolved refuses the whole set. `POST /api/hashline/read` returns the lines with their hashes and `POST /api/hashline/edit` replaces them. |
 | Sandboxed Python & Bash REPL | PARTIAL | `crates/phoenix-python` and the sandboxed shell exist; there is no persistent REPL session. |
 | Visual artifact & UI verification | NOT_STARTED | No rendering of generated widgets. |
@@ -182,7 +182,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Bot-led multi-bot projects | NOT_STARTED | — |
 | Bot-scoped chats | NOT_STARTED | — |
 | Projects tab | PARTIAL | The project surface exists in the API; the browser view does not. |
-| Persistent project instructions | NOT_STARTED | — |
+| Persistent project instructions | IMPLEMENTED | A project carries instructions that every turn of every attached thread reads. The read is owner-scoped: the project's own instructions are read for every thread and an instruction that names an owner is read only for that owner's threads. The instructions are carried on the request as user-level guidance, so the conversation keeps the user's own words, and they grant no tool and no permission. An instruction that matches a hostile pattern is refused rather than carried. `GET/POST /api/projects/{id}/instructions` and `GET/POST /api/projects/{id}/instruction-threads`. |
 | Bot detail page | PARTIAL | The API reports the bot; the page does not exist. |
 | Free local real-time voice | EXCLUDED | Voice is out of scope for the Phoenix runtime: it needs an audio capture and playback path that the local-first design does not carry. Recorded in `CODEX_PARITY_PROGRAM.md` §14.1 as an exclusion for the same reason. |
 | Milo the lion companion | NOT_STARTED | — |
@@ -399,9 +399,9 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 93 |
+| IMPLEMENTED | 95 |
 | PARTIAL | 118 |
-| NOT_STARTED | 82 |
+| NOT_STARTED | 80 |
 | EXCLUDED | 1 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
