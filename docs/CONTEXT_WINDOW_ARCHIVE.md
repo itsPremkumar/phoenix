@@ -123,6 +123,10 @@ Three properties make it work:
 - **It is bounded.** The newest `lineage_windows` entries are the ones that matter, and
   the older ones are dropped from the prompt. They are still in the archive.
 
+The lineage is the one place a window's summary lives. When a window is archived, the
+compacted history points at the lineage instead of repeating the summary, so the text
+appears once and it is numbered.
+
 The lineage is loaded at the start of every turn, so a task that spans ten windows knows
 about the first one even though the model can no longer hold it.
 
@@ -139,9 +143,9 @@ never leave the thread they belong to.
 | `context_window_read` | Reads one window back, message by message, exactly as it was. |
 | `context_history_search` | Searches every window of the thread and returns the matching messages with the window they came from. |
 
-The search runs against an FTS5 index over the archived messages. A query the tokenizer
-cannot match — a path fragment, a punctuation-heavy identifier — falls back to a `LIKE`
-scan, and the result says which one answered.
+The search runs against an FTS5 index over the archived messages. A term the tokenizer
+cannot match — a fragment inside a single word, a punctuation-heavy identifier — falls
+back to a `LIKE` scan, and the result says which one answered.
 
 The archive is also readable over HTTP and from the command line:
 
