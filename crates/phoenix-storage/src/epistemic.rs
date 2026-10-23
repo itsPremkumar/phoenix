@@ -645,22 +645,22 @@ mod tests {
         assert!(!experience_is_applicable(&listed[0]));
 
         // Two good runs: still short of the three the gate asks for.
-        assert!(store
+        store
             .record_experience_outcome("exp-1", true, Some("run-1"))
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .record_experience_outcome("exp-1", true, Some("run-2"))
             .await
-            .unwrap());
+            .unwrap();
         let listed = store.list_all_experiences(50).await.unwrap();
         assert!(!experience_is_applicable(&listed[0]));
 
         // A third good run meets the gate.
-        assert!(store
+        store
             .record_experience_outcome("exp-1", true, Some("run-3"))
             .await
-            .unwrap());
+            .unwrap();
         let listed = store.list_all_experiences(50).await.unwrap();
         assert!(experience_is_applicable(&listed[0]));
         assert!(listed[0].last_used_at.is_some());
@@ -675,18 +675,18 @@ mod tests {
             .insert_experience(&experience_row("exp-2", "scope-r", 2))
             .await
             .unwrap();
-        assert!(store
+        store
             .record_experience_outcome("exp-2", true, None)
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .record_experience_outcome("exp-2", false, None)
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .record_experience_outcome("exp-2", false, None)
             .await
-            .unwrap());
+            .unwrap();
 
         // One success under a gate that asks for two, and two failures above it:
         // it stops being advice.
@@ -705,7 +705,7 @@ mod tests {
             .insert_experience(&experience_row("exp-9", "scope-b", 2))
             .await
             .unwrap();
-        assert!(store
+        store
             .insert_belief(&belief_row(
                 "bel-1",
                 "scope-a",
@@ -714,8 +714,8 @@ mod tests {
                 "held"
             ))
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .insert_belief(&belief_row(
                 "bel-2",
                 "scope-b",
@@ -724,8 +724,8 @@ mod tests {
                 "held"
             ))
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .insert_belief(&belief_row(
                 "bel-3",
                 "scope-a",
@@ -734,7 +734,7 @@ mod tests {
                 "contested"
             ))
             .await
-            .unwrap());
+            .unwrap();
 
         let beliefs = store.list_all_beliefs(50).await.unwrap();
         assert_eq!(beliefs.len(), 3, "the world is not one scope");

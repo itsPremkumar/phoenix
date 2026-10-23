@@ -13,19 +13,21 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    ApprovalRepository, AuditReadRepository, AutomationRepository, ContextWindowRepository,
-    ConversationRepository, GoalContractRepository, GoalRepository, IdentityRepository,
-    MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
-    ScheduledJobRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
+    ApprovalRepository, AuditReadRepository, AutomationRepository, BotRepository,
+    ContextWindowRepository, ConversationRepository, GoalContractRepository, GoalRepository,
+    IdentityRepository, MemoryRepository, OwnershipRepository, ProjectRepository,
+    RoutingRepository, RunRepository, ScheduledJobRepository, SessionSearchRepository,
+    SwarmRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
 };
 
 use crate::{
-    SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository, SurrealConfig,
-    SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
-    SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
-    SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository,
+    SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository,
+    SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository,
+    SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealGoalContractRepository,
+    SurrealGoalRepository, SurrealIdentityRepository, SurrealMemoryStore, SurrealProjectRepository,
+    SurrealResult, SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
+    SurrealSessionSearchRepository, SurrealSwarmRepository, SurrealTaskRepository,
+    SurrealToolLedgerRepository, SurrealUsageRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -70,6 +72,14 @@ pub struct SurrealRepositories {
     /// Automation persistence over the same engine. The repository's contract accepts
     /// owner ids per row/query rather than binding one owner at construction.
     pub automations: Arc<dyn AutomationRepository>,
+    /// Owner-bound workforce bots, profile revisions, usage, inbox and events.
+    pub bots: Arc<dyn BotRepository>,
+    /// Owner-bound swarms: lifecycle, membership, assignments and settling.
+    pub swarms: Arc<dyn SwarmRepository>,
+    /// Owner-bound projects and their collaboration satellites.
+    pub projects: Arc<dyn ProjectRepository>,
+    /// Owner-bound transcript search over SurrealDB FULLTEXT/BM25.
+    pub session_search: Arc<dyn SessionSearchRepository>,
 }
 
 impl SurrealRepositories {
@@ -120,10 +130,14 @@ impl SurrealRepositories {
             approvals: Arc::new(SurrealApprovalRepository::new(core.clone(), owner_id.clone())),
             audit: Arc::new(SurrealAuditRepository::new(core.clone())),
             scheduled_jobs: Arc::new(SurrealScheduledJobRepository::new(engine.clone())),
-            usage: Arc::new(SurrealUsageRepository::new(core, owner_id)),
+            usage: Arc::new(SurrealUsageRepository::new(core, owner_id.clone())),
             identity: Arc::new(identity_adapter.clone()),
             ownership: Arc::new(identity_adapter),
-            automations: Arc::new(SurrealAutomationRepository::new(engine)),
+            automations: Arc::new(SurrealAutomationRepository::new(engine.clone())),
+            bots: Arc::new(SurrealBotRepository::new(engine.clone(), owner_id.clone())),
+            swarms: Arc::new(SurrealSwarmRepository::new(engine.clone(), owner_id.clone())),
+            projects: Arc::new(SurrealProjectRepository::new(engine.clone(), owner_id.clone())),
+            session_search: Arc::new(SurrealSessionSearchRepository::new(engine, owner_id)),
         }
     }
 }

@@ -3,28 +3,9 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{RoutingDecision, RoutingDecisionRow, RoutingMethod, RoutingRepository};
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::{SurrealCoreStore, SurrealResult};
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct RoutingDecisionRecord {
-    id: RecordId,
-    record_id: String,
-    owner_id: String,
-    run_id: Option<RecordId>,
-    parent_run_id: Option<RecordId>,
-    task_digest: String,
-    required_capabilities: String,
-    candidates_json: String,
-    selected_bot_id: Option<String>,
-    selected_bot_name: Option<String>,
-    method: String,
-    reason: Option<String>,
-    created_at: Datetime,
-}
+use crate::{RoutingDecisionRecord, SurrealCoreStore};
 
 fn storage(error: impl std::fmt::Display) -> PhoenixError {
     PhoenixError::Storage(error.to_string())

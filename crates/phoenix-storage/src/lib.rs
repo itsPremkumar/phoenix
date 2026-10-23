@@ -10,6 +10,7 @@ pub mod backup;
 pub mod batches;
 pub mod board;
 pub mod bot_led;
+pub mod bot_repository;
 pub mod brain;
 pub mod browser_runs;
 pub mod capability;
@@ -44,6 +45,7 @@ pub mod operations;
 pub mod ownership;
 pub mod peers;
 pub mod project_instructions;
+pub mod project_repository;
 pub mod projects;
 pub mod queue;
 pub mod recipes;
@@ -78,6 +80,7 @@ pub use automations::{
 };
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
+pub use bot_repository::{BotRepository, SwarmRepository};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use context_windows::{
@@ -116,8 +119,10 @@ pub use ownership::{LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository}
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
-    ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
+    ProjectLockRequestRow, ProjectLockRow, ProjectPatch, ProjectPresenceRow, ProjectRow,
+    ProjectTrajectoryRow,
 };
+pub use project_repository::ProjectRepository;
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
@@ -127,7 +132,10 @@ pub use scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun,
 };
-pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
+pub use search::{
+    SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary, DEMOTED_SOURCES,
+    DISCOVER_MAX_RESULTS, DISCOVER_SCAN_LIMIT, HIDDEN_SOURCES, READ_MAX_CONTENT,
+};
 pub use search_repository::SessionSearchRepository;
 pub use skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,

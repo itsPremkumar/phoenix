@@ -1289,6 +1289,66 @@ impl Store {
         .map_err(|e| PhoenixError::Storage(e.to_string()))?
     }
 
+    /// Persist a fully-formed bot profile row. Repository port: validation happened
+    /// upstream when the row was built. Rejects a duplicate bot name.
+    pub async fn insert_bot(&self, bot: &BotRow) -> Result<()> {
+        let bot = bot.clone();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let existing: Option<String> = connection
+                    .query_row(
+                        "SELECT id FROM bots WHERE name = ?1",
+                        params![bot.name],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                if existing.is_some() {
+                    return Err(PhoenixError::Invalid(format!(
+                        "bot name `{}` already exists",
+                        bot.name
+                    )));
+                }
+                connection
+                    .execute(
+                        &format!(
+                            "INSERT INTO bots({BOT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"
+                        ),
+                        params![
+                            bot.id,
+                            bot.name,
+                            bot.display_name,
+                            bot.role,
+                            bot.state,
+                            bot.model,
+                            bot.soul,
+                            bot.department,
+                            bot.capabilities,
+                            bot.toolsets,
+                            bot.skills,
+                            bot.budget,
+                            bot.max_concurrency,
+                            bot.paused_reason,
+                            bot.paused_at,
+                            bot.last_heartbeat_at,
+                            bot.heartbeat_task_id,
+                            bot.heartbeat_details,
+                            bot.version,
+                            bot.metadata,
+                            bot.created_at,
+                            bot.updated_at,
+                            bot.archived_at,
+                        ],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?
+    }
+
     pub async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>> {
         let name = normalize_bot_name(name)?;
         let pool = self.pool.clone();
@@ -2053,6 +2113,44 @@ impl Store {
                     )
                     .optional()
                     .map_err(|e| PhoenixError::Storage(e.to_string()))
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?
+    }
+
+    /// Persist a fully-formed swarm row. Repository port: validation happened upstream
+    /// when the row was built.
+    pub async fn insert_swarm(&self, swarm: &SwarmRow) -> Result<()> {
+        let swarm = swarm.clone();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .execute(
+                        &format!(
+                            "INSERT INTO swarms({SWARM_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+                        ),
+                        params![
+                            swarm.id,
+                            swarm.goal_id,
+                            swarm.name,
+                            swarm.state,
+                            swarm.strategy,
+                            swarm.max_concurrency,
+                            swarm.budget,
+                            swarm.plan_summary,
+                            swarm.result,
+                            swarm.error,
+                            swarm.terminal_reason,
+                            swarm.created_at,
+                            swarm.updated_at,
+                            swarm.started_at,
+                            swarm.ended_at,
+                        ],
+                    )
+                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                Ok(())
             })
         })
         .await

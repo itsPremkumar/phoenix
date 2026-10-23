@@ -280,6 +280,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0017_routing_decisions",
         include_str!("../../../migrations/0017_routing_decisions.sql"),
     ),
+    (
+        "0061_memory_fts_record_index",
+        include_str!("../../../migrations/0061_memory_fts_record_index.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -910,6 +914,44 @@ impl Store {
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Persist a fully-formed approval row. Repository port: the row was built and
+    /// validated upstream; this writes it exactly as given.
+    pub async fn insert_approval(&self, approval: &ApprovalRow) -> Result<()> {
+        let approval = approval.clone();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .execute(
+                        "INSERT INTO approvals (id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                        params![
+                            approval.id,
+                            approval.run_id,
+                            approval.thread_id,
+                            approval.call_id,
+                            approval.tool,
+                            approval.args_json,
+                            approval.argument_digest,
+                            approval.risk,
+                            approval.reason,
+                            approval.state,
+                            approval.created_at,
+                            approval.expires_at,
+                            approval.decided_at,
+                            approval.actor,
+                            approval.consumed_at,
+                            approval.decision_scope,
+                            approval.note,
+                        ],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// The approval bound to one tool call in one run.

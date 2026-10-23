@@ -23,6 +23,18 @@ pub struct ProjectRow {
     pub archived_at: Option<String>,
 }
 
+/// Operator patch for a project's mutable fields. Absent fields are unchanged; an
+/// empty string clears an optional field.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ProjectPatch {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub constitution: Option<String>,
+    pub phase: Option<String>,
+    pub state: Option<String>,
+}
+
 /// A recorded decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectDecisionRow {

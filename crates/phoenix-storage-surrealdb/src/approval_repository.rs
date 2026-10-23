@@ -26,20 +26,20 @@ impl SurrealApprovalRepository {
         PhoenixError::Storage(error.to_string())
     }
 
-    fn key(key: &RecordIdKey) -> String {
-        match key {
+    fn key(id: &surrealdb::types::RecordId) -> String {
+        match &id.key {
             RecordIdKey::String(value) => value.clone(),
             RecordIdKey::Uuid(value) => value.to_string(),
             RecordIdKey::Number(value) => value.to_string(),
-            _ => serde_json::to_string(key).unwrap_or_default(),
+            other => serde_json::to_string(other).unwrap_or_default(),
         }
     }
 
     fn approval_row(approval: ApprovalRecord) -> ApprovalRow {
         ApprovalRow {
             id: approval.record_id,
-            run_id: approval.run_id.map(Self::key).unwrap_or_default(),
-            thread_id: approval.thread_id.map(Self::key),
+            run_id: approval.run_id.as_ref().map(Self::key).unwrap_or_default(),
+            thread_id: approval.thread_id.as_ref().map(Self::key),
             call_id: Some(approval.call_id),
             tool: approval.tool_name,
             args_json: approval.arguments,
@@ -127,7 +127,10 @@ fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<Appr
         Some(SurrealCoreStore::id("run", &approval.run_id))
     };
 
-    let thread_id = approval.thread_id.as_deref().map(SurrealCoreStore::id);
+    let thread_id = approval
+        .thread_id
+        .as_deref()
+        .map(|thread| SurrealCoreStore::id("thread", thread));
 
     let created_at = approval
         .created_at
@@ -240,7 +243,11 @@ mod tests {
             .expect("list pending");
         assert!(!pending.is_empty());
 
-        // Test consume
+        // Approve the pending approval, then consume it.
+        approval_repo
+            .decide_approval("test-approval-1", "approved", "test-owner", None)
+            .await
+            .expect("decide approval");
         let consumed = approval_repo
             .consume_tool_approval_for_owner("test-owner", "test-approval-1")
             .await
