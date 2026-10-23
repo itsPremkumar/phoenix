@@ -57,6 +57,11 @@
 /// index.
 pub const EMBEDDING_DIMENSION: usize = 384;
 
+/// Phoenix's current SurrealDB schema revision. Increment when an explicit
+/// migration changes an already-created definition; additive `IF NOT EXISTS`
+/// changes remain compatible with existing databases.
+pub const SCHEMA_REVISION: u32 = 1;
+
 /// The record id of a memory record.
 pub const MEMORY_TABLE: &str = "memory_item";
 /// The table carrying the derived vectors.
@@ -645,6 +650,18 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS message_thread ON TABLE message FIELDS thread_id, created_at;
     DEFINE INDEX IF NOT EXISTS message_run ON TABLE message FIELDS run_id;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS queued_message SCHEMAFULL
+        CHANGEFEED 7d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE queued_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE queued_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE queued_message TYPE record<thread>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE queued_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE queued_message TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS queued_message_thread_order ON TABLE queued_message FIELDS thread_id, created_at, record_id;
     "#,
     // Archived model context windows and their verbatim message snapshots.
     r#"

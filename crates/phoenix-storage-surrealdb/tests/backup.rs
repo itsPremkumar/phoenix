@@ -1,8 +1,8 @@
 //! Backup and restore against the persistent local SurrealKV engine.
 
 use phoenix_storage_surrealdb::{
-    backup::{restore_backup, write_backup},
     SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
+    backup::{restore_backup, write_backup},
 };
 use surrealdb::types::{Datetime, RecordId};
 
@@ -38,6 +38,18 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
         .await
         .expect("export SurrealDB snapshot");
     assert!(backup.bytes > 0);
+    let manifest: phoenix_storage_surrealdb::backup::BackupManifest =
+        serde_json::from_slice(&std::fs::read(&backup.manifest).expect("read backup manifest"))
+            .expect("parse versioned backup manifest");
+    assert_eq!(manifest.namespace, "phoenix");
+    assert_eq!(manifest.database, "phoenix");
+    assert_eq!(manifest.snapshot, "phoenix.surreal.dump");
+    assert_eq!(
+        manifest.schema_revision,
+        phoenix_storage_surrealdb::schema::SCHEMA_REVISION
+    );
+    assert_eq!(manifest.bytes, backup.bytes);
+    assert_eq!(manifest.checksum, backup.digest);
 
     let restored_engine = restore_backup(
         &backup_path,

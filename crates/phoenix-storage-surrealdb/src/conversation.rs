@@ -2,11 +2,21 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
-use phoenix_storage::{ConversationRepository, MessageRow, ThreadRow};
+use phoenix_storage::{ConversationRepository, MessageRow, QueuedMessage, ThreadRow};
 use std::{str::FromStr, sync::Arc};
-use surrealdb::types::{Datetime, RecordId, RecordIdKey};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::{MessageRecord, SurrealCoreStore, ThreadRecord};
+
+#[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct QueuedMessageRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    thread_id: RecordId,
+    content: String,
+    created_at: Datetime,
+}
 
 #[derive(Clone)]
 pub struct SurrealConversationRepository {
@@ -62,6 +72,15 @@ impl SurrealConversationRepository {
             RecordIdKey::Uuid(value) => value.to_string(),
             RecordIdKey::Number(value) => value.to_string(),
             _ => serde_json::to_string(key).unwrap_or_default(),
+        }
+    }
+
+    fn queued_row(row: QueuedMessageRecord) -> QueuedMessage {
+        QueuedMessage {
+            id: row.record_id,
+            thread_id: Self::record_key(&row.thread_id.key),
+            content: row.content,
+            created_at: row.created_at.to_string(),
         }
     }
 }
@@ -156,5 +175,80 @@ impl ConversationRepository for SurrealConversationRepository {
             .await
             .map_err(Self::storage_error)
             .map(|rows| rows.into_iter().map(Self::message_row).collect())
+    }
+
+    async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {
+        let content = content.trim();
+        if content.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "a queued message must not be empty".into(),
+            ));
+        }
+        if content.len() > 64 * 1024 {
+            return Err(PhoenixError::Invalid(
+                "a queued message must be at most 64 KiB".into(),
+            ));
+        }
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let id_string = phoenix_core::EventId::new().to_string();
+        let created_at = Datetime::now();
+        let record = QueuedMessageRecord {
+            id: RecordId::new("queued_message", id_string.as_str()),
+            record_id: id_string.clone(),
+            owner_id: self.owner_id.clone(),
+            thread_id: RecordId::new("thread", id.to_string()),
+            content: content.to_string(),
+            created_at: created_at.clone(),
+        };
+        let _: Option<QueuedMessageRecord> = self
+            .core
+            .engine()
+            .db()
+            .create(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(QueuedMessage {
+            id: id_string,
+            thread_id: id.to_string(),
+            content: content.to_string(),
+            created_at: created_at.to_string(),
+        })
+    }
+
+    async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let rows: Vec<QueuedMessageRecord> = self
+            .core
+            .engine()
+            .query_with_at(
+                "BEGIN TRANSACTION; \
+                 LET $queued = (SELECT * FROM queued_message WHERE thread_id = $thread \
+                    AND owner_id = $owner ORDER BY created_at ASC, record_id ASC LIMIT 200); \
+                 DELETE queued_message WHERE thread_id = $thread AND owner_id = $owner; \
+                 RETURN $queued; \
+                 COMMIT TRANSACTION;",
+                vec![
+                    (
+                        "thread",
+                        crate::engine::value(RecordId::new("thread", id.to_string())),
+                    ),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                ],
+                3,
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::queued_row).collect())
     }
 }

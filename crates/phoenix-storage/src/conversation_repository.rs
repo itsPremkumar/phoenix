@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::sync::Arc;
 
-use crate::{MessageRow, OwnedResource, Store, ThreadRow, LEGACY_OWNER};
+use crate::{LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadRow};
 
 #[async_trait]
 pub trait ConversationRepository: Send + Sync {
@@ -23,6 +23,12 @@ pub trait ConversationRepository: Send + Sync {
     async fn delete_thread(&self, id: ThreadId) -> Result<bool>;
     async fn insert_message(&self, message: &MessageRow) -> Result<()>;
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>>;
+
+    /// Queue an instruction for the next turn of an owned thread.
+    async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage>;
+
+    /// Atomically take queued instructions for an owned thread, oldest first.
+    async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>>;
 }
 
 #[async_trait]
@@ -61,6 +67,14 @@ impl ConversationRepository for Store {
 
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         Store::list_messages(self, id, limit).await
+    }
+
+    async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {
+        Store::queue_message(self, id, content).await
+    }
+
+    async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>> {
+        Store::take_queued_messages(self, id).await
     }
 }
 
@@ -158,5 +172,15 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         self.ensure_owned(&id.to_string()).await?;
         self.store.list_messages(id, limit).await
+    }
+
+    async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.queue_message(id, content).await
+    }
+
+    async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.take_queued_messages(id).await
     }
 }

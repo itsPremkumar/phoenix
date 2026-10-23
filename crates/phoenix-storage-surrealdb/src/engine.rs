@@ -27,10 +27,10 @@
 
 use std::sync::Arc;
 
+use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
 use surrealdb::types::SurrealValue;
-use surrealdb::Surreal;
 
 use crate::config::SurrealConfig;
 use crate::error::{SurrealError, SurrealResult};
@@ -77,6 +77,8 @@ where
 #[derive(Clone)]
 pub struct SurrealEngine {
     db: Arc<Db>,
+    namespace: String,
+    database: String,
 }
 
 impl SurrealEngine {
@@ -126,7 +128,11 @@ impl SurrealEngine {
                 SurrealError::Connect(format!("cannot select the database: {error}"))
             })?;
 
-        Ok(Self { db: Arc::new(db) })
+        Ok(Self {
+            db: Arc::new(db),
+            namespace: config.namespace.clone(),
+            database: config.database.clone(),
+        })
     }
 
     /// Open an in-memory datastore. Used by the tests and by the ephemeral mode.
@@ -141,6 +147,16 @@ impl SurrealEngine {
     /// The underlying handle, for the code that needs the SDK directly.
     pub fn db(&self) -> &Db {
         &self.db
+    }
+
+    /// Namespace selected by this engine connection.
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    /// Database selected by this engine connection.
+    pub fn database(&self) -> &str {
+        &self.database
     }
 
     /// Apply the schema.

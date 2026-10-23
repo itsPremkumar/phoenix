@@ -27,8 +27,8 @@ pub mod estop;
 pub mod evolution;
 pub mod export;
 pub mod feedback;
-pub mod goals;
 pub mod goal_contract_repository;
+pub mod goals;
 pub mod groups;
 pub mod harness;
 pub mod identity;
@@ -77,16 +77,16 @@ pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,
     WindowReason,
 };
-pub use conversation_repository::ConversationRepository;
 pub use contracts::{GoalContract, GoalIntegrity};
+pub use conversation_repository::ConversationRepository;
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
     build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
     ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
 };
-pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use goal_contract_repository::GoalContractRepository;
+pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,

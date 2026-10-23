@@ -55,6 +55,7 @@ pub mod identity;
 pub mod memory;
 pub mod migrate;
 pub mod run_repository;
+pub mod runtime;
 pub mod schema;
 pub mod task_repository;
 pub mod tool_ledger;
@@ -76,8 +77,9 @@ pub use identity::SurrealIdentityRepository;
 pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
-pub use migrate::{migrate_sqlite, MigrationReport};
+pub use migrate::{MigrationReport, migrate_sqlite};
 pub use run_repository::SurrealRunRepository;
+pub use runtime::SurrealRepositories;
 pub use task_repository::SurrealTaskRepository;
 pub use tool_ledger::SurrealToolLedgerRepository;
 pub use usage_repository::SurrealUsageRepository;

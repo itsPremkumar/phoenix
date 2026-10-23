@@ -35,10 +35,47 @@ async fn conversation_repository_round_trips_and_scopes_transcripts() {
 
     let other_owner = repository.scoped_to("owner-b");
     assert!(other_owner.get_thread(thread_id).await.unwrap().is_none());
-    assert!(other_owner
-        .list_messages(thread_id, 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        other_owner
+            .list_messages(thread_id, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(!other_owner.delete_thread(thread_id).await.unwrap());
+}
+
+#[tokio::test]
+async fn queued_messages_are_owner_scoped_ordered_and_consumed_atomically() {
+    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let repository = SurrealConversationRepository::new(SurrealCoreStore::new(engine), "owner-a");
+    let thread_id = ThreadId::new();
+    repository
+        .create_thread(thread_id, Some("queued work"), None)
+        .await
+        .unwrap();
+
+    repository
+        .queue_message(thread_id, " first ")
+        .await
+        .unwrap();
+    repository.queue_message(thread_id, "second").await.unwrap();
+    let other_owner = repository.scoped_to("owner-b");
+    assert!(other_owner.take_queued_messages(thread_id).await.is_err());
+
+    let queued = repository.take_queued_messages(thread_id).await.unwrap();
+    assert_eq!(
+        queued
+            .iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["first", "second"]
+    );
+    assert!(
+        repository
+            .take_queued_messages(thread_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

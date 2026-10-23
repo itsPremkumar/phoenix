@@ -3418,7 +3418,15 @@ async fn add_message(
         );
     }
     // The messages that were queued for this thread are delivered with this turn.
-    let content = match state.store.take_queued_messages(id).await {
+    let queued = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .take_queued_messages(id)
+            .await
+    } else {
+        state.store.take_queued_messages(id).await
+    };
+    let content = match queued {
         Ok(queued) if !queued.is_empty() => {
             let mut content = input.content.clone();
             for entry in queued {
