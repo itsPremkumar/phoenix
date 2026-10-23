@@ -9,7 +9,7 @@ use phoenix_storage::{
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
-use crate::{engine::value, BotRecord, SurrealCoreStore};
+use crate::{engine::value, BotRecord, SurrealCoreStore, SurrealError};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct WorkforceEventRecord {
@@ -285,22 +285,93 @@ impl BotRepository for SurrealBotRepository {
         let soul_changed = values.contains(&"soul");
         let event_id = uuid::Uuid::new_v4().to_string();
         let assignments = assignments.join(", ");
-        let revision_sql = if soul_changed {
-            "CREATE type::record('bot_profile_revision', $revision_id) CONTENT { record_id: $revision_id, owner_id: $owner, bot_id: $id, revision: $updated[0].version, soul: $updated[0].soul, source: 'operator', author: $actor, note: NONE, created_at: time::now() };"
-        } else { "" };
-        let query = format!(r#"
-            BEGIN TRANSACTION;
-            LET $updated = UPDATE $id SET {assignments} WHERE owner_id = $owner RETURN AFTER;
-            IF array::len($updated) = 0 {{ THROW 'bot not found'; }};
-            CREATE type::record('workforce_event', $event_id) CONTENT {{ record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $updated[0].event_seq, kind: 'bot.updated', from_state: NONE, to_state: NONE, actor: $actor, message: NONE, payload: $payload, created_at: time::now() }};
-            {revision_sql}
-            COMMIT TRANSACTION;
-        "#);
-        params.extend([("event_id", value(event_id)), ("bot_id", value(id.to_string())), ("actor", value(actor.to_string())), ("payload", value(serde_json::to_string(&serde_json::json!({"changed": values})).map_err(Self::storage_error)?))]);
-        if soul_changed { params.push(("revision_id", value(uuid::Uuid::new_v4().to_string()))); }
-        self.core.engine().execute_with(&query, params).await.map_err(Self::storage_error)?;
-        let row = self.get_record(id).await?.ok_or_else(|| PhoenixError::NotFound { entity: "bot", id: id.to_string() })?;
-        Ok(Self::row(row))
+        let update_sql = format!(
+            "UPDATE $id SET {assignments} WHERE owner_id = $owner RETURN AFTER;"
+        );
+        let event_record_id = RecordId::new("workforce_event", event_id);
+        let revision_record_id = RecordId::new(
+            "bot_profile_revision",
+            uuid::Uuid::new_v4().to_string(),
+        );
+        let owner_id = self.owner_id.clone();
+        let bot_id = id.to_string();
+        let actor = actor.to_string();
+        let payload = serde_json::to_string(&serde_json::json!({"changed": values}))
+            .map_err(Self::storage_error)?;
+        let updated = self
+            .core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut query = transaction.query(&update_sql);
+                    for (key, parameter) in params {
+                        query = query.bind((key, parameter));
+                    }
+                    let mut response = query
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot patch bot: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot patch bot: {error}")))?;
+                    let mut rows: Vec<BotRecord> = response
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode patched bot: {error}")))?;
+                    let updated = rows
+                        .pop()
+                        .ok_or_else(|| SurrealError::Record("bot does not exist for owner".into()))?;
+
+                    let event = WorkforceEventRecord {
+                        id: event_record_id.clone(),
+                        record_id: Self::key(&event_record_id),
+                        owner_id: owner_id.clone(),
+                        entity_kind: "bot".into(),
+                        entity_id: bot_id,
+                        seq: updated.event_seq,
+                        kind: "bot.updated".into(),
+                        from_state: None,
+                        to_state: None,
+                        actor: Some(actor.clone()),
+                        message: None,
+                        payload,
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(event.id.clone())))
+                        .bind(("event", value(event)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot append bot event: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot append bot event: {error}")))?;
+
+                    if soul_changed {
+                        let revision = ProfileRevisionRecord {
+                            id: revision_record_id.clone(),
+                            record_id: Self::key(&revision_record_id),
+                            owner_id,
+                            bot_id: updated.id.clone(),
+                            revision: updated.version,
+                            soul: updated.soul.clone(),
+                            source: "operator".into(),
+                            author: actor,
+                            note: None,
+                            created_at: Datetime::now(),
+                        };
+                        transaction
+                            .query("CREATE $id CONTENT $revision;")
+                            .bind(("id", value(revision.id.clone())))
+                            .bind(("revision", value(revision)))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot append bot profile revision: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot append bot profile revision: {error}")))?;
+                    }
+
+                    Ok(updated)
+                })
+            })
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(Self::row(updated))
     }
 
     async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
