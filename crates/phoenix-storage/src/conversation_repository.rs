@@ -4,7 +4,10 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::sync::Arc;
 
-use crate::{LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadRow};
+use crate::{
+    LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadHistoryRow, ThreadRow,
+    ThreadStateRow,
+};
 
 #[async_trait]
 pub trait ConversationRepository: Send + Sync {
@@ -29,6 +32,11 @@ pub trait ConversationRepository: Send + Sync {
     async fn delete_thread(&self, id: ThreadId) -> Result<bool>;
     async fn insert_message(&self, message: &MessageRow) -> Result<()>;
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>>;
+
+    async fn list_thread_state(&self, id: ThreadId) -> Result<Vec<ThreadStateRow>>;
+    async fn set_thread_state(&self, id: ThreadId, key: &str, value: &str) -> Result<()>;
+    async fn list_thread_history(&self, id: ThreadId, limit: usize) -> Result<Vec<ThreadHistoryRow>>;
+    async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64>;
 
     /// Queue an instruction for the next turn of an owned thread.
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage>;
@@ -82,6 +90,22 @@ impl ConversationRepository for Store {
 
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         Store::list_messages(self, id, limit).await
+    }
+
+    async fn list_thread_state(&self, id: ThreadId) -> Result<Vec<ThreadStateRow>> {
+        Store::list_thread_state(self, &id.to_string()).await
+    }
+
+    async fn set_thread_state(&self, id: ThreadId, key: &str, value: &str) -> Result<()> {
+        Store::set_thread_state(self, &id.to_string(), key, value).await
+    }
+
+    async fn list_thread_history(&self, id: ThreadId, limit: usize) -> Result<Vec<ThreadHistoryRow>> {
+        Store::list_thread_history(self, &id.to_string(), limit).await
+    }
+
+    async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64> {
+        Store::append_thread_history(self, row).await
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {
@@ -197,6 +221,26 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         self.ensure_owned(&id.to_string()).await?;
         self.store.list_messages(id, limit).await
+    }
+
+    async fn list_thread_state(&self, id: ThreadId) -> Result<Vec<ThreadStateRow>> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.list_thread_state(&id.to_string()).await
+    }
+
+    async fn set_thread_state(&self, id: ThreadId, key: &str, value: &str) -> Result<()> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.set_thread_state(&id.to_string(), key, value).await
+    }
+
+    async fn list_thread_history(&self, id: ThreadId, limit: usize) -> Result<Vec<ThreadHistoryRow>> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.list_thread_history(&id.to_string(), limit).await
+    }
+
+    async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64> {
+        self.ensure_owned(&row.thread_id).await?;
+        self.store.append_thread_history(row).await
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {

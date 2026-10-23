@@ -374,6 +374,99 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         Some("Renamed Surreal thread")
     );
 
+    let (status, moved) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/move"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"workspace":"surreal-workspace"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["moved"], true);
+    let moved_thread = conversations
+        .scoped_to("local-user")
+        .get_thread(id.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved_thread.workspace.as_deref(), Some("surreal-workspace"));
+    assert!(sqlite.get_thread(id.parse().unwrap()).await.unwrap().is_none());
+
+    let (status, thread_state) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/state"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"key":"agent_context","value":{"mode":"surreal"}}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{thread_state}");
+    let (status, thread_state) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}/state"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{thread_state}");
+    assert_eq!(thread_state["data"][0]["key"], "agent_context");
+    assert!(sqlite
+        .list_thread_state(&id.to_string())
+        .await
+        .unwrap()
+        .is_empty());
+
+    let (status, goal) = request(
+        app.clone(),
+        Request::put(format!("/api/threads/{id}/goal"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"goal":"ship alpha"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    let (status, goal) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}/goal"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    assert_eq!(goal["goal"]["goal"], "ship alpha");
+
+    let (status, first_history) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/history"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"kind":"checkpoint","payload":{"step":1}}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first_history}");
+    assert_eq!(first_history["seq"], 1);
+    let (status, history) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}/history"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["data"].as_array().unwrap().len(), 1);
+    assert!(sqlite
+        .list_thread_history(&id.to_string(), 10)
+        .await
+        .unwrap()
+        .is_empty());
+
     conversations
         .scoped_to("local-user")
         .insert_message(&MessageRow {
@@ -407,6 +500,36 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
             .iter()
             .any(|result| result["thread_id"] == id)
     );
+
+    let (status, paged_transcript) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}/messages/page?limit=10&offset=0"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{paged_transcript}");
+    assert_eq!(paged_transcript["total"], 1);
+    assert_eq!(paged_transcript["data"].as_array().unwrap().len(), 1);
+
+    let (status, compacted) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/compact"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{compacted}");
+    assert_eq!(compacted["compacted"], 1);
+    let (status, undone) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/undo"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{undone}");
+    assert!(undone["undone"].as_str().unwrap().starts_with("thist_"));
 
     let (status, transcript) = request(
         app.clone(),

@@ -16,7 +16,7 @@ use phoenix_storage::{
     ApprovalRepository, AuditReadRepository, AutomationRepository, ContextWindowRepository,
     ConversationRepository, GoalContractRepository, GoalRepository, IdentityRepository,
     MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
-    ScheduledJobRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
+    ScheduledJobRepository, SessionSearchRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
 };
 
 use crate::{
@@ -24,7 +24,7 @@ use crate::{
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
     SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
     SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository,
 };
 
@@ -41,6 +41,8 @@ pub struct SurrealRepositories {
     pub memory: Arc<dyn MemoryRepository>,
     /// Owner-bound conversation persistence.
     pub conversations: Arc<dyn ConversationRepository>,
+    /// Owner-bound FULLTEXT/BM25 search over the conversation transcript.
+    pub session_search: Arc<dyn SessionSearchRepository>,
     /// Context-window persistence.
     pub context_windows: Arc<dyn ContextWindowRepository>,
     /// Owner-bound run persistence.
@@ -101,6 +103,7 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            session_search: Arc::new(SurrealSessionSearchRepository::new(engine.clone(), owner_id.clone())),
             context_windows: Arc::new(SurrealContextWindowRepository::new(engine.clone())),
             runs: Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),

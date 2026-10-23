@@ -6,20 +6,20 @@
 //! `phoenix-storage` so the same rules apply to the API, the worker and the tests.
 
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
-    Json, Router,
 };
 use phoenix_core::{BotState, Budget, GoalId, SwarmState};
 use phoenix_storage::{
     AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmStrategy, WorkforceEventRow,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::{api_error, phoenix_error, AppState};
+use crate::{AppState, api_error, phoenix_error};
 
 const ACTOR: &str = "operator";
 
@@ -1457,7 +1457,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "swarm has an invalid goal",
-            )
+            );
         }
     };
     let owned = tasks
@@ -1509,7 +1509,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
 mod tests {
     use super::*;
     use crate::router;
-    use axum::body::{to_bytes, Body};
+    use axum::body::{Body, to_bytes};
     use http::Request;
     use phoenix_config::Config;
     use phoenix_models::build_router;
@@ -1562,9 +1562,11 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
         let findings = body["data"].as_array().expect("the findings are listed");
-        assert!(findings
-            .iter()
-            .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding["finding"] == "shell_capable_on_the_real_host")
+        );
 
         // A template that holds a secret is refused at the door, and the refusal names
         // the field rather than repeating the value.

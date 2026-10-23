@@ -273,6 +273,8 @@ pub struct AgentRunner {
     task_repository: Option<Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional write-ahead ledger for tool invocations.
     tool_ledger_repository: Option<Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    /// Optional durable approval lifecycle backend.
+    approval_repository: Option<Arc<dyn phoenix_storage::ApprovalRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -340,6 +342,7 @@ impl AgentRunner {
             run_repository: None,
             task_repository: None,
             tool_ledger_repository: None,
+            approval_repository: None,
             config,
             models,
             tools,
@@ -408,6 +411,10 @@ impl AgentRunner {
             .map(|repository| repository.scoped_to(owner_id));
         runner.tool_ledger_repository = runner
             .tool_ledger_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.approval_repository = runner
+            .approval_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.audit = runner.audit.scoped_to(owner_id);
@@ -479,6 +486,16 @@ impl AgentRunner {
         self
     }
 
+    /// Route approval creation, decisions, expiry, and one-time consumption through
+    /// the selected durable database.
+    pub fn with_approval_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ApprovalRepository>,
+    ) -> Self {
+        self.approval_repository = Some(repository);
+        self
+    }
+
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
         self.conversation_repository
             .clone()
@@ -495,6 +512,50 @@ impl AgentRunner {
         self.tool_ledger_repository
             .clone()
             .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    fn approval_repository(&self) -> Arc<dyn phoenix_storage::ApprovalRepository> {
+        self.approval_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    async fn persist_tool_approval(
+        &self,
+        id: ApprovalId,
+        run_id: RunId,
+        thread_id: ThreadId,
+        call_id: &str,
+        tool: &str,
+        args_json: &str,
+        argument_digest: &str,
+        risk: &str,
+        reason: &str,
+        expires_at: &str,
+        checkpoint_json: &str,
+    ) -> Result<()> {
+        let approval = phoenix_storage::ApprovalRow {
+            id: id.to_string(),
+            run_id: run_id.to_string(),
+            thread_id: Some(thread_id.to_string()),
+            call_id: Some(call_id.to_string()),
+            tool: tool.to_string(),
+            args_json: Some(args_json.to_string()),
+            argument_digest: Some(argument_digest.to_string()),
+            risk: risk.to_string(),
+            reason: Some(reason.to_string()),
+            state: "pending".into(),
+            decision_scope: None,
+            created_at: Some(chrono::Utc::now().to_rfc3339()),
+            expires_at: Some(expires_at.to_string()),
+            decided_at: None,
+            actor: None,
+            consumed_at: None,
+            note: None,
+        };
+        self.approval_repository()
+            .create_tool_approval(&approval, checkpoint_json)
+            .await
     }
 
     /// Record where this runner's calls come from.
@@ -1683,21 +1744,20 @@ impl AgentRunner {
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                "privileged",
-                &reason,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            "privileged",
+            &reason,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -3254,21 +3314,20 @@ impl AgentRunner {
                     .await;
             }
         }
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                risk,
-                &reason,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            risk,
+            &reason,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -3313,7 +3372,11 @@ impl AgentRunner {
         }
         // The question is already answered: the run was resumed after the operator
         // decided, and the answer is the note on the decision.
-        if let Some(approval) = self.store.get_approval_for_call(&run_id, &call.id).await? {
+        if let Some(approval) = self
+            .approval_repository()
+            .get_approval_for_call(&run_id.to_string(), &call.id)
+            .await?
+        {
             if approval.state == "approved" {
                 let answer = approval.note.unwrap_or_default();
                 return Ok(CallResolution::Outcome(ToolOutcome {
@@ -3345,21 +3408,20 @@ impl AgentRunner {
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                "read_only",
-                &question,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            "read_only",
+            &question,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -4370,14 +4432,14 @@ impl AgentRunner {
         approval_id: ApprovalId,
         events: Option<mpsc::Sender<AgentStreamEvent>>,
     ) -> Result<MessageRow> {
-        let approval =
-            self.store
-                .get_approval(approval_id)
-                .await?
-                .ok_or_else(|| PhoenixError::NotFound {
-                    entity: "approval",
-                    id: approval_id.to_string(),
-                })?;
+        let approval = self
+            .approval_repository()
+            .get_approval(&approval_id.to_string())
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "approval",
+                id: approval_id.to_string(),
+            })?;
         if !matches!(approval.state.as_str(), "approved" | "denied")
             || approval.call_id.is_none()
             || approval.thread_id.is_none()
@@ -4393,7 +4455,11 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        if self.store.expire_tool_approval(approval_id).await? {
+        if self
+            .approval_repository()
+            .expire_tool_approval(&approval_id.to_string())
+            .await?
+        {
             return Err(PhoenixError::PermissionDenied(
                 "approval expired before the call could resume".into(),
             ));
@@ -4433,8 +4499,8 @@ impl AgentRunner {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 if approval.state == "approved" {
-                    self.store
-                        .revoke_tool_approval(approval_id, "resource-budget checkpoint is invalid")
+                    self.approval_repository()
+                        .revoke_tool_approval(&approval_id.to_string(), "resource-budget checkpoint is invalid")
                         .await?;
                 } else {
                     self.store
@@ -4454,8 +4520,8 @@ impl AgentRunner {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
         let Some(created_at) = created_at else {
             if approval.state == "approved" {
-                self.store
-                    .revoke_tool_approval(approval_id, "approval timestamp is invalid")
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), "approval timestamp is invalid")
                     .await?;
             } else {
                 self.store
@@ -4480,8 +4546,8 @@ impl AgentRunner {
             ("approved", Some(raw)) => match serde_json::from_str(raw) {
                 Ok(args) => args,
                 Err(error) => {
-                    self.store
-                        .revoke_tool_approval(approval_id, "approved arguments are malformed")
+                    self.approval_repository()
+                        .revoke_tool_approval(&approval_id.to_string(), "approved arguments are malformed")
                         .await?;
                     return Err(error.into());
                 }
@@ -4497,9 +4563,9 @@ impl AgentRunner {
         if approval.state == "approved"
             && approval.argument_digest.as_deref() != Some(digest.as_str())
         {
-            self.store
+            self.approval_repository()
                 .revoke_tool_approval(
-                    approval_id,
+                    &approval_id.to_string(),
                     "approved arguments failed integrity validation",
                 )
                 .await?;
@@ -4519,8 +4585,8 @@ impl AgentRunner {
                 budget_snapshot,
             );
             if let Err(error) = restored_budget.check_wall_clock() {
-                self.store
-                    .revoke_tool_approval(approval_id, &error.public_message())
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), &error.public_message())
                     .await?;
                 return Err(error);
             }
@@ -4534,9 +4600,9 @@ impl AgentRunner {
                 {
                     phoenix_core::ToolDecision::Allow | phoenix_core::ToolDecision::Ask { .. } => {}
                     phoenix_core::ToolDecision::Deny { reason } => {
-                        self.store
+                        self.approval_repository()
                             .revoke_tool_approval(
-                                approval_id,
+                                &approval_id.to_string(),
                                 &format!("current policy denies this tool call: {reason}"),
                             )
                             .await?;
@@ -4546,9 +4612,9 @@ impl AgentRunner {
                     }
                 }
                 if let Err(reason) = self.tools.validate_arguments(&call.name, &args) {
-                    self.store
+                    self.approval_repository()
                         .revoke_tool_approval(
-                            approval_id,
+                            &approval_id.to_string(),
                             &format!("approved arguments no longer validate: {reason}"),
                         )
                         .await?;
@@ -4561,7 +4627,10 @@ impl AgentRunner {
         if run.cancel_requested {
             return Err(PhoenixError::Cancelled);
         }
-        let consumed = self.store.consume_tool_approval(approval_id).await?;
+        let consumed = self
+            .approval_repository()
+            .consume_tool_approval(&approval_id.to_string())
+            .await?;
         let consumed_args: serde_json::Value = if approval.state == "denied" {
             json!({})
         } else {

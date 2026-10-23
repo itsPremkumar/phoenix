@@ -6,7 +6,7 @@ use phoenix_storage::{ApprovalRepository, ApprovalRow};
 use std::sync::Arc;
 use surrealdb::types::RecordIdKey;
 
-use crate::{SurrealCoreStore, ApprovalRecord};
+use crate::{ApprovalRecord, SurrealCoreStore};
 
 #[derive(Clone)]
 pub struct SurrealApprovalRepository {
@@ -38,8 +38,11 @@ impl SurrealApprovalRepository {
     fn approval_row(approval: ApprovalRecord) -> ApprovalRow {
         ApprovalRow {
             id: approval.record_id,
-            run_id: approval.run_id.map(Self::key).unwrap_or_default(),
-            thread_id: approval.thread_id.map(Self::key),
+            run_id: approval
+                .run_id
+                .map(|id| Self::key(&id.key))
+                .unwrap_or_default(),
+            thread_id: approval.thread_id.map(|id| Self::key(&id.key)),
             call_id: Some(approval.call_id),
             tool: approval.tool_name,
             args_json: approval.arguments,
@@ -80,7 +83,11 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .map_err(Self::storage_error)
     }
 
-    async fn get_approval_for_call(&self, run_id: &str, call_id: &str) -> Result<Option<ApprovalRow>> {
+    async fn get_approval_for_call(
+        &self,
+        run_id: &str,
+        call_id: &str,
+    ) -> Result<Option<ApprovalRow>> {
         self.core
             .get_approval_for_call_for_owner(&self.owner_id, run_id, call_id)
             .await
@@ -96,10 +103,26 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .map_err(Self::storage_error)
     }
 
-    async fn consume_tool_approval(&self, approval_id: &str) -> Result<bool> {
+    async fn decide_tool_approval(
+        &self,
+        approval_id: &str,
+        allow: bool,
+        actor: &str,
+        note: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<ApprovalRow> {
         self.core
-            .consume_tool_approval_for_owner(&self.owner_id, approval_id)
+            .decide_tool_approval_for_owner(approval_id, &self.owner_id, allow, actor, note, scope)
             .await
+            .map(Self::approval_row)
+            .map_err(Self::storage_error)
+    }
+
+    async fn consume_tool_approval(&self, approval_id: &str) -> Result<ApprovalRow> {
+        self.core
+            .consume_tool_approval_for_owner_record(&self.owner_id, approval_id)
+            .await
+            .map(Self::approval_row)
             .map_err(Self::storage_error)
     }
 
@@ -110,11 +133,23 @@ impl ApprovalRepository for SurrealApprovalRepository {
             .map_err(Self::storage_error)
     }
 
-    async fn create_tool_approval(&self, approval: &ApprovalRow) -> Result<()> {
+    async fn revoke_tool_approval(&self, approval_id: &str, reason: &str) -> Result<()> {
+        self.core
+            .revoke_tool_approval_for_owner(&self.owner_id, approval_id, reason)
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn create_tool_approval(
+        &self,
+        approval: &ApprovalRow,
+        checkpoint_json: &str,
+    ) -> Result<()> {
         let record = approval_row_to_record(approval, &self.owner_id)?;
         self.core
-            .create_tool_approval_for_owner(&record)
+            .create_tool_approval_for_owner_with_checkpoint(&record, checkpoint_json)
             .await
+            .map(|_| ())
             .map_err(Self::storage_error)
     }
 }
@@ -124,10 +159,16 @@ fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<Appr
     let run_id = if approval.run_id.is_empty() {
         None
     } else {
-        Some(SurrealCoreStore::id("run", &approval.run_id))
+        Some(surrealdb::types::RecordId::new(
+            "run",
+            approval.run_id.as_str(),
+        ))
     };
 
-    let thread_id = approval.thread_id.as_deref().map(SurrealCoreStore::id);
+    let thread_id = approval
+        .thread_id
+        .as_deref()
+        .map(|id| surrealdb::types::RecordId::new("thread", id));
 
     let created_at = approval
         .created_at
@@ -151,7 +192,7 @@ fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<Appr
         .and_then(|s| s.parse::<surrealdb::types::Datetime>().ok());
 
     Ok(ApprovalRecord {
-        id: SurrealCoreStore::id("approval", &approval.id),
+        id: surrealdb::types::RecordId::new("approval", approval.id.as_str()),
         record_id: approval.id.clone(),
         owner_id: owner_id.to_string(),
         run_id,

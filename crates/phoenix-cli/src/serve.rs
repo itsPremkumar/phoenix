@@ -232,6 +232,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 task_repository: Some(task_repository),
                 goal_contract_repository: None,
                 tool_ledger_repository: Some(tool_ledger_repository),
+                approval_repository: Some(Arc::new(store.clone())),
                 identity_repository: None,
                 ownership_repository: None,
                 usage_repository: Some(usage_repository),

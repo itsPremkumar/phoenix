@@ -2,7 +2,10 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
-use phoenix_storage::{ConversationRepository, MessageRow, QueuedMessage, ThreadRow};
+use phoenix_storage::{
+    ConversationRepository, MessageRow, QueuedMessage, ThreadHistoryRow, ThreadRow,
+    ThreadStateRow,
+};
 use std::{str::FromStr, sync::Arc};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
@@ -15,6 +18,30 @@ struct QueuedMessageRecord {
     owner_id: String,
     thread_id: RecordId,
     content: String,
+    created_at: Datetime,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ThreadStateRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    thread_id: RecordId,
+    key: String,
+    value: String,
+    updated_at: Datetime,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ThreadHistoryRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    thread_id: RecordId,
+    seq: i64,
+    kind: String,
+    payload: String,
+    previous_message_id: Option<String>,
     created_at: Datetime,
 }
 
@@ -83,6 +110,27 @@ impl SurrealConversationRepository {
             created_at: row.created_at.to_string(),
         }
     }
+
+    fn thread_state_row(row: ThreadStateRecord) -> ThreadStateRow {
+        ThreadStateRow {
+            thread_id: Self::record_key(&row.thread_id.key),
+            key: row.key,
+            value: row.value,
+            updated_at: row.updated_at.to_string(),
+        }
+    }
+
+    fn thread_history_row(row: ThreadHistoryRecord) -> ThreadHistoryRow {
+        ThreadHistoryRow {
+            id: row.record_id,
+            thread_id: Self::record_key(&row.thread_id.key),
+            seq: row.seq,
+            kind: row.kind,
+            payload: row.payload,
+            previous_message_id: row.previous_message_id,
+            created_at: row.created_at.to_string(),
+        }
+    }
 }
 
 #[async_trait]
@@ -107,6 +155,7 @@ impl ConversationRepository for SurrealConversationRepository {
                 workspace: workspace.map(str::to_string),
                 created_at: now,
                 updated_at: now,
+                history_seq: 0,
             })
             .await
             .map_err(Self::storage_error)
@@ -207,6 +256,120 @@ impl ConversationRepository for SurrealConversationRepository {
             .await
             .map_err(Self::storage_error)
             .map(|rows| rows.into_iter().map(Self::message_row).collect())
+    }
+
+    async fn list_thread_state(&self, id: ThreadId) -> Result<Vec<ThreadStateRow>> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let rows: Vec<ThreadStateRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_state WHERE thread_id = $thread AND owner_id = $owner ORDER BY key ASC;",
+                vec![
+                    ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::thread_state_row).collect())
+    }
+
+    async fn set_thread_state(&self, id: ThreadId, key: &str, value: &str) -> Result<()> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let record_id = format!("{}__{}", id, key);
+        let record = ThreadStateRecord {
+            id: RecordId::new("thread_state", record_id.as_str()),
+            record_id,
+            owner_id: self.owner_id.clone(),
+            thread_id: RecordId::new("thread", id.to_string()),
+            key: key.to_string(),
+            value: value.to_string(),
+            updated_at: Datetime::now(),
+        };
+        let _: Option<ThreadStateRecord> = self.core
+            .engine()
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(())
+    }
+
+    async fn list_thread_history(&self, id: ThreadId, limit: usize) -> Result<Vec<ThreadHistoryRow>> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let rows: Vec<ThreadHistoryRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM thread_history WHERE thread_id = $thread AND owner_id = $owner ORDER BY seq ASC LIMIT $limit;",
+                vec![
+                    ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                    ("limit", crate::engine::value(limit.clamp(1, 2000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::thread_history_row).collect())
+    }
+
+    async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64> {
+        let thread_id = ThreadId::from_str(&row.thread_id)
+            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        if self.get_thread(thread_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: row.thread_id.clone(),
+            });
+        }
+        let created_at = Self::parse_time(&row.created_at)?;
+        let next_seq: Vec<i64> = self
+            .core
+            .engine()
+            .query_with_at(
+                "BEGIN TRANSACTION; \
+                 LET $updated = (UPDATE thread SET history_seq = history_seq + 1, updated_at = time::now() \
+                    WHERE id = $thread AND owner_id = $owner RETURN AFTER); \
+                 LET $seq = $updated[0].history_seq; \
+                 CREATE type::thing('thread_history', $entry_id) CONTENT { \
+                    record_id: $entry_id, owner_id: $owner, thread_id: $thread, seq: $seq, \
+                    kind: $kind, payload: $payload, previous_message_id: $previous_message_id, created_at: $created_at \
+                 }; \
+                 RETURN $seq; \
+                 COMMIT TRANSACTION;",
+                vec![
+                    ("thread", crate::engine::value(RecordId::new("thread", thread_id.to_string()))),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                    ("entry_id", crate::engine::value(row.id.clone())),
+                    ("kind", crate::engine::value(row.kind.clone())),
+                    ("payload", crate::engine::value(row.payload.clone())),
+                    ("previous_message_id", crate::engine::value(row.previous_message_id.clone())),
+                    ("created_at", crate::engine::value(created_at)),
+                ],
+                4,
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        next_seq.first().copied().ok_or_else(|| {
+            PhoenixError::Storage("thread history append returned no sequence".into())
+        })
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {

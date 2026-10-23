@@ -21,8 +21,8 @@ use phoenix_config::Config;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_identity::token::{hash_token, sign, verify};
 use phoenix_identity::{
-    hash_password, PasswordError, Permission, Principal, PrincipalKind, RbacPolicy, Role,
-    SessionId, TokenClaims, TokenId, TokenKind, UserId,
+    PasswordError, Permission, Principal, PrincipalKind, RbacPolicy, Role, SessionId, TokenClaims,
+    TokenId, TokenKind, UserId, hash_password,
 };
 use phoenix_storage::{IdentityRepository, Store};
 
@@ -585,10 +585,12 @@ mod tests {
             .unwrap();
         assert!(!service.needs_setup().await.unwrap());
         // A second initialize is rejected.
-        assert!(service
-            .initialize("other@example.com", "correct horse battery", None)
-            .await
-            .is_err());
+        assert!(
+            service
+                .initialize("other@example.com", "correct horse battery", None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -616,19 +618,23 @@ mod tests {
             .initialize("owner@example.com", "correct horse battery", None)
             .await
             .unwrap();
-        assert!(service
-            .login("owner@example.com", "wrong password here")
-            .await
-            .is_err());
+        assert!(
+            service
+                .login("owner@example.com", "wrong password here")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn registration_is_disabled_by_default() {
         let (service, _dir) = service(false).await;
-        assert!(service
-            .register("new@example.com", "correct horse battery", None)
-            .await
-            .is_err());
+        assert!(
+            service
+                .register("new@example.com", "correct horse battery", None)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -741,17 +747,21 @@ mod tests {
             scopes: BTreeSet::new(),
             token_id: None,
         };
-        assert!(service
-            .change_password(&principal, "not the password", "another good password")
-            .await
-            .is_err());
+        assert!(
+            service
+                .change_password(&principal, "not the password", "another good password")
+                .await
+                .is_err()
+        );
         service
             .change_password(&principal, "correct horse battery", "another good password")
             .await
             .unwrap();
-        assert!(service
-            .login("owner@example.com", "another good password")
-            .await
-            .is_ok());
+        assert!(
+            service
+                .login("owner@example.com", "another good password")
+                .await
+                .is_ok()
+        );
     }
 }

@@ -16,12 +16,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_core::ThreadId;
 use phoenix_storage::cross_session::MessageStatus;
 
-use crate::{api_error, AppState};
+use crate::{AppState, api_error};
 
 /// The session routes.
 pub fn router() -> Router<AppState> {

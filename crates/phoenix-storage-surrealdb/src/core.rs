@@ -60,6 +60,8 @@ pub struct ThreadRecord {
     pub created_at: Datetime,
     /// When it was last changed.
     pub updated_at: Datetime,
+    /// Monotonic sequence assigned to appended thread history entries.
+    pub history_seq: i64,
 }
 
 /// One message in a thread.
@@ -871,6 +873,46 @@ struct Count {
 #[derive(Deserialize, SurrealValue)]
 struct RunOwner {
     owner_id: String,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct ApprovalRunContext {
+    state: String,
+    cancel_requested: bool,
+    thread_id: Option<RecordId>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct RunStateOnly {
+    state: String,
+}
+
+async fn append_run_event_tx(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    run_id: &RecordId,
+    owner_id: &str,
+    kind: &str,
+    payload: serde_json::Value,
+    created_at: Datetime,
+) -> SurrealResult<()> {
+    let mut cursor_response = transaction.query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
+        .bind(("run", value(run_id.clone())))
+        .await.map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?
+        .check().map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?;
+    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode run journal cursor: {error}")))?;
+    let seq = prior.first().map_or(1, |entry| entry.seq + 1);
+    let record_id = format!("event_{}", uuid::Uuid::now_v7());
+    let event = RunEventRecord {
+        id: RecordId::new("run_event", record_id.clone()), record_id: record_id.clone(),
+        owner_id: owner_id.to_string(), run_id: run_id.clone(), seq, kind: kind.to_string(),
+        payload: Some(payload.to_string()), created_at,
+    };
+    transaction.query("CREATE $id CONTENT $event;")
+        .bind(("id", value(RecordId::new("run_event", record_id))))
+        .bind(("event", value(event)))
+        .await.map_err(|error| SurrealError::Query(format!("cannot append run journal event: {error}")))?
+        .check().map_err(|error| SurrealError::Query(format!("cannot append run journal event: {error}")))?;
+    Ok(())
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -4053,33 +4095,303 @@ impl SurrealCoreStore {
         Ok(!consumed.is_empty())
     }
 
-    /// Expire a pending or approved approval for a specific owner.
+    /// Expire an approval and terminate its parked run in the same transaction.
     pub async fn expire_tool_approval_for_owner(
         &self,
         owner_id: &str,
         approval_id: &str,
     ) -> SurrealResult<bool> {
-        let expired: Vec<Claimed> = self
-            .engine
-            .query_with(
-                "UPDATE approval SET state = 'expired', arguments = NONE \
-                 WHERE owner_id = $owner AND record_id = $id AND state IN ('pending', 'approved') \
-                 AND (expires_at = NONE OR expires_at <= time::now()) RETURN record_id;",
-                vec![
-                    ("owner", value(owner_id)),
-                    ("id", value(approval_id)),
-                ],
-            )
-            .await?;
-        Ok(!expired.is_empty())
+        let owner_id = owner_id.to_string();
+        let rid = Self::id("approval", approval_id);
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND state IN ['pending','approved'];")
+                    .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot inspect approval expiry: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot inspect approval expiry: {error}")))?;
+                let approvals: Vec<ApprovalRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval expiry: {error}")))?;
+                let Some(approval) = approvals.into_iter().next() else { return Ok(false); };
+                let expiry = approval.expires_at.unwrap_or_else(Datetime::now);
+                let mut expiry_response = transaction.query("RETURN $expires <= time::now();")
+                    .bind(("expires", value(expiry))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot check approval expiry: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot check approval expiry: {error}")))?;
+                let expired: Vec<bool> = expiry_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval expiry: {error}")))?;
+                if !expired.first().copied().unwrap_or(false) { return Ok(false); }
+                transaction.query("UPDATE $id SET state = 'expired', arguments = NONE WHERE owner_id = $owner AND state IN ['pending','approved'];")
+                    .bind(("id", value(rid))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot expire approval: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot expire approval: {error}")))?;
+                if let Some(run_id) = approval.run_id {
+                    let mut run_response = transaction.query("SELECT state, cancel_requested, thread_id FROM $run WHERE owner_id = $owner;")
+                        .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                        .await.map_err(|error| SurrealError::Query(format!("cannot inspect expired approval run: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot inspect expired approval run: {error}")))?;
+                    let runs: Vec<ApprovalRunContext> = run_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode expired approval run: {error}")))?;
+                    if let Some(run) = runs.into_iter().next().filter(|run| matches!(run.state.as_str(), "awaiting_approval" | "ready")) {
+                        let target = if run.cancel_requested { "cancelled" } else { "failed" };
+                        transaction.query("UPDATE $run SET state = $target, ended_at = time::now(), updated_at = time::now(), error = COALESCE(error, 'approval request expired'), checkpoint = NONE WHERE owner_id = $owner AND state IN ['awaiting_approval','ready'];")
+                            .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                            .bind(("target", value(target))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot finish expired approval run: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot finish expired approval run: {error}")))?;
+                        append_run_event_tx(transaction, &run_id, &owner_id, "run.state_changed", serde_json::json!({"from":run.state,"to":target,"reason":"approval_expired"}), Datetime::now()).await?;
+                    }
+                }
+                Ok(true)
+            })
+        }).await
     }
-
     /// Create a tool approval (alias for create_approval_for_owner with additional validation).
     pub async fn create_tool_approval_for_owner(
         &self,
         approval: &ApprovalRecord,
     ) -> SurrealResult<()> {
         self.create_approval_for_owner(approval).await
+    }
+
+    /// Park a running tool call and its continuation checkpoint atomically.
+    pub async fn create_tool_approval_for_owner_with_checkpoint(
+        &self,
+        approval: &ApprovalRecord,
+        checkpoint_json: &str,
+    ) -> SurrealResult<ApprovalRecord> {
+        if approval.call_id.is_empty() || approval.call_id.len() > 256
+            || approval.tool_name.is_empty() || approval.tool_name.len() > 128
+            || approval.arguments.as_ref().is_none_or(|args| args.len() > 2 * 1024 * 1024)
+            || checkpoint_json.len() > 16 * 1024
+            || approval.reason.as_ref().is_some_and(|reason| reason.len() > 4096)
+        {
+            return Err(SurrealError::Record("approval request exceeds its identity or size limits".into()));
+        }
+        let run_id = approval.run_id.clone().ok_or_else(|| SurrealError::Record("approval requires a run".into()))?;
+        let thread_id = approval.thread_id.clone().ok_or_else(|| SurrealError::Record("approval requires a thread".into()))?;
+        let approval = approval.clone();
+        let owner_id = approval.owner_id.clone();
+        let checkpoint_json = checkpoint_json.to_string();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT state, cancel_requested, thread_id FROM $id WHERE owner_id = $owner;")
+                    .bind(("id", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot verify approval run: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify approval run: {error}")))?;
+                let runs: Vec<ApprovalRunContext> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval run: {error}")))?;
+                let Some(run) = runs.into_iter().next() else { return Err(SurrealError::Record("approval run does not exist for owner".into())); };
+                if run.state != "running" || run.cancel_requested || run.thread_id.as_ref() != Some(&thread_id) {
+                    return Err(SurrealError::Record("approval requires an active, uncancelled run in the same thread".into()));
+                }
+                let mut prior_response = transaction.query("SELECT * FROM approval WHERE owner_id = $owner AND run_id = $run AND call_id = $call AND state IN ['pending','approved'] LIMIT 1;")
+                    .bind(("owner", value(owner_id.clone()))).bind(("run", value(run_id.clone())))
+                    .bind(("call", value(approval.call_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot check prior approval: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot check prior approval: {error}")))?;
+                let prior: Vec<ApprovalRecord> = prior_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode prior approval: {error}")))?;
+                if let Some(prior) = prior.into_iter().next() {
+                    if prior.argument_digest != approval.argument_digest {
+                        return Err(SurrealError::Record("tool call id is already bound to different arguments".into()));
+                    }
+                    return Ok(prior);
+                }
+                let now = Datetime::now();
+                let mut body = approval.clone();
+                body.id = Self::id("approval", &body.record_id);
+                body.state = "pending".into();
+                body.decided_by = None; body.decided_at = None; body.consumed_at = None;
+                body.decision_scope = None; body.note = None; body.created_at = now;
+                transaction.query("CREATE $id CONTENT $body;")
+                    .bind(("id", value(body.id.clone()))).bind(("body", value(body.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot create approval: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot create approval: {error}")))?;
+                transaction.query("UPDATE $run SET state = 'awaiting_approval', checkpoint = $checkpoint, updated_at = time::now() WHERE owner_id = $owner AND state = 'running' AND cancel_requested = false;")
+                    .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .bind(("checkpoint", value(checkpoint_json)))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot park approval run: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot park approval run: {error}")))?;
+                append_run_event_tx(transaction, &run_id, &owner_id, "approval.requested", serde_json::json!({
+                    "approval_id": body.record_id, "tool": body.tool_name, "call_id": body.call_id,
+                    "risk": body.risk, "reason": body.reason, "argument_digest": body.argument_digest,
+                    "expires_at": body.expires_at,
+                }), now).await?;
+                append_run_event_tx(transaction, &run_id, &owner_id, "run.state_changed", serde_json::json!({"from":"running","to":"awaiting_approval"}), now).await?;
+                Ok(body)
+            })
+        }).await
+    }
+
+    /// Apply an owner-scoped operator decision and resume the parked run.
+    pub async fn decide_tool_approval_for_owner(
+        &self, approval_id: &str, owner_id: &str, allow: bool,
+        actor: &str, note: Option<&str>, scope: Option<&str>,
+    ) -> SurrealResult<ApprovalRecord> {
+        let actor = actor.trim();
+        if actor.is_empty() || actor.len() > 128 || note.is_some_and(|s| s.len() > 1024)
+            || scope.is_some_and(|s| s != "session") {
+            return Err(SurrealError::Record("approval actor, note, or scope is invalid".into()));
+        }
+        let approval_id = approval_id.to_string(); let owner_id = owner_id.to_string();
+        let actor = actor.to_string(); let note = note.map(str::to_string); let scope = scope.map(str::to_string);
+        let rid = Self::id("approval", &approval_id);
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner;")
+                    .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot read approval for decision: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read approval for decision: {error}")))?;
+                let rows: Vec<ApprovalRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval: {error}")))?;
+                let Some(mut approval) = rows.into_iter().next() else { return Err(SurrealError::Record("approval does not exist for owner".into())); };
+                if approval.state != "pending" { return Err(SurrealError::Record("approval has already been decided or is no longer usable".into())); }
+                let run_id = approval.run_id.clone().ok_or_else(|| SurrealError::Record("approval has no run".into()))?;
+                let mut run_response = transaction.query("SELECT state, cancel_requested, thread_id FROM $id WHERE owner_id = $owner;")
+                    .bind(("id", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot verify approval run: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify approval run: {error}")))?;
+                let runs: Vec<ApprovalRunContext> = run_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval run: {error}")))?;
+                let Some(run) = runs.into_iter().next() else { return Err(SurrealError::Record("approval run does not exist for owner".into())); };
+                let expiry = approval.expires_at.unwrap_or_else(Datetime::now);
+                let mut expiry_response = transaction.query("RETURN $expires <= time::now();")
+                    .bind(("expires", value(expiry))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot check approval expiry: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot check approval expiry: {error}")))?;
+                let expired: Vec<bool> = expiry_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval expiry: {error}")))?;
+                let expired = expired.first().copied().unwrap_or(true);
+                if run.state != "awaiting_approval" || run.cancel_requested || expired {
+                    transaction.query("UPDATE $id SET state = 'expired', arguments = NONE WHERE owner_id = $owner AND state = 'pending';")
+                        .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                        .await.map_err(|error| SurrealError::Query(format!("cannot expire stale approval: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot expire stale approval: {error}")))?;
+                    if run.state == "awaiting_approval" {
+                        let target = if run.cancel_requested { "cancelled" } else { "failed" };
+                        transaction.query("UPDATE $run SET state = $target, ended_at = time::now(), updated_at = time::now(), error = $error, checkpoint = NONE WHERE owner_id = $owner AND state = 'awaiting_approval';")
+                            .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                            .bind(("target", value(target))).bind(("error", value(if run.cancel_requested {"run cancelled while awaiting approval"} else {"approval request expired"})))
+                            .await.map_err(|error| SurrealError::Query(format!("cannot finish stale approval run: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot finish stale approval run: {error}")))?;
+                        append_run_event_tx(transaction, &run_id, &owner_id, "run.state_changed", serde_json::json!({"from":"awaiting_approval","to":target,"reason":if run.cancel_requested {"cancelled"} else {"approval_expired"}}), Datetime::now()).await?;
+                    }
+                    return Ok(None);
+                }
+                let decision = if allow { "approved" } else { "denied" };
+                let decided_at = Datetime::now();
+                let decision_sql = if allow {
+                    "UPDATE $id SET state = $decision, decided_by = $actor, decided_at = $at, note = $note, decision_scope = $scope WHERE owner_id = $owner AND state = 'pending';"
+                } else {
+                    "UPDATE $id SET state = $decision, decided_by = $actor, decided_at = $at, note = $note, decision_scope = NONE, arguments = NONE WHERE owner_id = $owner AND state = 'pending';"
+                };
+                transaction.query(decision_sql)
+                    .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                    .bind(("decision", value(decision))).bind(("actor", value(actor.clone())))
+                    .bind(("at", value(decided_at))).bind(("note", optional(note.clone())))
+                    .bind(("scope", optional(if allow { scope.clone() } else { None })))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot record approval decision: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot record approval decision: {error}")))?;
+                append_run_event_tx(transaction, &run_id, &owner_id, "approval.decided", serde_json::json!({
+                    "approval_id": approval_id, "decision": decision, "actor": actor,
+                    "note": note, "scope": if allow { scope.clone() } else { None },
+                    "argument_digest": approval.argument_digest,
+                }), decided_at).await?;
+                if approval.thread_id.is_some() {
+                    transaction.query("UPDATE $run SET state = 'ready', updated_at = time::now() WHERE owner_id = $owner AND state = 'awaiting_approval';")
+                        .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                        .await.map_err(|error| SurrealError::Query(format!("cannot ready decided run: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot ready decided run: {error}")))?;
+                    append_run_event_tx(transaction, &run_id, &owner_id, "run.state_changed", serde_json::json!({"from":"awaiting_approval","to":"ready"}), decided_at).await?;
+                }
+                approval.state = decision.into(); approval.decided_by = Some(actor);
+                approval.decided_at = Some(decided_at); approval.note = note;
+                approval.decision_scope = if allow { scope } else { None };
+                if !allow { approval.arguments = None; }
+                Ok(Some(approval))
+            })
+        }).await?.ok_or_else(|| SurrealError::Record("approval is expired or its run is no longer awaiting approval".into()))
+    }
+
+    /// Consume an approval once and return the exact authorized arguments to the caller.
+    pub async fn consume_tool_approval_for_owner_record(
+        &self, owner_id: &str, approval_id: &str,
+    ) -> SurrealResult<ApprovalRecord> {
+        let owner_id = owner_id.to_string(); let approval_id = approval_id.to_string();
+        let rid = Self::id("approval", &approval_id);
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner;")
+                    .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot read approval to consume: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read approval to consume: {error}")))?;
+                let rows: Vec<ApprovalRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval to consume: {error}")))?;
+                let Some(mut approval) = rows.into_iter().next() else { return Err(SurrealError::Record("approval does not exist for owner".into())); };
+                if !matches!(approval.state.as_str(), "approved" | "denied") || approval.consumed_at.is_some()
+                    || (approval.state == "approved" && approval.arguments.is_none()) {
+                    return Err(SurrealError::Record("approval is unresolved, expired, or has already been consumed".into()));
+                }
+                let run_id = approval.run_id.clone().ok_or_else(|| SurrealError::Record("approval has no run".into()))?;
+                let mut run_response = transaction.query("SELECT state, cancel_requested, thread_id FROM $id WHERE owner_id = $owner;")
+                    .bind(("id", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot verify run before consume: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify run before consume: {error}")))?;
+                let runs: Vec<ApprovalRunContext> = run_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode run before consume: {error}")))?;
+                let Some(run) = runs.into_iter().next() else { return Err(SurrealError::Record("approval run does not exist for owner".into())); };
+                let expiry = approval.expires_at.unwrap_or_else(Datetime::now);
+                let mut expiry_response = transaction.query("RETURN $expires <= time::now();").bind(("expires", value(expiry))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot check approval expiry: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot check approval expiry: {error}")))?;
+                let expired: Vec<bool> = expiry_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval expiry: {error}")))?;
+                if expired.first().copied().unwrap_or(true) || run.state != "ready" || run.cancel_requested {
+                    return Err(SurrealError::Record("approval expired or run is no longer ready to resume".into()));
+                }
+                transaction.query("UPDATE $id SET state = 'consumed', consumed_at = time::now(), arguments = NONE WHERE owner_id = $owner AND state IN ['approved','denied'] AND consumed_at = NONE;")
+                    .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot consume approval: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot consume approval: {error}")))?;
+                transaction.query("UPDATE $run SET state = 'running', updated_at = time::now() WHERE owner_id = $owner AND state = 'ready' AND cancel_requested = false;")
+                    .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot resume approved run: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot resume approved run: {error}")))?;
+                append_run_event_tx(transaction, &run_id, &owner_id, "run.resumed", serde_json::json!({}), Datetime::now()).await?;
+                approval.state = "consumed".into(); approval.consumed_at = Some(Datetime::now());
+                Ok(approval)
+            })
+        }).await
+    }
+
+    /// Revoke an approval when resume-time policy validation no longer matches it.
+    pub async fn revoke_tool_approval_for_owner(
+        &self, owner_id: &str, approval_id: &str, reason: &str,
+    ) -> SurrealResult<()> {
+        if reason.is_empty() || reason.len() > 1024 {
+            return Err(SurrealError::Record("approval revocation reason is invalid".into()));
+        }
+        let owner_id = owner_id.to_string(); let approval_id = approval_id.to_string();
+        let reason = reason.to_string(); let rid = Self::id("approval", &approval_id);
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND state = 'approved';")
+                    .bind(("id", value(rid.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot read approval to revoke: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read approval to revoke: {error}")))?;
+                let approvals: Vec<ApprovalRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode approval to revoke: {error}")))?;
+                let Some(approval) = approvals.into_iter().next() else { return Err(SurrealError::Record("approval is no longer revocable".into())); };
+                let run_id = approval.run_id.clone().ok_or_else(|| SurrealError::Record("approval has no run".into()))?;
+                transaction.query("UPDATE $id SET state = 'revoked', arguments = NONE WHERE owner_id = $owner AND state = 'approved';")
+                    .bind(("id", value(rid))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot revoke approval: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot revoke approval: {error}")))?;
+                let mut run_response = transaction.query("SELECT state FROM $run WHERE owner_id = $owner;")
+                    .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot inspect revoked approval run: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot inspect revoked approval run: {error}")))?;
+                let runs: Vec<RunStateOnly> = run_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode revoked approval run: {error}")))?;
+                if runs.first().is_some_and(|run| run.state == "ready") {
+                    transaction.query("UPDATE $run SET state = 'failed', ended_at = time::now(), updated_at = time::now(), error = $reason WHERE owner_id = $owner AND state = 'ready';")
+                        .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
+                        .bind(("reason", value(reason.clone())))
+                        .await.map_err(|error| SurrealError::Query(format!("cannot fail revoked approval run: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot fail revoked approval run: {error}")))?;
+                    append_run_event_tx(transaction, &run_id, &owner_id, "approval.revoked", serde_json::json!({"approval_id":approval_id,"reason":reason}), Datetime::now()).await?;
+                    append_run_event_tx(transaction, &run_id, &owner_id, "run.state_changed", serde_json::json!({"from":"ready","to":"failed"}), Datetime::now()).await?;
+                }
+                Ok(())
+            })
+        }).await
     }
 
     // ------------------------------------------------------------- audit and kv

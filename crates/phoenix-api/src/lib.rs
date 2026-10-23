@@ -6,15 +6,15 @@ pub mod routes;
 mod workforce;
 
 use axum::{
+    Json, Router,
     extract::{FromRequestParts, Path, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{
-        sse::{Event, KeepAlive},
         Html, IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
     },
     routing::get,
-    Json, Router,
 };
 use futures_util::StreamExt;
 use phoenix_agent::AgentRunner;
@@ -29,7 +29,7 @@ use phoenix_storage::{
 };
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -67,6 +67,8 @@ pub struct AppState {
     /// Optional owner-scoped write-ahead tool invocation ledger.
     pub(crate) tool_ledger_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    /// Owner-scoped approval lifecycle backend shared with the agent runtime.
+    pub(crate) approval_repository: std::sync::Arc<dyn phoenix_storage::ApprovalRepository>,
     /// Owner-scoped access checks and resource claims, shared with route handlers.
     pub(crate) ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository>,
     /// Optional backend-neutral provider usage ledger.
@@ -305,6 +307,7 @@ pub fn router_with_automations(
             task_repository: None,
             goal_contract_repository: None,
             tool_ledger_repository: None,
+            approval_repository: None,
             identity_repository: None,
             ownership_repository: None,
             usage_repository: None,
@@ -343,6 +346,8 @@ pub struct Extras {
         Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
     /// Optional owner-scoped write-ahead tool invocation ledger.
     pub tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    /// Optional backend for approval creation, decisions and one-time consumption.
+    pub approval_repository: Option<std::sync::Arc<dyn phoenix_storage::ApprovalRepository>>,
     /// Optional backend for accounts, sessions and personal access tokens.
     pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage::IdentityRepository>>,
     /// Optional backend for owner checks and account resource claims.
@@ -380,6 +385,10 @@ pub fn router_with_extras(
         Some(repository) => MemoryService::with_repository(repository),
         None => MemoryService::new(std::sync::Arc::new(store.clone())),
     };
+    let approval_repository: std::sync::Arc<dyn phoenix_storage::ApprovalRepository> = extras
+        .approval_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let memory = base_memory
         .with_retention_days(config.memory.retention_days)
         .with_decay_enabled(config.memory.decay_enabled)
@@ -617,6 +626,7 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_tool_ledger_repository(repository),
                     None => runner,
                 };
+                let runner = runner.with_approval_repository(approval_repository.clone());
                 let runner = match extras.audit_repository.clone() {
                     Some(repository) => runner.with_audit_repository(repository),
                     None => runner,
@@ -637,6 +647,7 @@ pub fn router_with_extras(
             task_repository: extras.task_repository,
             goal_contract_repository: extras.goal_contract_repository,
             tool_ledger_repository: extras.tool_ledger_repository,
+            approval_repository: approval_repository.clone(),
             ownership_repository: state_ownership_repository,
             usage_repository: extras.usage_repository,
             audit_repository: extras.audit_repository,
@@ -1181,6 +1192,7 @@ async fn session_index_facts(state: &AppState) -> phoenix_storage::search::Index
 /// a `session_id` with `around_message_id` scrolls, and no arguments browse.
 async fn search_sessions(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(params): axum::extract::Query<SessionSearchParams>,
 ) -> Json<Value> {
     let request = phoenix_storage::SearchQuery {
@@ -1193,7 +1205,10 @@ async fn search_sessions(
         include_demoted: params.include_demoted.unwrap_or(false),
     };
     let result = match state.session_search_repository.as_ref() {
-        Some(repository) => repository.search_sessions(&request).await,
+        Some(repository) => {
+            let owner = memory_owner_for_principal(&principal);
+            repository.scoped_to(&owner).search_sessions(&request).await
+        }
         None => state.store.search_sessions(&request).await,
     };
     match result {
@@ -1477,13 +1492,17 @@ async fn list_usage(
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     let records_result = match usage_repository.as_ref() {
-        Some(repository) => repository
-            .list_usage_records(run_filter.clone(), limit)
-            .await,
-        None => state
-            .store
-            .list_usage_records(run_filter.clone(), limit)
-            .await,
+        Some(repository) => {
+            repository
+                .list_usage_records(run_filter.clone(), limit)
+                .await
+        }
+        None => {
+            state
+                .store
+                .list_usage_records(run_filter.clone(), limit)
+                .await
+        }
     };
     let records = match records_result {
         Ok(records) => records,
@@ -1685,19 +1704,12 @@ fn approval_json(row: ApprovalRow) -> Value {
 }
 
 async fn list_pending_approvals(State(state): State<AppState>, principal: Principal) -> Response {
-    // A principal only sees the approvals raised against its own runs.
-    let owned = owned_ids(
-        &state,
-        &principal,
-        phoenix_storage::OwnedResource::Approvals,
-    )
-    .await;
-    match state.store.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter()
-            .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
-            .map(approval_json).collect::<Vec<_>>()}))
-        .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    let repository = state
+        .approval_repository
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match repository.list_pending_approvals(100).await {
+        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()})).into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -1713,22 +1725,24 @@ struct ApprovalDecisionInput {
 
 async fn decide_approval(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<ApprovalDecisionInput>,
 ) -> Response {
-    let id = match ApprovalId::from_str(&raw_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
-    };
+    if ApprovalId::from_str(&raw_id).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid approval id");
+    }
     let scope = match input.scope.as_deref() {
         None | Some("once") => None,
         Some("session") => Some("session"),
         Some(_) => return api_error(StatusCode::BAD_REQUEST, "scope must be `once` or `session`"),
     };
-    match state
-        .store
+    let repository = state
+        .approval_repository
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match repository
         .decide_tool_approval(
-            id,
+            &raw_id,
             input.allow,
             "local-operator",
             input.note.as_deref(),
@@ -3601,12 +3615,12 @@ pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Respon
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use axum::body::{to_bytes, Body};
+    use axum::body::{Body, to_bytes};
     use http::Request;
     use phoenix_core::{FinishReason, ProviderKind};
     use phoenix_models::{
-        build_router, ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream,
-        ModelRegistry, UpstreamModel,
+        ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
+        UpstreamModel, build_router,
     };
     use std::path::PathBuf;
     use tempfile::tempdir;
@@ -3984,10 +3998,12 @@ mod tests {
         assert_eq!(body["workflow"]["roots"].as_array().unwrap().len(), 2);
         assert_eq!(body["workflow"]["terminals"], json!(["draft"]));
         assert_eq!(body["workflow"]["paths"].as_array().unwrap().len(), 2);
-        assert!(body["workflow"]["dot"]
-            .as_str()
-            .unwrap()
-            .contains("fact_check"));
+        assert!(
+            body["workflow"]["dot"]
+                .as_str()
+                .unwrap()
+                .contains("fact_check")
+        );
         assert_eq!(store.list_tasks_by_goal(goal_id).await.unwrap().len(), 3);
 
         let persisted_analysis = app
@@ -4235,13 +4251,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(response
-            .headers()
-            .get("content-type")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .starts_with("text/event-stream"));
+        assert!(
+            response
+                .headers()
+                .get("content-type")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("text/event-stream")
+        );
         assert_eq!(response.headers().get("cache-control").unwrap(), "no-cache");
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
@@ -4408,11 +4426,13 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let active: Value = serde_json::from_slice(&body).unwrap();
-        assert!(active["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|run| run["id"] == run_id.to_string()));
+        assert!(
+            active["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|run| run["id"] == run_id.to_string())
+        );
 
         let response = app
             .clone()
@@ -4467,10 +4487,12 @@ mod tests {
             .create_run_with_parent(child_id, thread_id, "child", Some(parent_id))
             .await
             .unwrap();
-        assert!(store
-            .append_agent_progress(child_id, "Reviewing the source tree")
-            .await
-            .unwrap());
+        assert!(
+            store
+                .append_agent_progress(child_id, "Reviewing the source tree")
+                .await
+                .unwrap()
+        );
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -5317,10 +5339,12 @@ mod tests {
                 .len(),
             1
         );
-        assert!(analysis["workflow"]["dot"]
-            .as_str()
-            .unwrap()
-            .contains("contains:continue"));
+        assert!(
+            analysis["workflow"]["dot"]
+                .as_str()
+                .unwrap()
+                .contains("contains:continue")
+        );
 
         // The swarm graph is scoped to the swarm's own task assignment.
         let bot = store
@@ -5385,11 +5409,13 @@ mod tests {
         assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
         assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
         assert_eq!(graph["workflow"]["node_count"], 3);
-        assert!(graph["edges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|edge| edge["condition"] == "contains:continue"));
+        assert!(
+            graph["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|edge| edge["condition"] == "contains:continue")
+        );
 
         // Routing decisions are reviewable without exposing the task text.
         let thread_id = ThreadId::new();

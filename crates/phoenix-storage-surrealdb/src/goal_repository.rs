@@ -2,43 +2,11 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{GoalLoop, GoalLoopTurn, GoalRepository, GoalState, Judgement, Verdict};
-use serde::{Deserialize, Serialize};
+use phoenix_storage::{GoalLoop, GoalLoopTurn, GoalRepository, GoalState, Judgement};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::{SurrealCoreStore, SurrealResult};
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct GoalLoopRecord {
-    id: RecordId,
-    record_id: String,
-    owner_id: String,
-    thread_id: RecordId,
-    objective: String,
-    acceptance: String,
-    state: String,
-    max_turns: i64,
-    turns_used: i64,
-    last_verdict: Option<String>,
-    last_reason: Option<String>,
-    created_at: Datetime,
-    updated_at: Datetime,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct GoalLoopTurnRecord {
-    id: RecordId,
-    record_id: String,
-    owner_id: String,
-    goal_loop_id: RecordId,
-    turn: i64,
-    run_id: Option<RecordId>,
-    verdict: String,
-    reason: Option<String>,
-    raw_verdict: Option<String>,
-    created_at: Datetime,
-}
+use crate::SurrealCoreStore;
+use crate::core::{GoalLoopRecord, GoalLoopTurnRecord};
 
 fn storage(error: impl std::fmt::Display) -> PhoenixError {
     PhoenixError::Storage(error.to_string())

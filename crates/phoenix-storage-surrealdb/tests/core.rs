@@ -469,6 +469,64 @@ async fn core() -> SurrealCoreStore {
     SurrealCoreStore::new(engine)
 }
 
+fn running_run(record_id: &str, owner_id: &str, thread_id: &str) -> RunRecord {
+    RunRecord {
+        id: surrealdb::types::RecordId::new("run", record_id),
+        record_id: record_id.to_string(), owner_id: owner_id.to_string(),
+        thread_id: Some(surrealdb::types::RecordId::new("thread", thread_id)),
+        goal_id: None, parent_run_id: None, agent_id: None, state: "running".into(),
+        input: None, output: None, error: None, failure_class: None, model: None,
+        created_at: surrealdb::types::Datetime::now(), updated_at: None,
+        started_at: surrealdb::types::Datetime::now(), ended_at: None, finished_at: None,
+        steps: 0, tokens_in: 0, tokens_out: 0, cost_micros: 0,
+        cancel_requested: false, checkpoint: None,
+    }
+}
+
+#[tokio::test]
+async fn tool_approval_parks_decides_and_consumes_atomically() {
+    let store = core().await;
+    store.create_thread(&thread("approval-thread", "owner-a")).await.unwrap();
+    store.start_run(&running_run("approval-run", "owner-a", "approval-thread")).await.unwrap();
+    let approval = ApprovalRecord {
+        id: surrealdb::types::RecordId::new("approval", "approval-lifecycle"),
+        record_id: "approval-lifecycle".into(), owner_id: "owner-a".into(),
+        run_id: Some(surrealdb::types::RecordId::new("run", "approval-run")),
+        thread_id: Some(surrealdb::types::RecordId::new("thread", "approval-thread")),
+        call_id: "call-1".into(), tool_name: "fs_write".into(),
+        arguments: Some(r#"{"path":"safe.txt"}"#.into()),
+        args_redacted: Some(r#"{"path":"***"}"#.into()),
+        argument_digest: Some("sha256:exact-call".into()), risk: Some("high".into()),
+        state: "pending".into(), decided_by: None, decided_at: None,
+        expires_at: Some(surrealdb::types::Datetime::from(chrono::Utc::now() + chrono::Duration::minutes(5))),
+        consumed_at: None, decision_scope: None, note: None,
+        reason: Some("writes a file".into()), created_at: surrealdb::types::Datetime::now(),
+    };
+    let created = store.create_tool_approval_for_owner_with_checkpoint(&approval, r#"{"step":3}"#)
+        .await.expect("create approval and park run atomically");
+    assert_eq!(created.argument_digest.as_deref(), Some("sha256:exact-call"));
+    assert!(store.get_approval_for_owner("owner-b", "approval-lifecycle").await.unwrap().is_none());
+    assert_eq!(store.get_run_for_owner("approval-run", "owner-a").await.unwrap().unwrap().state, "awaiting_approval");
+    let decided = store.decide_tool_approval_for_owner("approval-lifecycle", "owner-a", true, "operator", Some("reviewed"), Some("session"))
+        .await.expect("decide pending approval");
+    assert_eq!(decided.state, "approved");
+    assert_eq!(decided.note.as_deref(), Some("reviewed"));
+    assert_eq!(decided.decision_scope.as_deref(), Some("session"));
+    assert_eq!(store.get_run_for_owner("approval-run", "owner-a").await.unwrap().unwrap().state, "ready");
+    let consumed = store.consume_tool_approval_for_owner_record("owner-a", "approval-lifecycle")
+        .await.expect("consume approved invocation");
+    assert_eq!(consumed.arguments.as_deref(), Some(r#"{"path":"safe.txt"}"#));
+    assert_eq!(consumed.argument_digest.as_deref(), Some("sha256:exact-call"));
+    assert_eq!(consumed.decision_scope.as_deref(), Some("session"));
+    assert_eq!(store.get_run_for_owner("approval-run", "owner-a").await.unwrap().unwrap().state, "running");
+    assert!(store.consume_tool_approval_for_owner_record("owner-a", "approval-lifecycle").await.is_err());
+    let events = store.list_run_events("approval-run", 0, 20).await.unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
+    assert!(kinds.contains(&"approval.requested"));
+    assert!(kinds.contains(&"approval.decided"));
+    assert!(kinds.contains(&"run.resumed"));
+}
+
 #[tokio::test]
 async fn a_thread_and_its_messages_round_trip() {
     let store = core().await;

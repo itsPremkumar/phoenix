@@ -510,6 +510,30 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;
+    UPDATE thread SET history_seq = 0 WHERE history_seq IS NONE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_state SCHEMAFULL CHANGEFEED 7d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_state TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS key ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS value ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread_state TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_state_owner_key ON TABLE thread_state FIELDS owner_id, thread_id, key UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_history SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_history TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE thread_history TYPE int;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS previous_message_id ON TABLE thread_history TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_history TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_history_owner_seq ON TABLE thread_history FIELDS owner_id, thread_id, seq UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS automation SCHEMAFULL
@@ -1103,9 +1127,9 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE routing_decision TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE routing_decision TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE routing_decision TYPE option<record<run>>
-        REFERENCE ON DELETE SET NULL;
+        REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE routing_decision TYPE option<record<run>>
-        REFERENCE ON DELETE SET NULL;
+        REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS task_digest ON TABLE routing_decision TYPE string;
     DEFINE FIELD IF NOT EXISTS required_capabilities ON TABLE routing_decision TYPE string DEFAULT '[]';
     DEFINE FIELD IF NOT EXISTS candidates_json ON TABLE routing_decision TYPE string DEFAULT '[]';
@@ -1151,7 +1175,7 @@ pub const CORE_SCHEMA: &[&str] = &[
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS turn ON TABLE goal_loop_turn TYPE int;
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE goal_loop_turn TYPE option<record<run>>
-        REFERENCE ON DELETE SET NULL;
+        REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS verdict ON TABLE goal_loop_turn TYPE string;
     DEFINE FIELD IF NOT EXISTS reason ON TABLE goal_loop_turn TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS raw_verdict ON TABLE goal_loop_turn TYPE option<string>;
