@@ -355,6 +355,7 @@ pub fn router_with_extras(
     .merge(routes::invariants::router())
         .merge(routes::effects::router())
     .merge(routes::experts::router())
+    .merge(routes::experience::router())
     .merge(routes::groups_nested::router())
     .merge(routes::apex::router())
     .merge(routes::assistants::router())
@@ -394,6 +395,7 @@ pub fn router_with_extras(
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
     .merge(routes::evolution_adaptive::router())
+    .merge(routes::world::router())
         .merge(routes::harness::router())
         .merge(routes::letta::router())
         .merge(workforce::router())
@@ -2742,6 +2744,228 @@ mod tests {
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let _app = router(store, config, models, tools);
+    }
+
+    #[tokio::test]
+    async fn an_experience_gate_is_visible_from_the_surface() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        // A new experience starts with no successes, so the gate says no.
+        let new_experience = serde_json::json!({
+            "scope": "scope-a",
+            "situation": "a table read",
+            "action": "page in",
+            "outcome": "rows came back",
+            "min_evidence": 2
+        });
+        let created = app
+            .clone()
+            .oneshot(
+                Request::post("/api/experience")
+                    .header("content-type", "application/json")
+                    .body(Body::from(new_experience.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let body = to_bytes(created.into_body(), usize::MAX).await.unwrap();
+        let id = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let listed = app
+            .clone()
+            .oneshot(Request::get("/api/experience").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
+        let body = to_bytes(listed.into_body(), usize::MAX).await.unwrap();
+        let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        assert_eq!(value["data"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            value["data"][0]["applicable"], false,
+            "no successes, no gate"
+        );
+
+        // Two good runs meet the gate that asks for two.
+        for _ in 0..2 {
+            let outcome = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/experience/{id}/outcome"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(serde_json::json!({"success": true}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(outcome.status(), StatusCode::OK);
+        }
+        let listed = app
+            .clone()
+            .oneshot(Request::get("/api/experience").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = to_bytes(listed.into_body(), usize::MAX).await.unwrap();
+        let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        assert_eq!(value["data"][0]["applicable"], true);
+
+        // An unknown experience is refused, not quietly absorbed.
+        let unknown = app
+            .clone()
+            .oneshot(
+                Request::post("/api/experience/no-such-experience/outcome")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({"success": true}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_weak_experience_is_retired_by_the_surface_but_keeps_its_history() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let weak = serde_json::json!({
+            "scope": "scope-r",
+            "situation": "a deploy",
+            "action": "push to prod on a Friday",
+            "outcome": "the weekend was lost",
+            "min_evidence": 5
+        });
+        let created = app
+            .clone()
+            .oneshot(
+                Request::post("/api/experience")
+                    .header("content-type", "application/json")
+                    .body(Body::from(weak.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let body = to_bytes(created.into_body(), usize::MAX).await.unwrap();
+        let id = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        for success in [true, false, false] {
+            let outcome = app
+                .clone()
+                .oneshot(
+                    Request::post(format!("/api/experience/{id}/outcome"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(serde_json::json!({"success": success}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(outcome.status(), StatusCode::OK);
+        }
+
+        let retired = app
+            .clone()
+            .oneshot(
+                Request::post("/api/experience/retire")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({"scope": "scope-r"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(retired.status(), StatusCode::OK);
+        let body = to_bytes(retired.into_body(), usize::MAX).await.unwrap();
+        let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        assert_eq!(value["retired"], 1);
+
+        let listed = app
+            .clone()
+            .oneshot(Request::get("/api/experience").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = to_bytes(listed.into_body(), usize::MAX).await.unwrap();
+        let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        assert_eq!(value["data"].as_array().unwrap().len(), 1, "history stays");
+        assert_eq!(value["data"][0]["enabled"], false);
+        assert_eq!(value["data"][0]["applicable"], false);
+    }
+
+    #[tokio::test]
+    async fn the_world_surface_reports_what_the_system_believes() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        // Two beliefs, one sure and one not, in two scopes: the world read is not
+        // one scope's slice.
+        store
+            .insert_belief(&phoenix_storage::epistemic::BeliefRow {
+                id: "world-belief-1".into(),
+                scope: "scope-a".into(),
+                agent_id: None,
+                proposition: "the deploy target is staging".into(),
+                subject: Some("the outside world".into()),
+                confidence: 0.9,
+                status: "held".into(),
+                evidence: Vec::new(),
+                contra_evidence: Vec::new(),
+                reason: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+                revised_at: None,
+            })
+            .await
+            .unwrap();
+        store
+            .insert_belief(&phoenix_storage::epistemic::BeliefRow {
+                id: "world-belief-2".into(),
+                scope: "scope-b".into(),
+                agent_id: None,
+                proposition: "the night build is green".into(),
+                subject: Some("the outside world".into()),
+                confidence: 0.2,
+                status: "held".into(),
+                evidence: Vec::new(),
+                contra_evidence: Vec::new(),
+                reason: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+                revised_at: None,
+            })
+            .await
+            .unwrap();
+
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let world = app
+            .clone()
+            .oneshot(Request::get("/api/world").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(world.status(), StatusCode::OK);
+        let body = to_bytes(world.into_body(), usize::MAX).await.unwrap();
+        let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
+        assert_eq!(value["counts"]["held"], 2);
+        assert_eq!(value["counts"]["contested"], 0);
+        let held = value["beliefs"]["held"].as_array().unwrap();
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[0]["confidence"], 0.9, "the surest belief leads");
     }
 
     #[tokio::test]
