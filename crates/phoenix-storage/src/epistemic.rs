@@ -416,6 +416,67 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// The experiences of every scope, ready advice first.
+    ///
+    /// The experience surface shows the whole library, not one scope's slice of it:
+    /// an experience that may be applied stands in front of one still waiting for
+    /// its evidence, and among themselves by recency.
+    pub async fn list_all_experiences(&self, limit: usize) -> Result<Vec<ExperienceRow>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT id, scope, situation, action, outcome, evidence, success_count,
+                                failure_count, min_evidence, enabled, created_at, updated_at, last_used_at
+                         FROM memory_experiences
+                         ORDER BY enabled DESC, updated_at DESC
+                         LIMIT ?1",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(
+                        params![limit.clamp(1, 500) as i64],
+                        experience_from_sql,
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The beliefs of every scope, the surest first.
+    ///
+    /// The world surface is the sum of what the system believes, across scopes,
+    /// with a contested belief kept in front of no one: the confidence order puts
+    /// the best-evidenced picture of the world at the top.
+    pub async fn list_all_beliefs(&self, limit: usize) -> Result<Vec<BeliefRow>> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT id, scope, agent_id, proposition, subject, confidence, status,
+                                evidence, contra_evidence, reason, created_at, updated_at, revised_at
+                         FROM memory_beliefs
+                         ORDER BY confidence DESC, updated_at DESC
+                         LIMIT ?1",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![limit.clamp(1, 500) as i64], belief_from_sql)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     // ---- failure classification ----------------------------------------------
 
     /// Classify a failed run.
@@ -512,4 +573,147 @@ fn experience_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExperienceRo
         updated_at: row.get(11)?,
         last_used_at: row.get(12)?,
     })
+}
+
+/// Whether an experience may be applied: the operator's toggle stands, and the
+/// evidence gate asks for the successes up front.
+pub fn experience_is_applicable(experience: &ExperienceRow) -> bool {
+    experience.enabled && experience.success_count >= experience.min_evidence.max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn store() -> Store {
+        let dir = tempfile::tempdir().unwrap();
+        Store::new(&dir.path().join("epistemic.db")).unwrap()
+    }
+
+    fn experience_row(id: &str, scope: &str, min_evidence: i64) -> ExperienceRow {
+        ExperienceRow {
+            id: id.to_string(),
+            scope: scope.to_string(),
+            situation: format!("a {scope} task that reads a table"),
+            action: "select a bounded page".to_string(),
+            outcome: "the page came back".to_string(),
+            evidence: Vec::new(),
+            success_count: 0,
+            failure_count: 0,
+            min_evidence,
+            enabled: true,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            last_used_at: None,
+        }
+    }
+
+    fn belief_row(id: &str, scope: &str, proposition: &str, confidence: f64, status: &str) -> BeliefRow {
+        BeliefRow {
+            id: id.to_string(),
+            scope: scope.to_string(),
+            agent_id: None,
+            proposition: proposition.to_string(),
+            subject: Some("the outside world".to_string()),
+            confidence,
+            status: status.to_string(),
+            evidence: Vec::new(),
+            contra_evidence: Vec::new(),
+            reason: None,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            revised_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_experience_gates_on_its_evidence_and_retires_on_its_failures() {
+        let store = store().await;
+        store
+            .insert_experience(&experience_row("exp-1", "scope-a", 3))
+            .await
+            .unwrap();
+        let listed = store.list_all_experiences(50).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        // No successes yet: the gate is not met, however eager the row looks.
+        assert!(!experience_is_applicable(&listed[0]));
+
+        // Two good runs: still short of the three the gate asks for.
+        assert!(store
+            .record_experience_outcome("exp-1", true, Some("run-1"))
+            .await
+            .unwrap());
+        assert!(store
+            .record_experience_outcome("exp-1", true, Some("run-2"))
+            .await
+            .unwrap());
+        let listed = store.list_all_experiences(50).await.unwrap();
+        assert!(!experience_is_applicable(&listed[0]));
+
+        // A third good run meets the gate.
+        assert!(store
+            .record_experience_outcome("exp-1", true, Some("run-3"))
+            .await
+            .unwrap());
+        let listed = store.list_all_experiences(50).await.unwrap();
+        assert!(experience_is_applicable(&listed[0]));
+        assert!(listed[0].last_used_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_weak_experience_is_retired_but_keeps_its_history() {
+        let store = store().await;
+        // The experience began to be applied before the gate could vouch for it,
+        // and then it stopped working.
+        store
+            .insert_experience(&experience_row("exp-2", "scope-r", 2))
+            .await
+            .unwrap();
+        assert!(store
+            .record_experience_outcome("exp-2", true, None)
+            .await
+            .unwrap());
+        assert!(store
+            .record_experience_outcome("exp-2", false, None)
+            .await
+            .unwrap());
+        assert!(store
+            .record_experience_outcome("exp-2", false, None)
+            .await
+            .unwrap());
+
+        // One success under a gate that asks for two, and two failures above it:
+        // it stops being advice.
+        let retired = store.retire_weak_experiences("scope-r").await.unwrap();
+        assert_eq!(retired, 1);
+        let listed = store.list_all_experiences(50).await.unwrap();
+        assert_eq!(listed.len(), 1, "a retired experience keeps its history");
+        assert!(!listed[0].enabled);
+        assert!(!experience_is_applicable(&listed[0]));
+    }
+
+    #[tokio::test]
+    async fn the_world_reads_across_the_scopes_ordering_by_confidence() {
+        let store = store().await;
+        store
+            .insert_experience(&experience_row("exp-9", "scope-b", 2))
+            .await
+            .unwrap();
+        assert!(store.insert_belief(&belief_row("bel-1", "scope-a", "the deploy target is staging", 0.9, "held")).await.unwrap());
+        assert!(store.insert_belief(&belief_row("bel-2", "scope-b", "the test ledger is honest", 0.2, "held")).await.unwrap());
+        assert!(store.insert_belief(&belief_row("bel-3", "scope-a", "the night build is green", 0.5, "contested")).await.unwrap());
+
+        let beliefs = store.list_all_beliefs(50).await.unwrap();
+        assert_eq!(beliefs.len(), 3, "the world is not one scope");
+        assert_eq!(beliefs[0].proposition, "the deploy target is staging");
+        assert_eq!(beliefs[0].confidence, 0.9);
+        assert_eq!(beliefs[1].status, "contested");
+
+        // An experience asked for by its scope stays a scope question; the
+        // world read is the one that crosses the scopes.
+        let scoped = store.list_experiences("scope-b", 50).await.unwrap();
+        assert_eq!(scoped.len(), 1);
+        let scoped = store.list_experiences("scope-a", 50).await.unwrap();
+        assert_eq!(scoped.len(), 0);
+    }
 }
