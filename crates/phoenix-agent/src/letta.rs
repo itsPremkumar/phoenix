@@ -428,7 +428,8 @@ mod tests {
 
     #[test]
     fn prose_around_the_json_is_tolerated() {
-        let text = "Here is my review:\n{\"proposals\":[{\"label\":\"human\",\"value\":\"x\"}]}\nDone.";
+        let text =
+            "Here is my review:\n{\"proposals\":[{\"label\":\"human\",\"value\":\"x\"}]}\nDone.";
         let proposals = parse_dream_proposals(text);
         assert_eq!(proposals.len(), 1);
     }

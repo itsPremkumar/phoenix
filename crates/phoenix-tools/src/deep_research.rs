@@ -11,8 +11,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phoenix_research::{
     CitationStatus, Completer, CompletionRequest, CompletionResponse, ResearchEngine,
-    ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source,
-    SourceContent,
+    ResearchError, ResearchLimits, ResearchPass, ResearchRequest, Searcher, Source, SourceContent,
 };
 use serde_json::{json, Value};
 
@@ -141,7 +140,9 @@ impl phoenix_research::Reader for LiveReader {
             .await
             .map_err(|error| ResearchError::Search(error.to_string()))?;
         if page.text.trim().is_empty() {
-            return Err(ResearchError::Search("the page had no readable text".into()));
+            return Err(ResearchError::Search(
+                "the page had no readable text".into(),
+            ));
         }
         Ok(SourceContent {
             title: page.title,

@@ -6,9 +6,7 @@ use http::Request;
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_models::build_router;
-use phoenix_storage::{
-    ContextWindowMessageRow, ContextWindowRow, Store, WindowReason,
-};
+use phoenix_storage::{ContextWindowMessageRow, ContextWindowRow, Store, WindowReason};
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
 use tempfile::tempdir;

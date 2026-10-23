@@ -161,19 +161,17 @@ fn reversibility(tool: &str, risk: RiskLevel) -> (bool, Option<String>) {
             ),
         ),
         "memory_write" => (true, Some("the memory record can be deleted".into())),
-        "message_agent" | "agent_inbox" | "acknowledge_agent_message" => {
-            (true, Some("the message is an audit record and stays".into()))
-        }
+        "message_agent" | "agent_inbox" | "acknowledge_agent_message" => (
+            true,
+            Some("the message is an audit record and stays".into()),
+        ),
         "shell_exec" | "exec_command" | "write_stdin" => (
             false,
             Some("a command's effect is not known until it has run".into()),
         ),
         _ => {
             if risk >= RiskLevel::External {
-                (
-                    false,
-                    Some("the effect is outside this process".into()),
-                )
+                (false, Some("the effect is outside this process".into()))
             } else {
                 (true, None)
             }
@@ -200,8 +198,7 @@ mod tests {
 
     #[test]
     fn a_write_to_a_protected_path_is_named() {
-        let consequence =
-            analyze("fs_write", RiskLevel::Mutating, &json!({"path": ".env"}));
+        let consequence = analyze("fs_write", RiskLevel::Mutating, &json!({"path": ".env"}));
         assert_eq!(consequence.protected, vec![".env".to_string()]);
         assert!(consequence.summary.contains("protected"));
     }

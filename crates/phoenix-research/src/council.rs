@@ -139,11 +139,7 @@ impl Council {
         }
         out.push_str(&format!(
             "\n{} supporting, {} opposing, {} unsure, {} failed; consensus: {}\n",
-            self.supporting,
-            self.opposing,
-            self.unsure,
-            self.failed,
-            self.consensus
+            self.supporting, self.opposing, self.unsure, self.failed, self.consensus
         ));
         out
     }
@@ -246,10 +242,16 @@ impl CouncilEngine {
 /// Parse a perspective's answer.
 fn parse_verdict(content: &str) -> (Stance, String) {
     let Some(json) = extract_json(content) else {
-        return (Stance::Unsure, "the perspective did not answer with JSON".into());
+        return (
+            Stance::Unsure,
+            "the perspective did not answer with JSON".into(),
+        );
     };
     let Ok(parsed) = serde_json::from_str::<Value>(json) else {
-        return (Stance::Unsure, "the perspective's JSON was not valid".into());
+        return (
+            Stance::Unsure,
+            "the perspective's JSON was not valid".into(),
+        );
     };
     let stance = parsed
         .get("stance")
@@ -325,26 +327,19 @@ pub fn check_beliefs(claims: &[String], ground_truth: &[String]) -> Vec<Belief> 
             let mut evidence = None;
             for entry in ground_truth {
                 let lowered = entry.to_lowercase();
-                if entry
-                    .lines()
-                    .any(|line| {
-                        let line = line.trim().to_lowercase();
-                        line.starts_with("supports:")
-                            && line["supports:".len()..].trim() == needle
-                    })
-                {
+                if entry.lines().any(|line| {
+                    let line = line.trim().to_lowercase();
+                    line.starts_with("supports:") && line["supports:".len()..].trim() == needle
+                }) {
                     status = BeliefStatus::Supported;
                     evidence = Some(entry.to_string());
                     break;
                 }
-                if entry
-                    .lines()
-                    .any(|line| {
-                        let line = line.trim().to_lowercase();
-                        line.starts_with("contradicts:")
-                            && line["contradicts:".len()..].trim() == needle
-                    })
-                {
+                if entry.lines().any(|line| {
+                    let line = line.trim().to_lowercase();
+                    line.starts_with("contradicts:")
+                        && line["contradicts:".len()..].trim() == needle
+                }) {
                     status = BeliefStatus::Contradicted;
                     evidence = Some(entry.to_string());
                     break;

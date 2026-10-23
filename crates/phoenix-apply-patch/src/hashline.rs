@@ -210,9 +210,11 @@ fn read_anchor(anchor: &str) -> Result<Target, HashlineError> {
     }
     // A bare anchor that is all digits is a line number; anything else is a hash.
     if anchor.chars().all(|character| character.is_ascii_digit()) {
-        let number = anchor.parse::<usize>().map_err(|_| HashlineError::MalformedAnchor {
-            anchor: anchor.to_string(),
-        })?;
+        let number = anchor
+            .parse::<usize>()
+            .map_err(|_| HashlineError::MalformedAnchor {
+                anchor: anchor.to_string(),
+            })?;
         if number == 0 {
             return Err(HashlineError::MalformedAnchor {
                 anchor: anchor.to_string(),
@@ -220,7 +222,10 @@ fn read_anchor(anchor: &str) -> Result<Target, HashlineError> {
         }
         return Ok(Target::Number(number));
     }
-    if !anchor.chars().all(|character| character.is_ascii_hexdigit()) {
+    if !anchor
+        .chars()
+        .all(|character| character.is_ascii_hexdigit())
+    {
         return Err(HashlineError::MalformedAnchor {
             anchor: anchor.to_string(),
         });
@@ -319,7 +324,10 @@ mod tests {
     #[test]
     fn an_edit_by_hash_lands_on_that_line() {
         let lines = hash_lines(FILE);
-        let edit = LineEdit::new(format!("hash:{}", lines[1].hash), "    println!(\"goodbye\");");
+        let edit = LineEdit::new(
+            format!("hash:{}", lines[1].hash),
+            "    println!(\"goodbye\");",
+        );
         let result = apply_line_edits(FILE, &[edit]).unwrap();
         assert_eq!(
             result.content,
@@ -331,8 +339,8 @@ mod tests {
 
     #[test]
     fn an_edit_by_line_number_lands_on_that_line() {
-        let result = apply_line_edits(FILE, &[LineEdit::new("line:1", "fn main() -> i32 {")])
-            .unwrap();
+        let result =
+            apply_line_edits(FILE, &[LineEdit::new("line:1", "fn main() -> i32 {")]).unwrap();
         assert!(result.content.starts_with("fn main() -> i32 {"));
     }
 

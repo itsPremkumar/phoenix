@@ -1,8 +1,8 @@
 //! The Phoenix schema, expressed in SurrealQL.
 //!
-//! SurrealDB is Phoenix's primary database. This module is the single definition of
-//! what Phoenix's data looks like there, and it is the *only* place a table or an index
-//! is declared. Everything else in this crate reads these names.
+//! This module is the single definition of what Phoenix's SurrealDB data looks like,
+//! and it is the *only* place a table or an index is declared. Everything else in this
+//! crate reads these names.
 //!
 //! # How the schema is organised
 //!
@@ -30,6 +30,14 @@
 //!
 //! Every statement is written so that applying the schema to an existing database is a
 //! no-op. `apply_schema` is called on every open, so it must never destroy data.
+//!
+//! The cost of that guarantee is that `IF NOT EXISTS` also means a *changed* definition
+//! never reaches a datastore that already has the old one. Editing an event, a field or
+//! an index here changes new datastores only. A change to an existing definition needs
+//! an explicit `DEFINE … OVERWRITE` (or a `REMOVE` followed by a `DEFINE`) applied once
+//! by a migration, and the migration must be recorded so that it does not run twice.
+//! Until that migration mechanism exists, treat this file as append-only: add
+//! definitions freely, and change an existing one only alongside a migration.
 //!
 //! # Record ids
 //!
@@ -61,6 +69,8 @@ pub const MEMORY_TRACE_TABLE: &str = "memory_recall_trace";
 pub const MEMORY_PROPOSAL_TABLE: &str = "memory_proposal";
 /// The table carrying a detected contradiction.
 pub const MEMORY_CONFLICT_TABLE: &str = "memory_conflict";
+/// The table carrying a pending consolidation plan and its review state.
+pub const MEMORY_CONSOLIDATION_TABLE: &str = "memory_consolidation";
 /// The table holding engine and schema metadata.
 pub const META_TABLE: &str = "phoenix_meta";
 
@@ -122,11 +132,14 @@ pub const SCHEMA: &[&str] = &[
         ASSERT $value >= 0 AND $value <= 1;
     DEFINE FIELD IF NOT EXISTS affect ON TABLE memory_item TYPE object
         DEFAULT { valence: 0, arousal: 0, label: 'neutral' };
+    DEFINE FIELD IF NOT EXISTS affect.valence ON TABLE memory_item TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS affect.arousal ON TABLE memory_item TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS affect.label ON TABLE memory_item TYPE string DEFAULT 'neutral';
     DEFINE FIELD IF NOT EXISTS state ON TABLE memory_item TYPE string DEFAULT 'active'
         ASSERT $value IN [
             'active','dormant','superseded','refuted','expired','archived','candidate'
         ];
-    DEFINE FIELD IF NOT EXISTS provenance ON TABLE memory_item TYPE array<object> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS provenance ON TABLE memory_item TYPE array<object> FLEXIBLE DEFAULT [];
     DEFINE FIELD IF NOT EXISTS valid_from ON TABLE memory_item TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS valid_to ON TABLE memory_item TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS observed_at ON TABLE memory_item TYPE option<datetime>;
@@ -140,9 +153,83 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS expires_at ON TABLE memory_item TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS content_hash ON TABLE memory_item TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS superseded_by ON TABLE memory_item TYPE option<string>;
-    DEFINE FIELD IF NOT EXISTS metadata ON TABLE memory_item TYPE option<object>;
+    DEFINE FIELD IF NOT EXISTS metadata ON TABLE memory_item TYPE option<object> FLEXIBLE;
     DEFINE FIELD IF NOT EXISTS search_text ON TABLE memory_item TYPE string
-        VALUE string::concat($value, ' ', $parent.summary);
+        VALUE string::concat(content, ' ', summary, ' ', array::join(tags, ' '));
+    "#,
+    // Cognitive memory tiers are canonical Phoenix records with tier-specific
+    // fields. Keep their source tables and identities intact during migration.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_episodic SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_episodic TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_episodic TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_episodic TYPE string DEFAULT 'workspace';
+    DEFINE FIELD IF NOT EXISTS trace ON TABLE memory_episodic TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS content ON TABLE memory_episodic TYPE string;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE memory_episodic TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS strength ON TABLE memory_episodic TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS sources ON TABLE memory_episodic TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_episodic TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE memory_episodic TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_episodic_scope ON TABLE memory_episodic FIELDS owner_id, scope, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_semantic SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_semantic TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_semantic TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_semantic TYPE string DEFAULT 'workspace';
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE memory_semantic TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE memory_semantic TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS object ON TABLE memory_semantic TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE memory_semantic TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE memory_semantic TYPE string DEFAULT 'asserted';
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE memory_semantic TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS sources ON TABLE memory_semantic TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_semantic TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_semantic TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_semantic_scope ON TABLE memory_semantic FIELDS owner_id, scope, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_procedural SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_procedural TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_procedural TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_procedural TYPE string DEFAULT 'workspace';
+    DEFINE FIELD IF NOT EXISTS skill_id ON TABLE memory_procedural TYPE string;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE memory_procedural TYPE string;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE memory_procedural TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS success_count ON TABLE memory_procedural TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS failure_count ON TABLE memory_procedural TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_procedural TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_procedural TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_procedural_skill ON TABLE memory_procedural FIELDS owner_id, scope, skill_id UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_working SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_working TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_working TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_working TYPE string DEFAULT 'workspace';
+    DEFINE FIELD IF NOT EXISTS task_id ON TABLE memory_working TYPE string;
+    DEFINE FIELD IF NOT EXISTS key ON TABLE memory_working TYPE string;
+    DEFINE FIELD IF NOT EXISTS value ON TABLE memory_working TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_working TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE memory_working TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_working_key ON TABLE memory_working FIELDS owner_id, scope, task_id, key UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_prospective SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_prospective TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_prospective TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_prospective TYPE string DEFAULT 'workspace';
+    DEFINE FIELD IF NOT EXISTS intent ON TABLE memory_prospective TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE memory_prospective TYPE string DEFAULT 'pending';
+    DEFINE FIELD IF NOT EXISTS trigger ON TABLE memory_prospective TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE memory_prospective TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS source_id ON TABLE memory_prospective TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_prospective TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS completed_at ON TABLE memory_prospective TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_prospective_scope ON TABLE memory_prospective FIELDS owner_id, scope, state;
     "#,
     // The full-text index over the record's prose.
     r#"
@@ -182,16 +269,16 @@ pub const SCHEMA: &[&str] = &[
     "#,
     // -------------------------------------------------- the knowledge graph
     //
-    // The edge table is deliberately **not** `SCHEMAFULL`, and `in` and `out` are
-    // deliberately **not** declared. SurrealDB stores an edge as a *relation* record,
-    // and a `SCHEMAFULL` table or a `TYPE record` constraint turns that into a normal
-    // record, which then cannot be read back: the engine answers "found record, which
-    // is a relation, but expected a NORMAL". Leaving the table schemaless lets the
-    // engine own the edge's shape, and the edge's own fields are declared normally.
+    // The edge table is a native SurrealDB relation with typed endpoints. It remains
+    // schemaless so SurrealDB owns `in` and `out`, while Phoenix declares its edge
+    // properties normally.
     r#"
-    DEFINE TABLE IF NOT EXISTS memory_rel;
+    DEFINE TABLE IF NOT EXISTS memory_rel TYPE RELATION IN memory_item OUT memory_item;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_rel TYPE string DEFAULT 'related';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_rel TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_rel TYPE string;
     DEFINE FIELD IF NOT EXISTS weight ON TABLE memory_rel TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS metadata ON TABLE memory_rel TYPE string DEFAULT '{}';
     DEFINE FIELD IF NOT EXISTS valid_from ON TABLE memory_rel TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS valid_to ON TABLE memory_rel TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_rel TYPE datetime;
@@ -213,8 +300,8 @@ pub const SCHEMA: &[&str] = &[
         ASSERT $value IN ['lexical','vector','hybrid','fallback'];
     DEFINE FIELD IF NOT EXISTS tiers ON TABLE memory_recall_trace TYPE array<string> DEFAULT [];
     DEFINE FIELD IF NOT EXISTS hits ON TABLE memory_recall_trace TYPE array<string> DEFAULT [];
-    DEFINE FIELD IF NOT EXISTS candidates ON TABLE memory_recall_trace TYPE array<object> DEFAULT [];
-    DEFINE FIELD IF NOT EXISTS signals ON TABLE memory_recall_trace TYPE array<object> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS candidates ON TABLE memory_recall_trace TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS signals ON TABLE memory_recall_trace TYPE array<object> FLEXIBLE DEFAULT [];
     DEFINE FIELD IF NOT EXISTS duration_us ON TABLE memory_recall_trace TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_recall_trace TYPE datetime;
     "#,
@@ -238,6 +325,7 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS reason ON TABLE memory_proposal TYPE string;
     DEFINE FIELD IF NOT EXISTS source_ids ON TABLE memory_proposal TYPE array<string> DEFAULT [];
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_proposal TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS proposal_json ON TABLE memory_proposal TYPE option<string>;
     "#,
     // ---------------------------------------------------------- contradictions
     r#"
@@ -248,11 +336,156 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_conflict TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS left_id ON TABLE memory_conflict TYPE string;
     DEFINE FIELD IF NOT EXISTS right_id ON TABLE memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicate ON TABLE memory_conflict TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS record_a ON TABLE memory_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_b ON TABLE memory_conflict TYPE string;
     DEFINE FIELD IF NOT EXISTS subject ON TABLE memory_conflict TYPE string;
     DEFINE FIELD IF NOT EXISTS detail ON TABLE memory_conflict TYPE string;
     DEFINE FIELD IF NOT EXISTS resolved ON TABLE memory_conflict TYPE bool DEFAULT false;
     DEFINE FIELD IF NOT EXISTS kept_id ON TABLE memory_conflict TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE memory_conflict TYPE string DEFAULT 'open';
+    DEFINE FIELD IF NOT EXISTS resolution ON TABLE memory_conflict TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_conflict TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE memory_conflict TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_conflict_id ON TABLE memory_conflict FIELDS conflict_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS memory_conflict_scope_status ON TABLE memory_conflict FIELDS scope, status;
+    DEFINE INDEX IF NOT EXISTS memory_conflict_owner_scope ON TABLE memory_conflict FIELDS owner_id, scope;
+    "#,
+    // ------------------------------------------------ consolidation lifecycle
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_consolidation SCHEMAFULL
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS proposal_id ON TABLE memory_consolidation TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_consolidation TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_consolidation TYPE string;
+    DEFINE FIELD IF NOT EXISTS plan ON TABLE memory_consolidation TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE memory_consolidation TYPE string
+        ASSERT $value IN ['pending', 'applied', 'rejected'];
+    DEFINE FIELD IF NOT EXISTS note ON TABLE memory_consolidation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_consolidation TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS applied_at ON TABLE memory_consolidation TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_consolidation_proposal_id
+        ON TABLE memory_consolidation FIELDS proposal_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS memory_consolidation_scope_status
+        ON TABLE memory_consolidation FIELDS scope, status;
+    DEFINE INDEX IF NOT EXISTS memory_consolidation_owner_scope
+        ON TABLE memory_consolidation FIELDS owner_id, scope;
+    DEFINE INDEX IF NOT EXISTS memory_consolidation_created
+        ON TABLE memory_consolidation FIELDS created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_consolidation_event SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_consolidation_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_consolidation_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_consolidation_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_tier ON TABLE memory_consolidation_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_tier ON TABLE memory_consolidation_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS moved ON TABLE memory_consolidation_event TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE memory_consolidation_event TYPE object FLEXIBLE DEFAULT {};
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_consolidation_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_consolidation_event_scope
+        ON TABLE memory_consolidation_event FIELDS scope, created_at;
+    "#,
+    // ------------------------------------------------------ memory policy data
+    // These Phoenix-specific records use SurrealDB's native typed tables and indexes.
+    // Rust owns policy decisions; the database remains authoritative for storage.
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_preference SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS preference_id ON TABLE memory_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_preference TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE memory_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS key ON TABLE memory_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS value ON TABLE memory_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS category ON TABLE memory_preference TYPE string DEFAULT 'general';
+    DEFINE FIELD IF NOT EXISTS sensitivity ON TABLE memory_preference TYPE string DEFAULT 'normal';
+    DEFINE FIELD IF NOT EXISTS consent ON TABLE memory_preference TYPE string DEFAULT 'granted';
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE memory_preference TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS source_kind ON TABLE memory_preference TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS source_ref ON TABLE memory_preference TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_preference TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_preference TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE memory_preference TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_preference_key
+        ON TABLE memory_preference FIELDS owner_id, scope, subject, key UNIQUE;
+    DEFINE INDEX IF NOT EXISTS memory_preference_policy
+        ON TABLE memory_preference FIELDS owner_id, scope, sensitivity, consent;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_summary SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS summary_id ON TABLE memory_summary TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_summary TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_summary TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE memory_summary TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_summary TYPE string;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE memory_summary TYPE string;
+    DEFINE FIELD IF NOT EXISTS covers_from ON TABLE memory_summary TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS covers_to ON TABLE memory_summary TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS message_count ON TABLE memory_summary TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS source_ids ON TABLE memory_summary TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_summary TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_summary_scope
+        ON TABLE memory_summary FIELDS owner_id, scope, created_at;
+    DEFINE INDEX IF NOT EXISTS memory_summary_thread
+        ON TABLE memory_summary FIELDS owner_id, thread_id;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_belief SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS belief_id ON TABLE memory_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_belief TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS agent_id ON TABLE memory_belief TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS proposition ON TABLE memory_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE memory_belief TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE memory_belief TYPE number DEFAULT 0.5
+        ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE memory_belief TYPE string DEFAULT 'held';
+    DEFINE FIELD IF NOT EXISTS evidence ON TABLE memory_belief TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS contra_evidence ON TABLE memory_belief TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE memory_belief TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_belief TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_belief TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS revised_at ON TABLE memory_belief TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_belief_scope
+        ON TABLE memory_belief FIELDS owner_id, scope, status;
+    DEFINE INDEX IF NOT EXISTS memory_belief_subject
+        ON TABLE memory_belief FIELDS owner_id, scope, subject;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_experience SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS experience_id ON TABLE memory_experience TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_experience TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_experience TYPE string;
+    DEFINE FIELD IF NOT EXISTS situation ON TABLE memory_experience TYPE string;
+    DEFINE FIELD IF NOT EXISTS action ON TABLE memory_experience TYPE string;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE memory_experience TYPE string;
+    DEFINE FIELD IF NOT EXISTS evidence ON TABLE memory_experience TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS success_count ON TABLE memory_experience TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS failure_count ON TABLE memory_experience TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS min_evidence ON TABLE memory_experience TYPE int DEFAULT 2;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE memory_experience TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_experience TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_experience TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS last_used_at ON TABLE memory_experience TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS memory_experience_scope
+        ON TABLE memory_experience FIELDS owner_id, scope, enabled;
+    DEFINE INDEX IF NOT EXISTS memory_experience_situation
+        ON TABLE memory_experience FIELDS owner_id, scope, situation;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_lifecycle SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS policy_id ON TABLE memory_lifecycle TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_lifecycle TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE memory_lifecycle TYPE string;
+    DEFINE FIELD IF NOT EXISTS retention_days ON TABLE memory_lifecycle TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS max_items ON TABLE memory_lifecycle TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS decay ON TABLE memory_lifecycle TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_lifecycle TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_lifecycle_owner_kind
+        ON TABLE memory_lifecycle FIELDS owner_id, kind UNIQUE;
     "#,
 ];
 
@@ -279,9 +512,10 @@ pub const CORE_SCHEMA: &[&str] = &[
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE message TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE message TYPE string DEFAULT '__legacy__';
-    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE message TYPE string
-        REFERENCE ON TABLE thread ON DELETE CASCADE;
-    DEFINE FIELD IF NOT EXISTS run_id ON TABLE message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE message TYPE record<thread>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE message TYPE option<record<run>>
+        REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS role ON TABLE message TYPE string;
     DEFINE FIELD IF NOT EXISTS parts ON TABLE message TYPE string;
     DEFINE FIELD IF NOT EXISTS name ON TABLE message TYPE option<string>;
@@ -299,11 +533,30 @@ pub const CORE_SCHEMA: &[&str] = &[
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE run TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE run TYPE string DEFAULT '__legacy__';
-    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE run TYPE option<record<thread>>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE run TYPE option<record<goal>>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE run TYPE option<record<run>>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS agent_id ON TABLE run TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE run TYPE string;
+    DEFINE FIELD IF NOT EXISTS input ON TABLE run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS output ON TABLE run TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS error ON TABLE run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS failure_class ON TABLE run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE run TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE run TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS started_at ON TABLE run TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS ended_at ON TABLE run TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS finished_at ON TABLE run TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE run TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS tokens_in ON TABLE run TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS tokens_out ON TABLE run TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS cost_micros ON TABLE run TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS cancel_requested ON TABLE run TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS checkpoint ON TABLE run TYPE option<string>;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS run_event SCHEMAFULL
@@ -311,8 +564,8 @@ pub const CORE_SCHEMA: &[&str] = &[
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE run_event TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE run_event TYPE string DEFAULT '__legacy__';
-    DEFINE FIELD IF NOT EXISTS run_id ON TABLE run TYPE string
-        REFERENCE ON TABLE run ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE run_event TYPE record<run>
+        REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS seq ON TABLE run_event TYPE number;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE run_event TYPE string;
     DEFINE FIELD IF NOT EXISTS payload ON TABLE run_event TYPE option<string>;
@@ -320,6 +573,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS run_event_run ON TABLE run_event FIELDS run_id, seq;
+    DEFINE INDEX IF NOT EXISTS run_event_run_seq_unique ON TABLE run_event FIELDS run_id, seq UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS goal SCHEMAFULL
@@ -328,7 +582,12 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS title ON TABLE goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE goal TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS plan ON TABLE goal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS completed_at ON TABLE goal TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS budget ON TABLE goal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS result ON TABLE goal TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE goal TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE goal TYPE datetime;
     "#,
@@ -338,15 +597,32 @@ pub const CORE_SCHEMA: &[&str] = &[
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE task TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task TYPE string DEFAULT '__legacy__';
-    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE task TYPE option<string>
-        REFERENCE ON TABLE goal ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE task TYPE option<record<goal>>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE task TYPE option<record<task>>
+        REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS title ON TABLE task TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE task TYPE string;
     DEFINE FIELD IF NOT EXISTS role ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS priority ON TABLE task TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS acceptance ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS lease_owner ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS lease_expires ON TABLE task TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS attempt ON TABLE task TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS max_attempts ON TABLE task TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS result ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE task TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS ended_at ON TABLE task TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS tokens_in ON TABLE task TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS tokens_out ON TABLE task TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS cost_micros ON TABLE task TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS assigned_bot ON TABLE task TYPE option<record<bot>>
+        REFERENCE ON DELETE UNSET;
+    DEFINE FIELD IF NOT EXISTS cancel_requested ON TABLE task TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS owner_agent ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE task TYPE datetime;
     "#,
@@ -358,7 +634,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     // traversal and a delete of a task removes its edges with it. As with every
     // edge table, this one is schemaless and does not constrain `in` or `out`.
     r#"
-    DEFINE TABLE IF NOT EXISTS task_dep;
+    DEFINE TABLE IF NOT EXISTS task_dep TYPE RELATION IN task OUT task SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE task_dep TYPE string DEFAULT 'depends_on';
     DEFINE FIELD IF NOT EXISTS weight ON TABLE task_dep TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_dep TYPE datetime;
@@ -370,11 +646,28 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS name ON TABLE bot TYPE string;
+    DEFINE FIELD IF NOT EXISTS display_name ON TABLE bot TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS role ON TABLE bot TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE bot TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS soul ON TABLE bot TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS department ON TABLE bot TYPE string DEFAULT 'engineering';
+    DEFINE FIELD IF NOT EXISTS capabilities ON TABLE bot TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS toolsets ON TABLE bot TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS skills ON TABLE bot TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS budget ON TABLE bot TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS max_concurrency ON TABLE bot TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS paused_reason ON TABLE bot TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS paused_at ON TABLE bot TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE bot TYPE string DEFAULT 'active';
     DEFINE FIELD IF NOT EXISTS heartbeat_at ON TABLE bot TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS heartbeat_task_id ON TABLE bot TYPE option<record<task>>
+        REFERENCE ON DELETE UNSET;
+    DEFINE FIELD IF NOT EXISTS heartbeat_details ON TABLE bot TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE bot TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS metadata ON TABLE bot TYPE option<object> FLEXIBLE;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS archived_at ON TABLE bot TYPE option<datetime>;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS swarm SCHEMAFULL
@@ -382,18 +675,30 @@ pub const CORE_SCHEMA: &[&str] = &[
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE swarm TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE swarm TYPE string DEFAULT '__legacy__';
-    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE swarm TYPE option<string>
-        REFERENCE ON TABLE goal ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE swarm TYPE option<record<goal>>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE swarm TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE swarm TYPE string DEFAULT 'planning';
+    DEFINE FIELD IF NOT EXISTS strategy ON TABLE swarm TYPE string DEFAULT 'goal_dag';
     DEFINE FIELD IF NOT EXISTS max_concurrency ON TABLE swarm TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS budget ON TABLE swarm TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS plan_summary ON TABLE swarm TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS result ON TABLE swarm TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE swarm TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS terminal_reason ON TABLE swarm TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE swarm TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE swarm TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE swarm TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS ended_at ON TABLE swarm TYPE option<datetime>;
     "#,
     r#"
-    DEFINE TABLE IF NOT EXISTS swarm_member;
+    DEFINE TABLE IF NOT EXISTS swarm_member TYPE RELATION IN swarm OUT bot SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS kind ON TABLE swarm_member TYPE string DEFAULT 'member';
     DEFINE FIELD IF NOT EXISTS weight ON TABLE swarm_member TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE swarm_member TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE swarm_member TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE swarm_member TYPE string DEFAULT 'active';
+    DEFINE FIELD IF NOT EXISTS joined_at ON TABLE swarm_member TYPE datetime;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS approval SCHEMAFULL
@@ -401,13 +706,23 @@ pub const CORE_SCHEMA: &[&str] = &[
         PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE approval TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE approval TYPE string DEFAULT '__legacy__';
-    DEFINE FIELD IF NOT EXISTS run_id ON TABLE approval TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE approval TYPE option<record<run>>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE approval TYPE option<record<thread>>
+        REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS call_id ON TABLE approval TYPE string;
     DEFINE FIELD IF NOT EXISTS tool_name ON TABLE approval TYPE string;
     DEFINE FIELD IF NOT EXISTS arguments ON TABLE approval TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS args_redacted ON TABLE approval TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS argument_digest ON TABLE approval TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS risk ON TABLE approval TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS state ON TABLE approval TYPE string DEFAULT 'pending';
     DEFINE FIELD IF NOT EXISTS decided_by ON TABLE approval TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS decided_at ON TABLE approval TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE approval TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS consumed_at ON TABLE approval TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS decision_scope ON TABLE approval TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE approval TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS reason ON TABLE approval TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE approval TYPE datetime;
     "#,
@@ -450,39 +765,62 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS latency_ms ON TABLE usage_record TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE usage_record TYPE datetime;
     "#,
+    // The lossless envelope holds tables without a Phoenix-native SurrealDB
+    // repository until their domain adapters are implemented.
+    r#"
+    DEFINE TABLE IF NOT EXISTS legacy_row SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS source_table ON TABLE legacy_row TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_digest ON TABLE legacy_row TYPE string;
+    DEFINE FIELD IF NOT EXISTS duplicate_ordinal ON TABLE legacy_row TYPE int;
+    DEFINE FIELD IF NOT EXISTS column_order ON TABLE legacy_row TYPE array<string>;
+    DEFINE FIELD IF NOT EXISTS sqlite_types ON TABLE legacy_row TYPE array<string>;
+    DEFINE FIELD IF NOT EXISTS source_values ON TABLE legacy_row TYPE array<any>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS legacy_row_source ON TABLE legacy_row FIELDS source_table, source_digest;
+    "#,
 ];
 
 /// The statements that create the event triggers.
 ///
 /// SurrealDB events fire *after* the transaction commits, which is exactly the point
-/// Phoenix needs: a side effect must never be able to fail a write it observes.
+/// Phoenix needs: a side effect must never be able to fail the write it observes.
+///
+/// Both triggers below are **invariants, not logging**. A trigger that only writes a
+/// log line is a trigger that nothing depends on; a trigger that maintains a
+/// constraint the write itself would otherwise break is the reason the feature exists.
 pub const EVENT_SCHEMA: &[&str] = &[
     r#"
-    DEFINE EVENT IF NOT EXISTS memory_item_created ON TABLE memory_item
-        WHEN $event = 'CREATE'
+    DEFINE EVENT IF NOT EXISTS memory_item_supersedes ON TABLE memory_item
+        WHEN $event = 'CREATE' AND $after.key != NONE
         THEN {
-            -- A new memory record is always observable, so the trace table records
-            -- that something entered the store even if nobody reads it yet.
-            CREATE memory_recall_trace SET
-                id = rand::uuid(),
-                scope = 'system',
-                query = '',
-                strategy = 'fallback',
-                tiers = ['created'],
-                hits = [],
-                candidates = [],
-                signals = [{ signal: 'created', id: $after.id }],
-                duration_us = 0,
-                created_at = time::now()
+            -- A keyed record *is* the current value of that key, so creating one
+            -- supersedes the record it replaces. Enforcing the rule here, inside the
+            -- same commit as the write that breaks it, means no reader can ever
+            -- observe two live records with the same key.
+            UPDATE memory_item SET
+                state = 'superseded',
+                superseded_by = $after.record_id,
+                updated_at = time::now()
+            WHERE scope = $after.scope
+              AND key = $after.key
+              AND state = 'active'
+              AND record_id != $after.record_id;
         };
     "#,
     r#"
-    DEFINE EVENT IF NOT EXISTS run_event_appended ON TABLE run_event
-        WHEN $event = 'CREATE'
+    DEFINE EVENT IF NOT EXISTS run_event_closes_run ON TABLE run_event
+        WHEN $event = 'CREATE' AND $after.kind IN ['completed', 'failed', 'cancelled']
         THEN {
-            -- The run's own state follows its event journal, so the journal is the
-            -- source of truth and the run row is a projection of it.
-            UPDATE $after.run_id SET updated_at = time::now();
+            -- The journal is the source of truth and the run row is a projection of
+            -- it, so a terminal event is what closes the run. `run_id` is already a
+            -- record, so it is compared against the record id itself. `UPDATE … WHERE`
+            -- never creates a record, so a terminal event for a run that has already
+            -- been deleted is a no-op rather than a sparse, invalid record.
+            UPDATE run SET state = $after.kind, finished_at = time::now()
+            WHERE id = $after.run_id;
         };
     "#,
 ];

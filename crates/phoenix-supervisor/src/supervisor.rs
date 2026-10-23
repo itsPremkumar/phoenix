@@ -159,20 +159,15 @@ impl Supervisor {
             config.api_token.clone(),
         )
         .ok();
-        let recovery = Store::new(&config.database_path)
-            .ok()
-            .map(|store| {
-                Recovery::new(
-                    store,
-                    paths.log_dir.clone(),
-                    crate::recovery::watched_path(&config.database_path.to_string_lossy()),
-                    config.service.min_free_disk_mb * 1024 * 1024,
-                )
-                .with_log_limits(
-                    config.service.log_max_bytes,
-                    config.service.log_max_files,
-                )
-            });
+        let recovery = Store::new(&config.database_path).ok().map(|store| {
+            Recovery::new(
+                store,
+                paths.log_dir.clone(),
+                crate::recovery::watched_path(&config.database_path.to_string_lossy()),
+                config.service.min_free_disk_mb * 1024 * 1024,
+            )
+            .with_log_limits(config.service.log_max_bytes, config.service.log_max_files)
+        });
         Ok(Self {
             backoff: BackoffPolicy::from_config(&config.service),
             config,
@@ -223,7 +218,8 @@ impl Supervisor {
     async fn loop_until_stopped(&mut self, shutdown: &CancellationToken) -> SupervisorOutcome {
         let mut attempt: u32 = 0;
         let mut unhealthy_streak: u32 = 0;
-        let health_interval = Duration::from_secs(self.config.service.health_check_interval_seconds.max(1));
+        let health_interval =
+            Duration::from_secs(self.config.service.health_check_interval_seconds.max(1));
         let recovery_interval = crate::recovery::recovery_interval(&self.config.service);
         loop {
             if shutdown.is_cancelled() {
@@ -370,7 +366,9 @@ impl Supervisor {
                     tracing::info!("the supervisor is stopping the server");
                     crate::state::clear_stop_request(&self.paths);
                     let exit = child
-                        .stop(Duration::from_secs(self.config.service.shutdown_grace_seconds))
+                        .stop(Duration::from_secs(
+                            self.config.service.shutdown_grace_seconds,
+                        ))
                         .await
                         .unwrap_or(Exit {
                             code: None,
@@ -397,7 +395,9 @@ impl Supervisor {
                         "the server stopped answering and is being restarted"
                     );
                     let exit = child
-                        .stop(Duration::from_secs(self.config.service.shutdown_grace_seconds))
+                        .stop(Duration::from_secs(
+                            self.config.service.shutdown_grace_seconds,
+                        ))
                         .await
                         .unwrap_or(Exit {
                             code: None,
@@ -445,7 +445,9 @@ impl Supervisor {
                     self.run_recovery_pass().await;
                     if !self.should_restart_for(&exit) {
                         return SupervisorOutcome::PolicyRefused {
-                            reason: format!("{reason}; the restart policy does not allow a restart"),
+                            reason: format!(
+                                "{reason}; the restart policy does not allow a restart"
+                            ),
                             exit,
                             starts: self.journal.total_starts,
                         };
@@ -489,7 +491,11 @@ impl Supervisor {
     /// Wait before the next start, and give up when the supervisor is asked to stop.
     async fn wait_before_restart(&self, attempt: u32, shutdown: &CancellationToken) {
         let delay = self.backoff.delay(attempt);
-        tracing::info!(delay_ms = delay.as_millis() as u64, attempt, "waiting before the next start");
+        tracing::info!(
+            delay_ms = delay.as_millis() as u64,
+            attempt,
+            "waiting before the next start"
+        );
         tokio::select! {
             _ = shutdown.cancelled() => {}
             _ = tokio::time::sleep(delay) => {}

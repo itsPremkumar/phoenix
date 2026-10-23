@@ -74,7 +74,12 @@ fn registry(state: &AppState) -> InvariantRegistry {
     // Two tools with one name would make the registry's choice of which one to run
     // depend on the order they were registered in. The names are taken now, because a
     // check outlives the request that asked for it.
-    let tool_names: Vec<String> = state.tools.specs().into_iter().map(|spec| spec.name).collect();
+    let tool_names: Vec<String> = state
+        .tools
+        .specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
     registry.register(InvariantCheck::new(
         "tools.registry.distinct",
         "every tool has its own name",

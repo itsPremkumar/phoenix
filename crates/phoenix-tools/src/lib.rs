@@ -1,8 +1,8 @@
 //! Workspace-scoped builtin tools. Discovery and execution authorization are separate.
 
 pub mod agent_eye;
-pub mod ast_grep;
 pub mod artifact_verify;
+pub mod ast_grep;
 pub mod audio;
 pub mod automations;
 pub mod browser;
@@ -448,9 +448,7 @@ fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_we
         return None;
     }
     let options = config.web.to_web_options();
-    crate::web::live_web(&options)
-        .ok()
-        .map(std::sync::Arc::new)
+    crate::web::live_web(&options).ok().map(std::sync::Arc::new)
 }
 
 /// Translate operator configuration into an execution policy. Shell execution requires explicit
@@ -779,10 +777,7 @@ impl ToolRegistry {
     pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_trust::SessionMode> {
         let store = self.store.as_ref()?;
         let raw = store.thread_mode(session_id).await.ok()?;
-        Some(
-            phoenix_trust::SessionMode::parse(&raw)
-                .unwrap_or(phoenix_trust::SessionMode::Default),
-        )
+        Some(phoenix_trust::SessionMode::parse(&raw).unwrap_or(phoenix_trust::SessionMode::Default))
     }
 
     /// Clone this registry with every filesystem-reaching tool re-rooted at `roots`.
@@ -1433,10 +1428,7 @@ impl ToolRegistry {
                 // A hook that adds context does not decide anything, so it is reported
                 // as a note and never as a block.
                 Ok(phoenix_hooks::HookDecision::Context(context)) => {
-                    notes.push(format!(
-                        "hook `{}` added context: {context}",
-                        hook.command
-                    ));
+                    notes.push(format!("hook `{}` added context: {context}", hook.command));
                 }
                 Ok(phoenix_hooks::HookDecision::Failed(reason)) => {
                     notes.push(format!("hook `{}` failed: {reason}", hook.command));
@@ -1589,11 +1581,7 @@ impl ToolRegistry {
     ///
     /// A file that cannot be read is an error rather than a "no", so a check can tell the
     /// difference between "the report does not mention it" and "there is no report".
-    pub async fn workspace_file_contains(
-        &self,
-        path: &str,
-        text: &str,
-    ) -> Result<bool, String> {
+    pub async fn workspace_file_contains(&self, path: &str, text: &str) -> Result<bool, String> {
         let content = self.read_workspace_text(path).await?;
         Ok(content.contains(text))
     }
@@ -1886,11 +1874,7 @@ impl ToolRegistry {
     /// The agent uses this to answer "would this call need a decision?" *before* it
     /// dispatches, so the two answers must agree. Folding the mode in here is what makes
     /// them agree.
-    pub fn decision_in_mode(
-        &self,
-        name: &str,
-        mode: phoenix_trust::SessionMode,
-    ) -> ToolDecision {
+    pub fn decision_in_mode(&self, name: &str, mode: phoenix_trust::SessionMode) -> ToolDecision {
         let Some(spec) = self.find_spec(name) else {
             return ToolDecision::Deny {
                 reason: "tool is not registered".into(),
@@ -2148,7 +2132,10 @@ impl ToolRegistry {
         match name {
             "fs_read" | "fs_list_dir" => self.execute_fs_read(name, arguments).await,
             "fs_write" => self.execute_fs_write(arguments, context).await,
-            "apply_patch" => self.execute_apply_patch(arguments, patch_delta, context).await,
+            "apply_patch" => {
+                self.execute_apply_patch(arguments, patch_delta, context)
+                    .await
+            }
             "skill" => self.execute_skill(arguments).await,
             "fs_find" => self.execute_fs_find(arguments).await,
             "fs_grep" => self.execute_fs_grep(arguments).await,
@@ -4143,10 +4130,7 @@ impl ToolRegistry {
         // The model judges the tone of what it writes. A missing tone is neutral.
         let affect = match object.get("affect").and_then(Value::as_object) {
             Some(affect) => phoenix_memory::Affect {
-                valence: affect
-                    .get("valence")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0),
+                valence: affect.get("valence").and_then(Value::as_f64).unwrap_or(0.0),
                 arousal: affect.get("arousal").and_then(Value::as_f64).unwrap_or(0.0),
             }
             .clamped(),
@@ -8688,7 +8672,7 @@ mod tests {
                 .unwrap(),
             &json!({"name": "shell_exec", "arguments": {"program": "echo"}}),
             crate::lifecycle::Origin::LoopRun,
-        phoenix_trust::SessionMode::Default,
+            phoenix_trust::SessionMode::Default,
         );
         assert!(matches!(decision, ToolDecision::Ask { .. }));
     }
@@ -8705,7 +8689,7 @@ mod tests {
                 .unwrap(),
             &json!({"name": "fs_read", "arguments": {"path": "a.txt"}}),
             crate::lifecycle::Origin::LoopRun,
-        phoenix_trust::SessionMode::Default,
+            phoenix_trust::SessionMode::Default,
         );
         assert!(matches!(decision, ToolDecision::Allow));
     }

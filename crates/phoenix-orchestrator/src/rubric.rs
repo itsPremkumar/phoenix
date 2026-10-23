@@ -120,7 +120,9 @@ pub fn judge(rubric: &Rubric, records: &[EvidenceRecord]) -> RubricReport {
             score: 0.0,
             passed: false,
             reason: "no rubric was supplied, so nothing was judged".to_string(),
-            notes: vec!["the rubric judge is opt-in: without criteria there is nothing to judge".into()],
+            notes: vec![
+                "the rubric judge is opt-in: without criteria there is nothing to judge".into(),
+            ],
         };
     }
 
@@ -222,7 +224,9 @@ pub fn judge(rubric: &Rubric, records: &[EvidenceRecord]) -> RubricReport {
     // Evidence for a criterion the rubric does not declare is not silently dropped.
     for id in grouped.keys() {
         if !seen.contains_key(id.as_str()) {
-            notes.push(format!("the evidence for `{id}` names no criterion in the rubric; it was ignored"));
+            notes.push(format!(
+                "the evidence for `{id}` names no criterion in the rubric; it was ignored"
+            ));
         }
     }
 

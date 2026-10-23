@@ -11,66 +11,105 @@ use phoenix_storage_surrealdb::{
 
 fn thread(record_id: &str, owner: &str) -> ThreadRecord {
     ThreadRecord {
-        id: surrealdb::types::RecordId::from(("thread", record_id)),
+        id: surrealdb::types::RecordId::new("thread", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         title: Some("a conversation".to_string()),
         workspace: Some("default".to_string()),
-        created_at: "2026-10-22T00:00:00Z".to_string(),
-        updated_at: "2026-10-22T00:00:00Z".to_string(),
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
     }
 }
 
-fn message(record_id: &str, owner: &str, thread_id: &str, role: &str, parts: &str) -> MessageRecord {
+fn message(
+    record_id: &str,
+    owner: &str,
+    thread_id: &str,
+    role: &str,
+    parts: &str,
+) -> MessageRecord {
     MessageRecord {
-        id: surrealdb::types::RecordId::from(("message", record_id)),
+        id: surrealdb::types::RecordId::new("message", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
-        thread_id: thread_id.to_string(),
+        thread_id: surrealdb::types::RecordId::new("thread", thread_id),
         run_id: None,
         role: role.to_string(),
         parts: parts.to_string(),
         name: None,
         tool_call_id: None,
         tool_calls: None,
-        created_at: "2026-10-22T00:00:01Z".to_string(),
+        created_at: surrealdb::types::Datetime::now(),
     }
 }
 
 fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
     TaskRecord {
-        id: surrealdb::types::RecordId::from(("task", record_id)),
+        id: surrealdb::types::RecordId::new("task", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         goal_id: None,
+        parent_id: None,
         title: format!("task {record_id}"),
+        description: None,
         state: state.to_string(),
         role: None,
+        priority: 0,
+        acceptance: None,
         lease_owner: None,
         lease_expires: None,
         attempt: 0,
+        max_attempts: 1,
+        model: None,
         result: None,
-        created_at: "2026-10-22T00:00:00Z".to_string(),
-        updated_at: "2026-10-22T00:00:00Z".to_string(),
+        error: None,
+        started_at: None,
+        ended_at: None,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        assigned_bot: None,
+        cancel_requested: false,
+        owner_agent: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
     }
 }
 
 fn bot(record_id: &str, owner: &str) -> BotRecord {
     BotRecord {
-        id: surrealdb::types::RecordId::from(("bot", record_id)),
+        id: surrealdb::types::RecordId::new("bot", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         name: record_id.to_string(),
+        display_name: None,
         role: Some("researcher".to_string()),
+        model: None,
+        soul: None,
+        department: "engineering".to_string(),
+        capabilities: Vec::new(),
+        toolsets: Vec::new(),
+        skills: Vec::new(),
+        budget: None,
+        max_concurrency: 1,
+        paused_reason: None,
+        paused_at: None,
         state: "active".to_string(),
         heartbeat_at: None,
-        created_at: "2026-10-22T00:00:00Z".to_string(),
-        updated_at: "2026-10-22T00:00:00Z".to_string(),
+        heartbeat_task_id: None,
+        heartbeat_details: None,
+        version: 1,
+        metadata: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
+        archived_at: None,
     }
 }
 
 async fn core() -> SurrealCoreStore {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     SurrealCoreStore::new(engine)
 }
 
@@ -91,7 +130,10 @@ async fn a_thread_and_its_messages_round_trip() {
         .await
         .expect("the second message is written");
 
-    let read = store.get_thread("thread-1").await.expect("the thread reads");
+    let read = store
+        .get_thread("thread-1")
+        .await
+        .expect("the thread reads");
     let read = read.expect("the thread is there");
     assert_eq!(read.record_id, "thread-1");
     assert_eq!(read.title.as_deref(), Some("a conversation"));
@@ -103,6 +145,84 @@ async fn a_thread_and_its_messages_round_trip() {
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].role, "user");
     assert_eq!(messages[1].parts, "hi");
+}
+
+#[tokio::test]
+async fn conversation_reads_and_deletes_are_owner_scoped() {
+    let store = core().await;
+    store
+        .create_thread(&thread("thread-owned", "owner-1"))
+        .await
+        .unwrap();
+    store
+        .append_message(&message(
+            "message-owned",
+            "owner-1",
+            "thread-owned",
+            "user",
+            "private transcript",
+        ))
+        .await
+        .unwrap();
+
+    assert!(!store
+        .append_message_for_owner(
+            &message(
+                "message-unauthorized",
+                "owner-2",
+                "thread-owned",
+                "user",
+                "should not persist",
+            ),
+            "owner-2",
+        )
+        .await
+        .unwrap());
+    assert!(!store
+        .append_message_for_owner(
+            &message(
+                "message-cross-owner",
+                "owner-2",
+                "thread-owned",
+                "user",
+                "owner mismatch",
+            ),
+            "owner-1",
+        )
+        .await
+        .unwrap());
+
+    assert!(store
+        .get_thread_for_owner("thread-owned", "owner-2")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .list_messages_for_owner("thread-owned", "owner-2", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!store
+        .delete_thread_for_owner("thread-owned", "owner-2")
+        .await
+        .unwrap());
+    assert!(store
+        .get_thread_for_owner("thread-owned", "owner-1")
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        store
+            .list_messages_for_owner("thread-owned", "owner-1", 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(store
+        .delete_thread_for_owner("thread-owned", "owner-1")
+        .await
+        .unwrap());
 }
 
 #[tokio::test]
@@ -119,7 +239,10 @@ async fn deleting_a_thread_removes_its_messages_by_the_engines_cascade() {
         .expect("the message is written");
     assert_eq!(store.list_messages("thread-1", 10).await.unwrap().len(), 1);
 
-    store.delete_thread("thread-1").await.expect("the thread is deleted");
+    store
+        .delete_thread("thread-1")
+        .await
+        .expect("the thread is deleted");
 
     assert_eq!(
         store.list_messages("thread-1", 10).await.unwrap().len(),
@@ -149,7 +272,11 @@ async fn a_claim_is_fenced_by_the_database() {
     assert!(first, "the first worker won the claim");
     assert!(!second, "the second worker was fenced out");
 
-    let task = store.get_task("task-1").await.unwrap().expect("the task is there");
+    let task = store
+        .get_task("task-1")
+        .await
+        .unwrap()
+        .expect("the task is there");
     assert_eq!(task.state, "running");
     assert_eq!(task.lease_owner.as_deref(), Some("worker-a"));
     assert_eq!(task.attempt, 1, "the attempt was counted once");
@@ -197,7 +324,11 @@ async fn only_the_lease_holder_can_renew_or_complete() {
         "a stranger may not complete"
     );
 
-    let task = store.get_task("task-1").await.unwrap().expect("the task is there");
+    let task = store
+        .get_task("task-1")
+        .await
+        .unwrap()
+        .expect("the task is there");
     assert_eq!(task.state, "completed");
     assert_eq!(task.result.as_deref(), Some("done"));
 }
@@ -219,11 +350,17 @@ async fn the_task_graph_is_walkable_in_both_directions() {
         .await
         .expect("the dependency is created");
 
-    let dependencies = store.task_dependencies("task-b").await.expect("the walk runs");
+    let dependencies = store
+        .task_dependencies("task-b")
+        .await
+        .expect("the walk runs");
     assert_eq!(dependencies.len(), 1);
     assert_eq!(dependencies[0].record_id, "task-a");
 
-    let dependents = store.task_dependents("task-a").await.expect("the walk runs");
+    let dependents = store
+        .task_dependents("task-a")
+        .await
+        .expect("the walk runs");
     assert_eq!(dependents.len(), 1);
     assert_eq!(dependents[0].record_id, "task-b");
 }
@@ -231,17 +368,29 @@ async fn the_task_graph_is_walkable_in_both_directions() {
 #[tokio::test]
 async fn a_swarm_membership_is_a_graph() {
     let store = core().await;
-    store.upsert_bot(&bot("bot-1", "owner-1")).await.expect("the bot is written");
+    store
+        .upsert_bot(&bot("bot-1", "owner-1"))
+        .await
+        .expect("the bot is written");
     store
         .upsert_swarm(&SwarmRecord {
-            id: surrealdb::types::RecordId::from(("swarm", "swarm-1")),
+            id: surrealdb::types::RecordId::new("swarm", "swarm-1"),
             record_id: "swarm-1".to_string(),
             owner_id: "owner-1".to_string(),
             goal_id: None,
+            name: Some("alpha".to_string()),
             state: "planning".to_string(),
+            strategy: "goal_dag".to_string(),
             max_concurrency: 4,
-            created_at: "2026-10-22T00:00:00Z".to_string(),
-            updated_at: "2026-10-22T00:00:00Z".to_string(),
+            budget: None,
+            plan_summary: None,
+            result: None,
+            error: None,
+            terminal_reason: None,
+            created_at: surrealdb::types::Datetime::now(),
+            updated_at: surrealdb::types::Datetime::now(),
+            started_at: None,
+            ended_at: None,
         })
         .await
         .expect("the swarm is written");
@@ -262,23 +411,34 @@ async fn an_approval_is_decided_once() {
     let store = core().await;
     store
         .create_approval(&ApprovalRecord {
-            id: surrealdb::types::RecordId::from(("approval", "ap-1")),
+            id: surrealdb::types::RecordId::new("approval", "ap-1"),
             record_id: "ap-1".to_string(),
             owner_id: "owner-1".to_string(),
             run_id: None,
+            thread_id: None,
             call_id: "call-1".to_string(),
             tool_name: "fs_write".to_string(),
             arguments: None,
+            args_redacted: None,
+            argument_digest: None,
+            risk: None,
             state: "pending".to_string(),
             decided_by: None,
             decided_at: None,
+            expires_at: None,
+            consumed_at: None,
+            decision_scope: None,
+            note: None,
             reason: None,
-            created_at: "2026-10-22T00:00:00Z".to_string(),
+            created_at: surrealdb::types::Datetime::now(),
         })
         .await
         .expect("the approval is written");
 
-    let pending = store.pending_approvals("owner-1", 10).await.expect("the list reads");
+    let pending = store
+        .pending_approvals("owner-1", 10)
+        .await
+        .expect("the list reads");
     assert_eq!(pending.len(), 1);
 
     assert!(
@@ -302,40 +462,79 @@ async fn a_run_journal_is_append_only_and_replayable() {
     let store = core().await;
     store
         .start_run(&RunRecord {
-            id: surrealdb::types::RecordId::from(("run", "run-1")),
+            id: surrealdb::types::RecordId::new("run", "run-1"),
             record_id: "run-1".to_string(),
             owner_id: "owner-1".to_string(),
-            thread_id: Some("thread-1".to_string()),
+            thread_id: Some(surrealdb::types::RecordId::new("thread", "thread-1")),
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: None,
             state: "running".to_string(),
+            input: None,
+            output: None,
             error: None,
-            started_at: "2026-10-22T00:00:00Z".to_string(),
+            model: None,
+            created_at: surrealdb::types::Datetime::now(),
+            updated_at: None,
+            started_at: surrealdb::types::Datetime::now(),
+            ended_at: None,
             finished_at: None,
+            steps: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            cancel_requested: false,
+            checkpoint: None,
         })
         .await
         .expect("the run is written");
 
-    for seq in 0..5 {
-        store
-            .append_run_event(&RunEventRecord {
-                id: surrealdb::types::RecordId::from(("run_event", format!("re-{seq}"))),
-                record_id: format!("re-{seq}"),
+    for expected_seq in 1..=5 {
+        let seq = store
+            .append_run_event_next(&RunEventRecord {
+                id: surrealdb::types::RecordId::new("run_event", format!("re-{expected_seq}")),
+                record_id: format!("re-{expected_seq}"),
                 owner_id: "owner-1".to_string(),
-                run_id: "run-1".to_string(),
-                seq,
+                run_id: surrealdb::types::RecordId::new("run", "run-1"),
+                seq: 0,
                 kind: "message".to_string(),
                 payload: None,
-                created_at: "2026-10-22T00:00:01Z".to_string(),
+                created_at: surrealdb::types::Datetime::now(),
             })
             .await
             .expect("the event is written");
+        assert_eq!(seq, expected_seq);
     }
 
     let after = store
         .list_run_events("run-1", 2, 10)
         .await
         .expect("the journal reads");
-    assert_eq!(after.len(), 2, "only the events after the cursor came back");
+    assert_eq!(after.len(), 3, "only the events after the cursor came back");
     assert_eq!(after[0].seq, 3);
+    assert!(store
+        .get_run_for_owner("run-1", "owner-2")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .get_run_for_owner("run-1", "owner-1")
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .list_run_events_for_owner("run-1", "owner-2", 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .list_run_events_for_owner("run-1", "owner-1", 0, 10)
+            .await
+            .unwrap()
+            .len(),
+        5
+    );
 
     // The changefeed can replay the journal from a versionstamp.
     let changes = store
@@ -343,6 +542,202 @@ async fn a_run_journal_is_append_only_and_replayable() {
         .await
         .expect("the changefeed reads");
     assert!(!changes.is_empty(), "the changefeed replayed the journal");
+
+    let racing_event = |record_id: &str| RunEventRecord {
+        id: surrealdb::types::RecordId::new("run_event", record_id),
+        record_id: record_id.to_string(),
+        owner_id: "owner-1".to_string(),
+        run_id: surrealdb::types::RecordId::new("run", "run-1"),
+        seq: 0,
+        kind: "message".to_string(),
+        payload: None,
+        created_at: surrealdb::types::Datetime::now(),
+    };
+    let racing_1 = racing_event("racing-1");
+    let racing_2 = racing_event("racing-2");
+    let (first, second) = tokio::join!(
+        store.append_run_event_next(&racing_1),
+        store.append_run_event_next(&racing_2),
+    );
+    assert_ne!(
+        first.is_ok(),
+        second.is_ok(),
+        "the unique sequence index admits only one concurrent writer"
+    );
+}
+
+#[tokio::test]
+async fn creating_a_run_atomically_binds_its_owner_thread_and_initial_event() {
+    let store = core().await;
+    store
+        .create_thread(&thread("run-thread", "owner-1"))
+        .await
+        .unwrap();
+
+    assert!(store
+        .create_run_with_parent_for_owner("rejected-run", "owner-2", "run-thread", "input", None)
+        .await
+        .is_err());
+    assert!(store
+        .get_run_for_owner("rejected-run", "owner-2")
+        .await
+        .unwrap()
+        .is_none());
+
+    store
+        .create_run_with_parent_for_owner("created-run", "owner-1", "run-thread", "input", None)
+        .await
+        .unwrap();
+    let run = store
+        .get_run_for_owner("created-run", "owner-1")
+        .await
+        .unwrap()
+        .expect("created run is readable by its owner");
+    assert_eq!(run.state, "created");
+    assert!(matches!(
+        run.thread_id.unwrap().key,
+        surrealdb::types::RecordIdKey::String(ref key) if key == "run-thread"
+    ));
+    let events = store
+        .list_run_events_for_owner("created-run", "owner-1", -1, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].seq, 0);
+    assert_eq!(events[0].kind, "run.created");
+}
+
+#[tokio::test]
+async fn owner_bound_run_transitions_commit_state_and_event_together() {
+    let store = core().await;
+    store
+        .start_run(&RunRecord {
+            id: surrealdb::types::RecordId::new("run", "transition-run"),
+            record_id: "transition-run".to_string(),
+            owner_id: "owner-1".to_string(),
+            thread_id: None,
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: None,
+            state: "created".to_string(),
+            input: Some("test".to_string()),
+            output: None,
+            error: None,
+            model: None,
+            created_at: surrealdb::types::Datetime::now(),
+            updated_at: None,
+            started_at: surrealdb::types::Datetime::now(),
+            ended_at: None,
+            finished_at: None,
+            steps: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            cancel_requested: false,
+            checkpoint: None,
+        })
+        .await
+        .unwrap();
+
+    assert!(store
+        .transition_run_state_for_owner("transition-run", "owner-2", "planning", None)
+        .await
+        .is_err());
+    store
+        .transition_run_state_for_owner("transition-run", "owner-1", "planning", None)
+        .await
+        .unwrap();
+    assert!(store
+        .transition_run_state_for_owner("transition-run", "owner-1", "completed", None)
+        .await
+        .is_err());
+    store
+        .transition_run_state_for_owner("transition-run", "owner-1", "ready", None)
+        .await
+        .unwrap();
+    store
+        .transition_run_state_for_owner("transition-run", "owner-1", "running", None)
+        .await
+        .unwrap();
+    store
+        .transition_run_state_for_owner("transition-run", "owner-1", "completed", None)
+        .await
+        .unwrap();
+
+    let run = store
+        .get_run_for_owner("transition-run", "owner-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.state, "completed");
+    assert!(run.finished_at.is_some());
+    let events = store
+        .list_run_events_for_owner("transition-run", "owner-1", 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0].seq, 1);
+    assert_eq!(events[3].seq, 4);
+}
+
+#[tokio::test]
+async fn a_terminal_event_closes_its_run() {
+    let store = core().await;
+    store
+        .start_run(&RunRecord {
+            id: surrealdb::types::RecordId::new("run", "run-1"),
+            record_id: "run-1".to_string(),
+            owner_id: "owner-1".to_string(),
+            thread_id: None,
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: None,
+            state: "running".to_string(),
+            input: None,
+            output: None,
+            error: None,
+            model: None,
+            created_at: surrealdb::types::Datetime::now(),
+            updated_at: None,
+            started_at: surrealdb::types::Datetime::now(),
+            ended_at: None,
+            finished_at: None,
+            steps: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            cancel_requested: false,
+            checkpoint: None,
+        })
+        .await
+        .expect("the run is written");
+
+    store
+        .append_run_event(&RunEventRecord {
+            id: surrealdb::types::RecordId::new("run_event", "re-1"),
+            record_id: "re-1".to_string(),
+            owner_id: "owner-1".to_string(),
+            run_id: surrealdb::types::RecordId::new("run", "run-1"),
+            seq: 0,
+            kind: "completed".to_string(),
+            payload: None,
+            created_at: surrealdb::types::Datetime::now(),
+        })
+        .await
+        .expect("the terminal event is written");
+
+    // Nothing updated the run explicitly: the trigger on `run_event` projected the
+    // terminal event onto the run row.
+    let run = store
+        .get_run("run-1")
+        .await
+        .expect("the run reads")
+        .expect("it is still there");
+    assert_eq!(run.state, "completed", "the terminal event closed the run");
+    assert!(
+        run.finished_at.is_some(),
+        "the run records when it finished"
+    );
 }
 
 #[tokio::test]
@@ -350,33 +745,55 @@ async fn a_goal_owns_its_tasks_by_the_engines_cascade() {
     let store = core().await;
     store
         .create_goal(&GoalRecord {
-            id: surrealdb::types::RecordId::from(("goal", "goal-1")),
+            id: surrealdb::types::RecordId::new("goal", "goal-1"),
             record_id: "goal-1".to_string(),
             owner_id: "owner-1".to_string(),
             title: "ship the agent".to_string(),
+            description: None,
             state: "active".to_string(),
-            created_at: "2026-10-22T00:00:00Z".to_string(),
-            updated_at: "2026-10-22T00:00:00Z".to_string(),
+            plan: None,
+            completed_at: None,
+            budget: None,
+            result: None,
+            created_at: surrealdb::types::Datetime::now(),
+            updated_at: surrealdb::types::Datetime::now(),
         })
         .await
         .expect("the goal is written");
 
     let mut child = task("task-1", "owner-1", "pending");
-    child.goal_id = Some("goal-1".to_string());
-    store.create_task(&child).await.expect("the task is written");
+    child.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-1"));
+    store
+        .create_task(&child)
+        .await
+        .expect("the task is written");
 
-    let read = store.get_goal("goal-1").await.unwrap().expect("the goal reads");
+    let read = store
+        .get_goal("goal-1")
+        .await
+        .unwrap()
+        .expect("the goal reads");
     assert_eq!(read.title, "ship the agent");
 }
 
 #[tokio::test]
 async fn a_key_is_written_and_read_back() {
     let store = core().await;
-    store.set_kv("greeting", "hello").await.expect("the key is written");
+    store
+        .set_kv("greeting", "hello")
+        .await
+        .expect("the key is written");
     let value = store.get_kv("greeting").await.expect("the key reads");
     assert_eq!(value.as_deref(), Some("hello"));
 
-    store.set_kv("greeting", "goodbye").await.expect("the key is rewritten");
+    store
+        .set_kv("greeting", "goodbye")
+        .await
+        .expect("the key is rewritten");
     let value = store.get_kv("greeting").await.expect("the key reads");
-    assert_eq!(value.as_deref(), Some("goodbye"), "the key was replaced, not duplicated");
+    assert_eq!(
+        value.as_deref(),
+        Some("goodbye"),
+        "the key was replaced, not duplicated"
+    );
 }

@@ -209,7 +209,10 @@ pub async fn run(args: OnboardArgs) -> Result<()> {
 
     while chosen.is_none() {
         for candidate in &candidates {
-            println!("\nTrying {} ({} model)...", candidate.provider_id, candidate.model);
+            println!(
+                "\nTrying {} ({} model)...",
+                candidate.provider_id, candidate.model
+            );
             if args.no_verify {
                 println!("  verification skipped (--no-verify)");
                 chosen = Some(candidate.clone());
@@ -691,7 +694,10 @@ mod tests {
     #[test]
     fn an_empty_listing_yields_no_model() {
         let body = serde_json::json!({"data": []});
-        assert_eq!(first_model_name(&body, ProviderKind::OpenAiCompatible), None);
+        assert_eq!(
+            first_model_name(&body, ProviderKind::OpenAiCompatible),
+            None
+        );
     }
 
     #[test]

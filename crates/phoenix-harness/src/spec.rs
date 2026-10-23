@@ -99,13 +99,8 @@ impl Default for BenchPrompts {
 impl BenchPrompts {
     /// The words a prompt must never contain: they describe the *measurement* of the work,
     /// not the work itself.
-    const FORBIDDEN: &'static [&'static str] = &[
-        "benchmark",
-        "evaluation",
-        "grader",
-        "rubric",
-        "score",
-    ];
+    const FORBIDDEN: &'static [&'static str] =
+        &["benchmark", "evaluation", "grader", "rubric", "score"];
 
     /// Validate the profile.
     ///
@@ -244,7 +239,12 @@ pub struct RunView {
 
 impl RunView {
     /// A rollout that died before producing anything.
-    pub fn dead(label: impl Into<String>, run_id: impl Into<String>, run_dir: PathBuf, error: impl Into<String>) -> Self {
+    pub fn dead(
+        label: impl Into<String>,
+        run_id: impl Into<String>,
+        run_dir: PathBuf,
+        error: impl Into<String>,
+    ) -> Self {
         Self {
             label: label.into(),
             run_id: run_id.into(),
@@ -476,10 +476,7 @@ pub trait BenchmarkAdapter: Send + Sync {
     ) -> Result<Vec<PathBuf>> {
         let mut out = Vec::with_capacity(run_ids.len());
         for run_id in run_ids {
-            out.push(
-                self.execute(task_id, harness_dir, run_id, timeout)
-                    .await?,
-            );
+            out.push(self.execute(task_id, harness_dir, run_id, timeout).await?);
         }
         Ok(out)
     }

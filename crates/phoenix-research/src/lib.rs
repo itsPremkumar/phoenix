@@ -23,9 +23,7 @@
 
 pub mod council;
 
-pub use council::{
-    Belief, BeliefStatus, Council, CouncilEngine, Stance, Verdict,
-};
+pub use council::{Belief, BeliefStatus, Council, CouncilEngine, Stance, Verdict};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -137,7 +135,11 @@ impl Source {
         hasher.update(b"\n");
         hasher.update(self.title.trim().as_bytes());
         let digest = hasher.finalize();
-        digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+        digest
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// Whether the source was read.
@@ -233,7 +235,11 @@ impl ResearchReport {
                 source.url,
                 source.pass.as_str(),
                 source.status.as_str(),
-                if source.was_read() { "read" } else { "not read" }
+                if source.was_read() {
+                    "read"
+                } else {
+                    "not read"
+                }
             ));
         }
         out.push_str("\n## Claims\n\n");
@@ -248,7 +254,11 @@ impl ResearchReport {
             };
             out.push_str(&format!(
                 "- {} {} ({})\n",
-                if claim.supported { "supported" } else { "not supported" },
+                if claim.supported {
+                    "supported"
+                } else {
+                    "not supported"
+                },
                 claim.text,
                 sources
             ));
@@ -413,7 +423,12 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
     /// The reader is what turns a list of titles into evidence. Without one, the
     /// pipeline can only check a claim against a search snippet, and a snippet is not
     /// evidence.
-    pub fn with_reader(searcher: S, completer: C, reader: Box<dyn Reader>, model: impl Into<String>) -> Self {
+    pub fn with_reader(
+        searcher: S,
+        completer: C,
+        reader: Box<dyn Reader>,
+        model: impl Into<String>,
+    ) -> Self {
         Self {
             searcher,
             completer,
@@ -481,10 +496,7 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         // Stage 1: discovery.
         let discovery = self
             .searcher
-            .search(
-                &format!("{question} overview"),
-                limits.max_sources_per_pass,
-            )
+            .search(&format!("{question} overview"), limits.max_sources_per_pass)
             .await?;
         for mut source in discovery {
             anchors += 1;
@@ -537,8 +549,7 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
         if !gaps.is_empty() && limits.max_gap_follow_ups > 0 {
             let gap_query = format!(
                 "{question} {}",
-                gaps
-                    .iter()
+                gaps.iter()
                     .map(|gap| gap.kind.as_str().replace('_', " "))
                     .collect::<Vec<_>>()
                     .join(" ")
@@ -666,7 +677,11 @@ impl<S: Searcher, C: Completer> ResearchEngine<S, C> {
                 format!(
                     "- {} ({})",
                     claim.text,
-                    if claim.supported { "supported" } else { "not supported" }
+                    if claim.supported {
+                        "supported"
+                    } else {
+                        "not supported"
+                    }
                 )
             })
             .collect::<Vec<_>>()
@@ -714,14 +729,18 @@ fn push_source(sources: &mut Vec<Source>, source: Source) {
 fn parse_claims(content: &str, sources: &[Source]) -> Result<Vec<Claim>, ResearchError> {
     let json = extract_json(content)
         .ok_or_else(|| ResearchError::Model("the verifier did not answer with JSON".into()))?;
-    let parsed: serde_json::Value = serde_json::from_str(json)
-        .map_err(|error| ResearchError::Model(format!("the verifier's JSON is invalid: {error}")))?;
+    let parsed: serde_json::Value = serde_json::from_str(json).map_err(|error| {
+        ResearchError::Model(format!("the verifier's JSON is invalid: {error}"))
+    })?;
     let raw = parsed
         .get("claims")
         .and_then(serde_json::Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let known: Vec<&str> = sources.iter().map(|source| source.anchor.as_str()).collect();
+    let known: Vec<&str> = sources
+        .iter()
+        .map(|source| source.anchor.as_str())
+        .collect();
     let mut claims = Vec::new();
     for item in raw {
         let text = item
@@ -788,7 +807,8 @@ fn detect_gaps(claims: &[Claim], sources: &[Source]) -> Vec<KnowledgeGap> {
         });
     }
     if sources.iter().any(|source| {
-        source.pass == ResearchPass::AdversarialContradiction && source.status == CitationStatus::Unsupported
+        source.pass == ResearchPass::AdversarialContradiction
+            && source.status == CitationStatus::Unsupported
     }) {
         gaps.push(KnowledgeGap {
             description: "a source contradicts another source and the contradiction is unresolved"
@@ -965,7 +985,11 @@ mod tests {
         let mut request = ResearchRequest::new("question");
         request.limits.max_reads = 1;
         let report = engine.run(&request).await.unwrap();
-        let read = report.sources.iter().filter(|source| source.was_read()).count();
+        let read = report
+            .sources
+            .iter()
+            .filter(|source| source.was_read())
+            .count();
         assert_eq!(read, 1);
     }
 
@@ -979,7 +1003,10 @@ mod tests {
             },
             "test-model",
         );
-        let report = engine.run(&ResearchRequest::new("is rust fast?")).await.unwrap();
+        let report = engine
+            .run(&ResearchRequest::new("is rust fast?"))
+            .await
+            .unwrap();
         assert_eq!(report.sources.len(), 3);
         assert_eq!(report.sources[0].anchor, "S1");
         assert_eq!(report.sources[1].anchor, "S2");
@@ -995,8 +1022,9 @@ mod tests {
         let engine = ResearchEngine::new(
             StubSearcher::new(),
             StubCompleter {
-                answer: "{\"claims\":[{\"text\":\"invented\",\"sources\":[\"S9\"],\"supported\":true}]}"
-                    .into(),
+                answer:
+                    "{\"claims\":[{\"text\":\"invented\",\"sources\":[\"S9\"],\"supported\":true}]}"
+                        .into(),
             },
             "test-model",
         );
@@ -1021,7 +1049,9 @@ mod tests {
         );
         let report = engine.run(&ResearchRequest::new("question")).await.unwrap();
         assert!(report.passes.contains(&ResearchPass::Discovery));
-        assert!(report.passes.contains(&ResearchPass::AdversarialContradiction));
+        assert!(report
+            .passes
+            .contains(&ResearchPass::AdversarialContradiction));
         assert!(report.passes.contains(&ResearchPass::StrategicSynthesis));
         assert!(!report.gaps.is_empty());
     }
@@ -1030,7 +1060,9 @@ mod tests {
     async fn an_empty_question_is_refused() {
         let engine = ResearchEngine::new(
             StubSearcher::new(),
-            StubCompleter { answer: String::new() },
+            StubCompleter {
+                answer: String::new(),
+            },
             "test-model",
         );
         let error = engine.run(&ResearchRequest::new("  ")).await.unwrap_err();

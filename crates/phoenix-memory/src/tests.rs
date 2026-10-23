@@ -11,7 +11,9 @@ use tempfile::tempdir;
 
 use crate::consolidation::{similarity, subjects_collide};
 use crate::context::{compress, ContextAssembler};
-use crate::policy::{Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, Sensitivity};
+use crate::policy::{
+    Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, Sensitivity,
+};
 use crate::preferences::PreferenceService;
 use crate::retrieval::{
     match_expression, HashingEmbedder, HybridRetriever, RetrievalOptions, TrustReranker,
@@ -346,9 +348,12 @@ async fn a_typed_record_carries_its_type_state_and_provenance() {
     let service = service().await;
     let item = service
         .write(
-            MemoryWrite::new(MemoryType::Episodic, "the build failed on the release runner")
-                .in_scope("workspace")
-                .with_provenance(provenance("run")),
+            MemoryWrite::new(
+                MemoryType::Episodic,
+                "the build failed on the release runner",
+            )
+            .in_scope("workspace")
+            .with_provenance(provenance("run")),
         )
         .await
         .unwrap();
@@ -379,18 +384,25 @@ async fn a_keyed_record_is_updated_in_place() {
     let service = service().await;
     let first = service
         .write(
-            MemoryWrite::new(MemoryType::Working, "checkpoint one").in_scope("workspace").with_key("checkpoint"),
+            MemoryWrite::new(MemoryType::Working, "checkpoint one")
+                .in_scope("workspace")
+                .with_key("checkpoint"),
         )
         .await
         .unwrap();
     let second = service
         .write(
-            MemoryWrite::new(MemoryType::Working, "checkpoint two").in_scope("workspace").with_key("checkpoint"),
+            MemoryWrite::new(MemoryType::Working, "checkpoint two")
+                .in_scope("workspace")
+                .with_key("checkpoint"),
         )
         .await
         .unwrap();
     assert_eq!(first.id, second.id);
-    let live = service.list_typed(MemoryType::Working, "workspace", 10).await.unwrap();
+    let live = service
+        .list_typed(MemoryType::Working, "workspace", 10)
+        .await
+        .unwrap();
     assert_eq!(live.len(), 1);
     assert_eq!(live[0].content, "checkpoint two");
 }
@@ -410,7 +422,9 @@ async fn a_fact_without_provenance_is_rejected() {
 async fn an_observation_does_not_need_provenance() {
     let service = service().await;
     let item = service
-        .write(MemoryWrite::new(MemoryType::Episodic, "we saw a build failure").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Episodic, "we saw a build failure").in_scope("workspace"),
+        )
         .await
         .unwrap();
     assert!(!item.id.is_empty());
@@ -423,8 +437,14 @@ async fn an_invalidated_record_is_no_longer_retrieved() {
         .write(MemoryWrite::new(MemoryType::Note, "temporary observation").in_scope("workspace"))
         .await
         .unwrap();
-    assert!(service.invalidate(&item.id, MemoryState::Deleted).await.unwrap());
-    let hits = service.search("temporary observation", Some("workspace"), 10).await.unwrap();
+    assert!(service
+        .invalidate(&item.id, MemoryState::Deleted)
+        .await
+        .unwrap());
+    let hits = service
+        .search("temporary observation", Some("workspace"), 10)
+        .await
+        .unwrap();
     assert!(hits.is_empty());
     // The record itself is kept, so its provenance survives the withdrawal.
     assert!(service.get(&item.id).await.unwrap().is_some());
@@ -554,11 +574,17 @@ async fn retrieval_is_isolated_by_scope() {
 async fn retrieval_can_be_restricted_to_one_memory_type() {
     let service = service_with_embedder().await;
     service
-        .write(MemoryWrite::new(MemoryType::Note, "shared wording about deployment").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Note, "shared wording about deployment")
+                .in_scope("workspace"),
+        )
         .await
         .unwrap();
     service
-        .write(MemoryWrite::new(MemoryType::Goal, "shared wording about deployment").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Goal, "shared wording about deployment")
+                .in_scope("workspace"),
+        )
         .await
         .unwrap();
     let retriever = HybridRetriever::new(service);
@@ -672,7 +698,10 @@ async fn the_parametric_digest_is_bounded_and_durable() {
         .await
         .unwrap();
     let assembler = ContextAssembler::new(service);
-    let digest = assembler.parametric_digest("workspace", 1024).await.unwrap();
+    let digest = assembler
+        .parametric_digest("workspace", 1024)
+        .await
+        .unwrap();
     assert!(digest.text.contains("Standing profile"));
     assert!(digest.text.contains("SQLite"));
     // A transient record must not appear in the standing profile.
@@ -682,7 +711,8 @@ async fn the_parametric_digest_is_bounded_and_durable() {
 
 #[test]
 fn compression_cuts_at_a_clause_boundary() {
-    let text = "The first sentence is here. The second sentence is much longer than the budget allows.";
+    let text =
+        "The first sentence is here. The second sentence is much longer than the budget allows.";
     let compressed = compress(text, 40);
     assert!(compressed.len() <= 40);
     assert!(compressed.ends_with("..."));
@@ -702,8 +732,11 @@ async fn strong_episodes_are_distilled_into_a_fact() {
     for outcome in ["timeout after 30 seconds", "timeout after 45 seconds"] {
         service
             .write(
-                MemoryWrite::new(MemoryType::Episodic, format!("the integration test failed with {outcome}"))
-                    .in_scope("workspace"),
+                MemoryWrite::new(
+                    MemoryType::Episodic,
+                    format!("the integration test failed with {outcome}"),
+                )
+                .in_scope("workspace"),
             )
             .await
             .unwrap();
@@ -721,7 +754,10 @@ async fn strong_episodes_are_distilled_into_a_fact() {
         .find(|promotion| promotion.from == MemoryType::Episodic)
         .unwrap();
     assert_eq!(promotion.to, MemoryType::Semantic);
-    let facts = service.list_typed(MemoryType::Semantic, "workspace", 10).await.unwrap();
+    let facts = service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap();
     assert!(!facts.is_empty());
     // The distilled fact points back at the episodes it came from.
     let links = service.links(&promotion.target_id).await.unwrap();
@@ -767,7 +803,10 @@ async fn contradicting_facts_are_reported_as_a_conflict_and_resolution_refutes_o
         .await
         .unwrap();
     assert!(resolved);
-    let live = service.list_typed(MemoryType::Semantic, "workspace", 10).await.unwrap();
+    let live = service
+        .list_typed(MemoryType::Semantic, "workspace", 10)
+        .await
+        .unwrap();
     assert_eq!(live.len(), 1);
 }
 
@@ -775,15 +814,13 @@ async fn contradicting_facts_are_reported_as_a_conflict_and_resolution_refutes_o
 async fn a_reinforced_short_term_record_is_promoted_to_long_term() {
     let service = service().await;
     let item = service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::ShortTerm),
-                scope: Some("workspace".into()),
-                content: "the release train leaves on thursday".into(),
-                salience: Some(0.9),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::ShortTerm),
+            scope: Some("workspace".into()),
+            content: "the release train leaves on thursday".into(),
+            salience: Some(0.9),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     // Reinforce the record so the promotion rule accepts it.
@@ -795,7 +832,10 @@ async fn a_reinforced_short_term_record_is_promoted_to_long_term() {
         .iter()
         .any(|promotion| promotion.from == MemoryType::ShortTerm
             && promotion.to == MemoryType::LongTerm));
-    let long_term = service.list_typed(MemoryType::LongTerm, "workspace", 10).await.unwrap();
+    let long_term = service
+        .list_typed(MemoryType::LongTerm, "workspace", 10)
+        .await
+        .unwrap();
     assert_eq!(long_term.len(), 1);
     // The short-term record is superseded, not deleted.
     let superseded = service.get(&item.id).await.unwrap().unwrap();
@@ -807,7 +847,8 @@ async fn an_expired_record_is_marked_rather_than_deleted() {
     let service = service().await;
     let item = service
         .write(
-            MemoryWrite::new(MemoryType::Note, "an observation with a short life").in_scope("workspace"),
+            MemoryWrite::new(MemoryType::Note, "an observation with a short life")
+                .in_scope("workspace"),
         )
         .await
         .unwrap();
@@ -889,15 +930,13 @@ fn contradiction_detection_compares_subjects_and_wording() {
 async fn a_record_carries_its_affect() {
     let service = service().await;
     let item = service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Episodic),
-                scope: Some("workspace".into()),
-                content: "the release pipeline failed again".into(),
-                affect: crate::policy::Affect::negative(),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Episodic),
+            scope: Some("workspace".into()),
+            content: "the release pipeline failed again".into(),
+            affect: crate::policy::Affect::negative(),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     assert_eq!(item.affect.valence, -0.7);
@@ -910,18 +949,16 @@ async fn a_record_carries_its_affect() {
 async fn an_out_of_range_affect_is_clamped() {
     let service = service().await;
     let item = service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Note),
-                scope: Some("workspace".into()),
-                content: "an out of range tone".into(),
-                affect: crate::policy::Affect {
-                    valence: 5.0,
-                    arousal: -2.0,
-                },
-                ..MemoryWrite::default()
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Note),
+            scope: Some("workspace".into()),
+            content: "an out of range tone".into(),
+            affect: crate::policy::Affect {
+                valence: 5.0,
+                arousal: -2.0,
             },
-        )
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     assert_eq!(item.affect.valence, 1.0);
@@ -948,19 +985,28 @@ async fn a_procedure_outcome_moves_its_confidence() {
     let service = service().await;
     let item = service
         .write(
-            MemoryWrite::new(MemoryType::Procedural, "run the migration before the deploy")
-                .in_scope("workspace")
-                .with_provenance(provenance("user")),
+            MemoryWrite::new(
+                MemoryType::Procedural,
+                "run the migration before the deploy",
+            )
+            .in_scope("workspace")
+            .with_provenance(provenance("user")),
         )
         .await
         .unwrap();
-    assert!(service.record_procedure_outcome(&item.id, true).await.unwrap());
+    assert!(service
+        .record_procedure_outcome(&item.id, true)
+        .await
+        .unwrap());
     let after_success = service.get(&item.id).await.unwrap().unwrap();
     assert_eq!(after_success.success_count, 1);
     assert_eq!(after_success.failure_count, 0);
     assert!(after_success.confidence > item.confidence);
 
-    assert!(service.record_procedure_outcome(&item.id, false).await.unwrap());
+    assert!(service
+        .record_procedure_outcome(&item.id, false)
+        .await
+        .unwrap());
     let after_failure = service.get(&item.id).await.unwrap().unwrap();
     assert_eq!(after_failure.success_count, 1);
     assert_eq!(after_failure.failure_count, 1);
@@ -991,12 +1037,19 @@ async fn a_record_fades_when_it_is_not_used_and_stays_sharp_when_it_is() {
     old.accessed_at = None;
     old.last_reinforced_at = None;
     let decayed = crate::decay::decayed_salience(&old);
-    assert!(decayed < old.salience, "{decayed} should be below {}", old.salience);
+    assert!(
+        decayed < old.salience,
+        "{decayed} should be below {}",
+        old.salience
+    );
 
     // A reinforced record keeps its salience.
     let mut reinforced = old.clone();
     reinforced.last_reinforced_at = Some(chrono::Utc::now().to_rfc3339());
-    assert_eq!(crate::decay::decayed_salience(&reinforced), reinforced.salience);
+    assert_eq!(
+        crate::decay::decayed_salience(&reinforced),
+        reinforced.salience
+    );
 }
 
 #[tokio::test]
@@ -1029,13 +1082,20 @@ async fn a_tier_record_writes_its_structured_projection() {
     let service = service().await;
     let item = service
         .write(
-            MemoryWrite::new(MemoryType::Episodic, "the integration test failed on the runner")
-                .in_scope("workspace")
-                .with_key("runner.failure"),
+            MemoryWrite::new(
+                MemoryType::Episodic,
+                "the integration test failed on the runner",
+            )
+            .in_scope("workspace")
+            .with_key("runner.failure"),
         )
         .await
         .unwrap();
-    let episodes = service.store().list_episodic("workspace", 10).await.unwrap();
+    let episodes = service
+        .store()
+        .list_episodic("workspace", 10)
+        .await
+        .unwrap();
     assert_eq!(episodes.len(), 1);
     assert_eq!(episodes[0].id, item.id);
     assert!(episodes[0].content.contains("integration test failed"));
@@ -1090,12 +1150,19 @@ async fn a_temporal_edge_only_holds_inside_its_interval() {
         .unwrap();
 
     // The edge holds now.
-    let holding = service.links_at(&second.id, &now.to_rfc3339()).await.unwrap();
+    let holding = service
+        .links_at(&second.id, &now.to_rfc3339())
+        .await
+        .unwrap();
     assert_eq!(holding.len(), 1);
 
     // It did not hold a week ago.
     let earlier = (now - chrono::Duration::days(7)).to_rfc3339();
-    assert!(service.links_at(&second.id, &earlier).await.unwrap().is_empty());
+    assert!(service
+        .links_at(&second.id, &earlier)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -1103,9 +1170,13 @@ async fn a_conversation_is_compressed_into_a_summary_memory() {
     let service = service().await;
     let turns = vec![
         crate::summarize::Turn::user("the release pipeline is failing on the windows runner"),
-        crate::summarize::Turn::assistant("the windows runner is missing the visual studio build tools"),
+        crate::summarize::Turn::assistant(
+            "the windows runner is missing the visual studio build tools",
+        ),
         crate::summarize::Turn::user("please fix the release pipeline so the windows runner works"),
-        crate::summarize::Turn::assistant("I installed the build tools and the pipeline passes now"),
+        crate::summarize::Turn::assistant(
+            "I installed the build tools and the pipeline passes now",
+        ),
     ];
     let summaries = crate::summarize::SummaryService::new(service.clone());
     let summary = summaries
@@ -1146,7 +1217,9 @@ async fn the_retrieval_benchmark_measures_quality_latency_and_storage() {
         scope: "benchmark".into(),
         cleanup: true,
     };
-    let report = crate::benchmark::run_benchmark(&service, &options).await.unwrap();
+    let report = crate::benchmark::run_benchmark(&service, &options)
+        .await
+        .unwrap();
     assert_eq!(report.records, 60);
     assert_eq!(report.queries, 12);
     // The queries ask for a topic by its marker, and every record of that topic
@@ -1156,7 +1229,11 @@ async fn the_retrieval_benchmark_measures_quality_latency_and_storage() {
         "the recall was {}",
         report.recall_at_k
     );
-    assert!(report.recall_at_k <= 1.0, "the recall was {}", report.recall_at_k);
+    assert!(
+        report.recall_at_k <= 1.0,
+        "the recall was {}",
+        report.recall_at_k
+    );
     assert!(report.precision_at_1 > 0.9);
     assert!(report.mrr > 0.9);
     assert!(report.ndcg_at_k > 0.9);
@@ -1179,9 +1256,12 @@ async fn a_backup_round_trips_through_a_checksum() {
     let service = service().await;
     service
         .write(
-            MemoryWrite::new(MemoryType::Semantic, "the project stores its state in SQLite")
-                .in_scope("workspace")
-                .with_provenance(provenance("user")),
+            MemoryWrite::new(
+                MemoryType::Semantic,
+                "the project stores its state in SQLite",
+            )
+            .in_scope("workspace")
+            .with_provenance(provenance("user")),
         )
         .await
         .unwrap();
@@ -1225,12 +1305,19 @@ async fn a_backup_round_trips_through_a_checksum() {
 async fn the_retrieval_of_a_used_record_reinforces_it() {
     let service = service_with_embedder().await;
     let item = service
-        .write(MemoryWrite::new(MemoryType::Note, "the release notes live in the changelog").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Note, "the release notes live in the changelog")
+                .in_scope("workspace"),
+        )
         .await
         .unwrap();
     let retriever = HybridRetriever::new(service.clone());
     let hits = retriever
-        .retrieve("release notes changelog", Some("workspace"), &RetrievalOptions::default())
+        .retrieve(
+            "release notes changelog",
+            Some("workspace"),
+            &RetrievalOptions::default(),
+        )
         .await
         .unwrap();
     assert_eq!(hits.len(), 1);
@@ -1238,7 +1325,6 @@ async fn the_retrieval_of_a_used_record_reinforces_it() {
     assert_eq!(after.access_count, 1);
     assert!(after.last_reinforced_at.is_some());
 }
-
 
 #[tokio::test]
 async fn preferences_respect_sensitivity_and_consent() {
@@ -1297,7 +1383,10 @@ async fn preferences_respect_sensitivity_and_consent() {
     assert!(!block.contains("not-consented"));
 
     // A secret preference never leaves the machine.
-    let shared = preferences.shared_context_block("workspace", 1024).await.unwrap();
+    let shared = preferences
+        .shared_context_block("workspace", 1024)
+        .await
+        .unwrap();
     assert!(shared.contains("response_style"));
     assert!(!shared.contains("do-not-share"));
     assert!(!shared.contains("not-consented"));
@@ -1308,11 +1397,25 @@ async fn writing_the_same_preference_key_replaces_the_value() {
     let service = service().await;
     let preferences = PreferenceService::new(service);
     preferences
-        .set("workspace", "user", "tone", "formal", Sensitivity::Normal, Consent::Granted)
+        .set(
+            "workspace",
+            "user",
+            "tone",
+            "formal",
+            Sensitivity::Normal,
+            Consent::Granted,
+        )
         .await
         .unwrap();
     preferences
-        .set("workspace", "user", "tone", "casual", Sensitivity::Normal, Consent::Granted)
+        .set(
+            "workspace",
+            "user",
+            "tone",
+            "casual",
+            Sensitivity::Normal,
+            Consent::Granted,
+        )
         .await
         .unwrap();
     let all = preferences.list("workspace").await.unwrap();
@@ -1325,7 +1428,14 @@ async fn a_preference_can_be_removed() {
     let service = service().await;
     let preferences = PreferenceService::new(service);
     let preference = preferences
-        .set("workspace", "user", "tone", "formal", Sensitivity::Normal, Consent::Granted)
+        .set(
+            "workspace",
+            "user",
+            "tone",
+            "formal",
+            Sensitivity::Normal,
+            Consent::Granted,
+        )
         .await
         .unwrap();
     assert!(preferences.remove(&preference.id).await.unwrap());
@@ -1345,7 +1455,10 @@ async fn the_health_report_counts_the_store_and_names_the_problems() {
     assert_eq!(report.scope, "workspace");
     assert_eq!(report.live, 1);
     assert_eq!(report.embedded, 1);
-    assert!(report.by_type.iter().any(|entry| entry.memory_type == "note"));
+    assert!(report
+        .by_type
+        .iter()
+        .any(|entry| entry.memory_type == "note"));
     // The capture profile says where the record came from.
     assert!(report
         .capture
@@ -1364,11 +1477,7 @@ async fn the_health_report_notices_a_record_that_the_index_lost() {
         .await
         .unwrap();
     // Simulate index drift: the record survives but its index entry does not.
-    service
-        .store()
-        .delete_memory_fts(&item.id)
-        .await
-        .unwrap();
+    service.store().delete_memory_fts(&item.id).await.unwrap();
     let report = crate::health::report(&service, "workspace").await.unwrap();
     assert_eq!(report.missing_from_index, 1);
     assert!(!report.healthy);
@@ -1384,8 +1493,11 @@ async fn a_consolidation_plan_changes_nothing_until_it_is_applied() {
     for outcome in ["timeout after 30 seconds", "timeout after 45 seconds"] {
         service
             .write(
-                MemoryWrite::new(MemoryType::Episodic, format!("the integration test failed with {outcome}"))
-                    .in_scope("workspace"),
+                MemoryWrite::new(
+                    MemoryType::Episodic,
+                    format!("the integration test failed with {outcome}"),
+                )
+                .in_scope("workspace"),
             )
             .await
             .unwrap();
@@ -1410,7 +1522,10 @@ async fn a_consolidation_plan_changes_nothing_until_it_is_applied() {
     assert!(facts.is_empty());
 
     // Applying writes the fact and links it to its evidence.
-    let report = consolidation.apply(&proposal.id, Some("agreed")).await.unwrap();
+    let report = consolidation
+        .apply(&proposal.id, Some("agreed"))
+        .await
+        .unwrap();
     assert_eq!(report.promoted, 1);
     assert_eq!(report.linked, 2);
     let facts = service
@@ -1420,12 +1535,13 @@ async fn a_consolidation_plan_changes_nothing_until_it_is_applied() {
     assert_eq!(facts.len(), 1);
     let links = service.links(&facts[0].id).await.unwrap();
     assert_eq!(links.len(), 2);
-    assert!(links
-        .iter()
-        .all(|link| link.relation == "derived_from"));
+    assert!(links.iter().all(|link| link.relation == "derived_from"));
 
     // The proposal is settled and cannot be applied twice.
-    let proposals = consolidation.proposals("workspace", Some("applied")).await.unwrap();
+    let proposals = consolidation
+        .proposals("workspace", Some("applied"))
+        .await
+        .unwrap();
     assert_eq!(proposals.len(), 1);
     assert!(consolidation.apply(&proposal.id, None).await.is_err());
 }
@@ -1434,7 +1550,9 @@ async fn a_consolidation_plan_changes_nothing_until_it_is_applied() {
 async fn a_rejected_consolidation_proposal_is_not_applied() {
     let service = service().await;
     service
-        .write(MemoryWrite::new(MemoryType::Note, "a note that should survive").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Note, "a note that should survive").in_scope("workspace"),
+        )
         .await
         .unwrap();
     let consolidation = crate::consolidation::ConsolidationService::new(service.clone());
@@ -1443,7 +1561,10 @@ async fn a_rejected_consolidation_proposal_is_not_applied() {
         .reject(&proposal.id, Some("not now"))
         .await
         .unwrap());
-    let proposals = consolidation.proposals("workspace", Some("pending")).await.unwrap();
+    let proposals = consolidation
+        .proposals("workspace", Some("pending"))
+        .await
+        .unwrap();
     assert!(proposals.is_empty());
     let notes = service
         .list_typed(MemoryType::Note, "workspace", 10)
@@ -1477,8 +1598,11 @@ async fn the_dreaming_pass_links_related_records_without_removing_anything() {
         .unwrap();
     let unrelated = service
         .write(
-            MemoryWrite::new(MemoryType::Note, "the office plants need watering on fridays")
-                .in_scope("workspace"),
+            MemoryWrite::new(
+                MemoryType::Note,
+                "the office plants need watering on fridays",
+            )
+            .in_scope("workspace"),
         )
         .await
         .unwrap();
@@ -1534,7 +1658,10 @@ async fn a_belief_is_recorded_and_read_back() {
 
     let beliefs = epistemic.beliefs("workspace").await.unwrap();
     assert_eq!(beliefs.len(), 1);
-    assert_eq!(beliefs[0].proposition, "the project stores its state in SQLite");
+    assert_eq!(
+        beliefs[0].proposition,
+        "the project stores its state in SQLite"
+    );
 }
 
 #[tokio::test]
@@ -1617,7 +1744,11 @@ async fn an_observation_that_agrees_raises_the_confidence() {
         .await
         .unwrap();
     let revisions = epistemic
-        .evaluate("workspace", "the project stores its state in SQLite", Some("mem_2"))
+        .evaluate(
+            "workspace",
+            "the project stores its state in SQLite",
+            Some("mem_2"),
+        )
         .await
         .unwrap();
     assert_eq!(revisions.len(), 1);
@@ -1637,7 +1768,10 @@ async fn a_withdrawn_belief_is_marked_rather_than_deleted() {
         })
         .await
         .unwrap();
-    assert!(epistemic.retract(&belief.id, Some("the date moved".into())).await.unwrap());
+    assert!(epistemic
+        .retract(&belief.id, Some("the date moved".into()))
+        .await
+        .unwrap());
     let after = epistemic.belief(&belief.id).await.unwrap().unwrap();
     assert_eq!(after.status, crate::epistemic::BeliefStatus::Retracted);
     // The proposition is still there: what the agent used to believe is worth knowing.
@@ -1662,7 +1796,11 @@ async fn an_experience_is_gated_on_its_evidence() {
         .unwrap();
     // One success is an anecdote, not a rule.
     assert!(!experience.is_usable());
-    assert!(epistemic.usable_experiences("workspace").await.unwrap().is_empty());
+    assert!(epistemic
+        .usable_experiences("workspace")
+        .await
+        .unwrap()
+        .is_empty());
 
     // The second success opens the gate.
     epistemic
@@ -1736,7 +1874,10 @@ async fn the_consequence_simulator_says_when_it_knows_nothing() {
     let service = service().await;
     let simulator = crate::consequence::ConsequenceSimulator::new(service.clone());
     let consequences = simulator
-        .simulate("workspace", "do something entirely unrelated to anything remembered")
+        .simulate(
+            "workspace",
+            "do something entirely unrelated to anything remembered",
+        )
         .await
         .unwrap();
     assert!(consequences.is_empty());
@@ -1837,11 +1978,7 @@ async fn the_sentinel_repairs_an_index_that_drifted() {
         .await
         .unwrap();
     // The record survives but its index entry does not.
-    service
-        .store()
-        .delete_memory_fts(&item.id)
-        .await
-        .unwrap();
+    service.store().delete_memory_fts(&item.id).await.unwrap();
 
     let sentinel = crate::sentinel::Sentinel::new(service.clone());
     let report = sentinel.repair("workspace").await.unwrap();
@@ -1850,7 +1987,10 @@ async fn the_sentinel_repairs_an_index_that_drifted() {
     assert!(!report.is_clean());
 
     // The record is findable by keyword again.
-    let hits = service.search("indexable observation", Some("workspace"), 5).await.unwrap();
+    let hits = service
+        .search("indexable observation", Some("workspace"), 5)
+        .await
+        .unwrap();
     assert_eq!(hits.len(), 1);
 }
 
@@ -1871,7 +2011,9 @@ async fn the_sentinel_reports_a_whole_store_as_clean() {
 async fn the_sentinel_expires_the_records_that_outlived_their_window() {
     let service = service().await;
     let item = service
-        .write(MemoryWrite::new(MemoryType::Note, "a short-lived observation").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Note, "a short-lived observation").in_scope("workspace"),
+        )
         .await
         .unwrap();
     let expired = chrono::Utc::now() - chrono::Duration::days(400);
@@ -1929,15 +2071,13 @@ async fn a_record_infers_its_own_tone_when_the_writer_states_none() {
 async fn a_stated_tone_is_kept_and_not_overwritten_by_the_inference() {
     let service = service().await;
     let stated = service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Episodic),
-                scope: Some("workspace".into()),
-                content: "the build failed".into(),
-                affect: crate::policy::Affect::positive(),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Episodic),
+            scope: Some("workspace".into()),
+            content: "the build failed".into(),
+            affect: crate::policy::Affect::positive(),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     assert_eq!(stated.affect.valence, 0.6);
@@ -1969,25 +2109,33 @@ async fn the_sentinel_leaves_a_foreign_models_vector_alone() {
 async fn the_sentinel_repairs_only_the_records_that_lost_their_index_entry() {
     let service = service().await;
     let kept = service
-        .write(MemoryWrite::new(MemoryType::Note, "a record that kept its entry").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Note, "a record that kept its entry")
+                .in_scope("workspace"),
+        )
         .await
         .unwrap();
     let lost = service
-        .write(MemoryWrite::new(MemoryType::Note, "a record that lost its entry").in_scope("workspace"))
+        .write(
+            MemoryWrite::new(MemoryType::Note, "a record that lost its entry")
+                .in_scope("workspace"),
+        )
         .await
         .unwrap();
-    service
-        .store()
-        .delete_memory_fts(&lost.id)
-        .await
-        .unwrap();
+    service.store().delete_memory_fts(&lost.id).await.unwrap();
     let sentinel = crate::sentinel::Sentinel::new(service.clone());
     let report = sentinel.repair("workspace").await.unwrap();
     assert_eq!(report.records_missing_from_index, 1);
     // Both records are findable again.
-    let hits = service.search("record kept entry", Some("workspace"), 5).await.unwrap();
+    let hits = service
+        .search("record kept entry", Some("workspace"), 5)
+        .await
+        .unwrap();
     assert!(hits.iter().any(|hit| hit.item.id == kept.id));
-    let hits = service.search("record lost entry", Some("workspace"), 5).await.unwrap();
+    let hits = service
+        .search("record lost entry", Some("workspace"), 5)
+        .await
+        .unwrap();
     assert!(hits.iter().any(|hit| hit.item.id == lost.id));
 }
 
@@ -1995,17 +2143,15 @@ async fn the_sentinel_repairs_only_the_records_that_lost_their_index_entry() {
 async fn a_procedure_outcome_also_files_an_experience() {
     let service = service().await;
     let procedure = service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Procedural),
-                scope: Some("workspace".into()),
-                content: "run the migration before the deploy".into(),
-                key: Some("release.migration".into()),
-                summary: Some("the release migration".into()),
-                provenance: provenance("runbook"),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Procedural),
+            scope: Some("workspace".into()),
+            content: "run the migration before the deploy".into(),
+            key: Some("release.migration".into()),
+            summary: Some("the release migration".into()),
+            provenance: provenance("runbook"),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     let epistemic = crate::epistemic::EpistemicService::new(service.clone());
@@ -2028,8 +2174,11 @@ async fn the_consolidation_pass_and_the_plan_agree() {
     for outcome in ["timeout after 30 seconds", "timeout after 45 seconds"] {
         service
             .write(
-                MemoryWrite::new(MemoryType::Episodic, format!("the integration test failed with {outcome}"))
-                    .in_scope("workspace"),
+                MemoryWrite::new(
+                    MemoryType::Episodic,
+                    format!("the integration test failed with {outcome}"),
+                )
+                .in_scope("workspace"),
             )
             .await
             .unwrap();
@@ -2057,29 +2206,25 @@ async fn the_consolidation_pass_and_the_plan_agree() {
 async fn a_pair_that_is_already_a_conflict_is_not_reported_again() {
     let service = service().await;
     service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Semantic),
-                scope: Some("workspace".into()),
-                content: "the database engine is sqlite".into(),
-                key: Some("database.engine".into()),
-                provenance: provenance("user"),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Semantic),
+            scope: Some("workspace".into()),
+            content: "the database engine is sqlite".into(),
+            key: Some("database.engine".into()),
+            provenance: provenance("user"),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Semantic),
-                scope: Some("workspace".into()),
-                content: "the database engine is postgres".into(),
-                key: Some("database.engine".into()),
-                provenance: provenance("user"),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Semantic),
+            scope: Some("workspace".into()),
+            content: "the database engine is postgres".into(),
+            key: Some("database.engine".into()),
+            provenance: provenance("user"),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     let consolidation = crate::consolidation::ConsolidationService::new(service.clone());
@@ -2103,31 +2248,27 @@ async fn the_consensus_finds_where_two_agents_diverge() {
     let service = service().await;
     // Two agents write about the same subject and disagree.
     service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Semantic),
-                scope: Some("shared".into()),
-                content: "the database engine is sqlite".into(),
-                key: Some("database.engine".into()),
-                agent_id: Some("agent-a".into()),
-                provenance: provenance("agent-a"),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Semantic),
+            scope: Some("shared".into()),
+            content: "the database engine is sqlite".into(),
+            key: Some("database.engine".into()),
+            agent_id: Some("agent-a".into()),
+            provenance: provenance("agent-a"),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Semantic),
-                scope: Some("shared".into()),
-                content: "the database engine is postgres".into(),
-                key: Some("database.engine".into()),
-                agent_id: Some("agent-b".into()),
-                provenance: provenance("agent-b"),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Semantic),
+            scope: Some("shared".into()),
+            content: "the database engine is postgres".into(),
+            key: Some("database.engine".into()),
+            agent_id: Some("agent-b".into()),
+            provenance: provenance("agent-b"),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
 
@@ -2160,20 +2301,21 @@ async fn the_consensus_reports_what_the_agents_agree_on() {
     // differs, so the records are distinct; the meaning agrees.
     for (agent, content) in [
         ("agent-a", "the project stores its state in SQLite"),
-        ("agent-b", "the project stores its state in the SQLite database"),
+        (
+            "agent-b",
+            "the project stores its state in the SQLite database",
+        ),
     ] {
         service
-            .write(
-                MemoryWrite {
-                    memory_type: Some(MemoryType::Semantic),
-                    scope: Some("shared".into()),
-                    content: content.into(),
-                    key: Some("storage.engine".into()),
-                    agent_id: Some(agent.into()),
-                    provenance: provenance(agent),
-                    ..MemoryWrite::default()
-                },
-            )
+            .write(MemoryWrite {
+                memory_type: Some(MemoryType::Semantic),
+                scope: Some("shared".into()),
+                content: content.into(),
+                key: Some("storage.engine".into()),
+                agent_id: Some(agent.into()),
+                provenance: provenance(agent),
+                ..MemoryWrite::default()
+            })
             .await
             .unwrap();
     }
@@ -2189,17 +2331,15 @@ async fn the_consensus_reports_what_the_agents_agree_on() {
 async fn one_agents_account_is_not_a_consensus() {
     let service = service().await;
     service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Semantic),
-                scope: Some("shared".into()),
-                content: "the project stores its state in SQLite".into(),
-                key: Some("storage.engine".into()),
-                agent_id: Some("agent-a".into()),
-                provenance: provenance("agent-a"),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Semantic),
+            scope: Some("shared".into()),
+            content: "the project stores its state in SQLite".into(),
+            key: Some("storage.engine".into()),
+            agent_id: Some("agent-a".into()),
+            provenance: provenance("agent-a"),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     let consensus = crate::consensus::ConsensusService::new(service.clone());
@@ -2260,7 +2400,10 @@ async fn a_summary_is_stored_and_read_back() {
         })
         .await
         .unwrap();
-    let summaries = service.summaries("workspace", Some("thr_1"), 10).await.unwrap();
+    let summaries = service
+        .summaries("workspace", Some("thr_1"), 10)
+        .await
+        .unwrap();
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].message_count, 12);
     assert_eq!(summaries[0].source_ids.len(), 2);
@@ -2273,17 +2416,15 @@ async fn a_temporal_record_is_only_valid_inside_its_interval() {
     let service = service().await;
     let now = chrono::Utc::now();
     service
-        .write(
-            MemoryWrite {
-                memory_type: Some(MemoryType::Temporal),
-                scope: Some("workspace".into()),
-                content: "the release branch was cut on friday".into(),
-                provenance: provenance("user"),
-                valid_from: Some((now - chrono::Duration::days(2)).to_rfc3339()),
-                valid_to: Some((now - chrono::Duration::days(1)).to_rfc3339()),
-                ..MemoryWrite::default()
-            },
-        )
+        .write(MemoryWrite {
+            memory_type: Some(MemoryType::Temporal),
+            scope: Some("workspace".into()),
+            content: "the release branch was cut on friday".into(),
+            provenance: provenance("user"),
+            valid_from: Some((now - chrono::Duration::days(2)).to_rfc3339()),
+            valid_to: Some((now - chrono::Duration::days(1)).to_rfc3339()),
+            ..MemoryWrite::default()
+        })
         .await
         .unwrap();
     let filter = phoenix_storage::MemoryRecordFilter {
@@ -2292,13 +2433,23 @@ async fn a_temporal_record_is_only_valid_inside_its_interval() {
         valid_at: Some(now.to_rfc3339()),
         ..phoenix_storage::MemoryRecordFilter::default()
     };
-    let rows = service.store().list_memory_records(&filter, 10).await.unwrap();
+    let rows = service
+        .store()
+        .list_memory_records(&filter, 10)
+        .await
+        .unwrap();
     assert!(rows.is_empty());
 
     let earlier = phoenix_storage::MemoryRecordFilter {
-        valid_at: Some((now - chrono::Duration::days(1) - chrono::Duration::hours(12)).to_rfc3339()),
+        valid_at: Some(
+            (now - chrono::Duration::days(1) - chrono::Duration::hours(12)).to_rfc3339(),
+        ),
         ..filter.clone()
     };
-    let rows = service.store().list_memory_records(&earlier, 10).await.unwrap();
+    let rows = service
+        .store()
+        .list_memory_records(&earlier, 10)
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 1);
 }

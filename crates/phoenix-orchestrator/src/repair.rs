@@ -311,10 +311,7 @@ mod tests {
             },
             &mut |_| {
                 calls += 1;
-                std::mem::replace(
-                    &mut outcome,
-                    TestOutcome::passed("test result: ok"),
-                )
+                std::mem::replace(&mut outcome, TestOutcome::passed("test result: ok"))
             },
             &mut |_| true,
         );
@@ -370,7 +367,10 @@ mod tests {
             &mut |_| true,
         );
         assert!(result.handed_off);
-        assert_eq!(result.iterations[0].failure_class.as_deref(), Some("unknown"));
+        assert_eq!(
+            result.iterations[0].failure_class.as_deref(),
+            Some("unknown")
+        );
     }
 
     #[test]

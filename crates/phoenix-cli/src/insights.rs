@@ -260,6 +260,7 @@ fn render_cost(micros: i64) -> String {
 /// Run `phoenix insights`.
 pub async fn run(args: InsightsArgs) -> Result<()> {
     let config = phoenix_config::Config::load().unwrap_or_default();
+    crate::exec::ensure_sqlite_engine(&config)?;
     let store = phoenix_storage::Store::new(std::path::Path::new(&config.database.url))
         .map_err(|error| anyhow::anyhow!(error.public_message()))?;
     let records = store

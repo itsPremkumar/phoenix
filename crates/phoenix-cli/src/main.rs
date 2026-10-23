@@ -10,8 +10,8 @@ mod apply;
 mod artifacts;
 mod audit;
 mod auth;
-mod automations;
 mod automation_runtime;
+mod automations;
 mod backup;
 mod board;
 mod captures;
@@ -21,10 +21,10 @@ mod commands;
 mod context;
 mod doctor;
 mod effects;
+mod estop;
 mod evolution;
 mod exec;
 mod execpolicy;
-mod estop;
 mod failures;
 mod features;
 mod harness;
@@ -45,10 +45,10 @@ mod recipe;
 mod recipe_run;
 mod repair;
 mod sandbox;
-mod serve;
 mod secrets;
-mod sessions;
+mod serve;
 mod service;
+mod sessions;
 mod setup;
 mod skills;
 mod threads;
@@ -308,7 +308,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Estop(args)) => {
             let result = match args.command {
                 cli::EstopSubcommand::Status { json } => estop::status(json).await,
-                cli::EstopSubcommand::Raise { reason, scope } => estop::raise(&reason, &scope).await,
+                cli::EstopSubcommand::Raise { reason, scope } => {
+                    estop::raise(&reason, &scope).await
+                }
                 cli::EstopSubcommand::Clear { id, note } => {
                     estop::clear(id.as_deref(), note.as_deref()).await
                 }

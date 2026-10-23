@@ -333,9 +333,9 @@ pub fn parse_definition(
             .next()
             .map(|character| character.is_ascii_lowercase())
             .unwrap_or(false)
-        || !name
-            .chars()
-            .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-')
+        || !name.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
     {
         return Err(LettaError::Invalid(format!(
             "{path}: the name `{name}` must start with a letter and use lowercase letters, digits and hyphens"
@@ -345,7 +345,11 @@ pub fn parse_definition(
     let read_only = header
         .tools
         .as_ref()
-        .map(|tools| tools.iter().all(|tool| tool == "all" || is_read_only_tool(tool)))
+        .map(|tools| {
+            tools
+                .iter()
+                .all(|tool| tool == "all" || is_read_only_tool(tool))
+        })
         .unwrap_or(false);
 
     Ok(SubagentDefinition {
@@ -428,7 +432,11 @@ impl SubagentCatalogue {
         }
         let mut out = String::from("# Subagents\n\n");
         for definition in self.definitions.values() {
-            let access = if definition.read_only { "read-only" } else { "read/write" };
+            let access = if definition.read_only {
+                "read-only"
+            } else {
+                "read/write"
+            };
             out.push_str(&format!(
                 "- **{}** ({}) — {}\n",
                 definition.name, access, definition.description
@@ -442,10 +450,7 @@ impl SubagentCatalogue {
 ///
 /// The order of the reads is the order of the precedence, and the last one wins:
 /// built-ins first, then the user's own, then the project's.
-pub fn discover(
-    project_root: Option<&Path>,
-    home: Option<&Path>,
-) -> SubagentCatalogue {
+pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> SubagentCatalogue {
     let mut catalogue = SubagentCatalogue::default();
 
     for definition in built_in_definitions() {
@@ -468,11 +473,7 @@ pub fn discover(
 }
 
 /// Read every subagent file in a directory.
-fn read_directory(
-    directory: &Path,
-    source: SubagentSource,
-    catalogue: &mut SubagentCatalogue,
-) {
+fn read_directory(directory: &Path, source: SubagentSource, catalogue: &mut SubagentCatalogue) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
@@ -546,10 +547,7 @@ impl SubagentStore {
             "created_at": definition.created_at,
             "updated_at": definition.updated_at,
         });
-        self.store
-            .engine()
-            .upsert(SUBAGENT_TABLE, &key, body)
-            .await
+        self.store.engine().upsert(SUBAGENT_TABLE, &key, body).await
     }
 
     /// Read a definition.
@@ -572,11 +570,7 @@ impl SubagentStore {
     }
 
     /// List the definitions in a scope.
-    pub async fn list(
-        &self,
-        owner_id: &str,
-        scope: &str,
-    ) -> LettaResult<Vec<SubagentDefinition>> {
+    pub async fn list(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<SubagentDefinition>> {
         self.store
             .engine()
             .query_with(
@@ -591,10 +585,7 @@ impl SubagentStore {
     /// Remove a definition.
     pub async fn delete(&self, owner_id: &str, scope: &str, name: &str) -> LettaResult<()> {
         let key = crate::blocks::block_key(owner_id, scope, name);
-        self.store
-            .engine()
-            .delete(SUBAGENT_TABLE, &key)
-            .await
+        self.store.engine().delete(SUBAGENT_TABLE, &key).await
     }
 }
 
@@ -634,9 +625,12 @@ mod tests {
     #[test]
     fn a_definition_is_read_from_its_header_and_body() {
         let content = "---\nname: security-reviewer\ndescription: Reviews code\ntools: fs_read, fs_grep\nmodel: fast\nmemoryBlocks: human, persona\nskills: security-review\n---\nYou are a reviewer.";
-        let definition =
-            parse_definition("agents/security-reviewer.md", content, SubagentSource::Project)
-                .expect("the definition parses");
+        let definition = parse_definition(
+            "agents/security-reviewer.md",
+            content,
+            SubagentSource::Project,
+        )
+        .expect("the definition parses");
         assert_eq!(definition.name, "security-reviewer");
         assert_eq!(definition.description, "Reviews code");
         assert_eq!(
@@ -673,7 +667,9 @@ mod tests {
         let content = "---\nname: reader\ncolour: blue\n---\nbody";
         let error = parse_definition("reader.md", content, SubagentSource::Project)
             .expect_err("the definition is refused");
-        assert!(error.to_string().contains("unknown subagent header key `colour`"));
+        assert!(error
+            .to_string()
+            .contains("unknown subagent header key `colour`"));
     }
 
     #[test]

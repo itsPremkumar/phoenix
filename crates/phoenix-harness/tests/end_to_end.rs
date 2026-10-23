@@ -65,10 +65,7 @@ impl Substrate for DemoSubstrate {
         SURFACE.get_or_init(phoenix_surface)
     }
 
-    async fn materialise(
-        &self,
-        _tree: &HarnessTree,
-    ) -> Result<phoenix_harness::spec::Install> {
+    async fn materialise(&self, _tree: &HarnessTree) -> Result<phoenix_harness::spec::Install> {
         Err(HarnessError::Substrate(
             "the demo substrate does not materialise".to_string(),
         ))
@@ -174,7 +171,12 @@ impl BenchmarkAdapter for DemoAdapter {
 
         // The deliverable depends on the harness: this is the whole point of the test.
         let has_skill = harness_dir
-            .map(|dir| dir.join("skills").join("doc_review").join("SKILL.md").is_file())
+            .map(|dir| {
+                dir.join("skills")
+                    .join("doc_review")
+                    .join("SKILL.md")
+                    .is_file()
+            })
             .unwrap_or(false);
         let body = if has_skill {
             "# Review\n\n## Coverage\nEvery requested section is present.\n\n## Findings\nNone.\n"
@@ -280,13 +282,7 @@ async fn the_parallel_mode_improves_the_harness_and_closes_its_budget() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
 
     let runs_root = dir.path().join("runs");
     let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
@@ -330,7 +326,11 @@ async fn the_parallel_mode_improves_the_harness_and_closes_its_budget() {
     .task_dir(&runs_root, "legal/task-1")
     .join("harnesses")
     .join(chosen);
-    assert!(chosen_dir.join("skills").join("doc_review").join("SKILL.md").is_file());
+    assert!(chosen_dir
+        .join("skills")
+        .join("doc_review")
+        .join("SKILL.md")
+        .is_file());
 
     // The reflection produced a lesson, and the library stored it.
     let experience = selection.get("experience").unwrap();
@@ -351,13 +351,7 @@ async fn the_sequential_mode_produces_k_checkpoints_and_a_selection() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
 
     let runs_root = dir.path().join("runs");
     let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
@@ -396,13 +390,7 @@ async fn a_second_task_reads_the_library_the_first_task_wrote() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
 
     let runs_root = dir.path().join("runs");
     let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
@@ -441,13 +429,7 @@ async fn a_base_rollout_is_scored_lower_than_an_adapted_one() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
     let runs_root = dir.path().join("runs");
     let adapter = DemoAdapter::new(base_dir, runs_root.clone());
 
@@ -458,13 +440,8 @@ async fn a_base_rollout_is_scored_lower_than_an_adapted_one() {
     let base_score = adapter.score(&base_run, "legal/task-1").unwrap();
 
     let adapted_dir = dir.path().join("adapted");
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &improved_tree(),
-        &adapted_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &improved_tree(), &adapted_dir, true)
+        .unwrap();
     let adapted_run = adapter
         .execute("legal/task-1", Some(&adapted_dir), "demo/agg1", None)
         .await
@@ -481,13 +458,7 @@ async fn a_completed_task_is_resumed_rather_than_run_again() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
 
     let runs_root = dir.path().join("runs");
     let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
@@ -511,7 +482,10 @@ async fn a_completed_task_is_resumed_rather_than_run_again() {
     // The second run finds the cached summary and does not repeat the work.
     let second = service.run_task("legal/task-1").await.unwrap();
     assert_eq!(second.status, "skipped", "errors: {:?}", second.errors);
-    assert_eq!(second.selections.get("agg").unwrap()["chosen_label"], "agg1");
+    assert_eq!(
+        second.selections.get("agg").unwrap()["chosen_label"],
+        "agg1"
+    );
     assert_eq!(second.modes.get("agg").unwrap()["ok"], true);
 
     // The library is restored from the cached selection, so the next task in this domain
@@ -529,13 +503,7 @@ async fn a_task_is_run_again_when_its_adopted_harness_changed() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
 
     let runs_root = dir.path().join("runs");
     let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
@@ -566,7 +534,11 @@ async fn a_task_is_run_again_when_its_adopted_harness_changed() {
     std::fs::write(&adopted, "You are Phoenix. Something else.").unwrap();
 
     let second = service.run_task("legal/task-1").await.unwrap();
-    assert_eq!(second.status, "ok", "the task must run again: {:?}", second.errors);
+    assert_eq!(
+        second.status, "ok",
+        "the task must run again: {:?}",
+        second.errors
+    );
 }
 
 #[tokio::test]
@@ -574,20 +546,13 @@ async fn a_run_is_recorded_in_the_store() {
     let dir = tempfile::tempdir().unwrap();
     let base_dir = dir.path().join("base");
     std::fs::create_dir_all(&base_dir).unwrap();
-    phoenix_harness::tree::write_tree(
-        &phoenix_surface(),
-        &base_tree(),
-        &base_dir,
-        true,
-    )
-    .unwrap();
+    phoenix_harness::tree::write_tree(&phoenix_surface(), &base_tree(), &base_dir, true).unwrap();
 
     let runs_root = dir.path().join("runs");
     let adapter = Arc::new(DemoAdapter::new(base_dir, runs_root.clone()));
     let choice = anon_for(&["agg1", "agg2"], "agg1", "legal/task-1", 2, "agg");
-    let store = Arc::new(
-        phoenix_storage::Store::new(&dir.path().join("phoenix.db")).expect("a store"),
-    );
+    let store =
+        Arc::new(phoenix_storage::Store::new(&dir.path().join("phoenix.db")).expect("a store"));
     let service = HarnessService::new(
         adapter.clone(),
         proposer(&choice),
@@ -617,10 +582,7 @@ async fn a_run_is_recorded_in_the_store() {
     assert_eq!(ledger["P"], 6);
 
     // The selection is in the database, with its reason and its experience.
-    let selections = store
-        .list_harness_selections(&runs[0].id)
-        .await
-        .unwrap();
+    let selections = store.list_harness_selections(&runs[0].id).await.unwrap();
     assert_eq!(selections.len(), 1);
     assert_eq!(selections[0].chosen_label, "agg1");
     assert!(!selections[0].chosen_is_base);

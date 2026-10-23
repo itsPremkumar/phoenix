@@ -750,7 +750,11 @@ fn surface_text(surface: &SurfaceSpec) -> SurfaceText {
                 tts_surface: format!(
                     "{}\n\n{}\n\n{}",
                     TTS_SURFACE_HEAD_OPENCODE,
-                    surface_part(SURFACE_PHOENIX, "THREE RULES THAT DISCARD", Some("THE DELIVERABLE'S SHAPE")),
+                    surface_part(
+                        SURFACE_PHOENIX,
+                        "THREE RULES THAT DISCARD",
+                        Some("THE DELIVERABLE'S SHAPE")
+                    ),
                     surface_part(SURFACE_PHOENIX, "# HOW TO MAKE A CHANGE", None)
                 ),
             }
@@ -779,7 +783,11 @@ fn surface_text(surface: &SurfaceSpec) -> SurfaceText {
                 tts_surface: format!(
                     "{}\n\n{}\n\n{}",
                     TTS_SURFACE_HEAD_OPENCODE,
-                    surface_part(SURFACE_OPENCODE, "THREE RULES THAT DISCARD", Some("THE DELIVERABLE'S SHAPE")),
+                    surface_part(
+                        SURFACE_OPENCODE,
+                        "THREE RULES THAT DISCARD",
+                        Some("THE DELIVERABLE'S SHAPE")
+                    ),
                     surface_part(SURFACE_OPENCODE, "# HOW TO MAKE A CHANGE", None)
                 ),
             }
@@ -808,7 +816,11 @@ fn surface_text(surface: &SurfaceSpec) -> SurfaceText {
                 tts_surface: format!(
                     "{}\n\n{}\n\n{}",
                     TTS_SURFACE_HEAD_CODEX,
-                    surface_part(SURFACE_CODEX, "A skill only exists", Some("THE DELIVERABLE'S SHAPE")),
+                    surface_part(
+                        SURFACE_CODEX,
+                        "A skill only exists",
+                        Some("THE DELIVERABLE'S SHAPE")
+                    ),
                     surface_part(SURFACE_CODEX, "# HOW TO MAKE A CHANGE", None)
                 ),
             }
@@ -839,7 +851,11 @@ fn surface_text(surface: &SurfaceSpec) -> SurfaceText {
                 tts_surface: format!(
                     "{}\n\n{}\n\n{}",
                     TTS_SURFACE_HEAD_OPENCODE,
-                    surface_part(SURFACE_PHOENIX, "THREE RULES THAT DISCARD", Some("THE DELIVERABLE'S SHAPE")),
+                    surface_part(
+                        SURFACE_PHOENIX,
+                        "THREE RULES THAT DISCARD",
+                        Some("THE DELIVERABLE'S SHAPE")
+                    ),
                     surface_part(SURFACE_PHOENIX, "# HOW TO MAKE A CHANGE", None)
                 ),
             }
@@ -860,7 +876,9 @@ fn surface_part(surface_md: &str, start: &str, end: Option<&str>) -> String {
         return String::new();
     };
     let end_index = match end {
-        Some(end) => surface_md[start_index..].find(end).map(|offset| start_index + offset),
+        Some(end) => surface_md[start_index..]
+            .find(end)
+            .map(|offset| start_index + offset),
         None => None,
     };
     surface_md[start_index..end_index.unwrap_or(surface_md.len())]
@@ -955,9 +973,7 @@ pub fn propose(
         "  1. a DIVERGENCE -- the runs disagreed, so the agent can already do it and just needs \
          telling. This is the cheapest win.\n",
     );
-    how.push_str(
-        "  2. a repeated concrete failure -- the same error or omission in every run.\n",
-    );
+    how.push_str("  2. a repeated concrete failure -- the same error or omission in every run.\n");
     how.push_str("  3. a risk visible in a trajectory but not yet realised.\n");
     how.push_str(
         "Do not fix what the runs already got right, and do not restate what the harness already \
@@ -1032,7 +1048,11 @@ fn tts_propose(
              evidence and never shown the others. {where_text}"
         );
     }
-    let label = if dimension == "INV" { "INVARIANT" } else { "DOMAIN" };
+    let label = if dimension == "INV" {
+        "INVARIANT"
+    } else {
+        "DOMAIN"
+    };
     let mut parts = vec![
         format!(
             "You are the {label} harness editor for one task in this {}. You have the CURRENT real \
@@ -1132,7 +1152,11 @@ pub fn aggregate(prompts: &BenchPrompts, surface: &SurfaceSpec, k: usize, index:
     parts.push(ANSWER_FREE.to_string());
     parts.push(EVIDENCE_BOUNDARY.to_string());
     parts.push(text.surface_md.to_string());
-    let base_pattern = if k > 1 { "base rollouts" } else { "base rollout" };
+    let base_pattern = if k > 1 {
+        "base rollouts"
+    } else {
+        "base rollout"
+    };
     parts.push(format!(
         "# NOTES FORMAT\n\nIn your single `<notes>` block, one line per decision, in this exact \
          shape:\n\n    kept|revised|dropped -> <which edit> -> <the trajectory moment or base-set \
@@ -1259,12 +1283,7 @@ pub fn compose_round(prompts: &BenchPrompts, surface: &SurfaceSpec, t: usize, k:
 }
 
 /// Choose one anonymised final output.
-pub fn select(
-    prompts: &BenchPrompts,
-    n: usize,
-    pool_kind: &str,
-    assets_note: &str,
-) -> String {
+pub fn select(prompts: &BenchPrompts, n: usize, pool_kind: &str, assets_note: &str) -> String {
     if pool_kind != "mixed" && pool_kind != "finals" {
         // An unknown pool kind is treated as the conservative one: nothing is privileged.
         return select(prompts, n, "finals", assets_note);

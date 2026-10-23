@@ -103,10 +103,12 @@ const RELEVANCE_THRESHOLD: f64 = 0.25;
 /// these about the same thing", and the overlap coefficient answers that question
 /// the way a reader would.
 fn relevance(first: &str, second: &str) -> f64 {
-    let a: std::collections::HashSet<String> =
-        crate::consolidation::significant_words(first).into_iter().collect();
-    let b: std::collections::HashSet<String> =
-        crate::consolidation::significant_words(second).into_iter().collect();
+    let a: std::collections::HashSet<String> = crate::consolidation::significant_words(first)
+        .into_iter()
+        .collect();
+    let b: std::collections::HashSet<String> = crate::consolidation::significant_words(second)
+        .into_iter()
+        .collect();
     if a.is_empty() || b.is_empty() {
         return 0.0;
     }
@@ -188,7 +190,10 @@ impl ConsequenceSimulator {
                     id: experience.id,
                     content: format!(
                         "{} -> {} ({}, {} failure(s))",
-                        experience.situation, experience.action, experience.outcome, experience.failure_count
+                        experience.situation,
+                        experience.action,
+                        experience.outcome,
+                        experience.failure_count
                     ),
                     relevance: "a similar action failed before".into(),
                     confidence: 0.5,

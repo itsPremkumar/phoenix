@@ -138,11 +138,7 @@ impl ContextAssembler {
     /// knowledge that is always in scope rather than retrieved on demand. It is built
     /// from the highest-importance long-lived records and is deliberately small, so it
     /// costs a small, bounded number of tokens on every turn.
-    pub async fn parametric_digest(
-        &self,
-        scope: &str,
-        max_bytes: usize,
-    ) -> Result<MemoryContext> {
+    pub async fn parametric_digest(&self, scope: &str, max_bytes: usize) -> Result<MemoryContext> {
         let budget = max_bytes.min(8 * 1024);
         if budget <= PARAMETRIC_PREFIX.len() {
             return Ok(MemoryContext::default());

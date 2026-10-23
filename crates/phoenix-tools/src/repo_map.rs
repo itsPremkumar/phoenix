@@ -107,12 +107,7 @@ impl RepoMap {
             .collect();
         // The count decides; the path breaks the tie so the answer never depends on the
         // order the files were read in.
-        ordered.sort_by(|left, right| {
-            right
-                .1
-                .cmp(&left.1)
-                .then_with(|| left.0.cmp(&right.0))
-        });
+        ordered.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
         ordered.truncate(count);
         ordered
     }
@@ -231,7 +226,10 @@ fn keys_for(path: &str) -> Vec<String> {
         _ => path,
     };
     let mut keys = vec![without_extension.to_string()];
-    let file_name = without_extension.rsplit('/').next().unwrap_or(without_extension);
+    let file_name = without_extension
+        .rsplit('/')
+        .next()
+        .unwrap_or(without_extension);
     if file_name == "mod" || file_name == "index" {
         if let Some((parent, _)) = without_extension.rsplit_once('/') {
             keys.push(parent.to_string());
@@ -663,7 +661,10 @@ mod tests {
 
     #[test]
     fn the_imports_of_each_language_are_read() {
-        let rust = extract_imports("use crate::quality::check_plan;\nmod helpers;\n", Language::Rust);
+        let rust = extract_imports(
+            "use crate::quality::check_plan;\nmod helpers;\n",
+            Language::Rust,
+        );
         assert!(rust.contains(&"crate::quality::check_plan".to_string()));
         assert!(rust.contains(&"mod:helpers".to_string()));
 

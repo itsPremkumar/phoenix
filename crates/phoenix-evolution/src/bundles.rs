@@ -55,10 +55,7 @@ impl Bundle {
                 ));
             }
             if seen.insert(file.path.clone(), ()).is_some() {
-                return Err(format!(
-                    "the bundle holds `{}` more than once",
-                    file.path
-                ));
+                return Err(format!("the bundle holds `{}` more than once", file.path));
             }
         }
         let id = digest_of(&files);

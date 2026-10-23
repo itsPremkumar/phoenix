@@ -136,8 +136,20 @@ const PLACEHOLDER_WORDS: &[&str] = &["todo", "tbd", "fixme", "later", "something
 
 /// The words that mean a task can do damage.
 const DESTRUCTIVE_WORDS: &[&str] = &[
-    "delete", "remove", "drop", "truncate", "wipe", "erase", "destroy", "reset", "revert",
-    "force-push", "publish", "deploy", "release", "migrate",
+    "delete",
+    "remove",
+    "drop",
+    "truncate",
+    "wipe",
+    "erase",
+    "destroy",
+    "reset",
+    "revert",
+    "force-push",
+    "publish",
+    "deploy",
+    "release",
+    "migrate",
 ];
 
 /// The words that mean a task is hard to take back.
@@ -259,7 +271,10 @@ pub fn check_plan(goal_title: &str, tasks: &[QualityTask]) -> PlanQuality {
         }
 
         // Architectural impact.
-        let touched = text.split_whitespace().filter(|word| word.contains('/')).count();
+        let touched = text
+            .split_whitespace()
+            .filter(|word| word.contains('/'))
+            .count();
         if touched >= 4 {
             add(
                 Dimension::ArchitecturalImpact,
@@ -417,7 +432,10 @@ pub fn ground(result: &str, root: &Path) -> Grounding {
         if !mentioned_paths(sentence).is_empty() {
             continue;
         }
-        if sentence.split_whitespace().any(|word| word.chars().all(|c| c.is_ascii_digit()) && word.len() > 2) {
+        if sentence
+            .split_whitespace()
+            .any(|word| word.chars().all(|c| c.is_ascii_digit()) && word.len() > 2)
+        {
             claims.push(Claim {
                 text: sentence.to_string(),
                 kind: ClaimKind::Number,
@@ -453,16 +471,22 @@ fn mentioned_paths(sentence: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for word in sentence.split_whitespace() {
         let trimmed = word.trim_matches(|character: char| {
-            !character.is_alphanumeric() && character != '/' && character != '.' && character != '_' && character != '-'
+            !character.is_alphanumeric()
+                && character != '/'
+                && character != '.'
+                && character != '_'
+                && character != '-'
         });
         if trimmed.len() < 3 {
             continue;
         }
         // A path has a separator and a suffix that names a file.
         let looks_like_a_path = trimmed.contains('/') || trimmed.contains('\\');
-        let has_a_suffix = [".rs", ".ts", ".tsx", ".js", ".py", ".md", ".toml", ".json", ".yaml"]
-            .iter()
-            .any(|suffix| trimmed.to_lowercase().ends_with(suffix));
+        let has_a_suffix = [
+            ".rs", ".ts", ".tsx", ".js", ".py", ".md", ".toml", ".json", ".yaml",
+        ]
+        .iter()
+        .any(|suffix| trimmed.to_lowercase().ends_with(suffix));
         if looks_like_a_path && has_a_suffix {
             paths.push(trimmed.to_string());
         }
@@ -491,9 +515,11 @@ pub struct CitationAudit {
 pub fn audit_citations(report: &str, recorded_calls: &[String]) -> CitationAudit {
     let cited: Vec<String> = report
         .split_whitespace()
-        .map(|word| word.trim_matches(|character: char| {
-            !character.is_alphanumeric() && character != '-' && character != '_'
-        }))
+        .map(|word| {
+            word.trim_matches(|character: char| {
+                !character.is_alphanumeric() && character != '-' && character != '_'
+            })
+        })
         .filter(|word| word.starts_with("rcpt_") || word.starts_with("call_"))
         .map(|word| word.to_string())
         .collect::<Vec<_>>();

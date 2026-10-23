@@ -13,8 +13,8 @@ pub mod error;
 pub mod event;
 pub mod failure;
 pub mod i18n;
-pub mod invariants;
 pub mod ids;
+pub mod invariants;
 pub mod message;
 pub mod model;
 pub mod redact;
@@ -28,11 +28,11 @@ pub use budget::{Budget, BudgetSnapshot, BudgetTracker};
 pub use error::{ErrorClass, PhoenixError, Result};
 pub use event::{EventKind, PhoenixEvent, Severity};
 pub use failure::{classify, NodeFailureClass};
-pub use invariants::{InvariantCheck, InvariantRegistry, InvariantReport, InvariantResult};
 pub use ids::{
     AgentId, AgentMessageId, ApprovalId, ArtifactId, AutomationId, EventId, GoalId, MemoryId,
     MessageId, RunId, SwarmId, TaskId, ThreadId,
 };
+pub use invariants::{InvariantCheck, InvariantRegistry, InvariantReport, InvariantResult};
 pub use message::{ContentPart, Message, Role, ToolCall};
 pub use model::{
     Capabilities, CapabilitySource, CapabilityState, FallbackMode, FinishReason, ModelDescriptor,

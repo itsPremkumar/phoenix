@@ -64,7 +64,8 @@ pub struct ConsolidationPolicy {
     pub duplicate_similarity: f64,
     /// The similarity below which two records about the same subject are considered to
     /// contradict each other.
-    pub conflict_similarity: f64,    /// The maximum number of live records per type in one scope. Zero is unbounded.
+    pub conflict_similarity: f64,
+    /// The maximum number of live records per type in one scope. Zero is unbounded.
     pub max_items_per_type: usize,
 }
 
@@ -368,8 +369,7 @@ impl ConsolidationService {
             .insert_consolidation_proposal(&phoenix_storage::ConsolidationProposalRow {
                 id: proposal.id.clone(),
                 scope: proposal.scope.clone(),
-                plan: serde_json::to_string(&proposal.plan)
-                    .unwrap_or_else(|_| "{}".into()),
+                plan: serde_json::to_string(&proposal.plan).unwrap_or_else(|_| "{}".into()),
                 status: proposal.status.clone(),
                 note: None,
                 created_at: proposal.created_at.clone(),
@@ -384,11 +384,7 @@ impl ConsolidationService {
     /// Every action is re-checked against the live store: a record that was already
     /// expired, already superseded or already deleted is skipped rather than applied
     /// twice. The operator is told how much of the plan was carried out.
-    pub async fn apply(
-        &self,
-        proposal_id: &str,
-        note: Option<&str>,
-    ) -> Result<ApplyReport> {
+    pub async fn apply(&self, proposal_id: &str, note: Option<&str>) -> Result<ApplyReport> {
         let Some(row) = self
             .service
             .store()
@@ -414,23 +410,21 @@ impl ConsolidationService {
         for planned in &plan.facts {
             let fact = self
                 .service
-                .write(
-                    crate::service::MemoryWrite {
-                        memory_type: Some(MemoryType::Semantic),
-                        scope: Some(row.scope.clone()),
-                        content: planned.content.clone(),
-                        summary: Some(format!("{}: {}", planned.subject, planned.content)),
-                        source_kind: Some("consolidation".to_string()),
-                        confidence: Some(planned.confidence),
-                        salience: Some(planned.salience),
-                        importance: Some(0.6),
-                        provenance: Provenance::single(
-                            ProvenanceSource::new("consolidation")
-                                .with_reference(planned.episodes.join(",")),
-                        ),
-                        ..crate::service::MemoryWrite::default()
-                    },
-                )
+                .write(crate::service::MemoryWrite {
+                    memory_type: Some(MemoryType::Semantic),
+                    scope: Some(row.scope.clone()),
+                    content: planned.content.clone(),
+                    summary: Some(format!("{}: {}", planned.subject, planned.content)),
+                    source_kind: Some("consolidation".to_string()),
+                    confidence: Some(planned.confidence),
+                    salience: Some(planned.salience),
+                    importance: Some(0.6),
+                    provenance: Provenance::single(
+                        ProvenanceSource::new("consolidation")
+                            .with_reference(planned.episodes.join(",")),
+                    ),
+                    ..crate::service::MemoryWrite::default()
+                })
                 .await?;
             report.promoted += 1;
             report.promotions.push(Promotion {
@@ -469,28 +463,25 @@ impl ConsolidationService {
             }
             let promoted = self
                 .service
-                .write(
-                    crate::service::MemoryWrite {
-                        memory_type: Some(MemoryType::LongTerm),
-                        scope: Some(row.scope.clone()),
-                        content: old.content.clone(),
-                        summary: old.summary.clone(),
-                        tags: old.tags.clone(),
-                        source_kind: Some("consolidation".to_string()),
-                        confidence: Some(old.confidence),
-                        salience: Some(old.salience),
-                        importance: Some(old.importance.max(0.6)),
-                        provenance: if old.provenance.is_empty() {
-                            Provenance::single(
-                                ProvenanceSource::new("consolidation")
-                                    .with_reference(old.id.clone()),
-                            )
-                        } else {
-                            old.provenance.clone()
-                        },
-                        ..crate::service::MemoryWrite::default()
+                .write(crate::service::MemoryWrite {
+                    memory_type: Some(MemoryType::LongTerm),
+                    scope: Some(row.scope.clone()),
+                    content: old.content.clone(),
+                    summary: old.summary.clone(),
+                    tags: old.tags.clone(),
+                    source_kind: Some("consolidation".to_string()),
+                    confidence: Some(old.confidence),
+                    salience: Some(old.salience),
+                    importance: Some(old.importance.max(0.6)),
+                    provenance: if old.provenance.is_empty() {
+                        Provenance::single(
+                            ProvenanceSource::new("consolidation").with_reference(old.id.clone()),
+                        )
+                    } else {
+                        old.provenance.clone()
                     },
-                )
+                    ..crate::service::MemoryWrite::default()
+                })
                 .await?;
             self.service
                 .store()
@@ -644,10 +635,7 @@ impl ConsolidationService {
             .collect();
         let mut groups: HashMap<String, Vec<&crate::service::MemoryItem>> = HashMap::new();
         for episode in &episodes {
-            groups
-                .entry(subject_of(episode))
-                .or_default()
-                .push(episode);
+            groups.entry(subject_of(episode)).or_default().push(episode);
         }
         let mut facts = Vec::new();
         for (subject, members) in groups {
@@ -681,10 +669,7 @@ impl ConsolidationService {
     }
 
     /// The transient records that would be promoted.
-    async fn promotion_candidates(
-        &self,
-        scope: &str,
-    ) -> Result<Vec<crate::service::MemoryItem>> {
+    async fn promotion_candidates(&self, scope: &str) -> Result<Vec<crate::service::MemoryItem>> {
         let mut candidates = Vec::new();
         for transient in [MemoryType::ShortTerm, MemoryType::Working] {
             let filter = phoenix_storage::MemoryRecordFilter {
@@ -693,7 +678,12 @@ impl ConsolidationService {
                 state: Some(MemoryState::Active.as_str().to_string()),
                 ..phoenix_storage::MemoryRecordFilter::default()
             };
-            for record in self.service.store().list_memory_records(&filter, 500).await? {
+            for record in self
+                .service
+                .store()
+                .list_memory_records(&filter, 500)
+                .await?
+            {
                 let item = crate::service::row_to_item(record);
                 // A record that is both salient and *used* has earned its promotion.
                 if item.salience >= self.policy.promotion_salience && item.access_count >= 1 {
@@ -802,7 +792,11 @@ impl ConsolidationService {
                 state: Some(MemoryState::Active.as_str().to_string()),
                 ..MemoryRecordFilter::default()
             };
-            let records = self.service.store().list_memory_records(&filter, 500).await?;
+            let records = self
+                .service
+                .store()
+                .list_memory_records(&filter, 500)
+                .await?;
             let records: Vec<MemoryItem> = records.into_iter().map(row_to_item).collect();
             for (index, first) in records.iter().enumerate() {
                 for second in records.iter().skip(index + 1) {
@@ -907,7 +901,6 @@ impl ConsolidationService {
             .await?;
         Ok(resolved)
     }
-
 }
 
 /// The significant words of a text, as a set.
@@ -974,8 +967,8 @@ pub fn significant_words(text: &str) -> Vec<String> {
         "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
         "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
         "with", "not", "no", "do", "does", "did", "can", "could", "should", "would", "there",
-        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what",
-        "we", "you", "i", "he", "she", "our", "your",
+        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what", "we",
+        "you", "i", "he", "she", "our", "your",
     ];
     let mut seen = HashSet::new();
     text.split(|character: char| !character.is_alphanumeric())

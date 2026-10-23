@@ -613,18 +613,13 @@ settings:
         // A value that *starts* with `{{` is read by YAML as the start of a flow mapping.
         let error = Recipe::from_content("title: T\ndescription: D\nprompt: {{ name }}\n")
             .expect_err("refused");
-        assert!(
-            error.to_string().contains("must be quoted"),
-            "{}",
-            error
-        );
+        assert!(error.to_string().contains("must be quoted"), "{}", error);
     }
 
     #[test]
     fn a_quoted_placeholder_parses() {
-        let recipe =
-            Recipe::from_content("title: T\ndescription: D\nprompt: \"do {{ name }}\"\n")
-                .expect("parses");
+        let recipe = Recipe::from_content("title: T\ndescription: D\nprompt: \"do {{ name }}\"\n")
+            .expect("parses");
         assert_eq!(recipe.prompt.as_deref(), Some("do {{ name }}"));
     }
 }

@@ -166,7 +166,10 @@ async fn list_selections(State(state): State<AppState>, Path(run_id): Path<Strin
 
 /// The lessons of one domain and mode.
 async fn list_lessons(State(state): State<AppState>, Query(query): Query<LessonQuery>) -> Response {
-    let domain = query.domain.clone().unwrap_or_else(|| "default".to_string());
+    let domain = query
+        .domain
+        .clone()
+        .unwrap_or_else(|| "default".to_string());
     let mode = query.mode.clone().unwrap_or_else(|| "agg".to_string());
     match state.store.list_harness_lessons(&domain, &mode).await {
         Ok(rows) => Json(json!({

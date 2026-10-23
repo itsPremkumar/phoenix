@@ -294,10 +294,7 @@ mod tests {
 
     #[test]
     fn a_score_outside_the_range_is_refused() {
-        let model = DecisionModel::Score {
-            min: 0.0,
-            max: 1.0,
-        };
+        let model = DecisionModel::Score { min: 0.0, max: 1.0 };
         let refusal = decide(&model, &DecisionAnswer::Score(1.5)).unwrap_err();
         assert!(matches!(refusal, DecisionRefusal::ScoreOutOfRange { .. }));
         assert!(decide(&model, &DecisionAnswer::Score(0.5)).is_ok());
@@ -332,10 +329,7 @@ mod tests {
     #[test]
     fn a_decision_under_one_model_is_not_under_another() {
         let record = decide(
-            &DecisionModel::Score {
-                min: 0.0,
-                max: 1.0,
-            },
+            &DecisionModel::Score { min: 0.0, max: 1.0 },
             &DecisionAnswer::Score(0.5),
         )
         .unwrap();

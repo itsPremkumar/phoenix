@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
-use phoenix_config::{Config, ConfigLoadOptions};
+use phoenix_config::{Config, ConfigLoadOptions, DatabaseEngine};
 use phoenix_core::{
     ContentPart, EventId, MessageId, ProcessSandboxMode, RunId, Severity, ThreadId,
 };
@@ -297,11 +297,7 @@ fn security_overrides(args: &ExecArgs) -> Vec<String> {
 /// The mode is written to the session rather than held in the process, so it survives
 /// the turn and applies to the next one too. A resumed session keeps the posture it
 /// already had; a flag overrides it.
-async fn apply_session_posture(
-    args: &ExecArgs,
-    store: &Store,
-    thread_id: ThreadId,
-) -> Result<()> {
+async fn apply_session_posture(args: &ExecArgs, store: &Store, thread_id: ThreadId) -> Result<()> {
     if let Some(mode) = args.permission_mode {
         store
             .set_thread_mode(&thread_id.to_string(), mode.as_str())
@@ -321,7 +317,11 @@ async fn apply_session_posture(
 /// A configuration file that names a mode the session may not start in is reported
 /// rather than ignored: an operator who wrote `bypassPermissions` in a settings file
 /// and got `default` would have no way to tell.
-async fn apply_configured_posture(config: &Config, store: &Store, thread_id: ThreadId) -> Result<()> {
+async fn apply_configured_posture(
+    config: &Config,
+    store: &Store,
+    thread_id: ThreadId,
+) -> Result<()> {
     if let Some(requested) = config.permissions_default_mode_request() {
         if let Some(mode) = config.permissions_default_mode() {
             store
@@ -339,6 +339,7 @@ async fn apply_configured_posture(config: &Config, store: &Store, thread_id: Thr
 }
 
 pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
+    ensure_sqlite_engine(config)?;
     if ephemeral {
         let path = std::env::temp_dir().join(format!("phoenix-exec-{}.db", RunId::new().simple()));
         let store = Store::new(&path)
@@ -353,6 +354,19 @@ pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Opt
     let store = Store::new(&database)
         .with_context(|| format!("cannot open database `{}`", database.display()))?;
     Ok((store, None))
+}
+
+/// Refuse SQLite-backed commands when the operator selected SurrealDB.
+///
+/// This keeps every command using the shared Store constructor from silently writing
+/// SQLite after a SurrealDB selection. SurrealDB-backed commands opt in explicitly.
+pub(crate) fn ensure_sqlite_engine(config: &Config) -> Result<()> {
+    if config.database.engine == DatabaseEngine::Surreal {
+        bail!(
+            "this Phoenix command still requires the SQLite-backed runtime; SurrealDB command coverage is partial and no silent SQLite fallback is allowed"
+        );
+    }
+    Ok(())
 }
 
 /// Export the run's usage as OTLP metrics when an endpoint is configured.

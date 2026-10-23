@@ -4595,6 +4595,7 @@ dependencies = [
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
+ "phoenix-storage-surrealdb",
  "phoenix-tools",
  "phoenix-trust",
  "phoenix-vitals",
@@ -4602,6 +4603,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
+ "surrealdb",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4708,6 +4710,7 @@ dependencies = [
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage",
+ "phoenix-storage-surrealdb",
  "phoenix-supervisor",
  "phoenix-tools",
  "phoenix-trust",
@@ -5284,6 +5287,7 @@ dependencies = [
 name = "phoenix-storage"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "parking_lot",
  "phoenix-core",
@@ -5303,9 +5307,12 @@ dependencies = [
 name = "phoenix-storage-surrealdb"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
+ "phoenix-config",
  "phoenix-core",
  "phoenix-memory",
+ "phoenix-storage",
  "rusqlite",
  "serde",
  "serde_json",

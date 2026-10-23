@@ -65,10 +65,7 @@ async fn create_room(
 }
 
 /// The war rooms.
-async fn list_rooms(
-    State(state): State<AppState>,
-    Query(query): Query<RoomQuery>,
-) -> Response {
+async fn list_rooms(State(state): State<AppState>, Query(query): Query<RoomQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match state
         .store
@@ -84,10 +81,7 @@ async fn list_rooms(
 }
 
 /// One room with its contributions and the agreement.
-async fn read_room(
-    State(state): State<AppState>,
-    Path(room_id): Path<String>,
-) -> Response {
+async fn read_room(State(state): State<AppState>, Path(room_id): Path<String>) -> Response {
     let Some(room) = state.store.get_war_room(&room_id).await.ok().flatten() else {
         return crate::api_error(StatusCode::NOT_FOUND, "war room not found");
     };

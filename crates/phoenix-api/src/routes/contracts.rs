@@ -106,13 +106,13 @@ async fn goal_contract(State(state): State<AppState>, Path(raw_id): Path<String>
     let contracts = match state.store.list_goal_contracts(goal_id).await {
         Ok(contracts) => contracts,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     let integrity = match state.store.check_goal_integrity(goal_id).await {
         Ok(integrity) => integrity,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     Json(json!({

@@ -210,11 +210,9 @@ impl ModManifest {
 
         if self.id.is_empty() {
             errors.push("a mod must have an id".to_string());
-        } else if !self
-            .id
-            .chars()
-            .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-')
-        {
+        } else if !self.id.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        }) {
             errors.push(format!(
                 "the mod id `{}` must use lowercase letters, digits and hyphens",
                 self.id
@@ -414,10 +412,7 @@ fn read_tools(manifest: &serde_json::Value) -> Vec<ModTool> {
 }
 
 /// Read a list of objects out of a stored manifest.
-fn read_list<T: for<'de> Deserialize<'de>>(
-    manifest: &serde_json::Value,
-    key: &str,
-) -> Vec<T> {
+fn read_list<T: for<'de> Deserialize<'de>>(manifest: &serde_json::Value, key: &str) -> Vec<T> {
     manifest
         .get(key)
         .and_then(|value| value.as_array())
@@ -438,7 +433,11 @@ pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> ModRegistry
         read_directory(&home.join(GLOBAL_MOD_DIR), ModSource::User, &mut registry);
     }
     if let Some(root) = project_root {
-        read_directory(&root.join(PROJECT_MOD_DIR), ModSource::Project, &mut registry);
+        read_directory(
+            &root.join(PROJECT_MOD_DIR),
+            ModSource::Project,
+            &mut registry,
+        );
     }
 
     registry
@@ -452,15 +451,20 @@ fn read_directory(directory: &Path, source: ModSource, registry: &mut ModRegistr
     let mut paths: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .filter(|path| path.extension().map(|value| value == "json").unwrap_or(false))
+        .filter(|path| {
+            path.extension()
+                .map(|value| value == "json")
+                .unwrap_or(false)
+        })
         .collect();
     paths.sort();
 
     for path in paths {
         let Ok(content) = std::fs::read_to_string(&path) else {
-            registry
-                .errors
-                .push(format!("{}: the manifest could not be read", path.display()));
+            registry.errors.push(format!(
+                "{}: the manifest could not be read",
+                path.display()
+            ));
             continue;
         };
         let display = path.display().to_string();
@@ -478,7 +482,9 @@ fn read_directory(directory: &Path, source: ModSource, registry: &mut ModRegistr
                     None => true,
                 };
                 if wins {
-                    registry.mods.insert(id, install(&manifest, source, &display));
+                    registry
+                        .mods
+                        .insert(id, install(&manifest, source, &display));
                 }
             }
             Err(error) => registry

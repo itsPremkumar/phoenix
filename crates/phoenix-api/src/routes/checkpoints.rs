@@ -89,7 +89,7 @@ async fn create_checkpoint(
     let store = match CheckpointStore::open(root) {
         Ok(store) => store,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
     let message = body
@@ -120,7 +120,7 @@ async fn checkpoint_diff(State(state): State<AppState>, Path(id): Path<String>) 
     let store = match CheckpointStore::open(root) {
         Ok(store) => store,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
     match store.diff(&id) {
@@ -140,7 +140,7 @@ async fn restore_checkpoint(State(state): State<AppState>, Path(id): Path<String
     let store = match CheckpointStore::open(root) {
         Ok(store) => store,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
     match store.restore(&id) {

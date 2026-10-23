@@ -132,7 +132,9 @@ fn cron_job(name: &str) -> Value {
 #[tokio::test]
 async fn an_automation_is_created_listed_and_deleted() {
     let (client, _store, _dir) = Client::new().await;
-    let created = client.post("/api/automations", cron_job("Morning brief")).await;
+    let created = client
+        .post("/api/automations", cron_job("Morning brief"))
+        .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let body = body_json(created).await;
     let id = body["id"].as_str().unwrap().to_string();
@@ -180,7 +182,9 @@ async fn a_job_can_be_disabled_and_enabled_again() {
     let body = body_json(created).await;
     let id = body["id"].as_str().unwrap().to_string();
 
-    let disabled = client.post(&format!("/api/automations/{id}/disable"), json!({})).await;
+    let disabled = client
+        .post(&format!("/api/automations/{id}/disable"), json!({}))
+        .await;
     assert_eq!(disabled.status(), StatusCode::OK);
     let body = body_json(disabled).await;
     assert!(!body["enabled"].as_bool().unwrap());
@@ -195,7 +199,9 @@ async fn a_job_can_be_disabled_and_enabled_again() {
     let body = body_json(listed).await;
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
 
-    let enabled = client.post(&format!("/api/automations/{id}/enable"), json!({})).await;
+    let enabled = client
+        .post(&format!("/api/automations/{id}/enable"), json!({}))
+        .await;
     assert_eq!(enabled.status(), StatusCode::OK);
     let body = body_json(enabled).await;
     assert!(body["enabled"].as_bool().unwrap());
@@ -238,7 +244,9 @@ async fn forcing_a_run_records_it_in_the_history() {
 
     // No executor is attached to the API's service, so the run is recorded as skipped rather
     // than silently disappearing.
-    let ran = client.post(&format!("/api/automations/{id}/run"), json!({})).await;
+    let ran = client
+        .post(&format!("/api/automations/{id}/run"), json!({}))
+        .await;
     assert_eq!(ran.status(), StatusCode::OK);
     let body = body_json(ran).await;
     assert_eq!(body["status"], json!("skipped"));

@@ -164,8 +164,7 @@ impl Store {
                             row.subject,
                             row.confidence,
                             row.status,
-                            serde_json::to_string(&row.evidence)
-                                .unwrap_or_else(|_| "[]".into()),
+                            serde_json::to_string(&row.evidence).unwrap_or_else(|_| "[]".into()),
                             serde_json::to_string(&row.contra_evidence)
                                 .unwrap_or_else(|_| "[]".into()),
                             row.reason,
@@ -331,11 +330,7 @@ impl Store {
     }
 
     /// The experiences of a scope.
-    pub async fn list_experiences(
-        &self,
-        scope: &str,
-        limit: usize,
-    ) -> Result<Vec<ExperienceRow>> {
+    pub async fn list_experiences(&self, scope: &str, limit: usize) -> Result<Vec<ExperienceRow>> {
         let pool = self.pool.clone();
         let scope = scope.to_string();
         tokio::task::spawn_blocking(move || {
@@ -384,12 +379,7 @@ impl Store {
                              last_used_at = datetime('now'),
                              updated_at = datetime('now')
                          WHERE id = ?1",
-                        params![
-                            id,
-                            i64::from(success),
-                            i64::from(!success),
-                            evidence
-                        ],
+                        params![id, i64::from(success), i64::from(!success), evidence],
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(changed > 0)

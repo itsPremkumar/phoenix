@@ -194,8 +194,7 @@ pub fn source_catalogue() -> Vec<LiveSource> {
             endpoint: "https://api.github.com".into(),
             needs_key: false,
             rate_limit_per_second: Some(1.0 / 60.0),
-            rate_limit_note: "60 requests an hour for the core API, 10 a minute for search."
-                .into(),
+            rate_limit_note: "60 requests an hour for the core API, 10 a minute for search.".into(),
             description: "Repositories, issues and users.".into(),
             provider: Some(ProviderId::GitHub),
         },
@@ -217,8 +216,7 @@ pub fn source_catalogue() -> Vec<LiveSource> {
             endpoint: "https://api.openalex.org".into(),
             needs_key: false,
             rate_limit_per_second: Some(10.0),
-            rate_limit_note: "10 requests a second, on a daily budget shared per address."
-                .into(),
+            rate_limit_note: "10 requests a second, on a daily budget shared per address.".into(),
             description: "An open catalogue of scholarly works and authors.".into(),
             provider: Some(ProviderId::OpenAlex),
         },
@@ -263,8 +261,7 @@ pub fn source_catalogue() -> Vec<LiveSource> {
             endpoint: "https://api.semanticscholar.org/graph/v1".into(),
             needs_key: false,
             rate_limit_per_second: None,
-            rate_limit_note: "A shared pool that often answers slowly from a busy address."
-                .into(),
+            rate_limit_note: "A shared pool that often answers slowly from a busy address.".into(),
             description: "Papers with their citation graph.".into(),
             provider: Some(ProviderId::SemanticScholar),
         },
@@ -387,10 +384,7 @@ pub fn source_catalogue() -> Vec<LiveSource> {
 /// The catalogue as a JSON value.
 pub fn catalogue_json() -> serde_json::Value {
     let catalogue = source_catalogue();
-    let sources: Vec<serde_json::Value> = catalogue
-        .iter()
-        .map(|source| source.to_json())
-        .collect();
+    let sources: Vec<serde_json::Value> = catalogue.iter().map(|source| source.to_json()).collect();
     serde_json::json!({ "sources": sources })
 }
 

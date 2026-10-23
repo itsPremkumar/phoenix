@@ -170,7 +170,10 @@ impl PhoenixProposer {
             paths.insert(kind.to_string(), dir.join(format!("{stem}.{kind}.md")));
         }
         paths.insert("meta".to_string(), dir.join(format!("{stem}.meta.json")));
-        paths.insert("workspace".to_string(), dir.join(format!("{stem}.workspace")));
+        paths.insert(
+            "workspace".to_string(),
+            dir.join(format!("{stem}.workspace")),
+        );
         Some(paths)
     }
 
@@ -205,7 +208,8 @@ impl PhoenixProposer {
         let mut steps = 0usize;
 
         for _ in 0..self.max_steps {
-            let request = ChatRequest::new(model.clone(), messages.clone()).with_tools(specs.clone());
+            let request =
+                ChatRequest::new(model.clone(), messages.clone()).with_tools(specs.clone());
             let response = match self.router.complete_with(&request, None).await {
                 Ok(response) => response,
                 Err(error) => {
@@ -277,11 +281,9 @@ impl Proposer for PhoenixProposer {
 
         for attempt in 1..=tries {
             used_attempts = attempt;
-            let session = self.session_root.join(format!(
-                "session-{}-{}",
-                sanitize(label),
-                cache_key
-            ));
+            let session =
+                self.session_root
+                    .join(format!("session-{}-{}", sanitize(label), cache_key));
             let _ = std::fs::remove_dir_all(&session);
             std::fs::create_dir_all(&session)?;
 
@@ -293,7 +295,10 @@ impl Proposer for PhoenixProposer {
             let mission_body = if options.system.is_empty() {
                 mission.to_string()
             } else {
-                format!("# SYSTEM INSTRUCTIONS\n\n{}\n\n# END\n\n{}", options.system, mission)
+                format!(
+                    "# SYSTEM INSTRUCTIONS\n\n{}\n\n# END\n\n{}",
+                    options.system, mission
+                )
             };
             std::fs::write(session.join("MISSION.md"), &mission_body)?;
 
@@ -329,8 +334,9 @@ impl Proposer for PhoenixProposer {
                     // same evidence serves the cached reply instead of paying for it again.
                     let destination = match self.audit_paths(label, &cache_key) {
                         Some(paths) => paths.get("workspace").cloned().unwrap(),
-                        None => session_root_temp()
-                            .join(format!("{}.{}", sanitize(label), cache_key)),
+                        None => {
+                            session_root_temp().join(format!("{}.{}", sanitize(label), cache_key))
+                        }
                     };
                     let _ = std::fs::remove_dir_all(&destination);
                     if let Some(parent) = destination.parent() {
@@ -424,7 +430,10 @@ impl PhoenixProposer {
             "cost_usd": reply.cost_usd,
             "error": reply.error,
         });
-        let _ = std::fs::write(&paths["meta"], serde_json::to_string_pretty(&meta).unwrap_or_default());
+        let _ = std::fs::write(
+            &paths["meta"],
+            serde_json::to_string_pretty(&meta).unwrap_or_default(),
+        );
     }
 }
 
@@ -572,7 +581,9 @@ impl ClaudeCliProposer {
             if system.len() > SYSTEM_ARG_MAX {
                 // Too long for an argument: it goes in the mission instead, with a pointer.
                 argv.push("--append-system-prompt".to_string());
-                argv.push("Follow the SYSTEM INSTRUCTIONS block at the top of the message.".to_string());
+                argv.push(
+                    "Follow the SYSTEM INSTRUCTIONS block at the top of the message.".to_string(),
+                );
             } else {
                 argv.push("--append-system-prompt".to_string());
                 argv.push(system.to_string());
@@ -633,7 +644,11 @@ impl Proposer for ClaudeCliProposer {
             .audit_dir
             .as_ref()
             .map(|dir| dir.join("sessions").join(sanitize(label)))
-            .unwrap_or_else(|| std::env::temp_dir().join("phoenix-harness-claude").join(sanitize(label)));
+            .unwrap_or_else(|| {
+                std::env::temp_dir()
+                    .join("phoenix-harness-claude")
+                    .join(sanitize(label))
+            });
         let _ = std::fs::remove_dir_all(&session);
         std::fs::create_dir_all(&session)?;
         if let Some(context_dir) = context_dir {
@@ -698,12 +713,7 @@ impl Proposer for ClaudeCliProposer {
         }
 
         let workspace = if options.harvest.is_some() {
-            let source = session.join(
-                options
-                    .harvest
-                    .as_deref()
-                    .unwrap_or("context/harness"),
-            );
+            let source = session.join(options.harvest.as_deref().unwrap_or("context/harness"));
             if source.is_dir() {
                 let destination = session.join("harvest");
                 let _ = std::fs::remove_dir_all(&destination);
@@ -791,7 +801,11 @@ impl OpenCodeProposer {
             self.bun.to_string_lossy().into_owned(),
             "run".to_string(),
             "--cwd".to_string(),
-            self.opencode_dir.join("packages").join("opencode").to_string_lossy().into_owned(),
+            self.opencode_dir
+                .join("packages")
+                .join("opencode")
+                .to_string_lossy()
+                .into_owned(),
             "--conditions=browser".to_string(),
             "src/index.ts".to_string(),
             "run".to_string(),
@@ -943,7 +957,10 @@ impl Proposer for OpenCodeProposer {
         let body = if options.system.is_empty() {
             mission.to_string()
         } else {
-            format!("# SYSTEM INSTRUCTIONS\n\n{}\n\n# END\n\n{}", options.system, mission)
+            format!(
+                "# SYSTEM INSTRUCTIONS\n\n{}\n\n# END\n\n{}",
+                options.system, mission
+            )
         };
         std::fs::write(session.join("MISSION.md"), &body)?;
         std::fs::create_dir_all(session.join("output"))?;
@@ -951,7 +968,10 @@ impl Proposer for OpenCodeProposer {
         let argv = self.argv(&session);
         let mut env: BTreeMap<String, String> = std::env::vars().collect();
         let mut allow = serde_json::Map::new();
-        allow.insert("*".to_string(), serde_json::Value::String("deny".to_string()));
+        allow.insert(
+            "*".to_string(),
+            serde_json::Value::String("deny".to_string()),
+        );
         allow.insert(
             session.to_string_lossy().into_owned(),
             serde_json::Value::String("allow".to_string()),
@@ -987,8 +1007,7 @@ impl Proposer for OpenCodeProposer {
         let cost = opencode_cost(&stdout);
 
         let answer_path = session.join("output").join("answer.md");
-        let mut text = std::fs::read_to_string(&answer_path)
-            .unwrap_or_default();
+        let mut text = std::fs::read_to_string(&answer_path).unwrap_or_default();
         let (folded, mut error) = fold_opencode_stdout(&stdout);
         if text.trim().is_empty() {
             text = folded;
@@ -998,12 +1017,7 @@ impl Proposer for OpenCodeProposer {
             error = format!(
                 "rc={}: {}",
                 output.status,
-                stderr
-                    .lines()
-                    .rev()
-                    .take(3)
-                    .collect::<Vec<_>>()
-                    .join(" | ")
+                stderr.lines().rev().take(3).collect::<Vec<_>>().join(" | ")
             );
         }
 
@@ -1122,7 +1136,9 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(src) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(src) else {
+            continue;
+        };
         let target = dst.join(rel);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;

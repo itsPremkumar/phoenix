@@ -17,23 +17,20 @@ use phoenix_orchestrator::apex::{
     AgentFactory, AutonomyContract, ControlPlane, DecisionCandidate, LockRegistry, Refusal,
     SubjectState,
 };
-use phoenix_orchestrator::enterprise as enterprise;
+use phoenix_orchestrator::enterprise;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::AppState;
 
 /// The one control plane.
-static PLANE: LazyLock<Mutex<ControlPlane>> =
-    LazyLock::new(|| Mutex::new(ControlPlane::default()));
+static PLANE: LazyLock<Mutex<ControlPlane>> = LazyLock::new(|| Mutex::new(ControlPlane::default()));
 
 /// The one lock registry.
-static LOCKS: LazyLock<Mutex<LockRegistry>> =
-    LazyLock::new(|| Mutex::new(LockRegistry::new()));
+static LOCKS: LazyLock<Mutex<LockRegistry>> = LazyLock::new(|| Mutex::new(LockRegistry::new()));
 
 /// The one agent factory.
-static FACTORY: LazyLock<Mutex<AgentFactory>> =
-    LazyLock::new(|| Mutex::new(AgentFactory::new()));
+static FACTORY: LazyLock<Mutex<AgentFactory>> = LazyLock::new(|| Mutex::new(AgentFactory::new()));
 
 /// The APEX and enterprise routes.
 pub fn router() -> Router<AppState> {
@@ -338,9 +335,7 @@ pub struct SpawnAgentRequest {
 ///
 /// The spawn consults the emergency stop: a stopped plane makes nothing.
 async fn spawn_agent(Json(body): Json<SpawnAgentRequest>) -> Response {
-    let Some(role) =
-        phoenix_orchestrator::apex::ApexAgentRole::parse(body.role.trim())
-    else {
+    let Some(role) = phoenix_orchestrator::apex::ApexAgentRole::parse(body.role.trim()) else {
         return crate::api_error(
             StatusCode::BAD_REQUEST,
             "unknown APEX role; the roles are executive, planner, worker, reviewer and observer",
@@ -354,12 +349,7 @@ async fn spawn_agent(Json(body): Json<SpawnAgentRequest>) -> Response {
         role,
         ephemeral: body.ephemeral,
         isolated_workspace: body.isolated_workspace,
-        name: body
-            .name
-            .as_deref()
-            .unwrap_or("agent")
-            .trim()
-            .to_string(),
+        name: body.name.as_deref().unwrap_or("agent").trim().to_string(),
     };
     let mut factory = FACTORY.lock().unwrap();
     let result = factory.spawn(&request, stopped);

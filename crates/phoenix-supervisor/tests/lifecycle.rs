@@ -75,11 +75,7 @@ fn child_arguments() -> Vec<String> {
 }
 
 /// The supervisor configuration for a test.
-fn supervisor_config(
-    program: PathBuf,
-    state_home: PathBuf,
-    mode: &str,
-) -> SupervisorConfig {
+fn supervisor_config(program: PathBuf, state_home: PathBuf, mode: &str) -> SupervisorConfig {
     let mut service = ServiceConfig::default();
     service.enabled = true;
     // The tests are about the loop, not about the waiting.
@@ -108,7 +104,9 @@ fn a_state_home() -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let state_home = directory.path().join("state");
     let paths = ServicePaths::new(state_home.clone());
-    paths.ensure_directories().expect("the state directory is created");
+    paths
+        .ensure_directories()
+        .expect("the state directory is created");
     (directory, state_home)
 }
 
@@ -128,7 +126,10 @@ async fn a_server_that_cannot_be_started_is_reported_and_not_retried_forever() {
         SupervisorOutcome::PolicyRefused { reason, .. } => {
             assert!(reason.contains("could not be started"), "{reason}");
         }
-        other => assert!(false, "a missing program is reported, not retried: {other:?}"),
+        other => assert!(
+            false,
+            "a missing program is reported, not retried: {other:?}"
+        ),
     }
     assert_eq!(
         outcome.exit_code(),
@@ -140,12 +141,8 @@ async fn a_server_that_cannot_be_started_is_reported_and_not_retried_forever() {
 #[tokio::test]
 async fn a_server_that_fails_repeatedly_trips_the_crash_loop_bound() {
     let (_directory, state_home) = a_state_home();
-    let mut supervisor = Supervisor::new(supervisor_config(
-        child_program(),
-        state_home,
-        "fail",
-    ))
-    .expect("the supervisor is built");
+    let mut supervisor = Supervisor::new(supervisor_config(child_program(), state_home, "fail"))
+        .expect("the supervisor is built");
 
     let shutdown = CancellationToken::new();
     let outcome = supervisor.run(shutdown).await.expect("the supervisor runs");
@@ -154,7 +151,10 @@ async fn a_server_that_fails_repeatedly_trips_the_crash_loop_bound() {
             assert!(crash_loop.restarts_in_window >= 3, "{crash_loop:?}");
             assert!(*starts >= 3, "the server was started at least three times");
         }
-        other => assert!(false, "a server that keeps failing is a crash loop: {other:?}"),
+        other => assert!(
+            false,
+            "a server that keeps failing is a crash loop: {other:?}"
+        ),
     }
     assert_eq!(outcome.exit_code(), 70);
 }
@@ -163,19 +163,14 @@ async fn a_server_that_fails_repeatedly_trips_the_crash_loop_bound() {
 async fn a_stop_request_stops_the_supervisor_and_its_server() {
     let (_directory, state_home) = a_state_home();
     let paths = ServicePaths::new(state_home.clone());
-    let mut supervisor = Supervisor::new(supervisor_config(
-        child_program(),
-        state_home,
-        "sleep",
-    ))
-    .expect("the supervisor is built");
+    let mut supervisor = Supervisor::new(supervisor_config(child_program(), state_home, "sleep"))
+        .expect("the supervisor is built");
 
     let shutdown = CancellationToken::new();
     let request = paths.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(800)).await;
-        phoenix_supervisor::state::request_stop(&request)
-            .expect("the stop request is written");
+        phoenix_supervisor::state::request_stop(&request).expect("the stop request is written");
     });
 
     let outcome = supervisor.run(shutdown).await.expect("the supervisor runs");
@@ -248,7 +243,8 @@ async fn the_journal_records_what_happened() {
 
     let shutdown = CancellationToken::new();
     let _ = supervisor.run(shutdown).await.expect("the supervisor runs");
-    let journal = phoenix_supervisor::SupervisorJournal::load(&ServicePaths::new(state_home).journal_file);
+    let journal =
+        phoenix_supervisor::SupervisorJournal::load(&ServicePaths::new(state_home).journal_file);
     assert!(journal.journal.total_starts >= 3, "the starts are recorded");
     assert!(journal.journal.last_exit.is_some(), "the exit is recorded");
 }

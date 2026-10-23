@@ -25,7 +25,8 @@ pub const HANDOFF_RESOLVED: &str = "resolved";
 const ATTEMPT_COLUMNS: &str =
     "id, loop_id, iteration, command, outcome, failure_class, detail, created_at";
 
-const HANDOFF_COLUMNS: &str = "id, loop_id, reason, summary, attempts, state, owner_id, created_at, resolved_at, resolution";
+const HANDOFF_COLUMNS: &str =
+    "id, loop_id, reason, summary, attempts, state, owner_id, created_at, resolved_at, resolution";
 
 /// One attempt the loop made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +116,9 @@ impl crate::Store {
         detail: &str,
     ) -> Result<RepairAttempt> {
         if loop_id.trim().is_empty() {
-            return Err(PhoenixError::Invalid("a repair attempt needs a loop".into()));
+            return Err(PhoenixError::Invalid(
+                "a repair attempt needs a loop".into(),
+            ));
         }
         if iteration < 1 {
             return Err(PhoenixError::Invalid(
@@ -361,7 +364,12 @@ mod tests {
         assert_eq!(attempts[0].failure_class.as_deref(), Some("test_failed"));
 
         let handoff = store
-            .open_repair_handoff("loop-1", "the budget ran out", "the loop tried three times", 3)
+            .open_repair_handoff(
+                "loop-1",
+                "the budget ran out",
+                "the loop tried three times",
+                3,
+            )
             .await
             .unwrap();
         assert_eq!(handoff.state, HANDOFF_OPEN);

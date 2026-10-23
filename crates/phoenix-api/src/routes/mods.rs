@@ -124,19 +124,19 @@ async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQu
     let rules = match state.store.list_mod_rules(false).await {
         Ok(rules) => rules,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     let holds = match state.store.list_mod_holds(Some(HOLD_HELD), limit).await {
         Ok(holds) => holds,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     let audit = match state.store.list_mod_audit(limit).await {
         Ok(audit) => audit,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     Json(json!({
@@ -188,9 +188,7 @@ async fn create_hold(
         .await
     {
         Ok(hold) => hold,
-        Err(error) => {
-            return crate::api_error(StatusCode::BAD_REQUEST, &error.public_message())
-        }
+        Err(error) => return crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     };
     let _ = state
         .store
@@ -241,7 +239,10 @@ async fn resolve_hold(
                 .await;
             Json(json!({"data": hold_json(&hold)})).into_response()
         }
-        Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "no held command with that identifier"),
+        Ok(None) => crate::api_error(
+            StatusCode::NOT_FOUND,
+            "no held command with that identifier",
+        ),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     }
 }
@@ -253,7 +254,7 @@ async fn preview(State(state): State<AppState>, Json(body): Json<PreviewRequest>
     let rules = match state.store.list_mod_rules(true).await {
         Ok(rules) => rules,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     let arguments = body.arguments.unwrap_or_default();

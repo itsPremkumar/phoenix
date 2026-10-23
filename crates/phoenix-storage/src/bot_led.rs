@@ -50,8 +50,7 @@ fn member_row(row: &Row<'_>) -> rusqlite::Result<ProjectMemberRow> {
     })
 }
 
-const MEMBER_COLUMNS: &str =
-    "id, project_id, bot_id, role, state, assigned_by, created_at";
+const MEMBER_COLUMNS: &str = "id, project_id, bot_id, role, state, assigned_by, created_at";
 
 impl crate::Store {
     /// Assign a bot to a project with a role.
@@ -160,10 +159,7 @@ impl crate::Store {
     }
 
     /// The active crew of a project.
-    pub async fn list_project_members(
-        &self,
-        project_id: &str,
-    ) -> Result<Vec<ProjectMemberRow>> {
+    pub async fn list_project_members(&self, project_id: &str) -> Result<Vec<ProjectMemberRow>> {
         let pool = self.pool.clone();
         let project_id = project_id.trim().to_string();
         tokio::task::spawn_blocking(move || {
@@ -185,11 +181,7 @@ impl crate::Store {
     }
 
     /// Remove a member.
-    pub async fn remove_project_member(
-        &self,
-        project_id: &str,
-        bot_id: &str,
-    ) -> Result<bool> {
+    pub async fn remove_project_member(&self, project_id: &str, bot_id: &str) -> Result<bool> {
         let pool = self.pool.clone();
         let project_id = project_id.trim().to_string();
         let bot_id = bot_id.trim().to_string();
@@ -415,7 +407,11 @@ mod tests {
             .await
             .unwrap());
         assert_eq!(
-            store.thread_bot(&thread_id.to_string()).await.unwrap().as_deref(),
+            store
+                .thread_bot(&thread_id.to_string())
+                .await
+                .unwrap()
+                .as_deref(),
             Some(bot.as_str())
         );
 

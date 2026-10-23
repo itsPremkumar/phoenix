@@ -110,7 +110,11 @@ impl Sentinel {
                 state: Some(MemoryState::Active.as_str().to_string()),
                 ..phoenix_storage::MemoryRecordFilter::default()
             };
-            let records = self.service.store().list_memory_records(&filter, 5_000).await?;
+            let records = self
+                .service
+                .store()
+                .list_memory_records(&filter, 5_000)
+                .await?;
             for record in records {
                 if self
                     .service
@@ -143,7 +147,11 @@ impl Sentinel {
                 state: Some(crate::policy::MemoryState::Active.as_str().to_string()),
                 ..phoenix_storage::MemoryRecordFilter::default()
             };
-            let records = self.service.store().list_memory_records(&filter, 5_000).await?;
+            let records = self
+                .service
+                .store()
+                .list_memory_records(&filter, 5_000)
+                .await?;
             for record in records {
                 let missing = record.embedding.is_none();
                 let different_model = record
@@ -196,7 +204,11 @@ impl Sentinel {
             state: Some(MemoryState::Active.as_str().to_string()),
             ..phoenix_storage::MemoryRecordFilter::default()
         };
-        let records = self.service.store().list_memory_records(&filter, 1_000).await?;
+        let records = self
+            .service
+            .store()
+            .list_memory_records(&filter, 1_000)
+            .await?;
         let mut cleared = 0usize;
         for record in records {
             let expired = record

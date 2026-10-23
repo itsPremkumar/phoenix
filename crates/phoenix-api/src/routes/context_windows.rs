@@ -66,10 +66,14 @@ async fn list_context_windows(
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let mut windows = match state.store.list_context_windows(&id.to_string(), limit).await {
+    let mut windows = match state
+        .store
+        .list_context_windows(&id.to_string(), limit)
+        .await
+    {
         Ok(windows) => windows,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     // The store returns the newest first; a sequence of windows reads oldest first.
@@ -91,16 +95,20 @@ async fn get_context_window(
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let window = match state.store.get_context_window_at(&id.to_string(), seq).await {
+    let window = match state
+        .store
+        .get_context_window_at(&id.to_string(), seq)
+        .await
+    {
         Ok(Some(window)) => window,
         Ok(None) => {
             return crate::api_error(
                 StatusCode::NOT_FOUND,
                 &format!("this thread has no archived context window {seq}"),
-            )
+            );
         }
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     let offset = query.offset.unwrap_or(0);
@@ -112,7 +120,7 @@ async fn get_context_window(
     {
         Ok(messages) => messages,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     let total = state
@@ -167,7 +175,7 @@ async fn search_context_windows(
     {
         Ok(result) => result,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
     Json(json!({

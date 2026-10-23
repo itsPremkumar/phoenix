@@ -76,10 +76,7 @@ fn show(config: &Config, id: &str) -> Result<()> {
 
 fn coverage() -> Result<()> {
     let report = phoenix_models::coverage_report();
-    println!(
-        "{:<40} {:<14} {}",
-        "SEAM", "STATUS", "NOTE"
-    );
+    println!("{:<40} {:<14} {}", "SEAM", "STATUS", "NOTE");
     for entry in &report.entries {
         println!(
             "{:<40} {:<14} {}",

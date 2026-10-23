@@ -29,7 +29,9 @@ pub fn registry_root() -> std::path::PathBuf {
         return std::path::PathBuf::from(home).join("plugins");
     }
     if let Ok(appdata) = std::env::var("APPDATA") {
-        return std::path::PathBuf::from(appdata).join("phoenix").join("plugins");
+        return std::path::PathBuf::from(appdata)
+            .join("phoenix")
+            .join("plugins");
     }
     if let Ok(home) = std::env::var("HOME") {
         return std::path::PathBuf::from(home)
@@ -42,9 +44,11 @@ pub fn registry_root() -> std::path::PathBuf {
 
 /// Run `phoenix plugins`.
 pub async fn run(args: PluginsArgs) -> Result<()> {
-    let command = args.command.unwrap_or(PluginsSubcommand::List(
-        crate::cli::PluginsListArgs { json: false },
-    ));
+    let command = args
+        .command
+        .unwrap_or(PluginsSubcommand::List(crate::cli::PluginsListArgs {
+            json: false,
+        }));
     match command {
         PluginsSubcommand::List(list) => list_linked(list.json).await,
         PluginsSubcommand::Packages { json } => {
@@ -62,7 +66,10 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
                 "Installed plugin package {} (version {}).",
                 package.manifest.id, package.manifest.version
             );
-            println!("It is disabled. Enable it with `phoenix plugins enable {}`.", package.manifest.id);
+            println!(
+                "It is disabled. Enable it with `phoenix plugins enable {}`.",
+                package.manifest.id
+            );
             Ok(())
         }
         PluginsSubcommand::Enable { id } => set_enabled(&id, true),
@@ -105,7 +112,10 @@ fn upgrade(id: &str, path: &std::path::Path) -> Result<()> {
         if report.enabled {
             println!("It is still enabled. Restart Phoenix to mount the new version.");
         } else {
-            println!("It is disabled. Enable it with `phoenix plugins enable {}`.", report.id);
+            println!(
+                "It is disabled. Enable it with `phoenix plugins enable {}`.",
+                report.id
+            );
         }
         return Ok(());
     }
@@ -120,7 +130,8 @@ fn upgrade(id: &str, path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-fn set_enabled(id: &str, enabled: bool) -> Result<()> {    let registry = Registry::new(registry_root());
+fn set_enabled(id: &str, enabled: bool) -> Result<()> {
+    let registry = Registry::new(registry_root());
     let package = registry
         .set_enabled(id, enabled)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -174,7 +185,11 @@ fn list_packages(registry: &Registry, query: Option<&str>, json: bool) -> Result
             "{:<32} {:<10} {:<10} {}",
             package.manifest.id,
             package.manifest.version,
-            if package.enabled { "enabled" } else { "disabled" },
+            if package.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            },
             package.manifest.description
         );
     }

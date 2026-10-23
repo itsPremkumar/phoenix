@@ -165,8 +165,12 @@ fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
         println!("# to activate: {}", registration.activation);
         return Ok(0);
     }
-    write_registration(&registration)
-        .with_context(|| format!("the registration could not be written to {}", registration.path.display()))?;
+    write_registration(&registration).with_context(|| {
+        format!(
+            "the registration could not be written to {}",
+            registration.path.display()
+        )
+    })?;
     println!(
         "registered the {} service at {}",
         registration.manager.as_str(),
@@ -188,7 +192,10 @@ fn uninstall(system: bool) -> Result<i32> {
     if !registration.path.as_os_str().is_empty() {
         match phoenix_supervisor::service::remove_registration(&registration.path) {
             Ok(true) => println!("removed {}", registration.path.display()),
-            Ok(false) => println!("there was nothing to remove at {}", registration.path.display()),
+            Ok(false) => println!(
+                "there was nothing to remove at {}",
+                registration.path.display()
+            ),
             Err(error) => {
                 eprintln!("error: the registration could not be removed: {error}");
                 return Ok(1);
@@ -460,11 +467,19 @@ impl TeeWriter {
             Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent),
             _ => Ok(()),
         }
-        .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(path));
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        });
         let file = match file {
             Ok(file) => Some(std::sync::Arc::new(parking_lot::Mutex::new(file))),
             Err(error) => {
-                eprintln!("the supervisor log at {} could not be opened: {error}", path.display());
+                eprintln!(
+                    "the supervisor log at {} could not be opened: {error}",
+                    path.display()
+                );
                 None
             }
         };

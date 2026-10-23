@@ -189,9 +189,7 @@ impl crate::Store {
         worker_id: Option<&str>,
     ) -> Result<bool> {
         let state = state.trim();
-        if !["planning", "running", "completed", "failed", "cancelled"]
-            .contains(&state)
-        {
+        if !["planning", "running", "completed", "failed", "cancelled"].contains(&state) {
             return Err(PhoenixError::Invalid(format!(
                 "unknown batch state `{state}`"
             )));
@@ -242,11 +240,7 @@ impl crate::Store {
     }
 
     /// Mark one task of a batch as running.
-    pub async fn set_subagent_batch_task_running(
-        &self,
-        id: &str,
-        batch_id: &str,
-    ) -> Result<bool> {
+    pub async fn set_subagent_batch_task_running(&self, id: &str, batch_id: &str) -> Result<bool> {
         let pool = self.pool.clone();
         let id = id.to_string();
         let batch_id = batch_id.to_string();
@@ -378,9 +372,11 @@ impl crate::Store {
                     .next()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?
                 {
-                    Some(row) => Ok(Some(
-                        batch_row(row).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-                    )),
+                    Some(row) => {
+                        Ok(Some(batch_row(row).map_err(|error| {
+                            PhoenixError::Storage(error.to_string())
+                        })?))
+                    }
                     None => Ok(None),
                 }
             })
@@ -410,7 +406,10 @@ mod tests {
         assert_eq!(batch.task_count, 2);
         assert_eq!(batch.state, "planning");
 
-        let tasks = store.list_subagent_batch_tasks(&batch.id, 10).await.unwrap();
+        let tasks = store
+            .list_subagent_batch_tasks(&batch.id, 10)
+            .await
+            .unwrap();
         assert_eq!(tasks.len(), 2);
 
         assert!(store
@@ -444,7 +443,10 @@ mod tests {
             .create_subagent_batch(None, &["one".to_string()], None)
             .await
             .unwrap();
-        let tasks = store.list_subagent_batch_tasks(&batch.id, 10).await.unwrap();
+        let tasks = store
+            .list_subagent_batch_tasks(&batch.id, 10)
+            .await
+            .unwrap();
         assert!(store
             .complete_subagent_batch_task(&tasks[0].id, &batch.id, "", true, Some("boom"))
             .await

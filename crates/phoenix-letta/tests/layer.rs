@@ -5,11 +5,11 @@
 //! functions would miss the half of the layer that talks to the database, and the
 //! half that talks to the database is where the interesting failures are.
 
+use phoenix_letta::store::LettaStore;
 use phoenix_letta::{
     Actor, BlockStore, DreamTrigger, Layout, MemoryBlock, MemoryConstraints, MemoryFile,
     MessageEntry, MessageSearchStore, ProposalState, SearchMode, SearchQuery,
 };
-use phoenix_letta::store::LettaStore;
 
 fn block(label: &str, description: &str, value: &str) -> MemoryBlock {
     MemoryBlock {
@@ -183,9 +183,7 @@ async fn the_memory_filesystem_is_projected_and_read_back() {
 
     assert!(files.iter().any(|file| file.path == "MEMORY.md"));
     assert!(files.iter().any(|file| file.path == "persona.md"));
-    assert!(files
-        .iter()
-        .any(|file| file.path == "reference/MEMORY.md"));
+    assert!(files.iter().any(|file| file.path == "reference/MEMORY.md"));
 
     let read = memfs
         .read_tree("owner", "workspace")
@@ -300,7 +298,12 @@ async fn a_dream_run_proposes_and_the_proposal_is_decided() {
     assert_eq!(proposal.state, "proposed");
 
     dreaming
-        .decide("owner", "workspace", &proposal.proposal_id, ProposalState::Applied)
+        .decide(
+            "owner",
+            "workspace",
+            &proposal.proposal_id,
+            ProposalState::Applied,
+        )
         .await
         .expect("the proposal is decided");
 

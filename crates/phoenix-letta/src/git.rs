@@ -115,8 +115,9 @@ pub fn is_repository(directory: &Path) -> bool {
 /// this whole layer exists to answer.
 pub fn init(directory: &Path) -> LettaResult<()> {
     if !directory.exists() {
-        std::fs::create_dir_all(directory)
-            .map_err(|error| LettaError::Io(format!("cannot create the memory directory: {error}")))?;
+        std::fs::create_dir_all(directory).map_err(|error| {
+            LettaError::Io(format!("cannot create the memory directory: {error}"))
+        })?;
     }
     if is_repository(directory) {
         return Ok(());
@@ -128,13 +129,18 @@ pub fn init(directory: &Path) -> LettaResult<()> {
     let marker = directory.join(".phoenix-memory");
     if !marker.exists() {
         std::fs::write(&marker, "This directory is a Phoenix memory repository.\n")
-            .map_err(|error| {
-                LettaError::Io(format!("cannot write the memory marker: {error}"))
-            })?;
+            .map_err(|error| LettaError::Io(format!("cannot write the memory marker: {error}")))?;
     }
     run_checked(
         directory,
-        &["-c", "user.name=Phoenix", "-c", "user.email=phoenix@localhost", "add", "-A"],
+        &[
+            "-c",
+            "user.name=Phoenix",
+            "-c",
+            "user.email=phoenix@localhost",
+            "add",
+            "-A",
+        ],
     )?;
     run_checked(
         directory,
@@ -160,12 +166,26 @@ pub fn init(directory: &Path) -> LettaResult<()> {
 pub fn commit(directory: &Path, message: &str, author: &str) -> LettaResult<Option<String>> {
     run_checked(
         directory,
-        &["-c", &format!("user.name={author}"), "-c", &format!("user.email={author}@localhost"), "add", "-A"],
+        &[
+            "-c",
+            &format!("user.name={author}"),
+            "-c",
+            &format!("user.email={author}@localhost"),
+            "add",
+            "-A",
+        ],
     )?;
 
     let status = run(
         directory,
-        &["-c", &format!("user.name={author}"), "-c", &format!("user.email={author}@localhost"), "status", "--porcelain"],
+        &[
+            "-c",
+            &format!("user.name={author}"),
+            "-c",
+            &format!("user.email={author}@localhost"),
+            "status",
+            "--porcelain",
+        ],
     )?;
     if status.stdout.trim().is_empty() {
         return Ok(None);
@@ -243,7 +263,14 @@ pub fn diff(directory: &Path) -> LettaResult<String> {
 pub fn add_worktree(directory: &Path, path: &Path, branch: &str) -> LettaResult<()> {
     run_checked(
         directory,
-        &["worktree", "add", "--quiet", "-b", branch, &path.to_string_lossy()],
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &path.to_string_lossy(),
+        ],
     )
     .map(|_| ())
 }
@@ -313,8 +340,8 @@ mod tests {
     #[test]
     fn a_failing_command_is_an_error() {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        let error = run_checked(directory.path(), &["rev-parse", "HEAD"])
-            .expect_err("the command fails");
+        let error =
+            run_checked(directory.path(), &["rev-parse", "HEAD"]).expect_err("the command fails");
         assert!(error.to_string().contains("git rev-parse HEAD"));
     }
 }

@@ -73,12 +73,7 @@ impl CodexSubstrate {
     ///
     /// Hook trust enables the editable hooks; JSON preserves the ephemeral session. The
     /// caller supplies `stdin = DEVNULL` and the environment from [`Self::exec_env`].
-    pub fn exec_argv(
-        &self,
-        prompt: &str,
-        workspace: &Path,
-        model: &str,
-    ) -> Vec<String> {
+    pub fn exec_argv(&self, prompt: &str, workspace: &Path, model: &str) -> Vec<String> {
         vec![
             self.codex.to_string_lossy().into_owned(),
             "exec".to_string(),
@@ -103,7 +98,10 @@ impl CodexSubstrate {
     pub fn exec_env(&self, base_env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut env = base_env.clone();
         env.remove("OPENAI_BASE_URL");
-        env.insert("CODEX_HOME".to_string(), self.codex_home.to_string_lossy().into_owned());
+        env.insert(
+            "CODEX_HOME".to_string(),
+            self.codex_home.to_string_lossy().into_owned(),
+        );
         let path = match env.get("PATH") {
             Some(path) => format!("{}:{}", self.codex_home.display(), path),
             None => self.codex_home.to_string_lossy().into_owned(),
@@ -346,10 +344,7 @@ impl StreamEvent {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let item = value
-            .get("item")
-            .filter(|value| value.is_object())
-            .cloned();
+        let item = value.get("item").filter(|value| value.is_object()).cloned();
         let payload = value
             .get("payload")
             .filter(|value| value.is_object())
@@ -375,7 +370,9 @@ pub fn parse_items(path: &Path) -> Vec<StreamEvent> {
             item: None,
             payload: None,
             usage: None,
-            error: Some(Value::String("the trajectory stream could not be read".to_string())),
+            error: Some(Value::String(
+                "the trajectory stream could not be read".to_string(),
+            )),
         }];
     };
     let raw = raw.replace('\u{0}', "");
@@ -432,7 +429,8 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
             lines.push(format!("[ACTION] shell: {command}"));
             let status = item.get("status").and_then(Value::as_str);
             let exit_code = item.get("exit_code").and_then(Value::as_i64);
-            let failed = status == Some("failed") || exit_code.map(|code| code != 0).unwrap_or(false);
+            let failed =
+                status == Some("failed") || exit_code.map(|code| code != 0).unwrap_or(false);
             let mut observation = clip(
                 &item
                     .get("aggregated_output")
@@ -441,14 +439,18 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
                 obs_trunc,
             );
             if status == Some("in_progress") && observation.is_empty() {
-                observation = "(no output captured — command still in_progress at end of stream)"
-                    .to_string();
+                observation =
+                    "(no output captured — command still in_progress at end of stream)".to_string();
             }
             let suffix = match exit_code {
                 Some(code) if code != 0 => format!(" | exit_code={code}"),
                 _ => String::new(),
             };
-            let tag = if failed { "OBSERVATION ERROR" } else { "OBSERVATION" };
+            let tag = if failed {
+                "OBSERVATION ERROR"
+            } else {
+                "OBSERVATION"
+            };
             lines.push(format!("[{tag}] {observation}{suffix}"));
         }
         "agent_message" => {
@@ -472,9 +474,16 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
             let plan = items
                 .iter()
                 .filter_map(|row| {
-                    let done = row.get("completed").and_then(Value::as_bool).unwrap_or(false);
+                    let done = row
+                        .get("completed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let text = row.get("text").and_then(Value::as_str)?;
-                    Some(format!("[{}] {}", if done { "x" } else { " " }, clip(text, 200)))
+                    Some(format!(
+                        "[{}] {}",
+                        if done { "x" } else { " " },
+                        clip(text, 200)
+                    ))
                 })
                 .collect::<Vec<_>>()
                 .join(" | ");
@@ -483,7 +492,10 @@ fn render_item(item: &Value, lines: &mut Vec<String>, obs_trunc: usize, args_tru
             }
         }
         "error" => {
-            let message = item.get("message").and_then(Value::as_str).unwrap_or_default();
+            let message = item
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             lines.push(format!("[HARNESS] {}", clip(message, 1000)));
         }
         "user_message" | "message" => {
@@ -587,12 +599,7 @@ fn render_payload(payload: &Value, lines: &mut Vec<String>, obs_trunc: usize, ar
 ///
 /// `obs_trunc` and `max_chars` come from the cell's `BenchSpec`. The tool input is clipped
 /// at `args_trunc`, a codex-substrate default that `BenchSpec` does not carry.
-pub fn render_events(
-    path: &Path,
-    obs_trunc: usize,
-    max_chars: usize,
-    args_trunc: usize,
-) -> String {
+pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc: usize) -> String {
     let mut lines: Vec<String> = Vec::new();
     for event in parse_items(path) {
         if event.kind == "_read_error" {
@@ -726,7 +733,9 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(src) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(src) else {
+            continue;
+        };
         let target = dst.join(rel);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
@@ -756,7 +765,10 @@ mod tests {
     fn the_environment_comes_from_the_codex_home() {
         let substrate = CodexSubstrate::new("/bin/codex", "/home/codex", "/tmp");
         let mut base = BTreeMap::new();
-        base.insert("OPENAI_BASE_URL".to_string(), "http://elsewhere".to_string());
+        base.insert(
+            "OPENAI_BASE_URL".to_string(),
+            "http://elsewhere".to_string(),
+        );
         base.insert("PATH".to_string(), "/usr/bin".to_string());
         let env = substrate.exec_env(&base);
         assert!(!env.contains_key("OPENAI_BASE_URL"));

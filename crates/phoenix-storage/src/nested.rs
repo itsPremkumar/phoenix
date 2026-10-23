@@ -371,17 +371,11 @@ mod tests {
     async fn a_relay_records_its_provenance_and_the_guard_stops_the_loop() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("nested.db")).unwrap();
-        let first = store
-            .relay_group_message("m1", "a", "b", 2)
-            .await
-            .unwrap();
+        let first = store.relay_group_message("m1", "a", "b", 2).await.unwrap();
         assert_eq!(first.hops, 1);
         assert!(first.forwarded_from.is_none());
 
-        let second = store
-            .relay_group_message("m1", "b", "c", 2)
-            .await
-            .unwrap();
+        let second = store.relay_group_message("m1", "b", "c", 2).await.unwrap();
         assert_eq!(second.hops, 2);
         assert_eq!(second.forwarded_from.as_deref(), Some("a"));
 

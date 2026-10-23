@@ -20,10 +20,8 @@ use serde_json::Value;
 
 use crate::feeds;
 use crate::html;
-use crate::http::{decode_query_value, encode_query_value, BROWSER_USER_AGENT, WebClient};
-use crate::search::{
-    ProviderId, ProviderKind, SearchContext, SearchHit, SearchProvider,
-};
+use crate::http::{decode_query_value, encode_query_value, WebClient, BROWSER_USER_AGENT};
+use crate::search::{ProviderId, ProviderKind, SearchContext, SearchHit, SearchProvider};
 
 /// The built-in backends, in tier order.
 pub fn built_in() -> Vec<Arc<dyn SearchProvider>> {
@@ -82,7 +80,11 @@ impl SearchProvider for Mwmbl {
             "https://api.mwmbl.org/search/?s={}",
             encode_query_value(query)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.as_array() else {
             return Ok(Vec::new());
@@ -193,14 +195,21 @@ impl SearchProvider for Wiby {
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
         let url = format!("https://wiby.me/json/?q={}", encode_query_value(query));
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.as_array() else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let Some(url) = item.get("URL").or_else(|| item.get("url")).and_then(Value::as_str)
+            let Some(url) = item
+                .get("URL")
+                .or_else(|| item.get("url"))
+                .and_then(Value::as_str)
             else {
                 continue;
             };
@@ -253,7 +262,11 @@ impl SearchProvider for DuckDuckGoInstant {
             "https://api.duckduckgo.com/?q={}&format=json&no_html=1&skip_disambig=1",
             encode_query_value(query)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let mut hits = Vec::new();
         if let Some(abstract_text) = parsed.get("AbstractText").and_then(Value::as_str) {
@@ -283,8 +296,14 @@ impl SearchProvider for DuckDuckGoInstant {
                 if hits.len() >= limit {
                     break;
                 }
-                let text = topic.get("Text").and_then(Value::as_str).unwrap_or_default();
-                let url = topic.get("FirstURL").and_then(Value::as_str).unwrap_or_default();
+                let text = topic
+                    .get("Text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let url = topic
+                    .get("FirstURL")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 if text.trim().is_empty() || url.is_empty() {
                     continue;
                 }
@@ -333,7 +352,11 @@ impl SearchProvider for Wikipedia {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed
             .get("query")
@@ -344,11 +367,18 @@ impl SearchProvider for Wikipedia {
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
-            let snippet = strip_html(item.get("snippet").and_then(Value::as_str).unwrap_or_default());
+            let snippet = strip_html(
+                item.get("snippet")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
             hits.push(SearchHit {
                 title: title.to_string(),
                 url: format!(
@@ -392,7 +422,11 @@ impl SearchProvider for HackerNews {
             encode_query_value(query),
             limit.min(30)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.get("hits").and_then(Value::as_array) else {
             return Ok(Vec::new());
@@ -413,7 +447,10 @@ impl SearchProvider for HackerNews {
                 .and_then(Value::as_str)
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| {
-                    let id = item.get("objectID").and_then(Value::as_str).unwrap_or_default();
+                    let id = item
+                        .get("objectID")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
                     format!("https://news.ycombinator.com/item?id={id}")
                 });
             let snippet = item
@@ -462,14 +499,21 @@ impl SearchProvider for StackExchange {
             encode_query_value(query),
             limit.min(30)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.get("items").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
@@ -596,14 +640,21 @@ impl SearchProvider for GitLab {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.as_array() else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let path = item.get("path_with_namespace").and_then(Value::as_str).unwrap_or_default();
+            let path = item
+                .get("path_with_namespace")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if path.is_empty() {
                 continue;
             }
@@ -655,14 +706,21 @@ impl SearchProvider for OpenAlex {
             encode_query_value(query),
             limit.min(25)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.get("results").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
@@ -737,7 +795,11 @@ impl SearchProvider for Crossref {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed
             .get("message")
@@ -808,7 +870,11 @@ impl SearchProvider for Arxiv {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
         let mut hits = Vec::new();
         for (rank, entry) in feed.entries.iter().take(limit).enumerate() {
@@ -855,7 +921,11 @@ impl SearchProvider for EuropePmc {
             encode_query_value(query),
             limit.min(25)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed
             .get("resultList")
@@ -866,12 +936,18 @@ impl SearchProvider for EuropePmc {
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
             let identifier = item.get("id").and_then(Value::as_str).unwrap_or_default();
-            let source = item.get("source").and_then(Value::as_str).unwrap_or_default();
+            let source = item
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let url = if source.eq_ignore_ascii_case("MED") {
                 format!("https://pubmed.ncbi.nlm.nih.gov/{identifier}/")
             } else if source.eq_ignore_ascii_case("PMC") {
@@ -923,14 +999,21 @@ impl SearchProvider for SemanticScholar {
             encode_query_value(query),
             limit.min(20)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.get("data").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
         let mut hits = Vec::new();
         for (rank, item) in items.iter().take(limit).enumerate() {
-            let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if title.is_empty() {
                 continue;
             }
@@ -1044,7 +1127,11 @@ impl SearchProvider for GoogleNews {
             "https://news.google.com/rss/search?q={}&hl=en-US&gl=US&ceid=US:en",
             encode_query_value(query)
         );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
         Ok(feed
             .entries
@@ -1142,7 +1229,11 @@ impl SearchProvider for HackerNewsRss {
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
         let url = format!("https://hnrss.org/newest?q={}", encode_query_value(query));
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let feed = feeds::parse(body.as_bytes()).map_err(|e| e.to_string())?;
         Ok(feed
             .entries
@@ -1324,7 +1415,10 @@ impl SearchProvider for Mojeek {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
-        let url = format!("https://www.mojeek.com/search?q={}", encode_query_value(query));
+        let url = format!(
+            "https://www.mojeek.com/search?q={}",
+            encode_query_value(query)
+        );
         let body = context
             .client
             .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
@@ -1395,7 +1489,10 @@ impl SearchProvider for BraveHtml {
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>, String> {
-        let url = format!("https://search.brave.com/search?q={}", encode_query_value(query));
+        let url = format!(
+            "https://search.brave.com/search?q={}",
+            encode_query_value(query)
+        );
         let body = context
             .client
             .get_with_headers(&url, &[("User-Agent", BROWSER_USER_AGENT)])
@@ -1471,11 +1568,12 @@ impl SearchProvider for Searxng {
         else {
             return Err("no metasearch instance is configured".into());
         };
-        let url = format!(
-            "{base}/search?q={}&format=json",
-            encode_query_value(query)
-        );
-        let body = context.client.get_text(&url).await.map_err(|e| e.to_string())?;
+        let url = format!("{base}/search?q={}&format=json", encode_query_value(query));
+        let body = context
+            .client
+            .get_text(&url)
+            .await
+            .map_err(|e| e.to_string())?;
         let parsed: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         let Some(items) = parsed.get("results").and_then(Value::as_array) else {
             return Ok(Vec::new());
@@ -1492,7 +1590,11 @@ impl SearchProvider for Searxng {
                     .unwrap_or_default()
                     .to_string(),
                 url: url.to_string(),
-                snippet: strip_html(item.get("content").and_then(Value::as_str).unwrap_or_default()),
+                snippet: strip_html(
+                    item.get("content")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                ),
                 provider: ProviderId::Searxng,
                 rank,
             });
@@ -1676,7 +1778,10 @@ mod tests {
     fn a_redirect_is_unwrapped() {
         let wrapped = "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&rut=xyz";
         assert_eq!(unwrap_duckduckgo(wrapped), "https://example.com/a");
-        assert_eq!(unwrap_duckduckgo("https://example.com/b"), "https://example.com/b");
+        assert_eq!(
+            unwrap_duckduckgo("https://example.com/b"),
+            "https://example.com/b"
+        );
         assert_eq!(unwrap_duckduckgo("javascript:alert(1)"), "");
     }
 
@@ -1692,6 +1797,9 @@ mod tests {
 
     #[test]
     fn tags_are_removed_from_a_snippet() {
-        assert_eq!(strip_html("<b>bold</b> and <i>italic</i>"), "bold and italic");
+        assert_eq!(
+            strip_html("<b>bold</b> and <i>italic</i>"),
+            "bold and italic"
+        );
     }
 }

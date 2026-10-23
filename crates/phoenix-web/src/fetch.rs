@@ -22,8 +22,8 @@
 use std::time::Duration;
 
 use crate::extract::{self, Readable};
-use crate::http::{WebClient, WebError};
 use crate::html;
+use crate::http::{WebClient, WebError};
 use crate::search::providers::get_with_browser_agent;
 
 /// How a page should be read.
@@ -413,7 +413,8 @@ mod tests {
 
     #[test]
     fn a_reader_header_is_split_off() {
-        let body = "Title: Example\nURL Source: https://example.com/\nMarkdown Content:\n\nThe text.";
+        let body =
+            "Title: Example\nURL Source: https://example.com/\nMarkdown Content:\n\nThe text.";
         let (title, content) = split_reader_output(body);
         assert_eq!(title, "Example");
         assert!(content.contains("The text."));
@@ -433,7 +434,10 @@ mod tests {
 
     #[test]
     fn links_are_resolved() {
-        let links = links_of("<a href='/a'>a</a><a href='https://x.test/b'>b</a>", "https://example.com/p");
+        let links = links_of(
+            "<a href='/a'>a</a><a href='https://x.test/b'>b</a>",
+            "https://example.com/p",
+        );
         assert!(links.contains(&"https://example.com/a".to_string()));
         assert!(links.contains(&"https://x.test/b".to_string()));
     }

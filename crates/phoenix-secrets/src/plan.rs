@@ -163,9 +163,7 @@ impl TargetType {
     /// `AuthStoreApiKey` takes `providers.<provider>`; `DotenvValue` takes `dotenv.<name>`.
     fn accepts_path(&self, segments: &[&str]) -> bool {
         match self {
-            TargetType::AuthStoreApiKey => {
-                segments.len() == 2 && segments[0] == "providers"
-            }
+            TargetType::AuthStoreApiKey => segments.len() == 2 && segments[0] == "providers",
             TargetType::DotenvValue => segments.len() == 2 && segments[0] == "dotenv",
         }
     }
@@ -260,11 +258,7 @@ impl PlanTarget {
                         provider: declared.to_string(),
                     })
                 }
-                None => {
-                    return Err(PlanError::MissingProvider(
-                        self.target_type.as_str(),
-                    ))
-                }
+                None => return Err(PlanError::MissingProvider(self.target_type.as_str())),
                 _ => {}
             }
         }
@@ -314,9 +308,8 @@ use std::collections::BTreeMap;
 impl Plan {
     /// Read a plan from a file.
     pub fn read(path: &std::path::Path) -> Result<Self, PlanError> {
-        let metadata = std::fs::metadata(path).map_err(|error| {
-            PlanError::NotAPlan(format!("{}: {error}", path.display()))
-        })?;
+        let metadata = std::fs::metadata(path)
+            .map_err(|error| PlanError::NotAPlan(format!("{}: {error}", path.display())))?;
         if metadata.len() as usize > crate::MAX_PLAN_BYTES {
             return Err(PlanError::NotAPlan(format!(
                 "{} is larger than {} bytes",
@@ -324,9 +317,8 @@ impl Plan {
                 crate::MAX_PLAN_BYTES
             )));
         }
-        let text = std::fs::read_to_string(path).map_err(|error| {
-            PlanError::NotAPlan(format!("{}: {error}", path.display()))
-        })?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| PlanError::NotAPlan(format!("{}: {error}", path.display())))?;
         serde_json::from_str(&text).map_err(|error| {
             PlanError::NotAPlan(format!("{} is not a valid plan: {error}", path.display()))
         })
@@ -400,9 +392,9 @@ mod tests {
             path: path.to_string(),
             path_segments: None,
             provider_id: match kind {
-                TargetType::AuthStoreApiKey => Some(
-                    path.split('.').nth(1).unwrap_or_default().to_string(),
-                ),
+                TargetType::AuthStoreApiKey => {
+                    Some(path.split('.').nth(1).unwrap_or_default().to_string())
+                }
                 TargetType::DotenvValue => None,
             },
             file: None,

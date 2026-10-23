@@ -204,9 +204,15 @@ fn render_launchd(spec: &ServiceSpec) -> Registration {
          \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
     );
     plist.push_str("<plist version=\"1.0\">\n<dict>\n");
-    plist.push_str(&format!("  <key>Label</key>\n  <string>{}</string>\n", spec.label));
+    plist.push_str(&format!(
+        "  <key>Label</key>\n  <string>{}</string>\n",
+        spec.label
+    ));
     plist.push_str("  <key>ProgramArguments</key>\n  <array>\n");
-    plist.push_str(&format!("    <string>{}</string>\n", xml_escape(&spec.program.display().to_string())));
+    plist.push_str(&format!(
+        "    <string>{}</string>\n",
+        xml_escape(&spec.program.display().to_string())
+    ));
     for argument in &spec.args {
         plist.push_str(&format!("    <string>{}</string>\n", xml_escape(argument)));
     }
@@ -269,15 +275,9 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     contents.push_str("\n");
     contents.push_str("The scheduled task starts the supervisor at every logon.\n");
     contents.push_str("To start it now:\n");
-    contents.push_str(&format!(
-        "schtasks /Run /TN \"{}\"\n",
-        spec.label
-    ));
+    contents.push_str(&format!("schtasks /Run /TN \"{}\"\n", spec.label));
     contents.push_str("\nTo remove it:\n");
-    contents.push_str(&format!(
-        "schtasks /Delete /TN \"{}\" /F\n",
-        spec.label
-    ));
+    contents.push_str(&format!("schtasks /Delete /TN \"{}\" /F\n", spec.label));
     Registration {
         manager: ServiceManager::WindowsTaskScheduler,
         path: PathBuf::new(),

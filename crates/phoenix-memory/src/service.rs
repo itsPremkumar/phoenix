@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
-use phoenix_storage::{MemoryRow, PendingMemoryProposalRow, Store};
+use phoenix_storage::{MemoryRepository, MemoryRow, PendingMemoryProposalRow, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
@@ -412,7 +412,7 @@ impl MemoryWrite {
 /// Persistence and retrieval for agent memory.
 #[derive(Clone)]
 pub struct MemoryService {
-    store: Arc<Store>,
+    store: Arc<dyn MemoryRepository>,
     embedder: Option<Arc<dyn Embedder>>,
     retention_days: Option<u64>,
     /// Whether a record fades when it is not used.
@@ -452,12 +452,30 @@ fn scrub(text: &str) -> String {
 
 impl MemoryService {
     pub fn new(store: Arc<Store>) -> Self {
+        Self::with_repository(store)
+    }
+
+    /// Build the policy and retrieval service over any Phoenix memory repository.
+    ///
+    /// The same memory workflows can now run against the SQLite reference backend or a
+    /// native SurrealDB adapter without making API and agent code backend-specific.
+    pub fn with_repository(store: Arc<dyn MemoryRepository>) -> Self {
         Self {
             store,
             embedder: None,
             retention_days: None,
             decay_enabled: true,
         }
+    }
+
+    /// Return a service view whose repository is restricted to one owner.
+    ///
+    /// Database adapters must enforce the owner at the storage boundary. The API uses
+    /// this to bind each request to its authenticated principal before reading memory.
+    pub fn for_owner(&self, owner_id: &str) -> Self {
+        let mut scoped = self.clone();
+        scoped.store = self.store.scoped_to(owner_id);
+        scoped
     }
 
     /// Turn the forgetting curve on or off.
@@ -494,7 +512,7 @@ impl MemoryService {
     }
 
     /// The store behind the service.
-    pub fn store(&self) -> &Arc<Store> {
+    pub fn store(&self) -> &Arc<dyn MemoryRepository> {
         &self.store
     }
 
@@ -579,7 +597,8 @@ impl MemoryService {
                     // The returned record must show the vector it actually carries.
                     row.embedding_dim = Some(vector.len() as i64);
                     row.embedding_model = Some("embedder".to_string());
-                    row.embedding = Some(phoenix_storage::memory_records::encode_embedding(&vector));
+                    row.embedding =
+                        Some(phoenix_storage::memory_records::encode_embedding(&vector));
                 }
             }
         }
@@ -594,10 +613,8 @@ impl MemoryService {
         scope: &str,
         content: impl Into<String>,
     ) -> Result<MemoryItem> {
-        self.write(
-            MemoryWrite::new(memory_type, content).in_scope(scope),
-        )
-        .await
+        self.write(MemoryWrite::new(memory_type, content).in_scope(scope))
+            .await
     }
 
     fn build_row(
@@ -638,7 +655,11 @@ impl MemoryService {
             }
         }
 
-        let confidence = unit_interval(request.confidence.unwrap_or(memory_type.default_confidence()));
+        let confidence = unit_interval(
+            request
+                .confidence
+                .unwrap_or(memory_type.default_confidence()),
+        );
         let salience = unit_interval(request.salience.unwrap_or(memory_type.default_salience()));
         let importance = unit_interval(
             request
@@ -678,21 +699,16 @@ impl MemoryService {
             .retention_days
             .filter(|days| *days > 0)
             .unwrap_or_else(|| memory_type.default_retention_days());
-        let expires_at = request
-            .expires_at
-            .clone()
-            .or_else(|| {
-                (retention_days > 0).then(|| (now + chrono::Duration::days(retention_days as i64)).to_rfc3339())
-            });
+        let expires_at = request.expires_at.clone().or_else(|| {
+            (retention_days > 0)
+                .then(|| (now + chrono::Duration::days(retention_days as i64)).to_rfc3339())
+        });
 
         Ok(MemoryRow {
             id: MemoryId::new().to_string(),
             kind: memory_type.as_str().to_string(),
             scope,
-            workspace: request
-                .workspace
-                .clone()
-                .or_else(|| Some("main".into())),
+            workspace: request.workspace.clone().or_else(|| Some("main".into())),
             agent_id: request.agent_id.clone(),
             content,
             summary: request.summary.clone(),
@@ -780,9 +796,8 @@ impl MemoryService {
         source_kind: &str,
     ) -> Result<String> {
         let kind = kind.into();
-        let memory_type = MemoryType::parse(&kind).ok_or_else(|| {
-            PhoenixError::Invalid(format!("unknown memory type `{kind}`"))
-        })?;
+        let memory_type = MemoryType::parse(&kind)
+            .ok_or_else(|| PhoenixError::Invalid(format!("unknown memory type `{kind}`")))?;
         // The original contract is strict about the score range: a confidence outside
         // `[0, 1]` is a caller bug, not a value to clamp.
         if !confidence.is_finite()
@@ -1205,15 +1220,9 @@ impl MemoryService {
         for _ in 0..depth {
             let mut next = Vec::new();
             for id in &frontier {
-                for edge in self
-                    .store
-                    .list_memory_relations_at(id, valid_at)
-                    .await?
-                {
+                for edge in self.store.list_memory_relations_at(id, valid_at).await? {
                     let relation = RelationKind::parse(&edge.relation);
-                    let follow = relation
-                        .map(|kind| kind.is_traversable())
-                        .unwrap_or(false);
+                    let follow = relation.map(|kind| kind.is_traversable()).unwrap_or(false);
                     if !follow || !seen.insert(edge.to_id.clone()) {
                         continue;
                     }
@@ -1294,12 +1303,7 @@ impl MemoryService {
         let counts = self.store.count_memory_records_by_kind(scope).await?;
         Ok(counts
             .into_iter()
-            .map(|(kind, count)| {
-                (
-                    MemoryType::parse(&kind).unwrap_or(MemoryType::Note),
-                    count,
-                )
-            })
+            .map(|(kind, count)| (MemoryType::parse(&kind).unwrap_or(MemoryType::Note), count))
             .collect())
     }
 
@@ -1329,7 +1333,10 @@ impl MemoryService {
     /// fact that it existed both survive.
     pub async fn invalidate(&self, id: &str, state: MemoryState) -> Result<bool> {
         self.store
-            .update_memory_record(id, &phoenix_storage::MemoryRecordPatch::with_state(state.as_str()))
+            .update_memory_record(
+                id,
+                &phoenix_storage::MemoryRecordPatch::with_state(state.as_str()),
+            )
             .await
     }
 
@@ -1417,7 +1424,8 @@ pub struct MemorySummaryWrite {
 
 /// One compressed-context summary.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MemorySummary {    pub id: String,
+pub struct MemorySummary {
+    pub id: String,
     pub scope: String,
     pub thread_id: Option<String>,
     pub kind: String,

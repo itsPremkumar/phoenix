@@ -48,7 +48,9 @@ enum Severity {
 const TURSO_VERSION: &str = "0.8.3";
 
 fn main() -> ExitCode {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "phoenix.db".to_string());
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "phoenix.db".to_string());
     if !std::path::Path::new(&path).exists() {
         eprintln!("no such database: {path}");
         return ExitCode::FAILURE;
@@ -80,15 +82,25 @@ fn main() -> ExitCode {
 
     let mut by_table: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in &findings {
-        by_table.entry(finding.table.as_str()).or_default().push(finding);
+        by_table
+            .entry(finding.table.as_str())
+            .or_default()
+            .push(finding);
     }
 
-    let blockers = findings.iter().filter(|f| f.severity == Severity::Blocker).count();
+    let blockers = findings
+        .iter()
+        .filter(|f| f.severity == Severity::Blocker)
+        .count();
     for (table, items) in &by_table {
         let has_blocker = items.iter().any(|f| f.severity == Severity::Blocker);
         println!(
             "{} {table}",
-            if has_blocker { "[BLOCKER]" } else { "[warning]" }
+            if has_blocker {
+                "[BLOCKER]"
+            } else {
+                "[warning]"
+            }
         );
         for item in items {
             println!("    - {}: {}", item.construct, item.detail);
@@ -161,7 +173,9 @@ fn audit(conn: &Connection) -> Vec<Finding> {
         }
 
         // --- Generated columns ----------------------------------------------------
-        if upper.contains("GENERATED ALWAYS AS") || upper.contains(" AS (") && upper.contains("VIRTUAL") {
+        if upper.contains("GENERATED ALWAYS AS")
+            || upper.contains(" AS (") && upper.contains("VIRTUAL")
+        {
             findings.push(Finding {
                 table: name.clone(),
                 construct: "generated column".into(),
@@ -303,7 +317,9 @@ fn foreign_keys(conn: &Connection, table: &str) -> Vec<String> {
         Err(_) => return Vec::new(),
     };
     let rows = statement
-        .query_map([], |row| Ok((row.get::<_, String>(3)?, row.get::<_, String>(2)?)))
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(3)?, row.get::<_, String>(2)?))
+        })
         .expect("the pragma query is valid");
 
     let mut names = Vec::new();

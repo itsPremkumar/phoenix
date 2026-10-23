@@ -317,9 +317,15 @@ mod tests {
             .upsert_project_instruction("i2", "p1", Some("alice"), "alice's rule")
             .await
             .unwrap();
-        let for_alice = store.list_project_instructions("p1", Some("alice")).await.unwrap();
+        let for_alice = store
+            .list_project_instructions("p1", Some("alice"))
+            .await
+            .unwrap();
         assert_eq!(for_alice.len(), 2);
-        let for_bob = store.list_project_instructions("p1", Some("bob")).await.unwrap();
+        let for_bob = store
+            .list_project_instructions("p1", Some("bob"))
+            .await
+            .unwrap();
         assert_eq!(for_bob.len(), 1);
         assert_eq!(for_bob[0].id, "i1");
     }

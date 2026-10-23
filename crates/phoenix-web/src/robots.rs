@@ -248,9 +248,7 @@ pub async fn fetch_robots(client: &WebClient, base_url: &str, user_agent: &str) 
     let scheme = parsed.scheme();
     let robots_url = format!("{scheme}://{host}/robots.txt");
     match client.get(&robots_url).await {
-        Ok(response) if response.status < 400 => {
-            Robots::parse(&response.text(), user_agent)
-        }
+        Ok(response) if response.status < 400 => Robots::parse(&response.text(), user_agent),
         _ => Robots::default(),
     }
 }
@@ -279,8 +277,16 @@ Sitemap: https://example.com/sitemap.xml
     #[test]
     fn a_group_is_selected() {
         let robots = Robots::parse(SAMPLE, "Phoenix");
-        assert_eq!(robots.group_for("Phoenix").map(|group| group.rules.len()), Some(1));
-        assert_eq!(robots.group_for("PhoenixBot").map(|group| group.crawl_delay), Some(Some(1)));
+        assert_eq!(
+            robots.group_for("Phoenix").map(|group| group.rules.len()),
+            Some(1)
+        );
+        assert_eq!(
+            robots
+                .group_for("PhoenixBot")
+                .map(|group| group.crawl_delay),
+            Some(Some(1))
+        );
     }
 
     #[test]

@@ -162,13 +162,7 @@ impl SearchQuery {
     }
 
     /// A hybrid search.
-    pub fn hybrid(
-        text: &str,
-        owner_id: &str,
-        scope: &str,
-        vector: Vec<f32>,
-        limit: usize,
-    ) -> Self {
+    pub fn hybrid(text: &str, owner_id: &str, scope: &str, vector: Vec<f32>, limit: usize) -> Self {
         Self {
             text: text.to_string(),
             owner_id: owner_id.to_string(),
@@ -329,10 +323,7 @@ impl MessageSearchStore {
     /// Remove a message from the index.
     pub async fn remove(&self, owner_id: &str, scope: &str, message_id: &str) -> LettaResult<()> {
         let key = crate::blocks::block_key(owner_id, scope, message_id);
-        self.store
-            .engine()
-            .delete(MESSAGE_SEARCH_TABLE, &key)
-            .await
+        self.store.engine().delete(MESSAGE_SEARCH_TABLE, &key).await
     }
 
     /// Run a search.
@@ -341,8 +332,8 @@ impl MessageSearchStore {
         let limit = query.limit.clamp(1, 256);
         let pool = query.candidate_pool.clamp(1, 512);
 
-        let use_vector = matches!(query.mode, SearchMode::Vector | SearchMode::Hybrid)
-            && query.vector.is_some();
+        let use_vector =
+            matches!(query.mode, SearchMode::Vector | SearchMode::Hybrid) && query.vector.is_some();
         let statement = if use_vector {
             HYBRID_SEARCH
         } else {
@@ -420,10 +411,7 @@ impl MessageSearchStore {
                 serde_json::json!({ "owner": owner_id, "scope": scope }),
             )
             .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| (row.role, row.count))
-            .collect())
+        Ok(rows.into_iter().map(|row| (row.role, row.count)).collect())
     }
 }
 
@@ -433,11 +421,7 @@ mod tests {
 
     #[test]
     fn a_mode_round_trips() {
-        for mode in [
-            SearchMode::Lexical,
-            SearchMode::Vector,
-            SearchMode::Hybrid,
-        ] {
+        for mode in [SearchMode::Lexical, SearchMode::Vector, SearchMode::Hybrid] {
             assert_eq!(SearchMode::parse(mode.as_str()), Some(mode));
         }
         assert_eq!(SearchMode::parse("nonsense"), None);

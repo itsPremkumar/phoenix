@@ -22,6 +22,12 @@ struct Client {
 
 impl Client {
     async fn new() -> (Self, Store, tempfile::TempDir) {
+        Self::new_with_memory_store(None).await
+    }
+
+    async fn new_with_memory_store(
+        memory_store: Option<Store>,
+    ) -> (Self, Store, tempfile::TempDir) {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
@@ -29,7 +35,20 @@ impl Client {
         config.auth.secure_cookies = false;
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-        let app = phoenix_api::router(store.clone(), config, models, tools);
+        let app = match memory_store {
+            Some(memory_store) => phoenix_api::router_with_extras(
+                store.clone(),
+                config,
+                models,
+                tools,
+                Vec::new(),
+                phoenix_api::Extras {
+                    memory_repository: Some(std::sync::Arc::new(memory_store)),
+                    ..phoenix_api::Extras::default()
+                },
+            ),
+            None => phoenix_api::router(store.clone(), config, models, tools),
+        };
 
         app.clone()
             .oneshot(
@@ -109,6 +128,47 @@ impl Client {
     }
 }
 
+#[tokio::test]
+async fn memory_api_uses_the_injected_repository() {
+    let memory_directory = tempdir().unwrap();
+    let memory_store = Store::new(&memory_directory.path().join("memory.db")).unwrap();
+    let (client, app_store, _dir) = Client::new_with_memory_store(Some(memory_store.clone())).await;
+
+    let response = client
+        .post(
+            "/api/memory/records",
+            json!({
+                "content": "stored through the injected repository",
+                "type": "semantic",
+                "source": "injection test",
+                "confidence": 0.9
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let data = body_json(response).await;
+    assert_eq!(
+        data["data"]["content"],
+        "stored through the injected repository"
+    );
+
+    let filter = phoenix_storage::MemoryRecordFilter::default();
+    assert_eq!(
+        memory_store
+            .list_memory_records(&filter, 10)
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "the API write must reach the injected memory repository"
+    );
+    assert!(app_store
+        .list_memory_records(&filter, 10)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 async fn body_json(response: axum::response::Response) -> Value {
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -142,7 +202,10 @@ async fn the_taxonomy_lists_every_memory_type() {
         "parametric",
         "reflective",
     ] {
-        assert!(names.contains(&expected), "{expected} is missing from the taxonomy");
+        assert!(
+            names.contains(&expected),
+            "{expected} is missing from the taxonomy"
+        );
     }
 }
 
@@ -231,10 +294,7 @@ async fn hybrid_recall_finds_a_record_and_returns_a_bounded_context() {
     let body = body_json(response).await;
     let hits = body["data"].as_array().unwrap();
     assert!(!hits.is_empty());
-    assert!(hits[0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("cargo test"));
+    assert!(hits[0]["content"].as_str().unwrap().contains("cargo test"));
     assert!(body["context"].as_str().unwrap().contains("untrusted"));
 }
 

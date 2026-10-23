@@ -20,7 +20,7 @@ use crate::error::{HarnessError, Result};
 use crate::ledger::Ledger;
 use crate::prompts;
 use crate::proposer::{extract_notes, CallOptions, Proposer};
-use crate::spec::{BenchmarkAdapter, BenchPrompts, RunView};
+use crate::spec::{BenchPrompts, BenchmarkAdapter, RunView};
 use crate::tree::{self, Diversity, HarnessTree};
 
 /// How many times a stage is attempted before it inherits the current harness.
@@ -205,7 +205,10 @@ async fn run_stage(
                 dimension,
                 tree: fallback,
                 fell_back: true,
-                error: format!("could not build evidence: {error}").chars().take(400).collect(),
+                error: format!("could not build evidence: {error}")
+                    .chars()
+                    .take(400)
+                    .collect(),
                 attempts: 0,
                 ..Default::default()
             }
@@ -256,7 +259,11 @@ async fn run_stage(
             }
         };
         spent += reply.cost_usd;
-        spent_calls += if reply.cached { 0 } else { reply.attempts.max(1) };
+        spent_calls += if reply.cached {
+            0
+        } else {
+            reply.attempts.max(1)
+        };
         all_cached = all_cached && reply.cached;
 
         let Some(workspace) = reply.workspace.clone() else {
@@ -335,8 +342,13 @@ async fn roll(
 ) -> RunView {
     let surface = adapter.substrate().surface().clone();
     let harness_dir = match &tree {
-        Some(tree) => tree::write_tree(&surface, tree, work_dir.join("harnesses").join(&label), true)
-            .ok(),
+        Some(tree) => tree::write_tree(
+            &surface,
+            tree,
+            work_dir.join("harnesses").join(&label),
+            true,
+        )
+        .ok(),
         None => None,
     };
     let run_id = run_id_of(&label);
@@ -361,12 +373,7 @@ async fn roll(
                 run_dir,
             }
         }
-        Err(error) => RunView::dead(
-            label,
-            run_id,
-            work_dir.join("missing"),
-            error.to_string(),
-        ),
+        Err(error) => RunView::dead(label, run_id, work_dir.join("missing"), error.to_string()),
     }
 }
 
@@ -439,7 +446,12 @@ pub async fn run_parallel(
     }
     let context_root = work_dir.join("context");
     let prompts_for_task = crate::spec::resolve_prompts(adapter.as_ref(), task_id);
-    let base_dir = tree::write_tree(&surface, base_tree, work_dir.join("harnesses").join("base"), true)?;
+    let base_dir = tree::write_tree(
+        &surface,
+        base_tree,
+        work_dir.join("harnesses").join("base"),
+        true,
+    )?;
 
     let specs: Vec<(String, String, usize)> = (1..=k)
         .flat_map(|index| {
@@ -462,16 +474,7 @@ pub async fn run_parallel(
         library_dir,
         Vec::new(),
         BTreeMap::new(),
-        |dimension, index| {
-            prompts::propose(
-                &prompts_for_task,
-                dimension,
-                &surface,
-                k,
-                index,
-                None,
-            )
-        },
+        |dimension, index| prompts::propose(&prompts_for_task, dimension, &surface, k, index, None),
         propose_workers,
     )
     .await;
@@ -726,7 +729,9 @@ pub async fn run_sequential(
         .await;
         record_sessions(&mut ledger, &[composed.clone()]);
         result.stages.push(composed.clone());
-        result.trees.insert(checkpoint_label.clone(), composed.tree.clone());
+        result
+            .trees
+            .insert(checkpoint_label.clone(), composed.tree.clone());
 
         let checkpoint_view = roll(
             adapter.clone(),
@@ -737,7 +742,11 @@ pub async fn run_sequential(
             work_dir.to_path_buf(),
         )
         .await;
-        ledger.rollout(checkpoint_view.label.clone(), checkpoint_view.cost_usd, false);
+        ledger.rollout(
+            checkpoint_view.label.clone(),
+            checkpoint_view.cost_usd,
+            false,
+        );
         result
             .rollouts
             .insert(checkpoint_view.label.clone(), checkpoint_view.clone());
@@ -925,10 +934,7 @@ mod tests {
     #[test]
     fn the_similarity_of_identical_finals_is_one() {
         let surface = phoenix_surface();
-        let tree = HarnessTree::from([(
-            "systemprompt.md".to_string(),
-            "same".to_string(),
-        )]);
+        let tree = HarnessTree::from([("systemprompt.md".to_string(), "same".to_string())]);
         let finals = BTreeMap::from([
             ("agg1".to_string(), tree.clone()),
             ("agg2".to_string(), tree),

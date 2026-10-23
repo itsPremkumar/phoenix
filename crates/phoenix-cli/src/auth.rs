@@ -11,6 +11,7 @@ use crate::cli::{AuthArgs, AuthSubcommand};
 /// Run the requested authentication command.
 pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let config = Config::load()?;
+    crate::exec::ensure_sqlite_engine(&config)?;
     let database = std::path::PathBuf::from(&config.database.url);
     if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;

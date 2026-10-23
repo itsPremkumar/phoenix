@@ -495,8 +495,11 @@ impl Store {
         let target = target.to_path_buf();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                c.execute("VACUUM INTO ?1", rusqlite::params![target.to_string_lossy()])
-                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                c.execute(
+                    "VACUUM INTO ?1",
+                    rusqlite::params![target.to_string_lossy()],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
         })
@@ -3992,7 +3995,9 @@ impl Store {
                     .prepare(&sql)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(params_from_iter(values.iter()), |row| MemoryRow::from_row(row))
+                    .query_map(params_from_iter(values.iter()), |row| {
+                        MemoryRow::from_row(row)
+                    })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -6878,7 +6883,10 @@ mod tests {
     #[tokio::test]
     async fn memory_search_by_keyword() {
         let store = memory_store().await;
-        let mut item = memory_row(&MemoryId::new().to_string(), "Important details about the project architecture");
+        let mut item = memory_row(
+            &MemoryId::new().to_string(),
+            "Important details about the project architecture",
+        );
         item.summary = Some("architecture notes".into());
         item.source_kind = Some("conversation".into());
         item.confidence = 0.9;

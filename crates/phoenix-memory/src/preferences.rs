@@ -88,7 +88,9 @@ impl PreferenceService {
             return Err(PhoenixError::Invalid("preference scope is invalid".into()));
         }
         if subject.trim().is_empty() || subject.len() > 128 {
-            return Err(PhoenixError::Invalid("preference subject is invalid".into()));
+            return Err(PhoenixError::Invalid(
+                "preference subject is invalid".into(),
+            ));
         }
         if key.trim().is_empty() || key.len() > 128 {
             return Err(PhoenixError::Invalid("preference key is invalid".into()));
@@ -151,11 +153,7 @@ impl PreferenceService {
     }
 
     /// The preferences of one subject in a scope.
-    pub async fn list_for(
-        &self,
-        scope: &str,
-        subject: &str,
-    ) -> Result<Vec<MemoryPreference>> {
+    pub async fn list_for(&self, scope: &str, subject: &str) -> Result<Vec<MemoryPreference>> {
         Ok(self
             .service
             .store()

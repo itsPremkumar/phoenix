@@ -44,12 +44,9 @@ async fn a_backup_round_trips_the_database() {
 #[tokio::test]
 async fn a_backup_of_a_missing_database_is_refused() {
     let dir = tempdir().unwrap();
-    let error = backup::backup_database(
-        &dir.path().join("nothing.db"),
-        &dir.path().join("backup"),
-    )
-    .await
-    .unwrap_err();
+    let error = backup::backup_database(&dir.path().join("nothing.db"), &dir.path().join("backup"))
+        .await
+        .unwrap_err();
     assert!(error.to_string().contains("does not exist"));
 }
 
@@ -59,7 +56,10 @@ async fn an_edited_backup_is_refused_rather_than_restored() {
     let database = dir.path().join("phoenix.db");
     let store = Store::new(&database).unwrap();
     let thread = ThreadId::new();
-    store.create_thread(thread, Some("a thread"), None).await.unwrap();
+    store
+        .create_thread(thread, Some("a thread"), None)
+        .await
+        .unwrap();
     let target = dir.path().join("backup");
     backup::backup_database(&database, &target).await.unwrap();
     drop(store);

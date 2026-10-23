@@ -381,9 +381,10 @@ fn merge_branches(branches: &[Map<String, Value>]) -> Option<Map<String, Value>>
     }
     if let Some(required) = required {
         if !required.is_empty() {
-            merged.insert("required".into(), Value::Array(
-                required.into_iter().map(Value::String).collect(),
-            ));
+            merged.insert(
+                "required".into(),
+                Value::Array(required.into_iter().map(Value::String).collect()),
+            );
         }
     }
     // A description from any branch is worth keeping.

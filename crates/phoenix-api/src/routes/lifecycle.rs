@@ -17,8 +17,7 @@ use crate::AppState;
 
 /// The lifecycle routes.
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/api/lifecycle/intent", post(evaluate_intent))
+    Router::new().route("/api/lifecycle/intent", post(evaluate_intent))
 }
 
 /// The body of an evaluation.

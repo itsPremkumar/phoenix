@@ -1517,7 +1517,7 @@ async fn move_group(
                 Ok(Some(parent)) => Some(parent.id),
                 Ok(None) => return api_error(StatusCode::NOT_FOUND, "the parent group not found"),
                 Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
                 }
             }
         }

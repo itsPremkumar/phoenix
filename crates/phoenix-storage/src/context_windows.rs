@@ -147,7 +147,8 @@ impl Store {
     ///
     /// Windows are numbered from one and never reused, so "window 7" means the same thing
     /// for the whole life of the thread.
-    pub async fn next_context_window_seq(&self, thread_id: &str) -> Result<i64> {        let pool = self.pool.clone();
+    pub async fn next_context_window_seq(&self, thread_id: &str) -> Result<i64> {
+        let pool = self.pool.clone();
         let thread_id = thread_id.to_string();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
@@ -336,11 +337,9 @@ impl Store {
                          WHERE thread_id = ?1 AND seq = ?2",
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                stmt.query_row(params![thread_id, seq], |row| {
-                    context_window_from_row(row)
-                })
-                .optional()
-                .map_err(|error| PhoenixError::Storage(error.to_string()))
+                stmt.query_row(params![thread_id, seq], |row| context_window_from_row(row))
+                    .optional()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
             })
         })
         .await
@@ -369,10 +368,9 @@ impl Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = stmt
-                    .query_map(
-                        params![window_id, limit as i64, offset as i64],
-                        |row| context_window_message_from_row(row),
-                    )
+                    .query_map(params![window_id, limit as i64, offset as i64], |row| {
+                        context_window_message_from_row(row)
+                    })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -441,24 +439,20 @@ impl Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()));
                 if let Ok(mut stmt) = fts {
-                    let rows = stmt.query_map(
-                        params![phrase, thread_id, limit as i64],
-                        |row| {
-                            Ok(ContextWindowHit {
-                                window_id: row.get(0)?,
-                                window_seq: row.get(1)?,
-                                message_id: row.get(2)?,
-                                role: row.get(3)?,
-                                position: row.get(4)?,
-                                content: row.get(5)?,
-                                bytes: row.get(6)?,
-                            })
-                        },
-                    );
+                    let rows = stmt.query_map(params![phrase, thread_id, limit as i64], |row| {
+                        Ok(ContextWindowHit {
+                            window_id: row.get(0)?,
+                            window_seq: row.get(1)?,
+                            message_id: row.get(2)?,
+                            role: row.get(3)?,
+                            position: row.get(4)?,
+                            content: row.get(5)?,
+                            bytes: row.get(6)?,
+                        })
+                    });
                     if let Ok(rows) = rows {
-                        let hits: Vec<ContextWindowHit> = rows
-                            .filter_map(std::result::Result::ok)
-                            .collect();
+                        let hits: Vec<ContextWindowHit> =
+                            rows.filter_map(std::result::Result::ok).collect();
                         if !hits.is_empty() {
                             return Ok((hits, "fts"));
                         }
@@ -659,10 +653,7 @@ mod tests {
     async fn a_window_is_stored_and_read_back() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let row = window(&thread.to_string(), 1);
         let messages = vec![
             message("win-1", &thread.to_string(), 1, 0, "the original request"),
@@ -692,10 +683,7 @@ mod tests {
     async fn the_windows_are_numbered_in_order() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let tid = thread.to_string();
         assert_eq!(store.next_context_window_seq(&tid).await.unwrap(), 1);
         store
@@ -718,17 +706,20 @@ mod tests {
     async fn the_archive_is_searchable() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let tid = thread.to_string();
         let mut row = window(&tid, 1);
         row.thread_id = tid.clone();
         store
             .insert_context_window(
                 &row,
-                &[message("win-1", &tid, 1, 0, "the migration is called aurora")],
+                &[message(
+                    "win-1",
+                    &tid,
+                    1,
+                    0,
+                    "the migration is called aurora",
+                )],
             )
             .await
             .unwrap();
@@ -746,17 +737,20 @@ mod tests {
     async fn the_index_holds_the_archived_messages() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let tid = thread.to_string();
         let mut row = window(&tid, 1);
         row.thread_id = tid.clone();
         store
             .insert_context_window(
                 &row,
-                &[message("win-1", &tid, 1, 0, "the migration is called aurora")],
+                &[message(
+                    "win-1",
+                    &tid,
+                    1,
+                    0,
+                    "the migration is called aurora",
+                )],
             )
             .await
             .unwrap();
@@ -778,10 +772,7 @@ mod tests {
     async fn a_search_falls_back_to_a_scan_when_the_index_cannot_answer() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let tid = thread.to_string();
         let mut row = window(&tid, 1);
         row.thread_id = tid.clone();
@@ -812,10 +803,7 @@ mod tests {
     async fn a_search_that_matches_nothing_finds_nothing() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let tid = thread.to_string();
         let (hits, _) = store
             .search_context_window_messages(Some(&tid), "nothing here", 10)
@@ -828,10 +816,7 @@ mod tests {
     async fn the_oldest_windows_are_pruned_first() {
         let store = store();
         let thread = ThreadId::new();
-        store
-            .create_thread(thread, Some("t"), None)
-            .await
-            .unwrap();
+        store.create_thread(thread, Some("t"), None).await.unwrap();
         let tid = thread.to_string();
         for seq in 1..=4 {
             let mut row = window(&tid, seq);
@@ -849,7 +834,13 @@ mod tests {
         assert_eq!(windows[0].seq, 4);
         assert_eq!(windows[1].seq, 3);
         // The messages of the pruned windows go with them.
-        assert_eq!(store.count_context_window_messages("win-1").await.unwrap(), 0);
-        assert_eq!(store.count_context_window_messages("win-4").await.unwrap(), 1);
+        assert_eq!(
+            store.count_context_window_messages("win-1").await.unwrap(),
+            0
+        );
+        assert_eq!(
+            store.count_context_window_messages("win-4").await.unwrap(),
+            1
+        );
     }
 }

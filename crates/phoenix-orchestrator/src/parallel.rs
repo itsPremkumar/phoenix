@@ -118,10 +118,7 @@ where
     F: FnMut(String, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    let selected: Vec<&String> = labels
-        .iter()
-        .take(settings.max_probes.max(1))
-        .collect();
+    let selected: Vec<&String> = labels.iter().take(settings.max_probes.max(1)).collect();
     let concurrency = settings.max_concurrency.max(1);
     let root = settings.workspace_root.clone();
 

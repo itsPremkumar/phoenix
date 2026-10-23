@@ -141,10 +141,22 @@ decision and its evidence are in
 - [ ] Every recall leaves a trace: the query, the candidates, the per-signal contributions and the duration.
 - [ ] Secret values never enter the database, logs, traces, exports or unencrypted backups.
 - [ ] Backup restoration, schema upgrade from supported versions, concurrent worker behavior and dependency outages have acceptance evidence.
-- [x] No extra database services are part of the local-only architecture.
+- [x] The local-only architecture runs one database engine: SurrealDB, embedded in `phoenix serve`.
 
 ## Research references
 
 - [SQLite: Appropriate Uses](https://www.sqlite.org/whentouse.html) — embedded/local database fit and client/server tradeoffs.
 - [SQLite FTS5](https://www.sqlite.org/fts5.html) — built-in full-text-search virtual tables.
-The references justify SQLite and FTS5 for the local app. Phoenix will not add another database service.
+- [SurrealDB 3.3](https://surrealdb.com/docs) — HNSW and DISKANN vector indexes, BM25 full-text search, `search::rrf()`, record links and `RELATE`, `DEFINE EVENT`, changefeeds and live queries.
+
+The references justify one embedded engine for the local app. **SurrealDB is that engine.**
+SQLite and FTS5 stay in the repository for two reasons only: SQLite is the migration
+source, and FTS5 is the reference for the full-text behaviour that `memory_item_fts`
+reproduces.
+
+Adding a second database is not forbidden. It is allowed when it is justified by a job
+the primary engine cannot do — an analytical warehouse, a time-series store, a cache —
+and it must join through the same storage seam, so the rest of Phoenix cannot tell
+which engine answered. A second datastore is allowed; a second **source of truth** is
+not.
+

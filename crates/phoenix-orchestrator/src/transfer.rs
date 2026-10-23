@@ -93,11 +93,7 @@ impl IsolationReport {
 ///
 /// The cases that are excluded are the ones that expired; the rest are checked against
 /// each other within their comparison.
-pub fn check_isolation(
-    cases: &[TransferCase],
-    held_out: &[String],
-    now: i64,
-) -> IsolationReport {
+pub fn check_isolation(cases: &[TransferCase], held_out: &[String], now: i64) -> IsolationReport {
     let held_out: BTreeSet<&str> = held_out.iter().map(|task| task.as_str()).collect();
     let mut expired: Vec<String> = Vec::new();
     let mut held_out_leaks: Vec<String> = Vec::new();

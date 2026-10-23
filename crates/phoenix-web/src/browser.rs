@@ -115,10 +115,7 @@ async fn launch(binary: &BrowserBinary, port: u16) -> Result<Browser, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("the browser could not be started: {error}"))?;
-    Ok(Browser {
-        child,
-        profile,
-    })
+    Ok(Browser { child, profile })
 }
 
 /// Wait for the browser to publish its debugging endpoint.
@@ -135,9 +132,8 @@ async fn wait_for_target(client: &WebClient, port: u16) -> Result<String, String
                         .iter()
                         .find(|target| target.get("type").and_then(Value::as_str) == Some("page"))
                 }) {
-                    if let Some(websocket) = target
-                        .get("webSocketDebuggerUrl")
-                        .and_then(Value::as_str)
+                    if let Some(websocket) =
+                        target.get("webSocketDebuggerUrl").and_then(Value::as_str)
                     {
                         if !websocket.is_empty() {
                             return Ok(websocket.to_string());
@@ -165,10 +161,7 @@ impl Cdp {
         let (socket, _) = tokio_tungstenite::connect_async(url)
             .await
             .map_err(|error| format!("the debugging socket could not be opened: {error}"))?;
-        Ok(Self {
-            socket,
-            next_id: 0,
-        })
+        Ok(Self { socket, next_id: 0 })
     }
 
     /// Send a command and wait for its answer.

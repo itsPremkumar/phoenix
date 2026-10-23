@@ -182,10 +182,7 @@ pub async fn run_benchmark(
         // The denominator is the total number of relevant records *across the queries*,
         // not across the corpus: every query asks for the same set.
         recall_total += relevant_count;
-        let found = retrieved
-            .iter()
-            .filter(|id| relevant.contains(id))
-            .count();
+        let found = retrieved.iter().filter(|id| relevant.contains(id)).count();
         if found > 0 {
             recall_hits += found;
             first_relevant += 1;

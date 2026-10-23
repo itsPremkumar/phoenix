@@ -32,15 +32,13 @@ impl Client {
         let response = self
             .app
             .clone()
-            .oneshot(
-                Request::get(path)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
             .await
             .unwrap();
         let status = response.status();
-        let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024).await.unwrap();
+        let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
         let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, body)
     }
@@ -72,7 +70,9 @@ async fn seed(store: &Store) {
             chosen_run_id: "demo/agg1".to_string(),
             chosen_is_base: false,
             why: "the complete review names every requested section".to_string(),
-            experience_json: Some("{\"cue\":\"when a review must cover every section\"}".to_string()),
+            experience_json: Some(
+                "{\"cue\":\"when a review must cover every section\"}".to_string(),
+            ),
             record_json: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),
         })
@@ -86,8 +86,9 @@ async fn seed(store: &Store) {
             task_id: "legal/task-1".to_string(),
             cue: "when a review must cover every requested section".to_string(),
             lesson: "ship a skill for the review and name it in the always-on text".to_string(),
-            evidence: "the rollout produced a complete review where the base produced a partial one"
-                .to_string(),
+            evidence:
+                "the rollout produced a complete review where the base produced a partial one"
+                    .to_string(),
             confidence: "high: the contrast is in every run".to_string(),
             harness_json: None,
             created_at: "2026-01-01T00:00:00Z".to_string(),
@@ -152,7 +153,9 @@ async fn a_missing_run_is_a_404() {
 async fn a_lesson_travels_with_its_evidence() {
     let (client, store, _dir) = Client::new().await;
     seed(&store).await;
-    let (status, body) = client.get("/api/harness/lessons?domain=legal&mode=agg").await;
+    let (status, body) = client
+        .get("/api/harness/lessons?domain=legal&mode=agg")
+        .await;
     assert_eq!(status, StatusCode::OK);
     let lessons = body["lessons"].as_array().unwrap();
     assert_eq!(lessons.len(), 1);
@@ -160,6 +163,12 @@ async fn a_lesson_travels_with_its_evidence() {
         lessons[0]["cue"],
         "when a review must cover every requested section"
     );
-    assert!(lessons[0]["evidence"].as_str().unwrap().contains("complete review"));
-    assert_eq!(lessons[0]["confidence"], "high: the contrast is in every run");
+    assert!(lessons[0]["evidence"]
+        .as_str()
+        .unwrap()
+        .contains("complete review"));
+    assert_eq!(
+        lessons[0]["confidence"],
+        "high: the contrast is in every run"
+    );
 }

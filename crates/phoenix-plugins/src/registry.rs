@@ -163,16 +163,18 @@ impl PackageManifest {
     /// Read and validate the manifest of a package directory.
     pub fn read(directory: &Path) -> Result<Self, RegistryError> {
         let path = directory.join(MANIFEST_FILE);
-        let metadata = std::fs::metadata(&path)
-            .map_err(|error| RegistryError::InvalidPackage(directory.display().to_string(), error.to_string()))?;
+        let metadata = std::fs::metadata(&path).map_err(|error| {
+            RegistryError::InvalidPackage(directory.display().to_string(), error.to_string())
+        })?;
         if metadata.len() as usize > MAX_MANIFEST_BYTES {
             return Err(RegistryError::InvalidPackage(
                 directory.display().to_string(),
                 format!("the manifest is larger than {MAX_MANIFEST_BYTES} bytes"),
             ));
         }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|error| RegistryError::InvalidPackage(directory.display().to_string(), error.to_string()))?;
+        let text = std::fs::read_to_string(&path).map_err(|error| {
+            RegistryError::InvalidPackage(directory.display().to_string(), error.to_string())
+        })?;
         let manifest: PackageManifest = serde_json::from_str(&text).map_err(|error| {
             RegistryError::InvalidPackage(directory.display().to_string(), error.to_string())
         })?;
@@ -214,8 +216,7 @@ impl PackageManifest {
                 ),
             ));
         }
-        let unique_dependencies: std::collections::BTreeSet<_> =
-            self.dependencies.iter().collect();
+        let unique_dependencies: std::collections::BTreeSet<_> = self.dependencies.iter().collect();
         if unique_dependencies.len() != self.dependencies.len()
             || unique_dependencies.contains(&&self.id)
         {
@@ -253,7 +254,10 @@ impl PackageManifest {
             if tool.description.trim().is_empty() || tool.description.len() > 1024 {
                 return Err(RegistryError::InvalidPackage(
                     self.id.clone(),
-                    format!("the tool `{}` needs a description of 1..=1024 bytes", tool.name),
+                    format!(
+                        "the tool `{}` needs a description of 1..=1024 bytes",
+                        tool.name
+                    ),
                 ));
             }
             if !tool.input_schema.is_object() {
@@ -265,7 +269,10 @@ impl PackageManifest {
             if crate::risk_level(&tool.risk).is_none() {
                 return Err(RegistryError::InvalidPackage(
                     self.id.clone(),
-                    format!("the tool `{}` has an unknown risk class `{}`", tool.name, tool.risk),
+                    format!(
+                        "the tool `{}` has an unknown risk class `{}`",
+                        tool.name, tool.risk
+                    ),
                 ));
             }
         }
@@ -369,14 +376,15 @@ impl Registry {
         if !path.exists() {
             return Ok(RegistryState::default());
         }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|error| RegistryError::Io(error.to_string()))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|error| RegistryError::Io(error.to_string()))?;
         serde_json::from_str(&text).map_err(|error| RegistryError::Corrupt(error.to_string()))
     }
 
     /// Write the persisted state.
     pub fn write_state(&self, state: &RegistryState) -> Result<(), RegistryError> {
-        std::fs::create_dir_all(&self.root).map_err(|error| RegistryError::Io(error.to_string()))?;
+        std::fs::create_dir_all(&self.root)
+            .map_err(|error| RegistryError::Io(error.to_string()))?;
         let text = serde_json::to_string_pretty(state)
             .map_err(|error| RegistryError::Corrupt(error.to_string()))?;
         std::fs::write(self.state_path(), text)
@@ -477,7 +485,10 @@ impl Registry {
     /// recorded, and the host refuses to mount a package whose requests are not all granted.
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<InstalledPackage, RegistryError> {
         let packages = self.packages()?;
-        let Some(package) = packages.into_iter().find(|package| package.manifest.id == id) else {
+        let Some(package) = packages
+            .into_iter()
+            .find(|package| package.manifest.id == id)
+        else {
             return Err(RegistryError::NotInstalled(id.to_string()));
         };
         let mut state = self.state()?;
@@ -518,7 +529,10 @@ impl Registry {
     /// `upgrade` never quietly installs something older.
     pub fn upgrade(&self, id: &str, source: &Path) -> Result<UpgradeReport, RegistryError> {
         let packages = self.packages()?;
-        let Some(installed) = packages.into_iter().find(|package| package.manifest.id == id) else {
+        let Some(installed) = packages
+            .into_iter()
+            .find(|package| package.manifest.id == id)
+        else {
             return Err(RegistryError::NotInstalled(id.to_string()));
         };
         let manifest = PackageManifest::read(source)?;
@@ -591,7 +605,8 @@ impl Registry {
     }
 
     /// Remove an installed package.
-    pub fn remove(&self, id: &str) -> Result<(), RegistryError> {        let path = self.packages_dir().join(id);
+    pub fn remove(&self, id: &str) -> Result<(), RegistryError> {
+        let path = self.packages_dir().join(id);
         if !path.is_dir() {
             return Err(RegistryError::NotInstalled(id.to_string()));
         }
@@ -620,8 +635,8 @@ fn copy_directory(source: &Path, destination: &Path) -> Result<(), RegistryError
     let mut pending = vec![(source.to_path_buf(), destination.to_path_buf())];
     while let Some((from, to)) = pending.pop() {
         std::fs::create_dir_all(&to).map_err(|error| RegistryError::Io(error.to_string()))?;
-        let entries = std::fs::read_dir(&from)
-            .map_err(|error| RegistryError::Io(error.to_string()))?;
+        let entries =
+            std::fs::read_dir(&from).map_err(|error| RegistryError::Io(error.to_string()))?;
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name();
@@ -632,7 +647,10 @@ fn copy_directory(source: &Path, destination: &Path) -> Result<(), RegistryError
             if metadata.file_type().is_symlink() {
                 return Err(RegistryError::InvalidPackage(
                     from.display().to_string(),
-                    format!("`{}` is a symlink; a package may not contain one", name.to_string_lossy()),
+                    format!(
+                        "`{}` is a symlink; a package may not contain one",
+                        name.to_string_lossy()
+                    ),
                 ));
             }
             if metadata.is_dir() {
@@ -742,7 +760,10 @@ mod tests {
 
         let enabled = registry.set_enabled("acme.status", true).unwrap();
         assert!(enabled.enabled);
-        assert_eq!(enabled.granted_permissions, vec!["tools.register".to_string()]);
+        assert_eq!(
+            enabled.granted_permissions,
+            vec!["tools.register".to_string()]
+        );
 
         let activations = registry.activations().unwrap();
         assert!(activations.contains_key("acme.status"));
@@ -771,7 +792,10 @@ mod tests {
         assert_eq!(report.to_version, "1.1.0");
         assert!(report.enabled);
         assert!(report.missing_permissions.is_empty());
-        assert_eq!(report.granted_permissions, vec!["tools.register".to_string()]);
+        assert_eq!(
+            report.granted_permissions,
+            vec!["tools.register".to_string()]
+        );
     }
 
     #[test]
@@ -790,7 +814,10 @@ mod tests {
         registry.set_enabled("acme.status", true).unwrap();
 
         let report = registry.upgrade("acme.status", newer.path()).unwrap();
-        assert!(!report.enabled, "a package that asks for more is not enabled");
+        assert!(
+            !report.enabled,
+            "a package that asks for more is not enabled"
+        );
         assert_eq!(report.missing_permissions, vec!["net.fetch".to_string()]);
     }
 
@@ -831,7 +858,8 @@ mod tests {
     }
 
     #[test]
-    fn installing_the_same_package_twice_is_refused() {        let root = tempdir().unwrap();
+    fn installing_the_same_package_twice_is_refused() {
+        let root = tempdir().unwrap();
         let source = tempdir().unwrap();
         write_package(source.path(), &manifest("acme.status"));
         let registry = Registry::new(root.path());

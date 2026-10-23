@@ -81,7 +81,11 @@ impl Default for ExtractiveSummarizer {
 #[async_trait::async_trait]
 impl Summarizer for ExtractiveSummarizer {
     async fn summarize(&self, turns: &[Turn]) -> Result<String> {
-        Ok(extractive_summary(turns, self.max_sentences, self.max_bytes))
+        Ok(extractive_summary(
+            turns,
+            self.max_sentences,
+            self.max_bytes,
+        ))
     }
 }
 
@@ -107,7 +111,10 @@ pub fn extractive_summary(turns: &[Turn], max_sentences: usize, max_bytes: usize
             if terms.is_empty() {
                 continue;
             }
-            let score: usize = terms.iter().map(|term| frequency.get(term).copied().unwrap_or(0)).sum();
+            let score: usize = terms
+                .iter()
+                .map(|term| frequency.get(term).copied().unwrap_or(0))
+                .sum();
             let score = score as f64 * role_weight / terms.len() as f64;
             scored.push((score, index, sentence));
         }
@@ -153,8 +160,8 @@ fn significant_words(text: &str) -> Vec<String> {
         "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "in",
         "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will",
         "with", "not", "no", "do", "does", "did", "can", "could", "should", "would", "there",
-        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what",
-        "we", "you", "i", "he", "she", "our", "your",
+        "their", "they", "them", "then", "than", "so", "if", "when", "which", "who", "what", "we",
+        "you", "i", "he", "she", "our", "your",
     ];
     let mut seen = std::collections::HashSet::new();
     text.split(|character: char| !character.is_alphanumeric())
@@ -301,10 +308,7 @@ impl SummaryService {
                 memory_type: Some(MemoryType::Summary),
                 scope: Some(scope.to_string()),
                 content: summary.content.clone(),
-                summary: Some(format!(
-                    "summary of {} turns",
-                    summary.message_count
-                )),
+                summary: Some(format!("summary of {} turns", summary.message_count)),
                 source_kind: Some("summary".to_string()),
                 salience: Some(0.6),
                 importance: Some(0.6),

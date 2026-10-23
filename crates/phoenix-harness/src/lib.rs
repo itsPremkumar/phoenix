@@ -60,16 +60,14 @@ pub use error::{HarnessError, Result};
 pub use judge::{judge_one, judge_selections, Scored};
 pub use ledger::{expected_rollouts, expected_sessions, Entry, Ledger};
 pub use library::{Experience, Library};
-pub use prompts::{
-    aggregate, compose_round, experience_prompt, propose, select, PROMPT_VERSION,
-};
+pub use prompts::{aggregate, compose_round, experience_prompt, propose, select, PROMPT_VERSION};
 pub use proposer::{ClaudeCliProposer, OpenCodeProposer, Proposer, Reply};
 pub use recursion::{ModeResult, Stage};
 pub use report::{run_domain, run_sweep, run_task, Namespace, TaskResult};
 pub use selection::{run_selection, trivial_selection, Selection};
 pub use service::{HarnessRunSettings, HarnessService};
 pub use spec::{
-    BenchmarkAdapter, BenchPrompts, BenchSpec, ChannelSpec, Install, RunRequest, RunView, Score,
+    BenchPrompts, BenchSpec, BenchmarkAdapter, ChannelSpec, Install, RunRequest, RunView, Score,
     Substrate,
 };
 pub use substrate::{CodexSubstrate, OpenCodeSubstrate, PhoenixSubstrate};

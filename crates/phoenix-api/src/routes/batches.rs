@@ -9,16 +9,19 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use phoenix_core::GoalId;
-use std::str::FromStr;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::str::FromStr;
 
 use crate::AppState;
 
 /// The batch routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/subagents/batches", get(list_batches).post(create_batch))
+        .route(
+            "/api/subagents/batches",
+            get(list_batches).post(create_batch),
+        )
         .route("/api/subagents/batches/{batch_id}/tasks", get(batch_tasks))
         .route(
             "/api/subagents/batches/{batch_id}/tasks/{task_id}",
@@ -93,17 +96,17 @@ async fn create_batch(
         .create_subagent_batch(goal_id, &body.prompts, budget.as_deref())
         .await
     {
-        Ok(batch) => (StatusCode::CREATED, Json(json!({"data": batch_json(&batch)})))
+        Ok(batch) => (
+            StatusCode::CREATED,
+            Json(json!({"data": batch_json(&batch)})),
+        )
             .into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     }
 }
 
 /// The batches.
-async fn list_batches(
-    State(state): State<AppState>,
-    Query(query): Query<BatchQuery>,
-) -> Response {
+async fn list_batches(State(state): State<AppState>, Query(query): Query<BatchQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     match state
         .store
@@ -124,7 +127,14 @@ async fn batch_tasks(
     Path(batch_id): Path<String>,
     Query(query): Query<BatchQuery>,
 ) -> Response {
-    if state.store.get_subagent_batch(&batch_id).await.ok().flatten().is_none() {
+    if state
+        .store
+        .get_subagent_batch(&batch_id)
+        .await
+        .ok()
+        .flatten()
+        .is_none()
+    {
         return crate::api_error(StatusCode::NOT_FOUND, "batch not found");
     }
     match state
@@ -147,41 +157,41 @@ async fn update_batch_task(
     Json(body): Json<TaskUpdateRequest>,
 ) -> Response {
     let changed = match body.state.as_str() {
-        "running" => state
-            .store
-            .set_subagent_batch_task_running(&task_id, &batch_id)
-            .await,
-        "completed" => state
-            .store
-            .complete_subagent_batch_task(
-                &task_id,
-                &batch_id,
-                body.result.as_deref().unwrap_or(""),
-                false,
-                None,
-            )
-            .await,
-        "failed" => state
-            .store
-            .complete_subagent_batch_task(
-                &task_id,
-                &batch_id,
-                body.result.as_deref().unwrap_or(""),
-                true,
-                body.error.as_deref(),
-            )
-            .await,
-        "cancelled" => {
-            let _ = body;
+        "running" => {
+            state
+                .store
+                .set_subagent_batch_task_running(&task_id, &batch_id)
+                .await
+        }
+        "completed" => {
             state
                 .store
                 .complete_subagent_batch_task(
                     &task_id,
                     &batch_id,
-                    "",
-                    true,
-                    Some("cancelled"),
+                    body.result.as_deref().unwrap_or(""),
+                    false,
+                    None,
                 )
+                .await
+        }
+        "failed" => {
+            state
+                .store
+                .complete_subagent_batch_task(
+                    &task_id,
+                    &batch_id,
+                    body.result.as_deref().unwrap_or(""),
+                    true,
+                    body.error.as_deref(),
+                )
+                .await
+        }
+        "cancelled" => {
+            let _ = body;
+            state
+                .store
+                .complete_subagent_batch_task(&task_id, &batch_id, "", true, Some("cancelled"))
                 .await
         }
         _ => return crate::api_error(StatusCode::BAD_REQUEST, "unknown task state"),

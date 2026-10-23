@@ -1,18 +1,19 @@
 pub mod affective;
-pub mod assistants;
 pub mod artifacts;
+pub mod assistants;
 pub mod audit;
 pub mod audit_recorder;
 pub mod automations;
 pub mod backup;
-pub mod bot_led;
 pub mod batches;
 pub mod board;
+pub mod bot_led;
 pub mod capability;
 pub mod cognitive;
 pub mod companies;
 pub mod context_windows;
 pub mod contracts;
+pub mod conversation_repository;
 pub mod cross_session;
 pub mod effects;
 pub mod engines;
@@ -25,6 +26,7 @@ pub mod groups;
 pub mod harness;
 pub mod identity;
 pub mod memory_records;
+pub mod memory_repository;
 pub mod mods;
 pub mod nested;
 pub mod operations;
@@ -37,15 +39,16 @@ pub mod recipes;
 pub mod repair;
 pub mod restore;
 pub mod rsi;
+pub mod run_repository;
 pub mod scheduled;
 pub mod search;
 pub mod skills;
 pub mod store;
 pub mod threads;
 pub mod tool_permissions;
+pub mod war_rooms;
 pub mod workflow;
 pub mod workforce;
-pub mod war_rooms;
 pub mod workforce_surface;
 
 pub use audit::AuditRow;
@@ -53,16 +56,17 @@ pub use audit_recorder::AuditRecorder;
 pub use automations::{AutomationRow, AutomationRunRow};
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
-pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use context_windows::{
+    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
+};
+pub use conversation_repository::ConversationRepository;
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
+pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
     build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
     ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
-};
-pub use context_windows::{
-    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
 };
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
@@ -74,8 +78,9 @@ pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRo
 pub use memory_records::{
     ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
     MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
-    MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, VectorCandidate,
+    MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, NativeMemoryHit, VectorCandidate,
 };
+pub use memory_repository::MemoryRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
@@ -87,6 +92,7 @@ pub use projects::{
 };
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
+pub use run_repository::RunRepository;
 pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{

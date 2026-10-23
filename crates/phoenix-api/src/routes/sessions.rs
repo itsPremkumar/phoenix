@@ -103,7 +103,10 @@ async fn list_peers(State(state): State<AppState>) -> Response {
 async fn register_peer(State(state): State<AppState>, Json(body): Json<RegisterPeer>) -> Response {
     let name = body.name.trim().to_string();
     if name.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the session name must not be empty");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the session name must not be empty",
+        );
     }
     let mode = body
         .mode
@@ -156,7 +159,12 @@ async fn list_messages(
         None => {
             // Without a session the listing is the whole plane, newest first.
             let mut all = Vec::new();
-            for peer in state.store.list_session_peers(false).await.unwrap_or_default() {
+            for peer in state
+                .store
+                .list_session_peers(false)
+                .await
+                .unwrap_or_default()
+            {
                 all.extend(
                     state
                         .store
@@ -207,7 +215,7 @@ async fn decide_message(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 &format!("`{other}` is not a decision; use `accept` or `refuse`"),
-            )
+            );
         }
     };
     let status = if accept {
@@ -265,7 +273,10 @@ mod tests {
         // The decision is matched in the handler so the wording is testable without a
         // store.
         let decision = "maybe".trim().to_ascii_lowercase();
-        assert!(matches!(decision.as_str(), "accept" | "approve" | "deliver"));
+        assert!(matches!(
+            decision.as_str(),
+            "accept" | "approve" | "deliver"
+        ));
         assert!(matches!(decision.as_str(), "refuse" | "reject" | "deny"));
     }
 }

@@ -534,7 +534,10 @@ mod tests {
             .register_session_peer(&peer("backend", "thread-1"))
             .await
             .expect("the peer registers");
-        let peers = store.list_session_peers(false).await.expect("the peers list");
+        let peers = store
+            .list_session_peers(false)
+            .await
+            .expect("the peers list");
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].name, "backend");
         assert!(peers[0].inbox_bound);
@@ -547,7 +550,10 @@ mod tests {
             .register_session_peer(&peer("backend", "thread-1"))
             .await
             .expect("the peer registers");
-        let resolved = store.resolve_session_peer("back").await.expect("a resolution");
+        let resolved = store
+            .resolve_session_peer("back")
+            .await
+            .expect("a resolution");
         match resolved {
             PeerResolution::Found(peer) => assert_eq!(peer.name, "backend"),
             other => panic!("expected the peer, got {other:?}"),
@@ -565,7 +571,10 @@ mod tests {
             .register_session_peer(&peer("backend-worker", "thread-2"))
             .await
             .expect("the peer registers");
-        let resolved = store.resolve_session_peer("back").await.expect("a resolution");
+        let resolved = store
+            .resolve_session_peer("back")
+            .await
+            .expect("a resolution");
         match resolved {
             PeerResolution::Ambiguous(names) => {
                 assert_eq!(names.len(), 2);
@@ -578,7 +587,10 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_name_is_not_found() {
         let (_dir, store) = store().await;
-        let resolved = store.resolve_session_peer("nobody").await.expect("a resolution");
+        let resolved = store
+            .resolve_session_peer("nobody")
+            .await
+            .expect("a resolution");
         assert_eq!(resolved, PeerResolution::NotFound);
     }
 
@@ -595,7 +607,10 @@ mod tests {
             .register_session_peer(&second)
             .await
             .expect("the peer registers");
-        let peers = store.list_session_peers(false).await.expect("the peers list");
+        let peers = store
+            .list_session_peers(false)
+            .await
+            .expect("the peers list");
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].session_id, "thread-2");
         assert_eq!(peers[0].machine_id, "machine-b");

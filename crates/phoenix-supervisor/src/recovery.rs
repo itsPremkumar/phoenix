@@ -279,10 +279,7 @@ impl Recovery {
             self.log_max_files,
         );
         match log.rotate() {
-            Ok(()) => RecoveryOutcome::ok(
-                RecoveryAction::RotateLogs,
-                "rotated the service logs",
-            ),
+            Ok(()) => RecoveryOutcome::ok(RecoveryAction::RotateLogs, "rotated the service logs"),
             Err(error) => RecoveryOutcome::failed(
                 RecoveryAction::RotateLogs,
                 format!("the logs could not be rotated: {error}"),

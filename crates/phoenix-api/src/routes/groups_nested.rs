@@ -32,7 +32,10 @@ async fn resolve(
 /// The nested-group routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/groups/{name}/parents", get(list_parents).post(add_parent))
+        .route(
+            "/api/groups/{name}/parents",
+            get(list_parents).post(add_parent),
+        )
         .route(
             "/api/groups/{name}/parents/{parent_id}",
             axum::routing::delete(remove_parent),
@@ -89,7 +92,7 @@ async fn list_parents(
     let parents = match state.store.list_group_parents(&group.id).await {
         Ok(parents) => parents,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     };
     let mut parents = parents;
@@ -153,10 +156,7 @@ async fn remove_parent(
 }
 
 /// The parent that holds the authority over a group.
-async fn get_authority_parent(
-    State(state): State<AppState>,
-    Path(name): Path<String>,
-) -> Response {
+async fn get_authority_parent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let group = match resolve(&state, &name).await {
         Ok(group) => group,
         Err(response) => return response,

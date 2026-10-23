@@ -1,4 +1,4 @@
-﻿//! The Phase 1 spike: Turso against SQLite on Phoenix's own write workload.
+//! The Phase 1 spike: Turso against SQLite on Phoenix's own write workload.
 //!
 //! # Why this exists
 //!
@@ -101,9 +101,12 @@ impl Outcome {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| std::env::temp_dir().join("phoenix-turso-bench").display().to_string());
+    let dir = std::env::args().nth(1).unwrap_or_else(|| {
+        std::env::temp_dir()
+            .join("phoenix-turso-bench")
+            .display()
+            .to_string()
+    });
     std::fs::create_dir_all(&dir)?;
     let dir = std::path::PathBuf::from(dir);
 
@@ -166,9 +169,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             f64::INFINITY
         };
-        println!("  p99.9 latency ratio : {latency_ratio:.2}x (gate: >= 3.00x) -> {}", verdict(latency_ratio >= 3.0));
-        println!("  throughput ratio    : {tps_ratio:.2}x (gate: >= 5.00x) -> {}", verdict(tps_ratio >= 5.0));
-        println!("  failures            : sqlite {} | turso {}", sqlite.failures, turso.failures);
+        println!(
+            "  p99.9 latency ratio : {latency_ratio:.2}x (gate: >= 3.00x) -> {}",
+            verdict(latency_ratio >= 3.0)
+        );
+        println!(
+            "  throughput ratio    : {tps_ratio:.2}x (gate: >= 5.00x) -> {}",
+            verdict(tps_ratio >= 5.0)
+        );
+        println!(
+            "  failures            : sqlite {} | turso {}",
+            sqlite.failures, turso.failures
+        );
     }
     Ok(())
 }
@@ -182,7 +194,10 @@ fn verdict(pass: bool) -> &'static str {
 }
 
 /// Run the workload against SQLite, configured the way Phoenix configures it.
-async fn run_sqlite(path: &std::path::Path, workers: usize) -> Result<Outcome, Box<dyn std::error::Error>> {
+async fn run_sqlite(
+    path: &std::path::Path,
+    workers: usize,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(path.with_extension("db-wal"));
     let _ = std::fs::remove_file(path.with_extension("db-shm"));
@@ -280,14 +295,19 @@ async fn run_sqlite(path: &std::path::Path, workers: usize) -> Result<Outcome, B
 }
 
 /// Run the workload against Turso, in MVCC mode with `BEGIN CONCURRENT`.
-async fn run_turso(path: &std::path::Path, workers: usize) -> Result<Outcome, Box<dyn std::error::Error>> {
+async fn run_turso(
+    path: &std::path::Path,
+    workers: usize,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     use turso::transaction::TransactionBehavior;
 
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(path.with_extension("db-wal"));
     let _ = std::fs::remove_file(path.with_extension("db-shm"));
 
-    let database = Builder::new_local(path.to_string_lossy().as_ref()).build().await?;
+    let database = Builder::new_local(path.to_string_lossy().as_ref())
+        .build()
+        .await?;
     let mut setup = database.connect()?;
     setup.execute("PRAGMA journal_mode = mvcc", ()).await?;
     setup.execute_batch(SCHEMA).await?;
@@ -379,7 +399,8 @@ fn seed_sqlite(conn: &Arc<std::sync::Mutex<Connection>>) -> Result<(), Box<dyn s
     let conn = conn.lock().expect("the pool mutex is not poisoned");
     let tx = conn.unchecked_transaction()?;
     {
-        let mut statement = tx.prepare("INSERT OR IGNORE INTO tasks (id, state) VALUES (?1, 'ready')")?;
+        let mut statement =
+            tx.prepare("INSERT OR IGNORE INTO tasks (id, state) VALUES (?1, 'ready')")?;
         for index in 0..TASKS {
             statement.execute(rusqlite::params![format!("task-{index:05}")])?;
         }

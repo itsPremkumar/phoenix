@@ -70,14 +70,7 @@ impl Client {
             .next()
             .unwrap()
             .to_string();
-        (
-            Self {
-                app,
-                cookie,
-                store,
-            },
-            directory,
-        )
+        (Self { app, cookie, store }, directory)
     }
 
     async fn get(&self, path: &str) -> axum::response::Response {
@@ -127,9 +120,7 @@ async fn the_audit_stream_is_readable_and_cursor_addressable() {
 
     // The cursor reads only what is new.
     let cursor = data[0]["seq"].as_i64().unwrap();
-    let after = client
-        .get(&format!("/api/audit?after={cursor}"))
-        .await;
+    let after = client.get(&format!("/api/audit?after={cursor}")).await;
     let body = body_json(after).await;
     assert_eq!(body["data"].as_array().unwrap().len(), 2);
 }

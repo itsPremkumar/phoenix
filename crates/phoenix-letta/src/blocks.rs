@@ -216,11 +216,7 @@ impl BlockStore {
     }
 
     /// List the blocks in a scope.
-    pub async fn list(
-        &self,
-        owner_id: &str,
-        scope: &str,
-    ) -> LettaResult<Vec<MemoryBlock>> {
+    pub async fn list(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<MemoryBlock>> {
         self.store
             .engine()
             .query_with(
@@ -375,11 +371,7 @@ impl BlockStore {
     ///
     /// A read-only block is marked as such, because a model that is told a block is
     /// the operator's voice behaves differently from one that is told nothing.
-    pub async fn render_context(
-        &self,
-        owner_id: &str,
-        scope: &str,
-    ) -> LettaResult<String> {
+    pub async fn render_context(&self, owner_id: &str, scope: &str) -> LettaResult<String> {
         let blocks = self.list(owner_id, scope).await?;
         Ok(render_blocks(&blocks))
     }

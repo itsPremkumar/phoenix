@@ -49,7 +49,11 @@ pub struct SearchHit {
 
 impl SearchHit {
     /// A hit with no backend attached.
-    pub fn new(title: impl Into<String>, url: impl Into<String>, snippet: impl Into<String>) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        url: impl Into<String>,
+        snippet: impl Into<String>,
+    ) -> Self {
         Self {
             title: title.into(),
             url: url.into(),
@@ -584,7 +588,8 @@ async fn run_tier(
         };
         futures.push(async move {
             let timeout = context.provider_timeout;
-            let outcome = tokio::time::timeout(timeout, provider.search(&context, query, limit)).await;
+            let outcome =
+                tokio::time::timeout(timeout, provider.search(&context, query, limit)).await;
             let result = match outcome {
                 Ok(Ok(hits)) => Ok(hits),
                 Ok(Err(reason)) => Err(reason),

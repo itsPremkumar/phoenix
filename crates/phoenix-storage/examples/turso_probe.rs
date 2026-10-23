@@ -52,9 +52,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::copy(&fresh, &probe)?;
     remove_tables(&probe, &incompatible)?;
     let probe_size = std::fs::metadata(&probe)?.len();
-    println!("\nphoenix-turso-probe.db {probe_size} bytes ({} tables removed)", incompatible.len());
+    println!(
+        "\nphoenix-turso-probe.db {probe_size} bytes ({} tables removed)",
+        incompatible.len()
+    );
     println!("\nOpen it with:");
-    println!("  tursodb \"{}\" \"SELECT count(*) FROM sqlite_master;\" --experimental-without-rowid", probe.display());
+    println!(
+        "  tursodb \"{}\" \"SELECT count(*) FROM sqlite_master;\" --experimental-without-rowid",
+        probe.display()
+    );
     Ok(())
 }
 
@@ -91,7 +97,9 @@ fn incompatible_tables(path: &Path) -> Result<Vec<(String, String)>, rusqlite::E
         }
         let indexes: Vec<String> = conn
             .prepare(&format!("PRAGMA index_list({name})"))?
-            .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })?
             .flatten()
             .filter(|(index, origin)| *origin == 0 && !index.starts_with("sqlite_autoindex"))
             .map(|(index, _)| index)
@@ -111,11 +119,7 @@ fn remove_tables(path: &Path, tables: &[(String, String)]) -> Result<(), rusqlit
     for (name, reason) in tables {
         if reason == "FTS5 virtual table" {
             // The FTS5 index is derived from `messages`, so its triggers go with it.
-            for trigger in [
-                "messages_fts_ai",
-                "messages_fts_ad",
-                "messages_fts_au",
-            ] {
+            for trigger in ["messages_fts_ai", "messages_fts_ad", "messages_fts_au"] {
                 let _ = conn.execute(&format!("DROP TRIGGER IF EXISTS {trigger}"), []);
             }
         }

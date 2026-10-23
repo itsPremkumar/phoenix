@@ -82,7 +82,13 @@ fn the_crawling_tool_needs_its_own_switch() {
 #[tokio::test]
 async fn the_web_tools_reach_the_network_and_are_gated_by_it() {
     let registry = ToolRegistry::with_policy(&web_policy()).expect("the registry builds");
-    for name in ["web_search", "web_extract", "web_crawl", "web_archive", "web_browse"] {
+    for name in [
+        "web_search",
+        "web_extract",
+        "web_crawl",
+        "web_archive",
+        "web_browse",
+    ] {
         let spec = registry
             .specs()
             .into_iter()
@@ -95,19 +101,20 @@ async fn the_web_tools_reach_the_network_and_are_gated_by_it() {
 #[tokio::test]
 async fn the_source_catalogue_names_free_sources() {
     let registry = ToolRegistry::with_policy(&web_policy()).expect("the registry builds");
-    let output = registry
-        .execute("web_sources", &json!({}))
-        .await;
+    let output = registry.execute("web_sources", &json!({})).await;
     assert!(!output.is_error, "the catalogue must be readable");
     assert!(output.content.contains("Wikipedia"));
     assert!(output.content.contains("arXiv"));
     // Every source in the catalogue is free, and the catalogue says so.
     let structured = output.structured.expect("the catalogue is structured");
-    let sources = structured["sources"].as_array().expect("the sources are a list");
+    let sources = structured["sources"]
+        .as_array()
+        .expect("the sources are a list");
     assert!(!sources.is_empty());
     for source in sources {
         assert_eq!(
-            source["needs_key"], json!(false),
+            source["needs_key"],
+            json!(false),
             "{} must not need a key",
             source["id"]
         );
@@ -130,14 +137,22 @@ async fn the_source_catalogue_is_narrowed_by_kind() {
 async fn a_search_answers_from_the_free_backends() {
     let registry = ToolRegistry::with_policy(&web_policy()).expect("the registry builds");
     let output = registry
-        .execute("web_search", &json!({"query": "rust programming language", "limit": 5}))
+        .execute(
+            "web_search",
+            &json!({"query": "rust programming language", "limit": 5}),
+        )
         .await;
     assert!(!output.is_error, "the search must answer: {output:?}");
     let structured = output.structured.expect("the search is structured");
-    let results = structured["results"].as_array().expect("the results are a list");
+    let results = structured["results"]
+        .as_array()
+        .expect("the results are a list");
     assert!(!results.is_empty(), "the search must find something");
     for result in results {
-        assert!(result["url"].as_str().unwrap_or_default().starts_with("http"));
+        assert!(result["url"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("http"));
     }
 }
 
@@ -146,10 +161,7 @@ async fn a_search_answers_from_the_free_backends() {
 async fn a_page_is_read() {
     let registry = ToolRegistry::with_policy(&web_policy()).expect("the registry builds");
     let output = registry
-        .execute(
-            "web_extract",
-            &json!({"url": "https://example.com/"}),
-        )
+        .execute("web_extract", &json!({"url": "https://example.com/"}))
         .await;
     assert!(!output.is_error, "the page must be read: {output:?}");
     let structured = output.structured.expect("the read is structured");

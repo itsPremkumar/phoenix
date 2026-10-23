@@ -136,7 +136,8 @@ impl InvariantRegistry {
         let mut results = Vec::with_capacity(self.checks.len());
         let mut failures = Vec::new();
         for check in &self.checks {
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (check.check)()));
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (check.check)()));
             let (holds, reason) = match outcome {
                 Ok(Ok(())) => (true, None),
                 Ok(Err(reason)) => (false, Some(reason)),

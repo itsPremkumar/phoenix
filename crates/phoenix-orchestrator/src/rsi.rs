@@ -143,12 +143,20 @@ pub fn calibrate(predictions: &[Prediction]) -> Calibration {
         if in_bucket.is_empty() {
             continue;
         }
-        let mean_predicted =
-            in_bucket.iter().map(|prediction| prediction.predicted).sum::<f64>()
-                / in_bucket.len() as f64;
+        let mean_predicted = in_bucket
+            .iter()
+            .map(|prediction| prediction.predicted)
+            .sum::<f64>()
+            / in_bucket.len() as f64;
         let observed = in_bucket
             .iter()
-            .map(|prediction| if prediction.outcome.unwrap_or(false) { 1.0 } else { 0.0 })
+            .map(|prediction| {
+                if prediction.outcome.unwrap_or(false) {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
             .sum::<f64>()
             / in_bucket.len() as f64;
         total_error += (mean_predicted - observed).abs();

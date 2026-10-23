@@ -123,7 +123,11 @@ async fn a_run_created_before_the_owner_scope_upgrades_with_an_owner() {
         .unwrap();
     let owner = UserId::new();
     legacy
-        .set_resource_owner(OwnedResource::Threads, &thread.to_string(), &owner.to_string())
+        .set_resource_owner(
+            OwnedResource::Threads,
+            &thread.to_string(),
+            &owner.to_string(),
+        )
         .await
         .unwrap();
     // The run is written with the old schema: no owner column yet.

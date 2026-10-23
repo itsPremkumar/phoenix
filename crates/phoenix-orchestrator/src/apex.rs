@@ -422,9 +422,7 @@ impl LockRegistry {
 
     /// The live lock with a name.
     pub fn entry(&self, name: &str, now: i64) -> Option<&LockEntry> {
-        self.locks
-            .get(name)
-            .filter(|entry| entry.expires_at > now)
+        self.locks.get(name).filter(|entry| entry.expires_at > now)
     }
 }
 
@@ -473,9 +471,7 @@ impl ApexAgentRole {
     /// The role's specialization, as a short assessment.
     pub fn specialization(self) -> &'static str {
         match self {
-            ApexAgentRole::Executive => {
-                "decides under the autonomy contract; never edits the tree"
-            }
+            ApexAgentRole::Executive => "decides under the autonomy contract; never edits the tree",
             ApexAgentRole::Planner => "turns a goal into a bounded plan; never runs it",
             ApexAgentRole::Worker => "runs one step of a plan in an isolated workspace",
             ApexAgentRole::Reviewer => "checks finished work against the acceptance contract",
@@ -653,20 +649,12 @@ pub fn auto_accept(
 ) -> AcceptanceDecision {
     let mut unmet = Vec::new();
     for condition in &contract.conditions {
-        if !report
-            .get(condition)
-            .map(|passed| *passed)
-            .unwrap_or(false)
-        {
+        if !report.get(condition).map(|passed| *passed).unwrap_or(false) {
             unmet.push(condition.clone());
         }
     }
     for check in &contract.automated_checks {
-        if !report
-            .get(check)
-            .map(|passed| *passed)
-            .unwrap_or(false)
-        {
+        if !report.get(check).map(|passed| *passed).unwrap_or(false) {
             unmet.push(check.clone());
         }
     }
@@ -735,7 +723,11 @@ pub struct ExecutionPlan {
 /// The strategy is picked by what the goal carries: a goal that has review conditions
 /// is executed reviewed; one that has independent parts is executed in parallel;
 /// otherwise one agent executes it. The same goal always resolves to the same plan.
-pub fn resolve_strategy(goal: &str, independent_parts: usize, review_required: bool) -> ExecutionPlan {
+pub fn resolve_strategy(
+    goal: &str,
+    independent_parts: usize,
+    review_required: bool,
+) -> ExecutionPlan {
     let strategy = if review_required {
         StrategyKind::Reviewed
     } else if independent_parts > 1 {
@@ -792,14 +784,17 @@ mod tests {
     #[test]
     fn an_emergency_stop_stops_everything() {
         let contract = AutonomyContract::default();
-        let cycle = decide(&contract, true, &[], &[
-            DecisionCandidate {
+        let cycle = decide(
+            &contract,
+            true,
+            &[],
+            &[DecisionCandidate {
                 action: "record".into(),
                 subject: "s".into(),
                 rationale: "nothing".into(),
                 approved: false,
-            },
-        ]);
+            }],
+        );
         assert!(!cycle.ran);
         assert!(cycle.decisions.is_empty());
         assert_eq!(cycle.refusals, vec![Refusal::EmergencyStop]);
@@ -837,14 +832,17 @@ mod tests {
     #[test]
     fn an_action_that_is_not_on_the_allowlist_is_refused() {
         let contract = AutonomyContract::default();
-        let cycle = decide(&contract, false, &[], &[
-            DecisionCandidate {
+        let cycle = decide(
+            &contract,
+            false,
+            &[],
+            &[DecisionCandidate {
                 action: "delete_everything".into(),
                 subject: "s".into(),
                 rationale: "nothing".into(),
                 approved: false,
-            },
-        ]);
+            }],
+        );
         assert!(cycle.decisions.is_empty());
         assert!(matches!(
             cycle.refusals.first(),
@@ -856,14 +854,17 @@ mod tests {
     fn an_action_that_needs_an_approval_waits() {
         let mut contract = AutonomyContract::default();
         contract.require_approval.insert("delegate".into());
-        let cycle = decide(&contract, false, &[], &[
-            DecisionCandidate {
+        let cycle = decide(
+            &contract,
+            false,
+            &[],
+            &[DecisionCandidate {
                 action: "delegate".into(),
                 subject: "s".into(),
                 rationale: "nothing".into(),
                 approved: false,
-            },
-        ]);
+            }],
+        );
         assert!(cycle.decisions[0].awaiting_approval);
         assert!(matches!(
             cycle.refusals.first(),
@@ -938,7 +939,10 @@ mod tests {
             false,
         );
         assert!(!result.accepted);
-        assert!(result.refusals.iter().any(|refusal| refusal.as_str() == "not_allowed"));
+        assert!(result
+            .refusals
+            .iter()
+            .any(|refusal| refusal.as_str() == "not_allowed"));
     }
 
     #[test]
@@ -981,17 +985,19 @@ mod tests {
         assert!(!second.accepted);
         // The name is given back when the agent stops.
         assert!(factory.release_name("eyes"));
-        assert!(factory
-            .spawn(
-                &AgentSpawnRequest {
-                    role: ApexAgentRole::Observer,
-                    ephemeral: false,
-                    isolated_workspace: false,
-                    name: "eyes".into(),
-                },
-                false,
-            )
-            .accepted);
+        assert!(
+            factory
+                .spawn(
+                    &AgentSpawnRequest {
+                        role: ApexAgentRole::Observer,
+                        ephemeral: false,
+                        isolated_workspace: false,
+                        name: "eyes".into(),
+                    },
+                    false,
+                )
+                .accepted
+        );
     }
 
     #[test]

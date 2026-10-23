@@ -96,7 +96,9 @@ impl PlanProjection {
             let mut next = Vec::new();
             for id in &remaining {
                 let deps = &dependencies[*id];
-                let ready = deps.iter().all(|dependency| levels.contains_key(*dependency));
+                let ready = deps
+                    .iter()
+                    .all(|dependency| levels.contains_key(*dependency));
                 if ready {
                     let level = deps
                         .iter()
@@ -256,7 +258,8 @@ pub fn lint_plan(tasks: &[PlanTask], workspace_root: Option<&Path>) -> Vec<LintF
                 severity: LintSeverity::Refuse,
                 task: task.id.clone(),
                 message: "the task produces an artifact but declares no acceptance criteria".into(),
-                rule: "a task that produces something must say what would make it acceptable".into(),
+                rule: "a task that produces something must say what would make it acceptable"
+                    .into(),
             });
         }
     }
@@ -277,8 +280,11 @@ pub fn lint_plan(tasks: &[PlanTask], workspace_root: Option<&Path>) -> Vec<LintF
                     findings.push(LintFinding {
                         severity: LintSeverity::Warn,
                         task: task.id.clone(),
-                        message: format!("the directive names `{path}`, which is not in the workspace"),
-                        rule: "a directive that names a path that is not there is probably stale".into(),
+                        message: format!(
+                            "the directive names `{path}`, which is not in the workspace"
+                        ),
+                        rule: "a directive that names a path that is not there is probably stale"
+                            .into(),
                     });
                 }
             }
@@ -301,7 +307,9 @@ fn mentioned_paths(text: &str) -> Vec<String> {
     while let Some(start) = rest.find('/') {
         let tail = &rest[start..];
         let end = tail
-            .find(|character: char| character.is_whitespace() || character == ',' || character == ')')
+            .find(|character: char| {
+                character.is_whitespace() || character == ',' || character == ')'
+            })
             .unwrap_or(tail.len());
         let candidate = tail[..end].trim_end_matches(['.', ':', ';']);
         if candidate.len() > 1 && !candidate.contains("://") {
@@ -341,7 +349,10 @@ mod tests {
         assert_eq!(projection.depth, 2);
         assert_eq!(projection.width, 2);
         assert_eq!(projection.steps, 2);
-        assert_eq!(projection.critical_path.last().map(String::as_str), Some("c"));
+        assert_eq!(
+            projection.critical_path.last().map(String::as_str),
+            Some("c")
+        );
         assert!((projection.speedup - 1.5).abs() < f64::EPSILON);
     }
 
@@ -371,7 +382,9 @@ mod tests {
         vague.title = "fix".into();
         let findings = lint_plan(&[vague], None);
         assert!(!refuses(&findings));
-        assert!(findings.iter().any(|finding| finding.severity == LintSeverity::Warn));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.severity == LintSeverity::Warn));
     }
 
     #[test]
@@ -383,6 +396,8 @@ mod tests {
             ],
             None,
         );
-        assert!(findings.iter().any(|finding| finding.message.contains("share the directive")));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.message.contains("share the directive")));
     }
 }

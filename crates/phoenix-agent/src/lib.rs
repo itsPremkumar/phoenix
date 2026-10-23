@@ -27,18 +27,18 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
-mod interim;
-pub mod experts;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
+pub mod experts;
+mod interim;
 pub mod letta;
 pub mod lifecycle;
 pub mod micro;
 pub mod middleware;
-pub mod recipes;
 pub mod personality;
 pub mod presets;
+pub mod recipes;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -138,6 +138,8 @@ const SWITCH_MODE_TOOL: &str = "switch_mode";
 #[derive(Clone)]
 pub struct AgentRunner {
     store: Store,
+    /// Optional backend for the conversation and transcript source of truth.
+    conversation_repository: Option<Arc<dyn phoenix_storage::ConversationRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -189,7 +191,7 @@ impl AgentRunner {
     pub fn new(store: Store, config: Config, models: ModelRouter, tools: ToolRegistry) -> Self {
         let memory = MemoryService::new(Arc::new(store.clone()))
             .with_retention_days(config.memory.retention_days)
-        .with_decay_enabled(config.memory.decay_enabled);
+            .with_decay_enabled(config.memory.decay_enabled);
         // The embedder the configuration names makes the semantic half of hybrid
         // retrieval work; the local embedder is the fallback when none is configured.
         let memory = memory.with_embedder(phoenix_memory::embedder_for(&config));
@@ -200,6 +202,7 @@ impl AgentRunner {
         let audit = phoenix_storage::AuditRecorder::new(store.clone());
         Self {
             store,
+            conversation_repository: None,
             config,
             models,
             tools,
@@ -224,6 +227,56 @@ impl AgentRunner {
             letta_owner: "local".to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
         }
+    }
+
+    /// Replace the memory backend while keeping the runner's configured policy,
+    /// embedder, retrieval, context assembly, and preference services in sync.
+    ///
+    /// This is the runtime seam for a native SurrealDB memory repository. The rest of
+    /// the runner still uses its core `Store` until those repositories are ported too.
+    pub fn with_memory_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::MemoryRepository>,
+    ) -> Self {
+        let memory = MemoryService::with_repository(repository)
+            .with_retention_days(self.config.memory.retention_days)
+            .with_decay_enabled(self.config.memory.decay_enabled)
+            .with_embedder(phoenix_memory::embedder_for(&self.config));
+        self.retriever = HybridRetriever::new(memory.clone());
+        self.assembler = ContextAssembler::new(memory.clone());
+        self.preferences = PreferenceService::new(memory.clone());
+        self.memory = memory;
+        self
+    }
+
+    /// Bind this runner's memory view to one authenticated owner.
+    ///
+    /// Long-lived API runners are shared between requests, so database adapters that
+    /// enforce row ownership must receive a request-local scope before a turn runs.
+    pub fn with_memory_owner(self, owner_id: &str) -> Self {
+        let repository = self.memory.store().scoped_to(owner_id);
+        let mut runner = self.with_memory_repository(repository);
+        let conversations = runner
+            .conversation_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(runner.store.clone()));
+        runner.conversation_repository = Some(conversations.scoped_to(owner_id));
+        runner
+    }
+
+    /// Route thread and transcript persistence through a backend-neutral repository.
+    pub fn with_conversation_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ConversationRepository>,
+    ) -> Self {
+        self.conversation_repository = Some(repository);
+        self
+    }
+
+    fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
+        self.conversation_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
 
     /// Record where this runner's calls come from.
@@ -824,7 +877,7 @@ impl AgentRunner {
             bot.name,
             truncate_text_bytes(&task.task, 96)
         );
-        self.store
+        self.conversations()
             .create_thread(child_thread_id, Some(&title), None)
             .await
             .map_err(|error| {
@@ -1259,7 +1312,8 @@ impl AgentRunner {
     }
 
     /// Record a bounded status note on the delegated child's own run event stream.
-    async fn resolve_progress_note(&self, call: &ToolCall, run_id: RunId) -> ToolOutcome {        let finish = |output: ToolOutput| ToolOutcome {
+    async fn resolve_progress_note(&self, call: &ToolCall, run_id: RunId) -> ToolOutcome {
+        let finish = |output: ToolOutput| ToolOutcome {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             decision: ToolDecision::Allow,
@@ -1514,10 +1568,7 @@ impl AgentRunner {
                 for hit in &hits {
                     rendered.push(format!(
                         "window {} [{}] {}: {}",
-                        hit.window_seq,
-                        hit.role,
-                        hit.message_id,
-                        hit.content
+                        hit.window_seq, hit.role, hit.message_id, hit.content
                     ));
                 }
                 let structured = json!({
@@ -1556,10 +1607,7 @@ impl AgentRunner {
                 .map_err(|error| error.public_message())?
                 .ok_or_else(|| format!("no archived context window with id `{id}`"));
         }
-        let Some(seq) = object
-            .get("window")
-            .and_then(serde_json::Value::as_i64)
-        else {
+        let Some(seq) = object.get("window").and_then(serde_json::Value::as_i64) else {
             return Err("context window read needs a `window` number or a `window_id`".into());
         };
         self.store
@@ -2049,14 +2097,7 @@ impl AgentRunner {
         }
         if call.name == SWITCH_MODE_TOOL {
             return self
-                .resolve_mode_switch(
-                    call,
-                    approval_allowed,
-                    run_id,
-                    thread_id,
-                    &budget,
-                    mode,
-                )
+                .resolve_mode_switch(call, approval_allowed, run_id, thread_id, &budget, mode)
                 .await;
         }
         if call.name == "report_progress" {
@@ -2845,7 +2886,7 @@ impl AgentRunner {
 
     /// Count the user turns already in a thread.
     async fn count_user_turns(&self, thread_id: ThreadId) -> u64 {
-        self.store
+        self.conversations()
             .list_messages(thread_id, 2_000)
             .await
             .map(|messages| {
@@ -3452,7 +3493,7 @@ impl AgentRunner {
         .await?;
         let result =
             Message::tool_result(call.id.clone(), call.name.clone(), output.content.clone());
-        self.store
+        self.conversations()
             .insert_message(&message_row(thread_id, Some(run_id), &result)?)
             .await?;
         let history = self
@@ -3791,7 +3832,7 @@ impl AgentRunner {
         }
         let thread_id = ThreadId::new();
         let thread_title = format!("Task: {}", claim.task.title);
-        self.store
+        self.conversations()
             .create_thread(thread_id, Some(&thread_title), None)
             .await?;
         self.execute_turn_with_task_link(
@@ -3841,7 +3882,7 @@ impl AgentRunner {
                 "content must be non-empty and at most 64 KiB".into(),
             ));
         }
-        if self.store.get_thread(thread_id).await?.is_none() {
+        if self.conversations().get_thread(thread_id).await?.is_none() {
             return Err(PhoenixError::NotFound {
                 entity: "thread",
                 id: thread_id.to_string(),
@@ -4136,7 +4177,7 @@ impl AgentRunner {
         let marker = Message::user(TURN_ABORTED_MARKER);
         match message_row(thread_id, Some(run_id), &marker) {
             Ok(row) => {
-                if let Err(error) = self.store.insert_message(&row).await {
+                if let Err(error) = self.conversations().insert_message(&row).await {
                     tracing::warn!(%error, "could not persist the interrupted-turn marker");
                 }
             }
@@ -4179,7 +4220,7 @@ impl AgentRunner {
                 return Err(PhoenixError::Cancelled);
             }
         }
-        let rows = self.store.list_messages(thread_id, 500).await?;
+        let rows = self.conversations().list_messages(thread_id, 500).await?;
         let mut history = rows
             .into_iter()
             .filter_map(stored_message)
@@ -4598,7 +4639,7 @@ impl AgentRunner {
             if !inbound.is_empty() {
                 let note = Message::user(render_inbound_messages(&inbound));
                 if let Ok(row) = message_row(thread_id, Some(run_id), &note) {
-                    let _ = self.store.insert_message(&row).await;
+                    let _ = self.conversations().insert_message(&row).await;
                 }
                 history.push(note);
             }
@@ -4673,10 +4714,8 @@ impl AgentRunner {
             // been through, and it is what lets a task that spans ten windows know what it
             // has done. It rides the end of the system message, after the cached prefix.
             if !lineage.is_empty() {
-                let rendered = context_archive::render_lineage(
-                    &lineage,
-                    archive_settings.lineage_windows,
-                );
+                let rendered =
+                    context_archive::render_lineage(&lineage, archive_settings.lineage_windows);
                 if !rendered.is_empty() {
                     system_text.push_str("\n\n");
                     system_text.push_str(context_archive::LINEAGE_HEADER);
@@ -4691,7 +4730,10 @@ impl AgentRunner {
             // The mode switch belongs to the agent too: it changes the posture of the
             // live turn, not the state of a registry. It is advertised only when the
             // runner has tools at all, for the same reason `clarify` is.
-            if !tool_specs.is_empty() {
+            // The mode switch belongs to the agent too: it changes the posture of the
+            // live turn, not the state of a registry. It is advertised only when the
+            // runner has tools at all, for the same reason `clarify` is.
+            if !tool_specs.is_empty() && !tool_specs.iter().any(|t| t.name == SWITCH_MODE_TOOL) {
                 tool_specs.push(
                     ToolSpec::new(
                         SWITCH_MODE_TOOL,
@@ -4704,12 +4746,12 @@ impl AgentRunner {
                     .with_categories(&["conversation"])
                     .with_idempotent(true),
                 );
-                // The stateful-agent layer's tools are advertised only when the
-                // layer is installed. A tool the model cannot use is a tool the
-                // model will try to use.
-                if self.letta.is_some() {
-                    tool_specs.extend(letta::tool_specs());
-                }
+            }
+            // The stateful-agent layer's tools are advertised only when the
+            // layer is installed. A tool the model cannot use is a tool the
+            // model will try to use.
+            if !tool_specs.is_empty() && self.letta.is_some() {
+                tool_specs.extend(letta::tool_specs());
             }
             if tool_specs.iter().any(|tool| tool.name == "skill_manage") {
                 system_text.push_str("\n\nWhen you solve a non-trivial workflow that is likely to recur, or the user corrects a reusable procedure, consider saving or updating an agent-managed skill with `skill_manage`. Keep it procedural, concise, and free of secrets or one-off personal data. Use `list` and read the skill before an update, then provide its current SHA-256 as `expected_sha256`; never overwrite a newer version. Do not adopt human-authored skills or curate/archive them unless the user asks.");
@@ -4893,7 +4935,7 @@ impl AgentRunner {
                          still outstanding. Do not acknowledge again; report the result.",
                     );
                     history.push(follow_up.clone());
-                    self.store
+                    self.conversations()
                         .insert_message(&message_row(thread_id, Some(run_id), &follow_up)?)
                         .await?;
                     tracing::info!("the model acknowledged without a result; asking again");
@@ -4901,12 +4943,13 @@ impl AgentRunner {
                 }
                 let assistant = Message::assistant(response.content.clone());
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
-                self.store.insert_message(&row).await?;
+                self.conversations().insert_message(&row).await?;
                 // The turn's own claims are checked against the turn's own evidence,
                 // before the report is trusted.
                 self.ground_the_report(run_id, &response.content, &evidence)
                     .await;
-                self.remember_turn(thread_id, run_id, &response.content).await;
+                self.remember_turn(thread_id, run_id, &response.content)
+                    .await;
                 if let Some(unified) = turn_diff.finish() {
                     append_turn_diff_event(&self.store, run_id, &unified).await?;
                     if let Some(event_tx) = events.as_ref() {
@@ -4948,7 +4991,7 @@ impl AgentRunner {
                 return Err(PhoenixError::PermissionDenied("approval-required tools cannot suspend a delegated or scheduler-owned run; execute that work in an interactive run with an approval workflow".into()));
             }
             let assistant_call = Message::assistant_tool_calls(calls.clone(), response.content);
-            self.store
+            self.conversations()
                 .insert_message(&message_row(thread_id, Some(run_id), &assistant_call)?)
                 .await?;
             history.push(assistant_call);
@@ -4991,11 +5034,11 @@ impl AgentRunner {
                         return Err(PhoenixError::Cancelled);
                     }
                 }
-                let middleware_denial = match self.middleware.on_tool_call(&middleware_context, call)
-                {
-                    ToolGate::Allow => None,
-                    ToolGate::Deny(reason) => Some(reason),
-                };
+                let middleware_denial =
+                    match self.middleware.on_tool_call(&middleware_context, call) {
+                        ToolGate::Allow => None,
+                        ToolGate::Deny(reason) => Some(reason),
+                    };
                 let outcome = if let Some(reason) = middleware_denial {
                     ToolOutcome {
                         call_id: call.id.clone(),
@@ -5008,61 +5051,61 @@ impl AgentRunner {
                     }
                 } else {
                     match self
-                    .resolve_tool_call(
-                        call,
-                        &session_scope,
-                        approval_allowed,
-                        run_id,
-                        thread_id,
-                        &model_id,
-                        budget.clone(),
-                        &cancellation,
-                        &delegation_targets,
-                        &mut mode,
-                    )
-                    .await?
-                {
-                    CallResolution::Outcome(outcome) => outcome,
-                    CallResolution::Parked {
-                        approval_id,
-                        tool,
-                        reason,
-                    } => {
-                        // The rest of this batch cannot run yet. Every tool call still needs a
-                        // matching result in the transcript, so the pending ones are recorded as
-                        // deferred and the model re-issues them after the decision.
-                        for later in &calls[index + 1..] {
-                            let deferred = deferred_batch_output(&tool);
-                            let result_message = Message::tool_result(
-                                later.id.clone(),
-                                later.name.clone(),
-                                deferred.content.clone(),
-                            );
-                            self.store
-                                .insert_message(&message_row(
-                                    thread_id,
-                                    Some(run_id),
-                                    &result_message,
-                                )?)
-                                .await?;
-                            history.push(result_message);
-                            record_tool_event(
-                                &self.store,
-                                run_id,
-                                EventKind::ToolCallFailed,
-                                Severity::Warn,
-                                later,
-                                Some(&deferred),
-                            )
-                            .await?;
-                        }
-                        return Err(PhoenixError::ApprovalRequired {
+                        .resolve_tool_call(
+                            call,
+                            &session_scope,
+                            approval_allowed,
+                            run_id,
+                            thread_id,
+                            &model_id,
+                            budget.clone(),
+                            &cancellation,
+                            &delegation_targets,
+                            &mut mode,
+                        )
+                        .await?
+                    {
+                        CallResolution::Outcome(outcome) => outcome,
+                        CallResolution::Parked {
+                            approval_id,
                             tool,
                             reason,
-                            approval_id,
-                        });
+                        } => {
+                            // The rest of this batch cannot run yet. Every tool call still needs a
+                            // matching result in the transcript, so the pending ones are recorded as
+                            // deferred and the model re-issues them after the decision.
+                            for later in &calls[index + 1..] {
+                                let deferred = deferred_batch_output(&tool);
+                                let result_message = Message::tool_result(
+                                    later.id.clone(),
+                                    later.name.clone(),
+                                    deferred.content.clone(),
+                                );
+                                self.conversations()
+                                    .insert_message(&message_row(
+                                        thread_id,
+                                        Some(run_id),
+                                        &result_message,
+                                    )?)
+                                    .await?;
+                                history.push(result_message);
+                                record_tool_event(
+                                    &self.store,
+                                    run_id,
+                                    EventKind::ToolCallFailed,
+                                    Severity::Warn,
+                                    later,
+                                    Some(&deferred),
+                                )
+                                .await?;
+                            }
+                            return Err(PhoenixError::ApprovalRequired {
+                                tool,
+                                reason,
+                                approval_id,
+                            });
+                        }
                     }
-                }
                 };
                 let output = outcome.output();
                 self.middleware
@@ -5175,7 +5218,7 @@ impl AgentRunner {
                 if let Some(image) = image_part_from_output(&output) {
                     result_message.parts.push(image);
                 }
-                self.store
+                self.conversations()
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
                 // The tool's own output is the evidence a later claim is checked
@@ -5210,7 +5253,7 @@ impl AgentRunner {
                 if call.name.starts_with("transfer_to_") && !output.is_error {
                     let answer = Message::assistant(output.content.clone());
                     let final_row = message_row(thread_id, Some(run_id), &answer)?;
-                    self.store.insert_message(&final_row).await?;
+                    self.conversations().insert_message(&final_row).await?;
                     return Ok(final_row);
                 }
             }
@@ -5727,7 +5770,8 @@ fn extract_claims(report: &str) -> Vec<String> {
 
 /// The memory context assembled for one turn.
 #[derive(Debug, Clone, Default)]
-struct MemoryRecall {    /// The bounded, untrusted context block.
+struct MemoryRecall {
+    /// The bounded, untrusted context block.
     text: String,
     /// The identifiers that contributed to it, for the run's audit trail.
     memory_ids: Vec<String>,
@@ -5876,7 +5920,11 @@ impl AgentRunner {
             return Vec::new();
         }
         let thread_id = thread_id.to_string();
-        let windows = match self.store.list_context_windows(&thread_id, max_windows).await {
+        let windows = match self
+            .store
+            .list_context_windows(&thread_id, max_windows)
+            .await
+        {
             Ok(windows) => windows,
             Err(error) => {
                 tracing::warn!(%error, "could not read the context window archive");
@@ -6549,7 +6597,7 @@ async fn append_context_archive_event(
         })
         .await
         .map(|_| ())
-    }
+}
 
 /// The root a delegated worktree is created from: the first configured workspace root, or the
 /// process working directory when none is configured.
@@ -6750,7 +6798,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = ThreadId::new();
-        store.create_thread(thread, Some("modes"), None).await.unwrap();
+        store
+            .create_thread(thread, Some("modes"), None)
+            .await
+            .unwrap();
         let agent = runner(store.clone(), Config::default());
 
         // A session that was never configured is conservative.
@@ -6785,7 +6836,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = ThreadId::new();
-        store.create_thread(thread, Some("modes"), None).await.unwrap();
+        store
+            .create_thread(thread, Some("modes"), None)
+            .await
+            .unwrap();
         // A parked request names the run it belongs to, and the run has to be running.
         let run = RunId::new();
         store
@@ -6848,7 +6902,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::new(&dir.path().join("phoenix.db")).unwrap();
         let thread = ThreadId::new();
-        store.create_thread(thread, Some("modes"), None).await.unwrap();
+        store
+            .create_thread(thread, Some("modes"), None)
+            .await
+            .unwrap();
         let agent = runner(store.clone(), Config::default());
         let mut mode = phoenix_tools::SessionMode::Plan;
         let call = ToolCall::new(SWITCH_MODE_TOOL, json!({"mode": "bypassPermissions"}));
@@ -6937,7 +6994,7 @@ mod tests {
                 ApprovalState::NotRequired,
                 &CancellationToken::new(),
                 phoenix_tools::InvocationContext::default(),
-            phoenix_tools::SessionMode::Default,
+                phoenix_tools::SessionMode::Default,
             )
             .await;
         let sent_output = sent.output();
@@ -6958,7 +7015,7 @@ mod tests {
                 ApprovalState::NotRequired,
                 &CancellationToken::new(),
                 phoenix_tools::InvocationContext::default(),
-            phoenix_tools::SessionMode::Default,
+                phoenix_tools::SessionMode::Default,
             )
             .await;
         assert!(!read.output().is_error, "{}", read.output().content);
@@ -9152,11 +9209,7 @@ mod tests {
     struct DenyToolCalls;
 
     impl AgentMiddleware for DenyToolCalls {
-        fn on_tool_call(
-            &self,
-            _context: &MiddlewareContext,
-            call: &ToolCall,
-        ) -> ToolGate {
+        fn on_tool_call(&self, _context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
             ToolGate::Deny(format!("`{}` is not allowed by policy", call.name))
         }
     }
@@ -9244,11 +9297,15 @@ mod tests {
             // The provider never answers within the test; the agent's request timeout
             // must end the run instead of waiting for it.
             tokio::time::sleep(std::time::Duration::from_secs(300)).await;
-            Err(PhoenixError::Unavailable("the provider never answered".into()))
+            Err(PhoenixError::Unavailable(
+                "the provider never answered".into(),
+            ))
         }
         async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
             tokio::time::sleep(std::time::Duration::from_secs(300)).await;
-            Err(PhoenixError::Unavailable("the provider never answered".into()))
+            Err(PhoenixError::Unavailable(
+                "the provider never answered".into(),
+            ))
         }
         async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
             Ok(vec![])
@@ -9958,7 +10015,10 @@ mod tests {
         config.memory.record_episodes = true;
         let requests = Arc::new(Mutex::new(Vec::new()));
         let provider = Arc::new(ScriptedProvider {
-            responses: Mutex::new(VecDeque::from([mock_response("The build is fixed and the tests pass now.", Vec::new())])),
+            responses: Mutex::new(VecDeque::from([mock_response(
+                "The build is fixed and the tests pass now.",
+                Vec::new(),
+            )])),
             requests: Some(requests.clone()),
         });
         let registry = ModelRegistry::build(&config.models, &config.providers);
@@ -11000,7 +11060,10 @@ mod tests {
         assert_eq!(digest.prompt, "the original request");
         assert_eq!(digest.summary, "the summary");
 
-        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        let windows = store
+            .list_context_windows(&thread.to_string(), 10)
+            .await
+            .unwrap();
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].message_count, 3);
         assert_eq!(windows[0].prompt, "the original request");
@@ -11057,20 +11120,19 @@ mod tests {
             .await
             .unwrap();
         let window = vec![message.clone()];
-        assert!(
-            runner
-                .archive_context_window(thread, run_id, &window, "summary", &settings)
-                .await
-                .is_some()
-        );
+        assert!(runner
+            .archive_context_window(thread, run_id, &window, "summary", &settings)
+            .await
+            .is_some());
         // The conversation has not moved on, so the same window is not archived twice.
-        assert!(
-            runner
-                .archive_context_window(thread, run_id, &window, "summary", &settings)
-                .await
-                .is_none()
-        );
-        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        assert!(runner
+            .archive_context_window(thread, run_id, &window, "summary", &settings)
+            .await
+            .is_none());
+        let windows = store
+            .list_context_windows(&thread.to_string(), 10)
+            .await
+            .unwrap();
         assert_eq!(windows.len(), 1);
     }
 
@@ -11086,10 +11148,7 @@ mod tests {
 
         // The list.
         let listed = runner
-            .resolve_context_archive(
-                &ToolCall::new("context_history", json!({})),
-                thread,
-            )
+            .resolve_context_archive(&ToolCall::new("context_history", json!({})), thread)
             .await;
         let text = listed.output().content.clone();
         assert!(text.contains("window 1"), "{text}");
@@ -11135,16 +11194,13 @@ mod tests {
             .map(|index| Message::user(format!("request {index} {}", "x".repeat(200))))
             .collect();
         runner
-            .archive_context_window(
-                thread,
-                RunId::new(),
-                &window,
-                "the summary",
-                &settings,
-            )
+            .archive_context_window(thread, RunId::new(), &window, "the summary", &settings)
             .await
             .expect("the window is archived");
-        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        let windows = store
+            .list_context_windows(&thread.to_string(), 10)
+            .await
+            .unwrap();
         assert_eq!(windows.len(), 1);
         let archived = &windows[0];
         assert!(archived.truncated, "the window should have been bounded");
@@ -11159,11 +11215,7 @@ mod tests {
             .unwrap();
         assert_eq!(messages.len() as i64, archived.message_count);
         assert!(messages[0].content.starts_with("request 0"));
-        assert!(messages
-            .last()
-            .unwrap()
-            .content
-            .starts_with("request 19"));
+        assert!(messages.last().unwrap().content.starts_with("request 19"));
     }
 
     #[tokio::test]
@@ -11172,16 +11224,13 @@ mod tests {
         let runner = runner(store.clone(), Config::default());
         let window = vec![Message::user("the original request")];
         runner
-            .archive_context_window(
-                thread,
-                RunId::new(),
-                &window,
-                "the summary",
-                &settings,
-            )
+            .archive_context_window(thread, RunId::new(), &window, "the summary", &settings)
             .await
             .expect("the window is archived");
-        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        let windows = store
+            .list_context_windows(&thread.to_string(), 10)
+            .await
+            .unwrap();
         assert!(!windows[0].truncated);
         assert_eq!(windows[0].original_message_count, 1);
         assert_eq!(windows[0].message_count, 1);
@@ -11193,24 +11242,19 @@ mod tests {
         let mut config = Config::default();
         config.agent.context_archive.enabled = false;
         let runner = runner(store.clone(), config);
-        assert!(
-            runner
-                .archive_context_window(
-                    thread,
-                    RunId::new(),
-                    &[Message::user("hello")],
-                    "summary",
-                    &settings
-                )
-                .await
-                .is_some()
-        );
+        assert!(runner
+            .archive_context_window(
+                thread,
+                RunId::new(),
+                &[Message::user("hello")],
+                "summary",
+                &settings
+            )
+            .await
+            .is_some());
         // The archive is off, so the model may not read it back.
         let outcome = runner
-            .resolve_context_archive(
-                &ToolCall::new("context_history", json!({})),
-                thread,
-            )
+            .resolve_context_archive(&ToolCall::new("context_history", json!({})), thread)
             .await;
         assert!(outcome.output().is_error);
     }
@@ -11252,7 +11296,10 @@ mod tests {
             .expect("the turn runs");
 
         // The window was archived.
-        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        let windows = store
+            .list_context_windows(&thread.to_string(), 10)
+            .await
+            .unwrap();
         assert_eq!(windows.len(), 1, "the filled window is archived");
         let window = &windows[0];
         assert_eq!(window.reason, "compaction");
@@ -11286,7 +11333,10 @@ mod tests {
             .map(|message| message.text())
             .unwrap_or_default();
         assert!(system.contains("window 1"), "{system}");
-        assert!(system.contains("the summary of the earlier work"), "{system}");
+        assert!(
+            system.contains("the summary of the earlier work"),
+            "{system}"
+        );
     }
 
     #[tokio::test]
@@ -11337,7 +11387,10 @@ mod tests {
             .await
             .expect("the second turn runs");
 
-        let windows = store.list_context_windows(&thread.to_string(), 10).await.unwrap();
+        let windows = store
+            .list_context_windows(&thread.to_string(), 10)
+            .await
+            .unwrap();
         assert_eq!(windows.len(), 2, "both windows are archived");
 
         // The second turn's prompt names the first window: the model can see the window

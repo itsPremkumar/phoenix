@@ -117,18 +117,10 @@ pub fn evaluate(rules: &[ModRule], command: &str, arguments: &str) -> ModVerdict
         if matched {
             match rule.action.as_str() {
                 ACTION_HOLD if decision.is_none() => {
-                    decision = Some((
-                        ModDecision::Hold,
-                        rule.id.clone(),
-                        rule.reason.clone(),
-                    ));
+                    decision = Some((ModDecision::Hold, rule.id.clone(), rule.reason.clone()));
                 }
                 ACTION_DENY if decision.is_none() => {
-                    decision = Some((
-                        ModDecision::Deny,
-                        rule.id.clone(),
-                        rule.reason.clone(),
-                    ));
+                    decision = Some((ModDecision::Deny, rule.id.clone(), rule.reason.clone()));
                 }
                 ACTION_NOTE => {
                     notes.push(format!("{}: {}", rule.name, rule.reason));

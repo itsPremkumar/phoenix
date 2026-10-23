@@ -25,7 +25,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json};
+use serde_json::json;
 
 use phoenix_letta::{
     Actor, DreamTrigger, MemoryBlock, MessageEntry, ProposalState, SearchMode, SearchQuery,
@@ -294,7 +294,11 @@ async fn get_block(
         return unavailable();
     };
     let scope = scope_of(&query);
-    match service.blocks().get(&owner_of(&principal), &scope, &label).await {
+    match service
+        .blocks()
+        .get(&owner_of(&principal), &scope, &label)
+        .await
+    {
         Ok(Some(block)) => Json(json!({"data": block_json(&block)})).into_response(),
         Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "no memory block with that label"),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -314,10 +318,17 @@ async fn put_block(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = body.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let blocks = service.blocks();
 
-    let existing = blocks.get(&owner_of(&principal), &scope, &label).await.ok().flatten();
+    let existing = blocks
+        .get(&owner_of(&principal), &scope, &label)
+        .await
+        .ok()
+        .flatten();
     let now = phoenix_letta::time::now();
     let block = MemoryBlock {
         label: label.clone(),
@@ -352,7 +363,10 @@ async fn edit_block(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = body.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let actor = match body.actor.as_str() {
         "agent" => Actor::Agent,
         _ => Actor::Operator,
@@ -403,7 +417,11 @@ async fn revisions(
     };
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(50).clamp(1, 256);
-    match service.blocks().revisions(&owner_of(&principal), &scope, &label, limit).await {
+    match service
+        .blocks()
+        .revisions(&owner_of(&principal), &scope, &label, limit)
+        .await
+    {
         Ok(revisions) => Json(json!({
             "data": revisions
                 .iter()
@@ -432,7 +450,11 @@ async fn read_tree(
         return unavailable();
     };
     let scope = scope_of(&query);
-    match service.memfs().read_tree(&owner_of(&principal), &scope).await {
+    match service
+        .memfs()
+        .read_tree(&owner_of(&principal), &scope)
+        .await
+    {
         Ok(files) => {
             let context = phoenix_letta::context_files(&files, service.layout());
             Json(json!({
@@ -467,11 +489,14 @@ async fn sync_tree(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = body.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let blocks = match service.blocks().list(&owner_of(&principal), &scope).await {
         Ok(blocks) => blocks,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
     let revision = phoenix_letta::git::head(service.memory_root()).unwrap_or_default();
@@ -510,7 +535,11 @@ async fn commits(
     };
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(50).clamp(1, 256);
-    match service.memfs().commits(&owner_of(&principal), &scope, limit).await {
+    match service
+        .memfs()
+        .commits(&owner_of(&principal), &scope, limit)
+        .await
+    {
         Ok(commits) => Json(json!({
             "data": commits
                 .iter()
@@ -652,7 +681,10 @@ async fn search_messages(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = query.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = query
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let mode = query
         .mode
         .as_deref()
@@ -704,7 +736,10 @@ async fn index_message(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = body.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let entry = MessageEntry {
         message_id: body.message_id.clone(),
         thread_id: body.thread_id.clone(),
@@ -720,7 +755,10 @@ async fn index_message(
             .unwrap_or_else(phoenix_letta::time::now),
     };
     match service.search().index(&entry).await {
-        Ok(()) => (StatusCode::CREATED, Json(json!({"data": {"message_id": entry.message_id}})))
+        Ok(()) => (
+            StatusCode::CREATED,
+            Json(json!({"data": {"message_id": entry.message_id}})),
+        )
             .into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -737,7 +775,11 @@ async fn list_dreams(
     };
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(50).clamp(1, 256);
-    match service.dreaming().runs(&owner_of(&principal), &scope, limit).await {
+    match service
+        .dreaming()
+        .runs(&owner_of(&principal), &scope, limit)
+        .await
+    {
         Ok(runs) => Json(json!({
             "data": runs
                 .iter()
@@ -766,11 +808,18 @@ async fn start_dream(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = body.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let Some(trigger) = DreamTrigger::parse(&body.trigger) else {
         return crate::api_error(StatusCode::BAD_REQUEST, "unknown dream trigger");
     };
-    match service.dreaming().start(&owner_of(&principal), &scope, trigger).await {
+    match service
+        .dreaming()
+        .start(&owner_of(&principal), &scope, trigger)
+        .await
+    {
         Ok(run) => (StatusCode::CREATED, Json(json!({"data": run.run_id}))).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -789,7 +838,12 @@ async fn list_proposals(
     let limit = query.limit.unwrap_or(50).clamp(1, 256);
     match service
         .dreaming()
-        .proposals(&owner_of(&principal), &scope, Some(ProposalState::Proposed), limit)
+        .proposals(
+            &owner_of(&principal),
+            &scope,
+            Some(ProposalState::Proposed),
+            limit,
+        )
         .await
     {
         Ok(proposals) => Json(json!({
@@ -825,7 +879,10 @@ async fn decide_proposal(
     let Some(service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let scope = body.scope.clone().unwrap_or_else(|| "workspace".to_string());
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| "workspace".to_string());
     let decision = match body.decision.as_str() {
         "applied" => ProposalState::Applied,
         "rejected" => ProposalState::Rejected,
@@ -834,7 +891,7 @@ async fn decide_proposal(
             return crate::api_error(
                 StatusCode::BAD_REQUEST,
                 "a proposal is applied, rejected or revised",
-            )
+            );
         }
     };
     match service
@@ -916,7 +973,9 @@ async fn set_mod_state(
         .set_enabled(&owner_of(&principal), &mod_id, body.enabled)
         .await
     {
-        Ok(()) => Json(json!({"data": {"mod_id": mod_id, "enabled": body.enabled}})).into_response(),
+        Ok(()) => {
+            Json(json!({"data": {"mod_id": mod_id, "enabled": body.enabled}})).into_response()
+        }
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }

@@ -29,11 +29,18 @@ fn the_defaults_are_a_service_that_comes_back() {
         RestartPolicy::Always,
         "an always-on service comes back"
     );
-    assert_eq!(service.scope, ServiceScope::User, "the default needs no privileges");
+    assert_eq!(
+        service.scope,
+        ServiceScope::User,
+        "the default needs no privileges"
+    );
     assert!(service.max_restarts > 0, "the restart bound is not zero");
     assert!(service.backoff_max_ms >= service.backoff_base_ms);
     assert!(service.health_check_failure_threshold > 0);
-    assert!(service.min_free_disk_mb > 0, "a service insists on free disk");
+    assert!(
+        service.min_free_disk_mb > 0,
+        "a service insists on free disk"
+    );
 }
 
 #[test]
@@ -48,7 +55,9 @@ fn an_unbounded_restart_count_is_refused() {
     service.max_restarts = 100_000;
     let errors = service.validate();
     assert!(
-        errors.iter().any(|error| error.path == "service.max_restarts"),
+        errors
+            .iter()
+            .any(|error| error.path == "service.max_restarts"),
         "the bound is refused: {errors:?}"
     );
 }
@@ -102,7 +111,10 @@ enabled = true
 this_is_not_a_setting = 3
 "#,
     );
-    assert!(result.is_err(), "an unknown setting is a configuration error");
+    assert!(
+        result.is_err(),
+        "an unknown setting is a configuration error"
+    );
 }
 
 #[test]

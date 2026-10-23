@@ -28,14 +28,11 @@ pub const SCOPE_REPORTS: &str = "reports";
 pub const SCOPE_TRANSCRIPT: &str = "transcript";
 pub const SCOPE_FULL: &str = "full";
 
-const IDENTITY_COLUMNS: &str =
-    "id, name, addresses, transport_state, created_at, updated_at";
+const IDENTITY_COLUMNS: &str = "id, name, addresses, transport_state, created_at, updated_at";
 const INVITE_COLUMNS: &str =
     "id, code, suggested_name, state, expires_at, created_by, created_at, accepted_by, accepted_at";
-const PAIRING_COLUMNS: &str =
-    "peer_id, state, scope, hide_from_ui, paired_at, revoked_at";
-const RECEIPT_COLUMNS: &str =
-    "id, message_id, to_peer_id, state, detail, created_at, updated_at";
+const PAIRING_COLUMNS: &str = "peer_id, state, scope, hide_from_ui, paired_at, revoked_at";
+const RECEIPT_COLUMNS: &str = "id, message_id, to_peer_id, state, detail, created_at, updated_at";
 
 /// A peer identity.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -151,11 +148,18 @@ impl crate::Store {
         addresses: &[String],
     ) -> Result<PeerIdentityRow> {
         if fingerprint.trim().is_empty() || name.trim().is_empty() {
-            return Err(PhoenixError::Invalid("an identity needs a fingerprint and a name".into()));
+            return Err(PhoenixError::Invalid(
+                "an identity needs a fingerprint and a name".into(),
+            ));
         }
-        let _ = self.upsert_identity_row(fingerprint.trim(), name.trim(), addresses).await?;
-        self.peer_identity(fingerprint.trim()).await?
-            .ok_or_else(|| PhoenixError::Internal("the identity was written and cannot be read".into()))
+        let _ = self
+            .upsert_identity_row(fingerprint.trim(), name.trim(), addresses)
+            .await?;
+        self.peer_identity(fingerprint.trim())
+            .await?
+            .ok_or_else(|| {
+                PhoenixError::Internal("the identity was written and cannot be read".into())
+            })
     }
 
     async fn upsert_identity_row(
@@ -167,8 +171,7 @@ impl crate::Store {
         let pool = self.pool.clone();
         let fingerprint = fingerprint.to_string();
         let name = name.to_string();
-        let addresses_json =
-            serde_json::to_string(addresses).unwrap_or_else(|_| "[]".to_string());
+        let addresses_json = serde_json::to_string(addresses).unwrap_or_else(|_| "[]".to_string());
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let changed = conn
@@ -239,8 +242,7 @@ impl crate::Store {
     ) -> Result<PeerInviteRow> {
         let id = uuid::Uuid::new_v4().to_string();
         let code = format!("phx-peer-1:{}", uuid::Uuid::new_v4().simple());
-        let expires =
-            chrono::Utc::now() + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400));
+        let expires = chrono::Utc::now() + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400));
         let row = PeerInviteRow {
             id: id.clone(),
             code: code.clone(),
@@ -303,8 +305,9 @@ impl crate::Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))??;
 
         // The invite must not be expired.
-        let parsed = chrono::DateTime::parse_from_rfc3339(&expires_at)
-            .map_err(|error| PhoenixError::Internal(format!("the invite's expiry is not a time: {error}")))?;
+        let parsed = chrono::DateTime::parse_from_rfc3339(&expires_at).map_err(|error| {
+            PhoenixError::Internal(format!("the invite's expiry is not a time: {error}"))
+        })?;
         if parsed < chrono::Utc::now() {
             let pool = self.pool.clone();
             let invite_id = invite_id.clone();
@@ -324,7 +327,9 @@ impl crate::Store {
 
         // The identity and the pairing.
         self.peer_ident(peer_id.clone(), peer_name).await?;
-        let pairing = self.pair_with_peer(&peer_id, SCOPE_TRANSCRIPT, false).await?;
+        let pairing = self
+            .pair_with_peer(&peer_id, SCOPE_TRANSCRIPT, false)
+            .await?;
 
         // Mark the invite accepted, single-use.
         let pool = self.pool.clone();
@@ -433,9 +438,9 @@ impl crate::Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))??;
-        self.peer_pairing(read_back.trim())
-            .await?
-            .ok_or_else(|| PhoenixError::Internal("the pairing was written and cannot be read".into()))
+        self.peer_pairing(read_back.trim()).await?.ok_or_else(|| {
+            PhoenixError::Internal("the pairing was written and cannot be read".into())
+        })
     }
 
     /// The pairing with a peer.
@@ -587,7 +592,10 @@ mod tests {
     async fn the_transport_reports_itself_honestly() {
         assert_eq!(TRANSPORT_STATE, "unavailable");
         let store = store().await;
-        let identity = store.upsert_peer_identity("fp-1", "home", &[]).await.unwrap();
+        let identity = store
+            .upsert_peer_identity("fp-1", "home", &[])
+            .await
+            .unwrap();
         assert_eq!(identity.transport_state, "unavailable");
     }
 
@@ -642,10 +650,7 @@ mod tests {
     async fn a_pairing_covers_three_scopes_and_revokes() {
         let store = store().await;
         for scope in ["reports", "transcript", "full"] {
-            store
-                .pair_with_peer("fp-x", scope, false)
-                .await
-                .unwrap();
+            store.pair_with_peer("fp-x", scope, false).await.unwrap();
             let pairing = store.peer_pairing("fp-x").await.unwrap().unwrap();
             assert_eq!(pairing.scope, scope);
         }
@@ -663,7 +668,10 @@ mod tests {
     #[tokio::test]
     async fn a_receipt_moves_between_states_and_records_why_it_failed() {
         let store = store().await;
-        store.pair_with_peer("fp-1", SCOPE_REPORTS, false).await.unwrap();
+        store
+            .pair_with_peer("fp-1", SCOPE_REPORTS, false)
+            .await
+            .unwrap();
         let receipt = store
             .record_peer_receipt("m1", "fp-1", "sent", None)
             .await
@@ -682,4 +690,3 @@ mod tests {
             .is_err());
     }
 }
-

@@ -1,0 +1,208 @@
+//! Phoenix run read and event replay contract backed by SurrealDB.
+
+use async_trait::async_trait;
+use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
+use phoenix_storage::{EventRow, RunRepository, RunRow};
+use std::sync::Arc;
+use surrealdb::types::{Datetime, RecordIdKey};
+
+use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
+
+#[derive(Clone)]
+pub struct SurrealRunRepository {
+    core: SurrealCoreStore,
+    owner_id: String,
+}
+
+impl SurrealRunRepository {
+    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
+        Self {
+            core,
+            owner_id: owner_id.into(),
+        }
+    }
+
+    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+
+    fn key(key: &RecordIdKey) -> String {
+        match key {
+            RecordIdKey::String(value) => value.clone(),
+            RecordIdKey::Uuid(value) => value.to_string(),
+            RecordIdKey::Number(value) => value.to_string(),
+            _ => serde_json::to_string(key).unwrap_or_default(),
+        }
+    }
+
+    fn run_row(run: RunRecord) -> RunRow {
+        RunRow {
+            id: run.record_id,
+            thread_id: run
+                .thread_id
+                .map(|id| Self::key(&id.key))
+                .unwrap_or_default(),
+            goal_id: run.goal_id.map(|id| Self::key(&id.key)),
+            parent_run_id: run.parent_run_id.map(|id| Self::key(&id.key)),
+            agent_id: run.agent_id,
+            state: run.state,
+            input: run.input.unwrap_or_default(),
+            output: run.output,
+            error: run.error,
+            model: run.model,
+            created_at: run.created_at.to_string(),
+            started_at: Some(run.started_at.to_string()),
+            ended_at: run.ended_at.map(|time| time.to_string()),
+            steps: run.steps,
+            tokens_in: run.tokens_in,
+            tokens_out: run.tokens_out,
+            cost_micros: run.cost_micros,
+            cancel_requested: run.cancel_requested,
+            checkpoint: run.checkpoint,
+            failure_class: run.failure_class,
+        }
+    }
+
+    fn event_row(event: RunEventRecord) -> EventRow {
+        let data = event
+            .payload
+            .as_deref()
+            .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok())
+            .unwrap_or(serde_json::Value::Null);
+        let payload = data
+            .get("payload")
+            .map(|payload| match payload {
+                serde_json::Value::String(payload) => payload.clone(),
+                payload => payload.to_string(),
+            })
+            .unwrap_or_else(|| {
+                if data.is_null() {
+                    "null".to_string()
+                } else {
+                    data.to_string()
+                }
+            });
+        EventRow {
+            id: event.record_id,
+            run_id: Self::key(&event.run_id.key),
+            seq: event.seq,
+            kind: event.kind,
+            severity: data
+                .get("severity")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("info")
+                .to_string(),
+            message: data
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            payload,
+            created_at: event.created_at.to_string(),
+        }
+    }
+}
+
+#[async_trait]
+impl RunRepository for SurrealRunRepository {
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn RunRepository> {
+        Arc::new(Self::new(self.core.clone(), owner_id))
+    }
+
+    async fn create_run_with_parent(
+        &self,
+        id: RunId,
+        thread_id: ThreadId,
+        input: &str,
+        parent_run_id: Option<RunId>,
+    ) -> Result<()> {
+        let parent_run_id = parent_run_id.map(|parent| parent.to_string());
+        self.core
+            .create_run_with_parent_for_owner(
+                &id.to_string(),
+                &self.owner_id,
+                &thread_id.to_string(),
+                input,
+                parent_run_id.as_deref(),
+            )
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn get_run(&self, id: RunId) -> Result<Option<RunRow>> {
+        self.core
+            .get_run_for_owner(&id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::storage_error)
+            .map(|run| run.map(Self::run_row))
+    }
+
+    async fn transition_state(
+        &self,
+        id: RunId,
+        next_state: phoenix_core::RunState,
+        error: Option<&str>,
+    ) -> Result<()> {
+        self.core
+            .transition_run_state_for_owner(
+                &id.to_string(),
+                &self.owner_id,
+                next_state.as_str(),
+                error,
+            )
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn append_event(&self, event: &EventRow) -> Result<i64> {
+        let payload = serde_json::json!({
+            "severity": event.severity,
+            "message": event.message,
+            "payload": event.payload,
+        })
+        .to_string();
+        let created_at = event
+            .created_at
+            .parse::<Datetime>()
+            .unwrap_or_else(|_| Datetime::now());
+        let record = RunEventRecord {
+            id: self.core.event_record_id(&event.id),
+            record_id: event.id.clone(),
+            owner_id: self.owner_id.clone(),
+            run_id: self.core.run_record_id(&event.run_id),
+            seq: event.seq,
+            kind: event.kind.clone(),
+            payload: Some(payload),
+            created_at,
+        };
+        self.core
+            .append_run_event_next(&record)
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn list_events_after(
+        &self,
+        id: RunId,
+        after_seq: i64,
+        limit: usize,
+    ) -> Result<Vec<EventRow>> {
+        if after_seq < 0 {
+            return Err(PhoenixError::Invalid(
+                "event cursor must be non-negative".into(),
+            ));
+        }
+        self.core
+            .list_run_events_for_owner(&id.to_string(), &self.owner_id, after_seq, limit.min(1000))
+            .await
+            .map_err(Self::storage_error)
+            .map(|events| events.into_iter().map(Self::event_row).collect())
+    }
+
+    async fn latest_event_seq(&self, id: RunId) -> Result<i64> {
+        self.core
+            .latest_run_event_seq_for_owner(&id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::storage_error)
+    }
+}

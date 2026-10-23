@@ -146,7 +146,10 @@ pub fn compile(task: &MetaTask, source: &str) -> Result<MetaPlan, String> {
             notes.push(format!(
                 "the function is added after line {after_line}, the end of the file"
             ));
-            vec![MetaEdit::Insert { after_line, text: text.join("\n") }]
+            vec![MetaEdit::Insert {
+                after_line,
+                text: text.join("\n"),
+            }]
         }
         MetaTask::RenameSymbol { from, to } => {
             if from.trim().is_empty() || to.trim().is_empty() {
@@ -334,12 +337,8 @@ fn whole_word_at(text: &str, index: usize, length: usize) -> bool {
             .map(is_word)
             .unwrap_or(false);
     let after = index + length;
-    let after_ok = after >= text.len()
-        || !text[after..]
-            .chars()
-            .next()
-            .map(is_word)
-            .unwrap_or(false);
+    let after_ok =
+        after >= text.len() || !text[after..].chars().next().map(is_word).unwrap_or(false);
     before_ok && after_ok
 }
 

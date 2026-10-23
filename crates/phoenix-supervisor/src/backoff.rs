@@ -150,10 +150,7 @@ mod unit {
     fn a_zero_jitter_is_the_exact_ceiling() {
         let policy = BackoffPolicy::new(1_000, 60_000, 2.0, 0.0);
         let mut rng = StdRng::seed_from_u64(7);
-        assert_eq!(
-            policy.delay_for(3, &mut rng),
-            Duration::from_millis(4_000)
-        );
+        assert_eq!(policy.delay_for(3, &mut rng), Duration::from_millis(4_000));
     }
 
     #[test]

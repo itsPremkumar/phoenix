@@ -162,11 +162,7 @@ impl Library {
 
     /// The adopted tree of one task.
     pub fn tree_of(&self, task_id: &str) -> HarnessTree {
-        tree::read_tree(
-            &self.surface,
-            self.entry_dir(task_id).join("harness"),
-            None,
-        )
+        tree::read_tree(&self.surface, self.entry_dir(task_id).join("harness"), None)
     }
 
     /// Drop the entries of these tasks and rebuild the index. Unknown tasks are ignored.
@@ -228,11 +224,12 @@ impl Library {
         let mut lines = vec![
             format!("# {task_id}"),
             String::new(),
-            format!("- adopted: `{label}`") + &if run_id.is_empty() {
-                String::new()
-            } else {
-                format!("  (run `{run_id}`)")
-            },
+            format!("- adopted: `{label}`")
+                + &if run_id.is_empty() {
+                    String::new()
+                } else {
+                    format!("  (run `{run_id}`)")
+                },
             format!("- components: {}", inventory(&self.surface, harness)),
             String::new(),
         ];
@@ -368,7 +365,13 @@ fn field(path: &Path, name: &str) -> String {
 }
 
 /// The per-run library root: `<base>/<benchmark>/k<k>-<variant>`.
-pub fn root_for(base: impl AsRef<Path>, benchmark: &str, k: usize, variant: &str, tag: &str) -> PathBuf {
+pub fn root_for(
+    base: impl AsRef<Path>,
+    benchmark: &str,
+    k: usize,
+    variant: &str,
+    tag: &str,
+) -> PathBuf {
     if !tag.is_empty() {
         return base.as_ref().join(benchmark).join(tag);
     }
@@ -423,7 +426,14 @@ mod tests {
             "You are Phoenix.".to_string(),
         )]);
         let stored = library
-            .add("task-1", &harness, "because it worked", "agg1", "run-1", &experience())
+            .add(
+                "task-1",
+                &harness,
+                "because it worked",
+                "agg1",
+                "run-1",
+                &experience(),
+            )
             .unwrap();
         assert!(stored.is_some());
         assert!(library.exists());
@@ -444,14 +454,7 @@ mod tests {
         let mut incomplete = experience();
         incomplete.lesson = String::new();
         let stored = library
-            .add(
-                "task-2",
-                &HarnessTree::new(),
-                "",
-                "agg1",
-                "",
-                &incomplete,
-            )
+            .add("task-2", &HarnessTree::new(), "", "agg1", "", &incomplete)
             .unwrap();
         assert!(stored.is_none());
         assert!(library.entries().is_empty());

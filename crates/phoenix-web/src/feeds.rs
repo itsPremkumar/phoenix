@@ -70,8 +70,7 @@ pub fn parse(bytes: &[u8]) -> Result<Feed, String> {
 
 /// Parse a JSON Feed.
 fn parse_json_feed(text: &str) -> Result<Feed, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let mut feed = Feed {
         title: string_at(&value, &["title"]),
         description: string_at(&value, &["description", "summary"]),

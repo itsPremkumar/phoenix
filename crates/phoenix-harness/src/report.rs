@@ -141,7 +141,10 @@ pub fn task_stream(
 ) -> Result<BTreeMap<String, Vec<String>>> {
     let mut by_domain: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for task in adapter.tasks(split) {
-        by_domain.entry(adapter.domain_of(&task)).or_default().push(task);
+        by_domain
+            .entry(adapter.domain_of(&task))
+            .or_default()
+            .push(task);
     }
     if !only_domains.is_empty() {
         let keep: Vec<&String> = only_domains.iter().collect();
@@ -173,7 +176,9 @@ pub fn task_stream(
     }
     if let Some(max) = max_tasks {
         if max < 1 {
-            return Err(HarnessError::Config("max_tasks must be positive".to_string()));
+            return Err(HarnessError::Config(
+                "max_tasks must be positive".to_string(),
+            ));
         }
     }
 
@@ -345,10 +350,7 @@ pub async fn run_task(
         .collect();
     let mut base: Vec<RunView> = Vec::new();
     // The base rollouts are batched when the substrate can batch them.
-    let rolled: Vec<PathBuf> = match adapter
-        .execute_many(task_id, None, &run_ids, None)
-        .await
-    {
+    let rolled: Vec<PathBuf> = match adapter.execute_many(task_id, None, &run_ids, None).await {
         Ok(dirs) => dirs,
         Err(_) => Vec::new(),
     };
@@ -460,9 +462,7 @@ pub async fn run_task(
                     mode.to_string(),
                     serde_json::json!({ "ok": false, "error": error.to_string() }),
                 );
-                result
-                    .errors
-                    .push(format!("{mode}: {error}"));
+                result.errors.push(format!("{mode}: {error}"));
                 result.status = "partial".to_string();
                 write_summary(&summary_path, &result);
                 continue;
@@ -550,9 +550,8 @@ pub async fn run_task(
             );
         }
         if !selection.chosen_label.is_empty() {
-            let fingerprint = harness_fingerprint(
-                &work_dir.join("harnesses").join(&selection.chosen_label),
-            );
+            let fingerprint =
+                harness_fingerprint(&work_dir.join("harnesses").join(&selection.chosen_label));
             if let Some(map) = record.as_object_mut() {
                 map.insert(
                     "harness_fingerprint".to_string(),
@@ -653,7 +652,9 @@ fn write_summary(path: &Path, result: &TaskResult) {
                     .unwrap_or_default();
                 if let Some(old_errors) = old.get("errors").and_then(serde_json::Value::as_array) {
                     for value in old_errors {
-                        let Some(message) = value.as_str() else { continue };
+                        let Some(message) = value.as_str() else {
+                            continue;
+                        };
                         if message == "no base rollout produced anything"
                             && matches!(result.status.as_str(), "ok" | "partial")
                         {
@@ -665,13 +666,12 @@ fn write_summary(path: &Path, result: &TaskResult) {
                     }
                 }
                 merged["errors"] = serde_json::Value::Array(
-                    errors
-                        .into_iter()
-                        .map(serde_json::Value::String)
-                        .collect(),
+                    errors.into_iter().map(serde_json::Value::String).collect(),
                 );
-                if matches!(merged.get("status").and_then(serde_json::Value::as_str), Some("ok" | "partial"))
-                {
+                if matches!(
+                    merged.get("status").and_then(serde_json::Value::as_str),
+                    Some("ok" | "partial")
+                ) {
                     merged["status"] = serde_json::Value::String(merged_status(result));
                 }
             }
@@ -832,8 +832,7 @@ fn resume(
             .get("experience")
             .cloned()
             .map(|value| {
-                serde_json::from_value::<crate::library::Experience>(value)
-                    .unwrap_or_default()
+                serde_json::from_value::<crate::library::Experience>(value).unwrap_or_default()
             })
             .unwrap_or_default();
         if !crate::library::has_experience(&experience) {
@@ -1031,7 +1030,9 @@ pub fn harness_fingerprint(dir: &Path) -> String {
         .collect();
     files.sort();
     for path in files {
-        let Ok(rel) = path.strip_prefix(dir) else { continue };
+        let Ok(rel) = path.strip_prefix(dir) else {
+            continue;
+        };
         hasher.update(rel.to_string_lossy().as_bytes());
         hasher.update([0u8]);
         match std::fs::read(&path) {
@@ -1110,10 +1111,7 @@ impl Summary {
 
 /// One summary per `(mode, k)`. Ungraded rows are counted, then excluded.
 pub fn summarise(rows: &[crate::judge::Scored]) -> Vec<Summary> {
-    let mut keys: Vec<(String, usize)> = rows
-        .iter()
-        .map(|row| (row.mode.clone(), row.k))
-        .collect();
+    let mut keys: Vec<(String, usize)> = rows.iter().map(|row| (row.mode.clone(), row.k)).collect();
     keys.sort();
     keys.dedup();
     let mut out = Vec::new();
@@ -1122,7 +1120,8 @@ pub fn summarise(rows: &[crate::judge::Scored]) -> Vec<Summary> {
             .iter()
             .filter(|row| row.mode == mode && row.k == k)
             .collect();
-        let good: Vec<&crate::judge::Scored> = group.iter().copied().filter(|row| row.graded()).collect();
+        let good: Vec<&crate::judge::Scored> =
+            group.iter().copied().filter(|row| row.graded()).collect();
         let mut summary = Summary {
             mode: mode.clone(),
             k,
@@ -1139,14 +1138,12 @@ pub fn summarise(rows: &[crate::judge::Scored]) -> Vec<Summary> {
             }
         }
         if !good.is_empty() {
-            let mean: f64 = good
-                .iter()
-                .filter_map(|row| row.frac())
-                .sum::<f64>()
-                / good.len() as f64;
+            let mean: f64 =
+                good.iter().filter_map(|row| row.frac()).sum::<f64>() / good.len() as f64;
             summary.score = Some((100.0 * mean * 100.0).round() / 100.0);
             let all_pass = good.iter().filter(|row| row.all_pass).count();
-            summary.all_pass = Some((100.0 * all_pass as f64 / good.len() as f64 * 100.0).round() / 100.0);
+            summary.all_pass =
+                Some((100.0 * all_pass as f64 / good.len() as f64 * 100.0).round() / 100.0);
         }
         out.push(summary);
     }
@@ -1234,7 +1231,10 @@ mod tests {
             tag: "run".to_string(),
         };
         assert_eq!(namespace.as_namespace(), "demo-phoenix-agg2-s7-run");
-        assert_eq!(namespace.run_id("task-1", "base1"), "demo-phoenix-agg2-s7-run/task-1/base1");
+        assert_eq!(
+            namespace.run_id("task-1", "base1"),
+            "demo-phoenix-agg2-s7-run/task-1/base1"
+        );
     }
 
     #[test]
@@ -1258,10 +1258,15 @@ mod tests {
 
     #[test]
     fn the_unseeded_stream_is_the_sorted_one() {
-        let by_domain: BTreeMap<String, Vec<String>> = BTreeMap::from([
-            ("a".to_string(), vec!["a2".to_string(), "a1".to_string()]),
-        ]);
+        let by_domain: BTreeMap<String, Vec<String>> =
+            BTreeMap::from([("a".to_string(), vec!["a2".to_string(), "a1".to_string()])]);
         let order = stream_order(&by_domain, None, None);
-        assert_eq!(order, vec![("a".to_string(), "a1".to_string()), ("a".to_string(), "a2".to_string())]);
+        assert_eq!(
+            order,
+            vec![
+                ("a".to_string(), "a1".to_string()),
+                ("a".to_string(), "a2".to_string())
+            ]
+        );
     }
 }

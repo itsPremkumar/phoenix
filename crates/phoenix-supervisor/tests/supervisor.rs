@@ -52,7 +52,11 @@ fn a_damaged_journal_is_set_aside_and_the_service_still_starts() {
         .map(|entry| entry.file_name().to_string_lossy().to_string())
         .filter(|name| name.contains("damaged"))
         .collect();
-    assert_eq!(preserved.len(), 1, "the damaged journal is kept as evidence");
+    assert_eq!(
+        preserved.len(),
+        1,
+        "the damaged journal is kept as evidence"
+    );
 }
 
 #[test]
@@ -73,7 +77,9 @@ fn a_crash_loop_is_detected_after_the_bound() {
     // Three failures with three restarts allowed is still inside the bound.
     assert!(journal.detect_crash_loop(now, 3, 300).is_none());
     journal.record_exit(a_record(now, 4, Some(1)));
-    let crash_loop = journal.detect_crash_loop(now, 3, 300).expect("the bound was exceeded");
+    let crash_loop = journal
+        .detect_crash_loop(now, 3, 300)
+        .expect("the bound was exceeded");
     assert_eq!(crash_loop.restarts_in_window, 4);
     assert!(crash_loop.summary.contains("stopped restarting"));
 }
@@ -103,7 +109,10 @@ fn the_instance_lock_stops_a_second_supervisor() {
     let second = InstanceLock::acquire(&path);
     assert!(second.is_err(), "a second supervisor is refused");
     let error = second.err().unwrap().to_string();
-    assert!(error.contains("already running"), "the error says why: {error}");
+    assert!(
+        error.contains("already running"),
+        "the error says why: {error}"
+    );
     drop(first);
     // The lock is released when the supervisor stops, so the next one can take it.
     let third = InstanceLock::acquire(&path);
@@ -145,7 +154,10 @@ fn a_spec() -> ServiceSpec {
         program: PathBuf::from("/opt/phoenix/bin/phoenix"),
         args: vec!["service".to_string(), "run".to_string()],
         working_dir: Some(PathBuf::from("/opt/phoenix")),
-        environment: vec![("PHOENIX_CONFIG".to_string(), "/opt/phoenix/phoenix.toml".to_string())],
+        environment: vec![(
+            "PHOENIX_CONFIG".to_string(),
+            "/opt/phoenix/phoenix.toml".to_string(),
+        )],
         restart_policy: RestartPolicy::Always,
         restart_seconds: 5,
         user: None,
@@ -157,10 +169,14 @@ fn a_spec() -> ServiceSpec {
 #[test]
 fn a_systemd_unit_starts_the_supervisor_and_restarts_it() {
     let registration = render(ServiceManager::SystemdUser, &a_spec());
-    assert!(registration.contents.contains("ExecStart=/opt/phoenix/bin/phoenix service run"));
+    assert!(registration
+        .contents
+        .contains("ExecStart=/opt/phoenix/bin/phoenix service run"));
     assert!(registration.contents.contains("Restart=always"));
     assert!(registration.contents.contains("RestartSec=5"));
-    assert!(registration.contents.contains("PHOENIX_CONFIG=/opt/phoenix/phoenix.toml"));
+    assert!(registration
+        .contents
+        .contains("PHOENIX_CONFIG=/opt/phoenix/phoenix.toml"));
     assert!(registration.contents.contains("WantedBy=default.target"));
     assert!(registration.path.ends_with("phoenix.service"));
 }
@@ -197,7 +213,9 @@ fn the_windows_task_command_names_the_supervisor() {
 fn the_container_registration_restarts_unless_stopped() {
     let registration = render(ServiceManager::Container, &a_spec());
     assert!(registration.contents.contains("restart: unless-stopped"));
-    assert!(registration.contents.contains("command: [\"service\", \"run\"]"));
+    assert!(registration
+        .contents
+        .contains("command: [\"service\", \"run\"]"));
 }
 
 #[test]
@@ -211,7 +229,10 @@ fn a_rotating_log_keeps_the_configured_number_of_files() {
         log.append_line(&filler).unwrap();
     }
     let rotated = log.rotated();
-    assert!(rotated.len() <= 2, "no more than the configured files are kept");
+    assert!(
+        rotated.len() <= 2,
+        "no more than the configured files are kept"
+    );
     assert!(path.is_file(), "the current file is still there");
 }
 

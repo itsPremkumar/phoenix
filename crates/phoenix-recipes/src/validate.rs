@@ -311,7 +311,12 @@ fn validate_template_variables(recipe: &Recipe, report: &mut ValidationReport) {
     // A parameter may also be used only to hand a value to a child recipe, so the
     // sub-recipes' values count as references too.
     for sub in recipe.sub_recipes.as_deref().unwrap_or(&[]) {
-        for value in sub.values.as_ref().map(|values| values.values()).unwrap_or_default() {
+        for value in sub
+            .values
+            .as_ref()
+            .map(|values| values.values())
+            .unwrap_or_default()
+        {
             match template::referenced_variables(value) {
                 Ok(names) => referenced.extend(names),
                 Err(error) => {

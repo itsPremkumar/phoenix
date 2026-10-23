@@ -175,9 +175,8 @@ fn check_service(config: Option<&Config>) -> DoctorCheck {
             crash_loop.summary
         ));
     } else if report.state == phoenix_supervisor::ServiceState::Registered {
-        check = check.remediation(
-            "The service is registered but not running. Run `phoenix service start`.",
-        );
+        check = check
+            .remediation("The service is registered but not running. Run `phoenix service start`.");
     } else if report.state == phoenix_supervisor::ServiceState::Stopped {
         check = check.remediation(
             "The service is not running. Run `phoenix service install` to make it start by itself.",
@@ -455,9 +454,9 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
             config.automations.tick_seconds
         ));
     if !config.automations.enabled {
-        return check.with_status(CheckStatus::Warning).with_summary(
-            "the automation scheduler is disabled; scheduled work will not run",
-        );
+        return check
+            .with_status(CheckStatus::Warning)
+            .with_summary("the automation scheduler is disabled; scheduled work will not run");
     }
     let configured = config.database.url.clone();
     let path = PathBuf::from(&configured);
@@ -537,7 +536,11 @@ fn check_plugin_registry() -> DoctorCheck {
             "package: {} (version {}, {})",
             package.manifest.id,
             package.manifest.version,
-            if package.enabled { "enabled" } else { "disabled" }
+            if package.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            }
         ));
     }
     check.with_summary(format!(

@@ -100,10 +100,7 @@ async fn run_mutation(
 }
 
 /// Build a content-addressed bundle.
-async fn build_bundle(
-    State(_state): State<AppState>,
-    Json(body): Json<BundleRequest>,
-) -> Response {
+async fn build_bundle(State(_state): State<AppState>, Json(body): Json<BundleRequest>) -> Response {
     match Bundle::build(body.files) {
         Ok(bundle) => Json(json!({"data": bundle})).into_response(),
         Err(reason) => crate::api_error(StatusCode::BAD_REQUEST, reason),

@@ -151,7 +151,9 @@ impl PhoenixSubstrate {
         };
         entries
             .iter()
-            .filter_map(|entry| serde_json::from_value::<phoenix_hooks::HookConfig>(entry.clone()).ok())
+            .filter_map(|entry| {
+                serde_json::from_value::<phoenix_hooks::HookConfig>(entry.clone()).ok()
+            })
             .collect()
     }
 }
@@ -246,7 +248,9 @@ impl Substrate for PhoenixSubstrate {
                 AgentStreamEvent::TextDelta { text, .. } => {
                     deliverable.push_str(&text);
                 }
-                AgentStreamEvent::ToolCallStarted { tool, arguments, .. } => {
+                AgentStreamEvent::ToolCallStarted {
+                    tool, arguments, ..
+                } => {
                     let arguments =
                         serde_json::to_string(&arguments).unwrap_or_else(|_| "{}".to_string());
                     trajectory.push(format!("[ACTION] {tool}({arguments})"));
@@ -295,8 +299,13 @@ impl Substrate for PhoenixSubstrate {
         }
         std::fs::write(
             run_dir.join("files.json"),
-            serde_json::to_string_pretty(&files.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>())
-                .unwrap_or_default(),
+            serde_json::to_string_pretty(
+                &files
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_default(),
         )?;
 
         Ok(RunOutcome {
@@ -377,7 +386,10 @@ mod tests {
     fn the_system_prompt_carries_the_always_on_text_and_the_skill_index() {
         let substrate = substrate();
         let tree = HarnessTree::from([
-            ("systemprompt.md".to_string(), "You are Phoenix.".to_string()),
+            (
+                "systemprompt.md".to_string(),
+                "You are Phoenix.".to_string(),
+            ),
             (
                 "skills/doc_review/SKILL.md".to_string(),
                 "---\nname: doc_review\ndescription: Review a document\n---\nBody".to_string(),

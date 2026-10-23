@@ -306,7 +306,10 @@ impl MemoryType {
             MemoryType::Summary => 0.55,
             MemoryType::Episodic => 0.5,
             MemoryType::Reflective => 0.45,
-            MemoryType::Project | MemoryType::Workspace | MemoryType::Agent | MemoryType::Shared => 0.5,
+            MemoryType::Project
+            | MemoryType::Workspace
+            | MemoryType::Agent
+            | MemoryType::Shared => 0.5,
             MemoryType::Knowledge | MemoryType::Temporal => 0.45,
             MemoryType::Event => 0.35,
             MemoryType::Conversational => 0.3,

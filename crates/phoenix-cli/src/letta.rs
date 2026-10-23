@@ -11,9 +11,7 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 
-use phoenix_letta::{
-    Actor, DreamTrigger, LettaService, ProposalState, SearchMode, SearchQuery,
-};
+use phoenix_letta::{Actor, DreamTrigger, LettaService, ProposalState, SearchMode, SearchQuery};
 
 use crate::cli::{LettaArgs, LettaDecideArgs, LettaExpandArgs, LettaSearchArgs, LettaSubcommand};
 
@@ -31,11 +29,8 @@ pub async fn run(args: LettaArgs) -> Result<()> {
             "the stateful-agent layer is not enabled; set `[letta] enabled = true` in the configuration"
         );
     };
-    let scope_of = |scope: &Option<String>| {
-        scope
-            .clone()
-            .unwrap_or_else(|| "workspace".to_string())
-    };
+    let scope_of =
+        |scope: &Option<String>| scope.clone().unwrap_or_else(|| "workspace".to_string());
 
     match args.command {
         LettaSubcommand::Status => {
@@ -64,7 +59,11 @@ pub async fn run(args: LettaArgs) -> Result<()> {
         }
         LettaSubcommand::Block(args) => {
             let scope = scope_of(&args.scope);
-            let Some(block) = service.blocks().get(LOCAL_OWNER, &scope, &args.label).await? else {
+            let Some(block) = service
+                .blocks()
+                .get(LOCAL_OWNER, &scope, &args.label)
+                .await?
+            else {
                 bail!("no memory block named `{}`", args.label);
             };
             println!("{}", serde_json::to_string_pretty(&block)?);
@@ -252,10 +251,8 @@ pub async fn run(args: LettaArgs) -> Result<()> {
 
 /// Expand a custom command and print the prompt it produces.
 async fn expand(service: &LettaService, args: LettaExpandArgs) -> Result<()> {
-    let catalogue = phoenix_letta::commands::discover(
-        Some(std::path::Path::new(".")),
-        user_home().as_deref(),
-    );
+    let catalogue =
+        phoenix_letta::commands::discover(Some(std::path::Path::new(".")), user_home().as_deref());
     let Some(command) = catalogue.get(&args.name) else {
         bail!("no custom command named `{}`", args.name);
     };

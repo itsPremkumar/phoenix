@@ -319,7 +319,10 @@ impl DreamStore {
             "started_at": run.started_at,
             "finished_at": run.finished_at,
         });
-        self.store.engine().upsert(DREAM_RUN_TABLE, &key, body).await?;
+        self.store
+            .engine()
+            .upsert(DREAM_RUN_TABLE, &key, body)
+            .await?;
         Ok(run)
     }
 
@@ -340,7 +343,10 @@ impl DreamStore {
             "steps": steps,
             "finished_at": crate::time::now(),
         });
-        self.store.engine().upsert(DREAM_RUN_TABLE, &key, body).await
+        self.store
+            .engine()
+            .upsert(DREAM_RUN_TABLE, &key, body)
+            .await
     }
 
     /// The runs, newest first.

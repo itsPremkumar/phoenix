@@ -7,9 +7,7 @@
 //! Phoenix never guesses support from a model name, and it never silently strips a feature
 //! the caller asked for.
 
-use phoenix_core::{
-    CapabilityState, Message, ModelDescriptor, PhoenixError, Result as PResult,
-};
+use phoenix_core::{CapabilityState, Message, ModelDescriptor, PhoenixError, Result as PResult};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{ChatRequest, ResponseFormat};
@@ -95,24 +93,23 @@ impl CapabilityReport {
     }
 
     pub fn warnings(&self) -> impl Iterator<Item = &CapabilityIssue> {
-        self.issues.iter().filter(|issue| {
-            matches!(issue.kind, CapabilityIssueKind::NotVerified)
-        })
+        self.issues
+            .iter()
+            .filter(|issue| matches!(issue.kind, CapabilityIssueKind::NotVerified))
     }
 }
 
 /// Inspect a request against one model's declared capabilities.
 pub fn inspect(model: &ModelDescriptor, request: &ChatRequest) -> CapabilityReport {
     let mut issues = Vec::new();
-    let text_tokens: u64 = request
-        .messages
-        .iter()
-        .map(Message::estimated_tokens)
-        .sum();
+    let text_tokens: u64 = request.messages.iter().map(Message::estimated_tokens).sum();
     let tool_tokens: u64 = request
         .tools
         .iter()
-        .map(|tool| (tool.name.len() + tool.description.len() + tool.input_schema.to_string().len()) as u64 / 4)
+        .map(|tool| {
+            (tool.name.len() + tool.description.len() + tool.input_schema.to_string().len()) as u64
+                / 4
+        })
         .sum();
     let estimated_input_tokens = text_tokens.saturating_add(tool_tokens);
 
@@ -161,11 +158,7 @@ pub fn inspect(model: &ModelDescriptor, request: &ChatRequest) -> CapabilityRepo
     ) {
         require(CapabilityNeed::StructuredOutput);
     }
-    if request
-        .messages
-        .iter()
-        .any(|message| message.has_images())
-    {
+    if request.messages.iter().any(|message| message.has_images()) {
         require(CapabilityNeed::ImageInput);
     }
     if request.messages.iter().any(|message| {
@@ -227,7 +220,11 @@ pub fn inspect(model: &ModelDescriptor, request: &ChatRequest) -> CapabilityRepo
 /// `strict` controls only the unverified case. Explicitly unsupported capabilities and
 /// definite context/output overflows are errors under every policy, because sending them
 /// would either fail upstream or silently change the request after the caller asked for it.
-pub fn enforce(model: &ModelDescriptor, request: &ChatRequest, strict: bool) -> PResult<CapabilityReport> {
+pub fn enforce(
+    model: &ModelDescriptor,
+    request: &ChatRequest,
+    strict: bool,
+) -> PResult<CapabilityReport> {
     let report = inspect(model, request);
     let blocking = report.issues.iter().find(|issue| {
         matches!(
@@ -300,13 +297,14 @@ mod tests {
     fn an_explicitly_unsupported_tool_capability_is_refused() {
         let mut model = model();
         model.capabilities.tool_calling = CapabilityState::Unsupported;
-        let request = ChatRequest::new("test", vec![Message::user("hello")])
-            .with_tools(vec![phoenix_core::ToolSpec::new(
+        let request = ChatRequest::new("test", vec![Message::user("hello")]).with_tools(vec![
+            phoenix_core::ToolSpec::new(
                 "read",
                 "read a file",
                 json!({"type": "object"}),
                 phoenix_core::RiskLevel::ReadOnly,
-            )]);
+            ),
+        ]);
         let error = enforce(&model, &request, false).unwrap_err();
         assert!(matches!(error, PhoenixError::UnsupportedCapability { .. }));
     }
@@ -341,6 +339,8 @@ mod tests {
         let mut request = ChatRequest::new("test", vec![Message::user("x".repeat(80_000))]);
         request.max_tokens = Some(2_000);
         let error = enforce(&model(), &request, false).unwrap_err();
-        assert!(error.to_string().contains("context window") || error.to_string().contains("output"));
+        assert!(
+            error.to_string().contains("context window") || error.to_string().contains("output")
+        );
     }
 }

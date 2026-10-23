@@ -943,6 +943,9 @@ pub struct MemoryArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum MemorySubcommand {
+    /// Work directly with the configured local SurrealDB memory repository.
+    /// This command does not open or mutate the SQLite migration source.
+    Surreal(SurrealMemoryArgs),
     /// List memory proposals waiting for approval.
     Pending,
     /// Approve a proposal and make it available to memory retrieval.
@@ -1007,6 +1010,67 @@ pub enum MemorySubcommand {
     Experience(MemoryExperienceSubcommand),
     /// Run one repair pass over the memory store.
     Repair(MemoryScopeArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SurrealMemoryArgs {
+    #[command(subcommand)]
+    pub command: SurrealMemorySubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SurrealMemorySubcommand {
+    /// Check the configured SurrealDB connection and applied schema marker.
+    Status,
+    /// List active memories for an owner and scope.
+    List {
+        #[arg(long)]
+        owner: String,
+        #[arg(long, default_value = "workspace")]
+        scope: String,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Add a local memory and a deterministic local embedding.
+    Write {
+        content: String,
+        #[arg(long)]
+        owner: String,
+        #[arg(long, default_value = "workspace")]
+        scope: String,
+        #[arg(long, default_value = "semantic")]
+        memory_type: String,
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// Run a local hybrid recall and record an auditable retrieval trace.
+    Recall {
+        query: String,
+        #[arg(long)]
+        owner: String,
+        #[arg(long, default_value = "workspace")]
+        scope: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Forget one owner's memory and its derived vector and graph edges.
+    Forget {
+        record_id: String,
+        #[arg(long)]
+        owner: String,
+    },
+    /// Walk one bounded, owner- and scope-scoped graph hop.
+    Graph {
+        record_id: String,
+        #[arg(long)]
+        owner: String,
+        #[arg(long, default_value = "workspace")]
+        scope: String,
+        #[arg(long, default_value_t = 25)]
+        limit: usize,
+    },
 }
 
 /// Arguments for `phoenix letta`.

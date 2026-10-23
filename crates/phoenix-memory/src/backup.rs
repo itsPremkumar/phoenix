@@ -134,7 +134,8 @@ pub async fn import(service: &MemoryService, backup: &MemoryBackup) -> Result<Re
     let scope = backup.scope.clone();
 
     for record in &backup.records {
-        let memory_type = MemoryType::parse(&record.memory_type.as_str()).unwrap_or(MemoryType::Note);
+        let memory_type =
+            MemoryType::parse(&record.memory_type.as_str()).unwrap_or(MemoryType::Note);
         // The restored record keeps its identifier so the graph edges still point at
         // the right thing.
         let request = crate::service::MemoryWrite {
@@ -225,8 +226,9 @@ pub async fn import(service: &MemoryService, backup: &MemoryBackup) -> Result<Re
 
 /// Read a backup document and check its checksum.
 pub fn parse_backup(raw: &str) -> Result<MemoryBackup> {
-    let backup: MemoryBackup = serde_json::from_str(raw)
-        .map_err(|error| PhoenixError::Invalid(format!("the backup is not a memory backup: {error}")))?;
+    let backup: MemoryBackup = serde_json::from_str(raw).map_err(|error| {
+        PhoenixError::Invalid(format!("the backup is not a memory backup: {error}"))
+    })?;
     if !backup.verify() {
         return Err(PhoenixError::Invalid(
             "the backup's checksum does not match its contents; it is truncated or edited".into(),

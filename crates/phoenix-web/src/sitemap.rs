@@ -171,7 +171,10 @@ pub fn is_gzip(bytes: &[u8]) -> bool {
 pub async fn fetch_sitemap(client: &WebClient, url: &str) -> Result<Sitemap, String> {
     let response = client.get(url).await.map_err(|error| error.to_string())?;
     if response.status >= 400 {
-        return Err(format!("the sitemap answered with status {}", response.status));
+        return Err(format!(
+            "the sitemap answered with status {}",
+            response.status
+        ));
     }
     parse(&response.body)
 }
@@ -247,7 +250,8 @@ mod tests {
             </sitemapindex>"#;
         let sitemap = parse_text(text).expect("the sitemap parses");
         assert_eq!(sitemap.sitemaps.len(), 2);
-        assert_eq!(sitemap.sitemaps[0], "https://example.com/sitemap-1.xml");    }
+        assert_eq!(sitemap.sitemaps[0], "https://example.com/sitemap-1.xml");
+    }
 
     #[test]
     fn gzip_is_detected() {

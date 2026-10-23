@@ -99,10 +99,7 @@ pub async fn wayback_index(
 }
 
 /// The nearest snapshot of a URL, if the archive has one.
-pub async fn wayback_nearest(
-    client: &WebClient,
-    url: &str,
-) -> Result<Option<Snapshot>, String> {
+pub async fn wayback_nearest(client: &WebClient, url: &str) -> Result<Option<Snapshot>, String> {
     let endpoint = format!(
         "https://archive.org/wayback/available?url={}",
         encode_query_value(url)
@@ -210,7 +207,11 @@ pub async fn common_crawl_index(
             continue;
         };
         records.push(CrawlRecord {
-            url: value.get("url").and_then(Value::as_str).unwrap_or_default().to_string(),
+            url: value
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             filename: value
                 .get("filename")
                 .and_then(Value::as_str)
@@ -248,10 +249,7 @@ pub async fn common_crawl_index(
 ///
 /// The record is a range of a gzipped WARC file: a header block, the HTTP response
 /// headers, and then the page.
-pub async fn common_crawl_page(
-    client: &WebClient,
-    record: &CrawlRecord,
-) -> Result<String, String> {
+pub async fn common_crawl_page(client: &WebClient, record: &CrawlRecord) -> Result<String, String> {
     let Some((start, end)) = record.range() else {
         return Err("the record has no usable offset".into());
     };

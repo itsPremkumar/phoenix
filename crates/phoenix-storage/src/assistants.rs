@@ -152,11 +152,7 @@ impl crate::store::Store {
                 "openai-compat",
             )
             .await?;
-        let id = format!(
-            "{}_{}",
-            ASSISTANT_PREFIX,
-            uuid::Uuid::new_v4().simple()
-        );
+        let id = format!("{}_{}", ASSISTANT_PREFIX, uuid::Uuid::new_v4().simple());
         let now = chrono::Utc::now().to_rfc3339();
         let row = AssistantCompatRow {
             id: id.clone(),
@@ -249,12 +245,12 @@ impl crate::store::Store {
     }
 
     /// Open a thread on the compat surface.
-    pub async fn open_compat_thread(
-        &self,
-        assistant_id: Option<&str>,
-    ) -> Result<CompatThreadRow> {
+    pub async fn open_compat_thread(&self, assistant_id: Option<&str>) -> Result<CompatThreadRow> {
         // An assistant that is named must be one this surface created and not deleted.
-        if let Some(assistant) = assistant_id.map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(assistant) = assistant_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             let known = self.get_assistant(assistant).await?;
             if known.is_none() {
                 return Err(PhoenixError::NotFound {
@@ -266,7 +262,10 @@ impl crate::store::Store {
         let thread_id = phoenix_core::ids::ThreadId::new();
         self.create_thread(thread_id, Some("compat thread"), None)
             .await?;
-        if let Some(assistant) = assistant_id.map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(assistant) = assistant_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             // The scope carries the specialist the same way a native chat does.
             if let Some(bot_id) = self.assistant_bot_id(assistant).await? {
                 self.set_thread_bot(&thread_id.to_string(), &bot_id).await?;
@@ -302,7 +301,9 @@ impl crate::store::Store {
 
     /// The bot behind an assistant id.
     async fn assistant_bot_id(&self, compat_id: &str) -> Result<Option<String>> {
-        self.get_assistant(compat_id).await.map(|row| row.map(|row| row.bot_id))
+        self.get_assistant(compat_id)
+            .await
+            .map(|row| row.map(|row| row.bot_id))
     }
 
     /// The thread a compat id opens, if it is still a thread.

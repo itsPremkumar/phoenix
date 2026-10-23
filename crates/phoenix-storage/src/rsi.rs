@@ -86,7 +86,8 @@ impl crate::Store {
     }
 
     /// The recorded forecasts, oldest first.
-    pub async fn list_rsi_predictions(&self, limit: usize) -> Result<Vec<RecordedPrediction>> {        let pool = self.pool.clone();
+    pub async fn list_rsi_predictions(&self, limit: usize) -> Result<Vec<RecordedPrediction>> {
+        let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 let mut statement = connection
@@ -155,7 +156,10 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("rsi.db")).unwrap();
         let prediction = store.record_rsi_prediction(0.75, None).await.unwrap();
         assert_eq!(prediction.outcome, None);
-        assert!(store.resolve_rsi_prediction(&prediction.id, true).await.unwrap());
+        assert!(store
+            .resolve_rsi_prediction(&prediction.id, true)
+            .await
+            .unwrap());
         let recorded = store.list_rsi_predictions(10).await.unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].outcome, Some(true));

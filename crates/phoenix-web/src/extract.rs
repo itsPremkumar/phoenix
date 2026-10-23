@@ -125,8 +125,8 @@ const FURNITURE_MARKERS: &[&str] = &[
 
 /// The elements that never hold the main content.
 const FURNITURE_TAGS: &[&str] = &[
-    "nav", "footer", "header", "aside", "form", "button", "select", "textarea", "input",
-    "svg", "iframe", "figure",
+    "nav", "footer", "header", "aside", "form", "button", "select", "textarea", "input", "svg",
+    "iframe", "figure",
 ];
 
 /// The elements that hold a block of prose.
@@ -134,8 +134,24 @@ const FURNITURE_TAGS: &[&str] = &[
 /// A block of prose is the unit the extraction scores, and the parent of a block is
 /// the article it belongs to.
 const TEXT_BLOCK_TAGS: &[&str] = &[
-    "p", "li", "td", "th", "dd", "dt", "blockquote", "pre", "h1", "h2", "h3", "h4", "h5", "h6",
-    "figcaption", "address", "summary", "caption",
+    "p",
+    "li",
+    "td",
+    "th",
+    "dd",
+    "dt",
+    "blockquote",
+    "pre",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "figcaption",
+    "address",
+    "summary",
+    "caption",
 ];
 
 /// The largest content the extractor returns.
@@ -200,7 +216,10 @@ pub fn extract_meta(html: &str) -> PageMeta {
         let Some(rel) = node.attr("rel") else {
             continue;
         };
-        if rel.split_whitespace().any(|value| value.eq_ignore_ascii_case("canonical")) {
+        if rel
+            .split_whitespace()
+            .any(|value| value.eq_ignore_ascii_case("canonical"))
+        {
             if let Some(href) = node.attr("href") {
                 meta.canonical = href.trim().to_string();
             }
@@ -654,7 +673,9 @@ pub fn markdown_to_text(markdown: &str) -> String {
             line = rest.trim_start();
         }
         let trimmed = line.trim_start_matches(['-', '*', '+']).trim_start();
-        let trimmed = trimmed.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+        let trimmed = trimmed
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim_start();
         let trimmed = trimmed.trim_start_matches('.').trim_start();
         if trimmed.is_empty() {
             out.push('\n');

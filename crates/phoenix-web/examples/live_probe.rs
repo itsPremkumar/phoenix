@@ -33,7 +33,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  {} failed: {reason}", id.as_str());
     }
     for hit in &report.hits {
-        println!("  [{}] {}\n      {}\n      {}", hit.provider.as_str(), hit.title, hit.url, hit.snippet);
+        println!(
+            "  [{}] {}\n      {}\n      {}",
+            hit.provider.as_str(),
+            hit.title,
+            hit.url,
+            hit.snippet
+        );
     }
 
     if let Some(first) = report.hits.first() {

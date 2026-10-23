@@ -12,12 +12,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::error::{code, AcpError};
 use crate::protocol::{
-    method, ContentBlock, ElicitationOutcome, Implementation, InitializeRequest, InitializeResponse,
-    PermissionOption, PermissionOptionKind, PermissionOutcome, PromptRequest, PromptResponse,
-    ReadTextFileRequest, RequestPermissionRequest, RequestPermissionResponse, ServerAnswer,
-    SessionConfigOption, SessionConfigOptionChoice, SessionInfo, SessionListResponse, SessionMode,
-    SessionModes, SessionRequest, SessionResponse, StopReason, ToolCall, ToolCallStatus,
-    ToolCallUpdate, ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION,
+    method, ContentBlock, ElicitationOutcome, Implementation, InitializeRequest,
+    InitializeResponse, PermissionOption, PermissionOptionKind, PermissionOutcome, PromptRequest,
+    PromptResponse, ReadTextFileRequest, RequestPermissionRequest, RequestPermissionResponse,
+    ServerAnswer, SessionConfigOption, SessionConfigOptionChoice, SessionInfo, SessionListResponse,
+    SessionMode, SessionModes, SessionRequest, SessionResponse, StopReason, ToolCall,
+    ToolCallStatus, ToolCallUpdate, ToolKind, Usage, AGENT_NAME, PROTOCOL_VERSION,
 };
 use crate::rpc::{Outbound, Request, ResponseError};
 
@@ -963,7 +963,12 @@ mod tests {
         let resolver = server.clone();
         let handle = tokio::spawn(async move { resolver.request_elicitation(request).await });
         let message = rx.recv().await.expect("a request");
-        let Outbound::Request { id, method: name, params } = message else {
+        let Outbound::Request {
+            id,
+            method: name,
+            params,
+        } = message
+        else {
             panic!("expected a request");
         };
         assert_eq!(name, method::ELICITATION_CREATE);
@@ -977,9 +982,7 @@ mod tests {
         let outcome = handle.await.expect("joins").expect("an outcome");
         assert_eq!(
             outcome,
-            crate::protocol::ElicitationOutcome::Accepted(
-                serde_json::json!({"env": "staging"})
-            )
+            crate::protocol::ElicitationOutcome::Accepted(serde_json::json!({"env": "staging"}))
         );
     }
 

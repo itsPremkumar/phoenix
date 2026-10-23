@@ -187,7 +187,10 @@ pub fn apply(
                 let name = target.segments()[1].clone();
                 let file = target.file.clone().unwrap_or_default();
                 let entries = dotenvs.entry(file).or_default();
-                let changed = entries.get(&name).map(|current| current != value).unwrap_or(true);
+                let changed = entries
+                    .get(&name)
+                    .map(|current| current != value)
+                    .unwrap_or(true);
                 entries.insert(name, value.clone());
                 changed
             }
@@ -200,7 +203,10 @@ pub fn apply(
     }
 
     // Write the credential store.
-    if let Some(snapshot) = snapshots.iter().find(|snapshot| snapshot.path == store_path) {
+    if let Some(snapshot) = snapshots
+        .iter()
+        .find(|snapshot| snapshot.path == store_path)
+    {
         if let Some(previous) = &snapshot.contents {
             if std::fs::read_to_string(store_path).ok().as_ref() != Some(previous) {
                 // The store is written below with the new value.
@@ -257,7 +263,10 @@ pub fn apply(
 
     Ok(ApplyReport {
         outcomes,
-        restored: snapshots.iter().map(|snapshot| snapshot.path.clone()).collect(),
+        restored: snapshots
+            .iter()
+            .map(|snapshot| snapshot.path.clone())
+            .collect(),
         scrubbed,
         dry_run: false,
     })
@@ -273,8 +282,7 @@ fn provider_of(target: &PlanTarget) -> String {
 
 fn read_store(path: &std::path::Path) -> Result<Value, SecretPlanError> {
     let value = match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text)
-            .unwrap_or_else(|_| json!({"providers": {}})),
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| json!({"providers": {}})),
         Err(_) => json!({"providers": {}}),
     };
     if !value.is_object() {
@@ -308,8 +316,9 @@ fn set_store_value(store: &mut Value, provider: &str, value: &str) -> bool {
 fn write_store(path: &std::path::Path, store: &Value) -> Result<(), SecretPlanError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| SecretPlanError::Write(parent.display().to_string(), error.to_string()))?;
+            std::fs::create_dir_all(parent).map_err(|error| {
+                SecretPlanError::Write(parent.display().to_string(), error.to_string())
+            })?;
         }
     }
     let serialized = serde_json::to_string_pretty(store)
@@ -338,7 +347,11 @@ fn read_dotenv(path: &std::path::Path) -> BTreeMap<String, String> {
         };
         entries.insert(
             key.trim().to_string(),
-            value.trim().trim_matches('"').trim_matches('\'').to_string(),
+            value
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string(),
         );
     }
     entries

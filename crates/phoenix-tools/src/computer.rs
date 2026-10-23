@@ -328,12 +328,7 @@ mod tests {
         let carried = "s1".to_string();
         let action = ElementAction::Click { index: 0 };
         assert_eq!(
-            resolve_dispatch(
-                &ControlPolicy::default(),
-                &fresh,
-                &carried,
-                &action
-            ),
+            resolve_dispatch(&ControlPolicy::default(), &fresh, &carried, &action),
             DispatchDecision::Refused(DispatchRefusal::NotEnabled)
         );
     }

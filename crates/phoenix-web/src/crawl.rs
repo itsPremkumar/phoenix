@@ -168,7 +168,9 @@ pub async fn crawl(
             continue;
         }
         if !allowed(&url, &host, options, &rules) {
-            result.skipped.push((url, "the site's rules do not allow this path".into()));
+            result
+                .skipped
+                .push((url, "the site's rules do not allow this path".into()));
             continue;
         }
         if read > 0 {
@@ -177,9 +179,10 @@ pub async fn crawl(
         let response = match client.get(&url).await {
             Ok(response) if response.status < 400 => response,
             Ok(response) => {
-                result
-                    .skipped
-                    .push((url, format!("the server answered with status {}", response.status)));
+                result.skipped.push((
+                    url,
+                    format!("the server answered with status {}", response.status),
+                ));
                 continue;
             }
             Err(error) => {
@@ -270,7 +273,10 @@ pub fn discover_feeds(page_html: &str, page_url: &str) -> Vec<DiscoveredFeed> {
         if resolved.is_empty() {
             continue;
         }
-        if !out.iter().any(|existing: &DiscoveredFeed| existing.url == resolved) {
+        if !out
+            .iter()
+            .any(|existing: &DiscoveredFeed| existing.url == resolved)
+        {
             out.push(DiscoveredFeed {
                 url: resolved,
                 source: FeedSource::Declared,
@@ -303,8 +309,7 @@ fn allowed(url: &str, host: &str, options: &CrawlOptions, rules: &Robots) -> boo
     };
     let target_host = target_host.to_ascii_lowercase();
     if target_host != host {
-        if !(options.follow_subdomains
-            && target_host.ends_with(&format!(".{host}"))
+        if !(options.follow_subdomains && target_host.ends_with(&format!(".{host}"))
             || (options.follow_subdomains && host.ends_with(&format!(".{target_host}"))))
         {
             return false;
@@ -314,11 +319,7 @@ fn allowed(url: &str, host: &str, options: &CrawlOptions, rules: &Robots) -> boo
     if options.exclude.iter().any(|pattern| path.contains(pattern)) {
         return false;
     }
-    if !options.include.is_empty()
-        && !options
-            .include
-            .iter()
-            .any(|pattern| path.contains(pattern))
+    if !options.include.is_empty() && !options.include.iter().any(|pattern| path.contains(pattern))
     {
         return false;
     }
@@ -360,10 +361,7 @@ pub fn group_by_host(pages: &[CrawledPage]) -> HashMap<String, Vec<&CrawledPage>
     let mut out: HashMap<String, Vec<&CrawledPage>> = HashMap::new();
     for page in pages {
         if let Ok(parsed) = url::Url::parse(&page.url) {
-            let host = parsed
-                .host_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
+            let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
             out.entry(host).or_default().push(page);
         }
     }
@@ -384,7 +382,10 @@ mod tests {
             resolve("https://example.com/a/b", "d"),
             "https://example.com/a/d"
         );
-        assert_eq!(resolve("https://example.com/", "https://x.test/"), "https://x.test/");
+        assert_eq!(
+            resolve("https://example.com/", "https://x.test/"),
+            "https://x.test/"
+        );
     }
 
     #[test]

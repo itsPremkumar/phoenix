@@ -97,9 +97,16 @@ fn handoff_json(handoff: &phoenix_storage::repair::RepairHandoff) -> serde_json:
 }
 
 /// The handoffs waiting for a human.
-async fn list_handoffs(State(state): State<AppState>, Query(query): Query<HandoffQuery>) -> Response {
+async fn list_handoffs(
+    State(state): State<AppState>,
+    Query(query): Query<HandoffQuery>,
+) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let filter = query.state.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let filter = query
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     match state.store.list_repair_handoffs(filter, limit).await {
         Ok(handoffs) => Json(json!({
             "data": handoffs.iter().map(handoff_json).collect::<Vec<_>>(),
@@ -110,9 +117,16 @@ async fn list_handoffs(State(state): State<AppState>, Query(query): Query<Handof
 }
 
 /// The attempts of one loop.
-async fn list_attempts(State(state): State<AppState>, Query(query): Query<AttemptQuery>) -> Response {
+async fn list_attempts(
+    State(state): State<AppState>,
+    Query(query): Query<AttemptQuery>,
+) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    match state.store.list_repair_attempts(&query.loop_id, limit).await {
+    match state
+        .store
+        .list_repair_attempts(&query.loop_id, limit)
+        .await
+    {
         Ok(attempts) => Json(json!({
             "data": attempts.iter().map(attempt_json).collect::<Vec<_>>(),
         }))

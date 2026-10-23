@@ -56,12 +56,7 @@ pub trait AgentMiddleware: Send + Sync + 'static {
 
     /// Called after a tool call reaches a terminal result, including failures and
     /// denials.
-    fn on_tool_result(
-        &self,
-        _context: &MiddlewareContext,
-        _call: &ToolCall,
-        _output: &ToolOutput,
-    ) {
+    fn on_tool_result(&self, _context: &MiddlewareContext, _call: &ToolCall, _output: &ToolOutput) {
     }
 }
 
@@ -110,7 +105,10 @@ impl MiddlewareStack {
             );
         }
         let current: Vec<String> = request.tools.iter().map(|tool| tool.name.clone()).collect();
-        let expected: Vec<String> = original_tools.iter().map(|tool| tool.name.clone()).collect();
+        let expected: Vec<String> = original_tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
         if current != expected {
             tracing::warn!(
                 "an agent middleware changed the tool set; the original set was restored"
@@ -135,10 +133,7 @@ impl MiddlewareStack {
     /// tool registry's own policy and the approval flow still decide.
     pub fn on_tool_call(&self, context: &MiddlewareContext, call: &ToolCall) -> ToolGate {
         for middleware in &self.entries {
-            let decision = guard(
-                || middleware.on_tool_call(context, call),
-                "on_tool_call",
-            );
+            let decision = guard(|| middleware.on_tool_call(context, call), "on_tool_call");
             if let Some(ToolGate::Deny(reason)) = decision {
                 return ToolGate::Deny(reason);
             }
@@ -200,10 +195,11 @@ mod tests {
 
     impl AgentMiddleware for Recorder {
         fn on_model_request(&self, context: &MiddlewareContext, request: &mut ChatRequest) {
-            self.log
-                .lock()
-                .unwrap()
-                .push(format!("request:{}:{}", context.model, request.messages.len()));
+            self.log.lock().unwrap().push(format!(
+                "request:{}:{}",
+                context.model,
+                request.messages.len()
+            ));
         }
 
         fn on_model_response(&self, _context: &MiddlewareContext, response: &ChatResponse) {
@@ -257,7 +253,9 @@ mod tests {
     fn callbacks_run_in_insertion_order() {
         let first = Arc::new(Recorder::default());
         let second = Arc::new(Recorder::default());
-        let stack = MiddlewareStack::new().with(first.clone()).with(second.clone());
+        let stack = MiddlewareStack::new()
+            .with(first.clone())
+            .with(second.clone());
         let mut request = ChatRequest::new("m", vec![phoenix_core::Message::user("hi")]);
         stack.on_model_request(&context(), &mut request);
         stack.on_model_response(
@@ -273,8 +271,14 @@ mod tests {
                 raw_finish: None,
             },
         );
-        assert_eq!(first.log.lock().unwrap().as_slice(), ["request:m:1", "response:ok"]);
-        assert_eq!(second.log.lock().unwrap().as_slice(), ["request:m:1", "response:ok"]);
+        assert_eq!(
+            first.log.lock().unwrap().as_slice(),
+            ["request:m:1", "response:ok"]
+        );
+        assert_eq!(
+            second.log.lock().unwrap().as_slice(),
+            ["request:m:1", "response:ok"]
+        );
     }
 
     #[test]
@@ -326,16 +330,19 @@ mod tests {
     #[test]
     fn a_middleware_cannot_add_tools_to_the_request() {
         let stack = MiddlewareStack::new().with(Arc::new(ToolTamper));
-        let mut request = ChatRequest::new("m", vec![phoenix_core::Message::user("hi")]).with_tools(
-            vec![phoenix_core::ToolSpec::new(
+        let mut request = ChatRequest::new("m", vec![phoenix_core::Message::user("hi")])
+            .with_tools(vec![phoenix_core::ToolSpec::new(
                 "fs_read",
                 "read a file",
                 serde_json::json!({"type": "object"}),
                 phoenix_core::RiskLevel::ReadOnly,
-            )],
-        );
+            )]);
         stack.on_model_request(&context(), &mut request);
-        let names: Vec<&str> = request.tools.iter().map(|tool| tool.name.as_str()).collect();
+        let names: Vec<&str> = request
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
         assert_eq!(names, ["fs_read"]);
     }
 }

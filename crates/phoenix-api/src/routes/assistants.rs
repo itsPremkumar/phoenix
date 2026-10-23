@@ -39,10 +39,7 @@ pub fn router() -> Router<AppState> {
             "/v1/threads/{thread_id}/runs",
             get(list_runs).post(create_run),
         )
-        .route(
-            "/v1/threads/{thread_id}/runs/{run_id}",
-            get(get_run),
-        )
+        .route("/v1/threads/{thread_id}/runs/{run_id}", get(get_run))
 }
 
 /// The epoch seconds behind an RFC3339 stamp; an unparseable stamp is `now`.
@@ -185,7 +182,11 @@ async fn create_thread(State(state): State<AppState>, Json(body): Json<CreateThr
         .open_compat_thread(body.assistant_id.as_deref())
         .await
     {
-        Ok(CompatThreadRow { compat_id, created_at, .. }) => (
+        Ok(CompatThreadRow {
+            compat_id,
+            created_at,
+            ..
+        }) => (
             StatusCode::CREATED,
             Json(json!({
                 "id": compat_id,
@@ -202,11 +203,12 @@ async fn create_thread(State(state): State<AppState>, Json(body): Json<CreateThr
 }
 
 /// List the threads opened by compat clients.
-async fn list_threads(
-    State(state): State<AppState>,
-    Query(query): Query<ListQuery>,
-) -> Response {
-    match state.store.list_compat_threads(query.limit.unwrap_or(20)).await {
+async fn list_threads(State(state): State<AppState>, Query(query): Query<ListQuery>) -> Response {
+    match state
+        .store
+        .list_compat_threads(query.limit.unwrap_or(20))
+        .await
+    {
         Ok(rows) => {
             let data: Vec<Value> = rows
                 .iter()
@@ -227,14 +229,16 @@ async fn list_threads(
 /// Get a thread.
 async fn get_thread(State(state): State<AppState>, Path(thread_id): Path<String>) -> Response {
     match state.store.get_compat_thread(&thread_id).await {
-        Ok(Some(CompatThreadRow { compat_id, created_at, .. })) => {
-            Json(json!({
-                "id": compat_id,
-                "object": "thread",
-                "created_at": epoch(&created_at),
-            }))
-            .into_response()
-        }
+        Ok(Some(CompatThreadRow {
+            compat_id,
+            created_at,
+            ..
+        })) => Json(json!({
+            "id": compat_id,
+            "object": "thread",
+            "created_at": epoch(&created_at),
+        }))
+        .into_response(),
         Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "no such thread"),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
@@ -257,7 +261,13 @@ async fn add_message(
     Json(body): Json<AddMessage>,
 ) -> Response {
     // The thread has to be one of ours: an unmapped id is not a thread.
-    let Some(native) = state.store.get_compat_thread(&thread_id).await.ok().flatten() else {
+    let Some(native) = state
+        .store
+        .get_compat_thread(&thread_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
     };
     match state
@@ -290,7 +300,13 @@ async fn list_messages(
     Path(thread_id): Path<String>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let Some(native) = state.store.get_compat_thread(&thread_id).await.ok().flatten() else {
+    let Some(native) = state
+        .store
+        .get_compat_thread(&thread_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
     };
     match state
@@ -338,7 +354,13 @@ async fn create_run(
     Path(thread_id): Path<String>,
     Json(body): Json<CreateRun>,
 ) -> Response {
-    let Some(native) = state.store.get_compat_thread(&thread_id).await.ok().flatten() else {
+    let Some(native) = state
+        .store
+        .get_compat_thread(&thread_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
     };
     match state
@@ -373,7 +395,13 @@ async fn list_runs(
     Path(thread_id): Path<String>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let Some(native) = state.store.get_compat_thread(&thread_id).await.ok().flatten() else {
+    let Some(native) = state
+        .store
+        .get_compat_thread(&thread_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
     };
     match state
@@ -405,11 +433,19 @@ async fn get_run(
     State(state): State<AppState>,
     Path((thread_id, run_id)): Path<(String, String)>,
 ) -> Response {
-    let Some(native) = state.store.get_compat_thread(&thread_id).await.ok().flatten() else {
+    let Some(native) = state
+        .store
+        .get_compat_thread(&thread_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
     };
     match state.store.compat_run_state(&run_id).await {
-        Ok(Some((compat, native_state))) if compat.thread_id.as_deref() == Some(native.thread_id.as_str()) => {
+        Ok(Some((compat, native_state)))
+            if compat.thread_id.as_deref() == Some(native.thread_id.as_str()) =>
+        {
             Json(json!({
                 "id": compat.compat_id,
                 "object": "thread.run",
