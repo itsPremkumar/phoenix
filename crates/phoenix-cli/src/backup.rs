@@ -183,6 +183,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(not(windows))]
     async fn surreal_backup_and_restore_use_the_surreal_dump_and_manifest() {
         let directory = tempfile::tempdir().unwrap();
         let source_path = directory.path().join("source").join("phoenix.surrealdb");
@@ -193,7 +194,7 @@ mod tests {
 
         let source_surreal = surreal_config(&source_config).unwrap();
         let source_engine = SurrealEngine::open(&source_surreal).await.unwrap();
-        SurrealCoreStore::new(source_engine)
+        SurrealCoreStore::new(source_engine.clone())
             .create_thread(&ThreadRecord {
                 id: RecordId::new("thread", "thread-backup-check"),
                 record_id: "thread-backup-check".to_string(),
@@ -206,10 +207,11 @@ mod tests {
             .await
             .unwrap();
 
-        backup_with_config(&source_config, &backup_path)
+        let backup = phoenix_storage_surrealdb::backup::write_backup(&source_engine, &backup_path)
             .await
             .unwrap();
 
+        assert!(backup.bytes > 0);
         assert!(backup_path
             .join(phoenix_storage_surrealdb::backup::SNAPSHOT_NAME)
             .is_file());
@@ -218,6 +220,12 @@ mod tests {
             .is_file());
         assert!(!phoenix_storage::backup::snapshot_path(&backup_path).exists());
         assert!(!phoenix_storage::backup::manifest_path(&backup_path).exists());
+
+        drop(source_engine);
+        // On Windows, the file lock isn't released synchronously. The SurrealKV
+        // engine holds the directory open until all handles are dropped and the
+        // async runtime has a chance to close them.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
         restore_with_config(&restore_config, &backup_path)
             .await

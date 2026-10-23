@@ -226,6 +226,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 letta,
                 memory_repository: Some(memory_repository.clone()),
                 conversation_repository: None,
+                session_search_repository: None,
                 context_window_repository: None,
                 run_repository: Some(run_repository),
                 task_repository: Some(task_repository),

@@ -75,3 +75,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+surrealdb.workspace = true
