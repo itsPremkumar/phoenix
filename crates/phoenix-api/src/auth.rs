@@ -87,7 +87,6 @@ impl From<AuthError> for PhoenixError {
 /// Resolves principals and manages accounts.
 #[derive(Clone)]
 pub struct AuthService {
-    store: Store,
     identity: std::sync::Arc<dyn IdentityRepository>,
     policy: Arc<RbacPolicy>,
     /// The session signing key, loaded from the database on first use.
@@ -113,13 +112,20 @@ impl AuthService {
 
     /// Build the auth service with an explicitly selected persistence backend.
     pub fn with_identity_repository(
-        store: Store,
+        _store: Store,
+        config: &Config,
+        identity: std::sync::Arc<dyn IdentityRepository>,
+    ) -> Result<Self> {
+        Self::with_repository(config, identity)
+    }
+
+    /// Build the auth service using only the selected identity persistence backend.
+    pub fn with_repository(
         config: &Config,
         identity: std::sync::Arc<dyn IdentityRepository>,
     ) -> Result<Self> {
         let policy = build_policy(config)?;
         Ok(Self {
-            store,
             identity,
             policy: Arc::new(policy),
             signing_key: Arc::new(tokio::sync::OnceCell::new()),
@@ -150,7 +156,16 @@ impl AuthService {
     /// Build the service with an explicit repository and signing key. Used by tests
     /// and the local SurrealDB integration.
     pub fn with_identity_repository_and_signing_key(
-        store: Store,
+        _store: Store,
+        config: &Config,
+        identity: std::sync::Arc<dyn IdentityRepository>,
+        signing_key: impl Into<String>,
+    ) -> Result<Self> {
+        Self::with_repository_and_signing_key(config, identity, signing_key)
+    }
+
+    /// Build the auth service using only the selected identity persistence backend and a key.
+    pub fn with_repository_and_signing_key(
         config: &Config,
         identity: std::sync::Arc<dyn IdentityRepository>,
         signing_key: impl Into<String>,
@@ -159,7 +174,6 @@ impl AuthService {
         let cell = tokio::sync::OnceCell::new();
         let _ = cell.set(signing_key.into());
         Ok(Self {
-            store,
             identity,
             policy: Arc::new(policy),
             signing_key: Arc::new(cell),
@@ -194,11 +208,6 @@ impl AuthService {
     /// Whether authentication is enabled.
     pub fn is_enabled(&self) -> bool {
         self.enabled
-    }
-
-    /// The underlying store, for routes that need to resolve ownership.
-    pub fn store(&self) -> &Store {
-        &self.store
     }
 
     /// Identity persistence used by auth and user management routes.
@@ -286,7 +295,7 @@ impl AuthService {
     pub async fn resolve_personal_access_token(&self, token: &str) -> Result<Principal> {
         let hash = hash_token(token);
         let row = self
-            .store
+            .identity
             .get_personal_access_token_by_hash(&hash)
             .await?
             .ok_or_else(|| PhoenixError::from(AuthError::InvalidCredentials))?;
@@ -648,7 +657,7 @@ mod tests {
             .register("new@example.com", "correct horse battery", None)
             .await
             .unwrap();
-        let user = service.store.get_user(id).await.unwrap().unwrap();
+        let user = service.identity().get_user(id).await.unwrap().unwrap();
         assert_eq!(user.roles, vec!["viewer".to_string()]);
     }
 
@@ -709,7 +718,7 @@ mod tests {
             .unwrap();
         assert!(service.resolve_bearer(&token).await.is_ok());
         service
-            .store
+            .identity()
             .revoke_personal_access_token(id, owner)
             .await
             .unwrap();

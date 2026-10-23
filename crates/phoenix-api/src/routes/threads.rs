@@ -12,15 +12,25 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use phoenix_core::ThreadId;
+use phoenix_core::{RunId, ThreadId};
 use phoenix_storage::{
-    EventRow, RunRow, ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow,
-    ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
+    EventRow, RunRepository, RunRow, ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow,
+    ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
+    ThreadSuggestionRow, ThreadUploadRow,
 };
 
-use crate::{AppState, Principal, memory_owner_for_principal};
+use crate::{memory_owner_for_principal, AppState, Principal};
+
+fn thread_error(error: phoenix_core::PhoenixError) -> Response {
+    let status = match &error {
+        phoenix_core::PhoenixError::NotFound { .. } => StatusCode::NOT_FOUND,
+        phoenix_core::PhoenixError::Invalid(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    api_error(status, error.public_message())
+}
 
 async fn inspection_run(
     state: &AppState,
@@ -95,6 +105,10 @@ pub fn router() -> Router<AppState> {
             get(get_artifact).put(put_artifact),
         )
         .route("/api/threads/{thread_id}/runs/page", get(page_runs))
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/events",
+            get(list_thread_run_events),
+        )
         .route(
             "/api/threads/{thread_id}/runs/{run_id}/events/summary",
             get(run_event_summary),
@@ -411,7 +425,7 @@ async fn get_thread(
     match result {
         Ok(Some(row)) => Json(thread_json(row)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => thread_error(error),
     }
 }
 
@@ -438,9 +452,7 @@ async fn patch_thread(
     match result {
         Ok(true) => {}
         Ok(false) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-        }
+        Err(error) => return thread_error(error),
     }
     Json(json!({"id": id.to_string(), "updated": true})).into_response()
 }
@@ -465,7 +477,7 @@ async fn delete_thread(
     match result {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => thread_error(error),
     }
 }
 
@@ -485,7 +497,7 @@ async fn get_state(
             .await
         {
             Ok(entries) => entries,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => return thread_error(error),
         }
     } else {
         match state.store.list_thread_state(&id.to_string()).await {
@@ -520,10 +532,13 @@ async fn set_state(
             .set_thread_state(id, &body.key, &value)
             .await
     } else {
-        state.store.set_thread_state(&id.to_string(), &body.key, &value).await
+        state
+            .store
+            .set_thread_state(&id.to_string(), &body.key, &value)
+            .await
     };
     if let Err(error) = result {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     (
         StatusCode::CREATED,
@@ -548,7 +563,7 @@ async fn get_history(
             .await
         {
             Ok(entries) => entries,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => return thread_error(error),
         }
     } else {
         match state.store.list_thread_history(&id.to_string(), 500).await {
@@ -593,7 +608,7 @@ async fn append_history(
     };
     match result {
         Ok(seq) => (StatusCode::CREATED, Json(history_json(&entry, seq))).into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => thread_error(error),
     }
 }
 
@@ -620,7 +635,7 @@ async fn move_thread(
     match result {
         Ok(true) => Json(json!({"id": id.to_string(), "moved": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => thread_error(error),
     }
 }
 
@@ -636,16 +651,21 @@ async fn page_messages(
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let offset = query.offset.unwrap_or(0);
-    let messages = if let Some(repository) = state.conversation_repository.as_ref() {
-        match repository
-            .scoped_to(&memory_owner_for_principal(&principal))
-            .list_messages(id, 5000)
-            .await
-        {
+    let repository = state
+        .conversation_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    if let Some(repository) = repository.as_ref() {
+        match repository.get_thread(id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+            Err(error) => return thread_error(error),
+        }
+    }
+    let messages = if let Some(repository) = repository.as_ref() {
+        match repository.list_messages(id, 5000).await {
             Ok(messages) => messages,
-            Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
-            }
+            Err(error) => return thread_error(error),
         }
     } else {
         match state.store.list_messages(id, 5000).await {
@@ -681,7 +701,7 @@ async fn get_goal(
             .await
         {
             Ok(entries) => entries,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => return thread_error(error),
         }
     } else {
         match state.store.list_thread_state(&id.to_string()).await {
@@ -711,10 +731,13 @@ async fn set_goal(
             .set_thread_state(id, "goal", &value)
             .await
     } else {
-        state.store.set_thread_state(&id.to_string(), "goal", &value).await
+        state
+            .store
+            .set_thread_state(&id.to_string(), "goal", &value)
+            .await
     };
     if let Err(error) = result {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     Json(json!({"goal": body})).into_response()
 }
@@ -734,10 +757,13 @@ async fn clear_goal(
             .set_thread_state(id, "goal", "null")
             .await
     } else {
-        state.store.set_thread_state(&id.to_string(), "goal", "null").await
+        state
+            .store
+            .set_thread_state(&id.to_string(), "goal", "null")
+            .await
     };
     if let Err(error) = result {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     (StatusCode::NO_CONTENT).into_response()
 }
@@ -758,7 +784,7 @@ async fn compact_thread(
     let messages = if let Some(repository) = repository.as_ref() {
         match repository.list_messages(id, 5000).await {
             Ok(messages) => messages,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => return thread_error(error),
         }
     } else {
         match state.store.list_messages(id, 5000).await {
@@ -774,29 +800,34 @@ async fn compact_thread(
         messages.len() * 16
     );
     let state_result = if let Some(repository) = repository.as_ref() {
-        repository.set_thread_state(id, "compaction", &summary).await
+        repository
+            .set_thread_state(id, "compaction", &summary)
+            .await
     } else {
-        state.store.set_thread_state(&id.to_string(), "compaction", &summary).await
+        state
+            .store
+            .set_thread_state(&id.to_string(), "compaction", &summary)
+            .await
     };
     if let Err(error) = state_result {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     let history_row = ThreadHistoryRow {
-            id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
-            thread_id: id.to_string(),
-            seq: 0,
-            kind: "compact".into(),
-            payload: json!({"messages": messages.len()}).to_string(),
-            previous_message_id: None,
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
+        id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        seq: 0,
+        kind: "compact".into(),
+        payload: json!({"messages": messages.len()}).to_string(),
+        previous_message_id: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
     let history_result = if let Some(repository) = repository.as_ref() {
         repository.append_thread_history(&history_row).await
     } else {
         state.store.append_thread_history(&history_row).await
     };
     if let Err(error) = history_result {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     Json(json!({"thread_id": id.to_string(), "compacted": messages.len(), "summary": summary}))
         .into_response()
@@ -804,6 +835,7 @@ async fn compact_thread(
 
 async fn create_branch(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(body): Json<CreateBranch>,
 ) -> Response {
@@ -826,8 +858,16 @@ async fn create_branch(
             .unwrap_or_else(|| "{}".into()),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_thread_branch(&branch).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    let result = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .insert_thread_branch(&branch)
+            .await
+    } else {
+        state.store.insert_thread_branch(&branch).await
+    };
+    if let Err(error) = result {
+        return thread_error(error);
     }
     (StatusCode::CREATED, Json(branch_json(&branch))).into_response()
 }
@@ -848,7 +888,7 @@ async fn undo_thread(
     let history = if let Some(repository) = repository.as_ref() {
         match repository.list_thread_history(id, 500).await {
             Ok(history) => history,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => return thread_error(error),
         }
     } else {
         match state.store.list_thread_history(&id.to_string(), 500).await {
@@ -860,21 +900,21 @@ async fn undo_thread(
         return api_error(StatusCode::CONFLICT, "there is nothing to undo");
     };
     let undo_row = ThreadHistoryRow {
-            id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
-            thread_id: id.to_string(),
-            seq: 0,
-            kind: "undo".into(),
-            payload: json!({"undone": latest.id}).to_string(),
-            previous_message_id: latest.previous_message_id.clone(),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
+        id: format!("thist_{}", phoenix_core::MemoryId::new().simple()),
+        thread_id: id.to_string(),
+        seq: 0,
+        kind: "undo".into(),
+        payload: json!({"undone": latest.id}).to_string(),
+        previous_message_id: latest.previous_message_id.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
     let result = if let Some(repository) = repository.as_ref() {
         repository.append_thread_history(&undo_row).await
     } else {
         state.store.append_thread_history(&undo_row).await
     };
     if let Err(error) = result {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     Json(json!({
         "thread_id": id.to_string(),
@@ -1154,6 +1194,122 @@ async fn run_event_summary(
         "run_id": run_id.clone(),
         "events": events.len(),
         "kinds": kinds,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct RunEventsQuery {
+    after_seq: Option<i64>,
+    limit: Option<usize>,
+    event_types: Option<String>,
+    task_id: Option<String>,
+}
+
+/// Read a cursor page of events for a run that belongs to this owned thread.
+///
+/// The route is shared by the frontend's run inspector and the replay API. Filtering
+/// happens after the ordered database page is read, and the cursor advances over every
+/// scanned event so a sparse filter cannot make the client loop over the same records.
+async fn list_thread_run_events(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+    Query(query): Query<RunEventsQuery>,
+) -> Response {
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let after_seq = query.after_seq.unwrap_or(0);
+    if after_seq < 0 {
+        return api_error(StatusCode::BAD_REQUEST, "after_seq must be non-negative");
+    }
+    let limit = query.limit.unwrap_or(500).clamp(1, 1000);
+
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+    let run = match repository.get_run(run_id).await {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => run,
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return thread_error(error),
+    };
+    let events = match repository.list_events_after(run_id, after_seq, limit).await {
+        Ok(events) => events,
+        Err(error) => return thread_error(error),
+    };
+    run_events_response(events, after_seq, limit, &query)
+}
+
+fn run_events_response(
+    events: Vec<phoenix_storage::EventRow>,
+    after_seq: i64,
+    limit: usize,
+    query: &RunEventsQuery,
+) -> Response {
+    let allowed_types = query.event_types.as_deref().map(|types| {
+        types
+            .split(',')
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+            .collect::<std::collections::HashSet<_>>()
+    });
+    let scanned = events.len();
+    let next_after_seq = events.last().map(|event| event.seq).unwrap_or(after_seq);
+    let complete = scanned < limit;
+    let data = events
+        .into_iter()
+        .filter(|event| {
+            allowed_types
+                .as_ref()
+                .is_none_or(|types| types.is_empty() || types.contains(event.kind.as_str()))
+        })
+        .filter(|event| {
+            query.task_id.as_ref().is_none_or(|task_id| {
+                serde_json::from_str::<Value>(&event.payload)
+                    .ok()
+                    .is_some_and(|payload| {
+                        payload.get("task_id").and_then(Value::as_str) == Some(task_id)
+                            || payload
+                                .get("metadata")
+                                .and_then(|metadata| metadata.get("task_id"))
+                                .and_then(Value::as_str)
+                                == Some(task_id)
+                    })
+            })
+        })
+        .map(|event| {
+            let metadata = serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null);
+            let event_type = event.kind.clone();
+            let category = event.severity.clone();
+            let content = event.message.clone();
+            json!({
+                "id": event.id,
+                "run_id": event.run_id,
+                "seq": event.seq,
+                "kind": event.kind,
+                "severity": event.severity,
+                "message": event.message,
+                "payload": event.payload,
+                "event_type": event_type,
+                "category": category,
+                "content": content,
+                "metadata": metadata,
+                "created_at": event.created_at,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({
+        "data": data,
+        "next_after_seq": next_after_seq,
+        "complete": complete,
     }))
     .into_response()
 }
@@ -1892,4 +2048,53 @@ fn agent_message_json(message: &ThreadAgentMessageRow) -> Value {
 
 fn api_error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({"error": message.into()}))).into_response()
+}
+
+#[cfg(test)]
+mod run_event_tests {
+    use super::*;
+
+    fn event(seq: i64, kind: &str, payload: &str) -> EventRow {
+        EventRow {
+            id: format!("event-{seq}"),
+            run_id: "run-1".into(),
+            seq,
+            kind: kind.into(),
+            severity: "info".into(),
+            message: format!("message-{seq}"),
+            payload: payload.into(),
+            created_at: "2026-10-23T00:00:00Z".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_event_page_preserves_legacy_fields_and_applies_filters() {
+        let query = RunEventsQuery {
+            after_seq: Some(3),
+            limit: Some(2),
+            event_types: Some("agent.progress".into()),
+            task_id: Some("task-1".into()),
+        };
+        let response = run_events_response(
+            vec![
+                event(4, "agent.started", "{}"),
+                event(5, "agent.progress", r#"{"metadata":{"task_id":"task-1"}}"#),
+            ],
+            3,
+            2,
+            &query,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let wire: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(wire["next_after_seq"], 5);
+        assert_eq!(wire["complete"], false);
+        assert_eq!(wire["data"].as_array().unwrap().len(), 1);
+        assert_eq!(wire["data"][0]["kind"], "agent.progress");
+        assert_eq!(wire["data"][0]["event_type"], "agent.progress");
+        assert_eq!(wire["data"][0]["message"], "message-5");
+        assert_eq!(wire["data"][0]["content"], "message-5");
+    }
 }

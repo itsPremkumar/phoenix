@@ -5,8 +5,8 @@ use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadHistoryRow, ThreadRow,
-    ThreadStateRow,
+    LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadBranchRow,
+    ThreadHistoryRow, ThreadRow, ThreadStateRow,
 };
 
 #[async_trait]
@@ -37,6 +37,7 @@ pub trait ConversationRepository: Send + Sync {
     async fn set_thread_state(&self, id: ThreadId, key: &str, value: &str) -> Result<()>;
     async fn list_thread_history(&self, id: ThreadId, limit: usize) -> Result<Vec<ThreadHistoryRow>>;
     async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64>;
+    async fn insert_thread_branch(&self, row: &ThreadBranchRow) -> Result<()>;
 
     /// Queue an instruction for the next turn of an owned thread.
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage>;
@@ -106,6 +107,10 @@ impl ConversationRepository for Store {
 
     async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64> {
         Store::append_thread_history(self, row).await
+    }
+
+    async fn insert_thread_branch(&self, row: &ThreadBranchRow) -> Result<()> {
+        Store::insert_thread_branch(self, row).await
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {
@@ -241,6 +246,11 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
     async fn append_thread_history(&self, row: &ThreadHistoryRow) -> Result<i64> {
         self.ensure_owned(&row.thread_id).await?;
         self.store.append_thread_history(row).await
+    }
+
+    async fn insert_thread_branch(&self, row: &ThreadBranchRow) -> Result<()> {
+        self.ensure_owned(&row.thread_id).await?;
+        self.store.insert_thread_branch(row).await
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {

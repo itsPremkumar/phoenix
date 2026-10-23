@@ -134,6 +134,96 @@ test("the event page walk sends limit and pages forward with after_seq", async (
   assert.equal(page.complete, true);
 });
 
+test("run event retrieval maps the Rust event fields and accepts the relay aliases", async () => {
+  const paths = [];
+  setHttpHandler((path) => {
+    paths.push(path);
+    return { data: [
+      {
+        seq: 7,
+        kind: "run.error",
+        severity: "error",
+        message: "model call failed",
+        payload: { task_id: "task-7", provider: "local" },
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        seq: 8,
+        event_type: "llm.ai.response",
+        category: "message",
+        content: { type: "ai", content: "answer" },
+        metadata: { task_id: "task-8" },
+        created_at: "2026-01-01T00:00:01Z",
+      },
+    ] };
+  });
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1", {
+    afterSeq: 4,
+    eventTypes: ["run.error", "llm.error"],
+    taskId: "task-7",
+    limit: 25,
+  });
+
+  assert.equal(
+    paths[0],
+    "/threads/thread-1/runs/run-1/events?limit=25&event_types=run.error,llm.error&task_id=task-7&after_seq=4"
+  );
+  assert.deepEqual(page.events, [
+    {
+      seq: 7,
+      event_type: "run.error",
+      category: "error",
+      content: "model call failed",
+      metadata: { task_id: "task-7", provider: "local" },
+      created_at: "2026-01-01T00:00:00Z",
+      task_id: "task-7",
+    },
+    {
+      seq: 8,
+      event_type: "llm.ai.response",
+      category: "message",
+      content: { type: "ai", content: "answer" },
+      metadata: { task_id: "task-8" },
+      created_at: "2026-01-01T00:00:01Z",
+      task_id: "task-8",
+    },
+  ]);
+  assert.equal(page.complete, true);
+});
+
+test("run event cursor advances across pages emptied by server-side filters", async () => {
+  const paths = [];
+  setHttpHandler((path) => {
+    paths.push(path);
+    if (paths.length === 1) return { data: [], next_after_seq: 10, complete: false };
+    return {
+      data: [{ seq: 11, kind: "agent.progress", severity: "info", message: "done", payload: {} }],
+      next_after_seq: 11,
+      complete: true,
+    };
+  });
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1", { limit: 2, taskId: "task-1" });
+  assert.equal(paths.length, 2);
+  assert.match(paths[0], /limit=2&task_id=task-1$/);
+  assert.match(paths[1], /limit=2&task_id=task-1&after_seq=10$/);
+  assert.equal(page.events.length, 1);
+  assert.equal(page.complete, true);
+});
+
+test("run event page size respects the Rust API maximum", async () => {
+  let requestedPath = "";
+  setHttpHandler((path) => {
+    requestedPath = path;
+    return { data: [], next_after_seq: 0, complete: true };
+  });
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1", { limit: 2000 });
+  assert.match(requestedPath, /\?limit=1000$/);
+  assert.equal(page.complete, true);
+});
+
 test("the first page can start from a caller-supplied cursor", async () => {
   const paths = [];
   setHttpHandler((path) => {

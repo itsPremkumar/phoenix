@@ -10,6 +10,7 @@ pub mod backup;
 pub mod batches;
 pub mod board;
 pub mod bot_led;
+pub mod bot_repository;
 pub mod brain;
 pub mod browser_runs;
 pub mod capability;
@@ -78,6 +79,7 @@ pub use automations::{
 };
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
+pub use bot_repository::{BotRepository, SwarmRepository};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use context_windows::{

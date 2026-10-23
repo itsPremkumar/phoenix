@@ -2821,7 +2821,11 @@ impl AgentRunner {
         {
             return finish(ToolOutput::error("list_subagents accepts no arguments"));
         }
-        match self.store.list_child_run_activity(parent_run_id, 32).await {
+        match self
+            .runs()
+            .list_child_run_activity(parent_run_id, 32)
+            .await
+        {
             Ok(children) => {
                 let data = children.into_iter().map(|activity| {
                     let run = activity.run;

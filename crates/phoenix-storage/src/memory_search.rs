@@ -92,7 +92,7 @@ impl crate::Store {
                            m.summary, m.source_kind, m.source_ref, m.confidence, m.salience, \
                            m.tags, m.created_at, m.updated_at, m.expires_at, m.content_hash, \
                            m.superseded_by, m.metadata \
-                           FROM memory_fts f JOIN memory_items m ON m.rowid = f.rowid \
+                           FROM memory_fts f JOIN memory_items m ON m.id = f.record_id \
                            WHERE memory_fts MATCH ?1 AND (?2 IS NULL OR m.scope = ?2) \
                            AND (m.expires_at IS NULL OR julianday(m.expires_at) > julianday(?3)) \
                            AND m.superseded_by IS NULL \
@@ -303,7 +303,14 @@ impl crate::Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 connection
-                    .execute("INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')", [])
+                    .execute("DELETE FROM memory_fts", [])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                connection
+                    .execute(
+                        "INSERT INTO memory_fts(record_id, body) \
+                         SELECT id, content FROM memory_items",
+                        [],
+                    )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let count = connection
                     .query_row("SELECT COUNT(*) FROM memory_items", [], |row| {
@@ -326,24 +333,10 @@ mod tests {
     /// A memory row for the tests.
     fn row(id: &str, content: &str) -> MemoryRow {
         MemoryRow {
-            id: id.into(),
-            kind: "semantic".into(),
-            scope: "workspace".into(),
             workspace: Some("main".into()),
-            agent_id: None,
-            content: content.into(),
-            summary: None,
-            source_kind: None,
-            source_ref: None,
             confidence: 0.8,
-            salience: 0.5,
             tags: "infra".to_string(),
-            created_at: Utc::now().to_rfc3339(),
-            updated_at: Utc::now().to_rfc3339(),
-            expires_at: None,
-            content_hash: None,
-            superseded_by: None,
-            metadata: None,
+            ..MemoryRow::new(id, "semantic", "workspace", content)
         }
     }
 

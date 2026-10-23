@@ -4,9 +4,10 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
 use phoenix_storage::{ChildRunActivity, EventRow, RunRepository, RunRow};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordIdKey};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey};
 
 use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
+use crate::engine::value;
 
 #[derive(Clone)]
 pub struct SurrealRunRepository {
@@ -135,6 +136,50 @@ impl RunRepository for SurrealRunRepository {
             .await
             .map_err(Self::storage_error)
             .map(|run| run.map(Self::run_row))
+    }
+
+    async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>> {
+        let thread_id_string = thread_id.to_string();
+        if self
+            .core
+            .get_thread_for_owner(&thread_id_string, &self.owner_id)
+            .await
+            .map_err(Self::storage_error)?
+            .is_none()
+        {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id_string,
+            });
+        }
+
+        let rows: Vec<RunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM run WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("thread", value(RecordId::new("thread", thread_id.to_string()))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::run_row).collect())
+    }
+
+    async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
+        let rows: Vec<RunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled'] ORDER BY created_at DESC;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {

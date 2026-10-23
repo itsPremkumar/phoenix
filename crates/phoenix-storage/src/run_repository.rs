@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
 
-use crate::{ChildRunActivity, EventRow, OwnedResource, RunRow, Store, LEGACY_OWNER};
+use crate::{ChildRunActivity, EventRow, LEGACY_OWNER, OwnedResource, RunRow, Store};
 
 #[async_trait]
 pub trait RunRepository: Send + Sync {
@@ -18,6 +18,10 @@ pub trait RunRepository: Send + Sync {
         parent_run_id: Option<RunId>,
     ) -> Result<()>;
     async fn get_run(&self, id: RunId) -> Result<Option<RunRow>>;
+    /// List runs in an owned thread, newest first, with a bounded result size.
+    async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>>;
+    /// List non-terminal runs, newest first, visible to this repository owner.
+    async fn list_active_runs(&self) -> Result<Vec<RunRow>>;
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()>;
     /// Record Phoenix's coarse failure classification on a terminal run.
     async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool>;
@@ -64,6 +68,14 @@ impl RunRepository for Store {
 
     async fn get_run(&self, id: RunId) -> Result<Option<RunRow>> {
         Store::get_run(self, id).await
+    }
+
+    async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>> {
+        Store::list_runs_for_thread(self, thread_id, limit).await
+    }
+
+    async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
+        Store::list_active_runs(self).await
     }
 
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
@@ -180,6 +192,47 @@ impl RunRepository for ScopedSqliteRunRepository {
         } else {
             Ok(None)
         }
+    }
+
+    async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>> {
+        let thread_id_string = thread_id.to_string();
+        match self
+            .store
+            .resource_owner(OwnedResource::Threads, &thread_id_string)
+            .await?
+        {
+            Some(owner) if owner == LEGACY_OWNER || owner == self.owner_id => {}
+            Some(_) | None => {
+                return Err(PhoenixError::NotFound {
+                    entity: "thread",
+                    id: thread_id_string,
+                });
+            }
+        }
+
+        let mut visible = Vec::new();
+        for run in self.store.list_runs_for_thread(thread_id, limit).await? {
+            let Ok(run_id) = run.id.parse::<RunId>() else {
+                continue;
+            };
+            if self.can_read(run_id).await? {
+                visible.push(run);
+            }
+        }
+        Ok(visible)
+    }
+
+    async fn list_active_runs(&self) -> Result<Vec<RunRow>> {
+        let mut visible = Vec::new();
+        for run in self.store.list_active_runs().await? {
+            let Ok(run_id) = run.id.parse::<RunId>() else {
+                continue;
+            };
+            if self.can_read(run_id).await? {
+                visible.push(run);
+            }
+        }
+        Ok(visible)
     }
 
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {

@@ -467,6 +467,205 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .unwrap()
         .is_empty());
 
+    let foreign_thread = phoenix_core::ThreadId::new();
+    conversations
+        .scoped_to("foreign-owner")
+        .create_thread(foreign_thread, Some("foreign"), None)
+        .await
+        .unwrap();
+    conversations
+        .scoped_to("foreign-owner")
+        .insert_message(&MessageRow {
+            id: phoenix_core::EventId::new().to_string(),
+            thread_id: foreign_thread.to_string(),
+            role: "user".into(),
+            parts: "private foreign transcript marker".into(),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            run_id: None,
+        })
+        .await
+        .unwrap();
+
+    let (status, foreign_detail) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{foreign_thread}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_detail}");
+    let (status, foreign_patch) = request(
+        app.clone(),
+        Request::patch(format!("/api/threads/{foreign_thread}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"title":"stolen"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_patch}");
+    let (status, foreign_delete) = request(
+        app.clone(),
+        Request::delete(format!("/api/threads/{foreign_thread}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_delete}");
+    let (status, foreign_search) = request(
+        app.clone(),
+        Request::post("/api/threads/search")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"q":"foreign"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{foreign_search}");
+    assert!(foreign_search["data"].as_array().unwrap().is_empty());
+    let (status, foreign_content_search) = request(
+        app.clone(),
+        Request::post("/api/threads/search/content")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"q":"private foreign transcript marker"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{foreign_content_search}");
+    assert!(foreign_content_search["data"].as_array().unwrap().is_empty());
+    let foreign_still_exists = conversations
+        .scoped_to("foreign-owner")
+        .get_thread(foreign_thread)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(foreign_still_exists.title.as_deref(), Some("foreign"));
+
+    let (status, visible_threads) = request(
+        app.clone(),
+        Request::get("/api/threads").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{visible_threads}");
+    assert!(visible_threads["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|thread| thread["id"] != foreign_thread.to_string()));
+
+    for request in [
+        Request::get(format!("/api/threads/{foreign_thread}/state"))
+            .body(Body::empty())
+            .unwrap(),
+        Request::get(format!("/api/threads/{foreign_thread}/history"))
+            .body(Body::empty())
+            .unwrap(),
+        Request::get(format!("/api/threads/{foreign_thread}/goal"))
+            .body(Body::empty())
+            .unwrap(),
+        Request::get(format!(
+            "/api/threads/{foreign_thread}/messages/page?limit=10&offset=0"
+        ))
+        .body(Body::empty())
+        .unwrap(),
+        Request::post(format!("/api/threads/{foreign_thread}/compact"))
+            .body(Body::empty())
+            .unwrap(),
+        Request::post(format!("/api/threads/{foreign_thread}/undo"))
+            .body(Body::empty())
+            .unwrap(),
+    ] {
+        let (status, body) = request(app.clone(), request).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+
+    let (status, foreign_state) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{foreign_thread}/state"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"key":"private","value":"blocked"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_state}");
+    let (status, foreign_history) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{foreign_thread}/history"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"kind":"private"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_history}");
+    let (status, foreign_goal) = request(
+        app.clone(),
+        Request::put(format!("/api/threads/{foreign_thread}/goal"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"goal":"blocked"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_goal}");
+    let (status, cleared_foreign_goal) = request(
+        app.clone(),
+        Request::delete(format!("/api/threads/{foreign_thread}/goal"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{cleared_foreign_goal}");
+    assert!(conversations
+        .scoped_to("foreign-owner")
+        .list_thread_state(foreign_thread)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(conversations
+        .scoped_to("foreign-owner")
+        .list_thread_history(foreign_thread, 20)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(sqlite
+        .list_thread_state(&foreign_thread.to_string())
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(sqlite
+        .list_thread_history(&foreign_thread.to_string(), 20)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let (status, foreign_branch) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{foreign_thread}/branches"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"name":"must-not-cross-owner"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_branch}");
+
+    let (status, branch) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/branches"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"name":"surreal-checkpoint","state":{"message_count":1}}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{branch}");
+    assert_eq!(branch["name"], "surreal-checkpoint");
+    assert!(sqlite
+        .list_thread_branches(&id.to_string())
+        .await
+        .unwrap()
+        .is_empty());
+
     conversations
         .scoped_to("local-user")
         .insert_message(&MessageRow {

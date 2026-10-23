@@ -255,7 +255,46 @@ The memory client tests pin the exact routes, verbs, payloads and envelopes:
 `apps/frontend/src/lib/memory.test.mjs` and
 `apps/frontend/src/lib/memory-status.test.mjs`.
 
-## 6. Current limits
+## 6. Back up and restore SurrealDB
+
+The database-level `phoenix backup`, `phoenix backup describe`, and
+`phoenix restore` commands select the engine from `[database].engine`. This is
+separate from the `phoenix memory surreal` subcommands. SurrealDB backup creates
+a directory containing `phoenix.surreal.dump` and a checksummed manifest; restore
+verifies the manifest and imports the snapshot into the datastore configured in
+`[database.surreal]`.
+
+With a stopped Phoenix process and the local Surreal path configured:
+
+```powershell
+phoenix backup .\backups\phoenix-surreal
+Get-Content .\backups\phoenix-surreal\phoenix.surreal.manifest
+```
+
+To restore safely, keep the backup directory and configure a separate, new target
+path before running restore:
+
+```toml
+[database]
+engine = "surreal"
+
+[database.surreal]
+path = ".phoenix/restored.surrealdb"
+```
+
+Then run:
+
+```powershell
+phoenix restore .\backups\phoenix-surreal
+```
+
+The restore integration test exercises this separate-target flow and checks a
+restored record on non-Windows platforms. Keep the original datastore until the
+restored application has been checked. `phoenix serve` still refuses SurrealDB
+in the current alpha, so these commands operate the configured Surreal datastore
+independently of the served SQLite runtime.
+
+## 7. Current limits
 
 - Full SurrealDB-backed `phoenix serve` is not available.
 - The browser has no SurrealDB driver and must not get one; the Rust API is the
@@ -271,7 +310,7 @@ The memory client tests pin the exact routes, verbs, payloads and envelopes:
   select them yet. A passing injected-repository test does not enable
   `database.engine = "surreal"` for `phoenix serve`.
 
-## 7. Known client/runtime gaps outside the memory view
+## 8. Known client/runtime gaps outside the memory view
 
 These are current route and payload mismatches, not SurrealDB cutover blockers.
 They are documented so a working memory view is not mistaken for a fully

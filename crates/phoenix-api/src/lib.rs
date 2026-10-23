@@ -398,9 +398,7 @@ pub fn router_with_extras(
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
     let auth = match extras.identity_repository.clone() {
-        Some(repository) => {
-            AuthService::with_identity_repository(store.clone(), &config, repository)
-        }
+        Some(repository) => AuthService::with_repository(&config, repository),
         None => AuthService::new(store.clone(), &config),
     }
     .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
@@ -1627,17 +1625,51 @@ async fn list_run_tool_invocations(
 }
 
 /// Execution history for one thread, newest first.
-async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn list_thread_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let thread_id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    match state.store.get_thread(thread_id).await {
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        Ok(Some(_)) => {}
-    }
-    match state.store.list_runs_for_thread(thread_id, 100).await {
+
+    let runs = match (
+        state.conversation_repository.as_ref(),
+        state.run_repository.as_ref(),
+    ) {
+        (None, None) => {
+            match state.store.get_thread(thread_id).await {
+                Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+                Err(error) => {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+                }
+                Ok(Some(_)) => {}
+            }
+            state.store.list_runs_for_thread(thread_id, 100).await
+        }
+        (Some(conversations), Some(runs)) => {
+            let owner = memory_owner_for_principal(&principal);
+            match conversations.scoped_to(&owner).get_thread(thread_id).await {
+                Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+                Err(error) => {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+                }
+                Ok(Some(_)) => {}
+            }
+            runs.scoped_to(&owner)
+                .list_runs_for_thread(thread_id, 100)
+                .await
+        }
+        _ => {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "thread and run storage repositories must be configured together",
+            );
+        }
+    };
+    match runs {
         Ok(rows) => Json(json!({"data":rows.into_iter().map(|run| json!({
             "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,"output":run.output,
             "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
@@ -1651,11 +1683,23 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
 }
 
 async fn list_active_runs(State(state): State<AppState>, principal: Principal) -> Response {
-    // A principal only sees the runs it owns.
-    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
-    match state.store.list_active_runs().await {
+    let rows = if let Some(repository) = state.run_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .list_active_runs()
+            .await
+    } else {
+        // Preserve the legacy Store behavior when the API has no repository injected.
+        // The normal SQLite compatibility path still applies the established ownership view.
+        let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
+        state.store.list_active_runs().await.map(|rows| {
+            rows.into_iter()
+                .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
+                .collect()
+        })
+    };
+    match rows {
         Ok(rows) => Json(json!({"data":rows.into_iter()
-            .filter(|run| owned.as_ref().is_none_or(|ids| ids.contains(&run.id)))
             .map(|run| json!({
                 "id":run.id,"thread_id":run.thread_id,"state":run.state,
                 "created_at":run.created_at,"started_at":run.started_at,

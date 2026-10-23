@@ -34,15 +34,16 @@ The automation helper documents the limit directly: its executor still receives 
 | Feature | Surreal adapter present | API/repository injection available | Current limitation |
 |---|---|---|---|
 | Agent memory and memory graph | `SurrealMemoryStore` implements `MemoryRepository` (`memory.rs`). | API `Extras.memory_repository`; `AgentRunner::with_memory_repository`; serve workers accept `MemoryRepository`. | Serve injects SQLite `Store`. Memory-specific endpoints can use `MemoryService`, but API analytics/other operations still include direct Store calls. |
-| Conversations and transcripts | `SurrealConversationRepository` (`conversation.rs`). | API `Extras.conversation_repository`; `AgentRunner::with_conversation_repository`; primary and secondary API thread/message routes now use owner-scoped repository branches for creation, listing, detail, title search, transcript search, deletion, queueing, transcript reads, paginated message reads, and workspace moves. The Surreal API integration test verifies paginated reads, move/update, and that the SQLite sentinel remains empty. | CLI passes `None`; state/history, branches, goal links, run summaries, browser/session/project routes and many adjacent thread/run endpoints still use Store. |
+| Conversations and transcripts | `SurrealConversationRepository` (`conversation.rs`) also persists thread state, ordered thread history using an atomic per-thread sequence, and thread branches. | API `Extras.conversation_repository`; `AgentRunner::with_conversation_repository`; owner-scoped repository paths cover thread create/list/detail/search/update/move/delete, transcripts and queues, paginated messages, state, history, goals, compaction, undo, and branch creation. The Surreal API integration test exercises these paths and checks the SQLite sentinel remains empty. | CLI passes `None`; run summaries, browser/session/project routes and many adjacent thread/run endpoints still use Store. |
 | Transcript discovery/scroll/read/browse | `SurrealSessionSearchRepository` (`session_search.rs`) uses the `message.search_text` FULLTEXT BM25 index. | API `/api/sessions/search` accepts `Extras.session_search_repository`; local integration coverage exercises discovery, read, scroll and browse with an empty SQLite sentinel and a second owner. | CLI currently passes `None` because Surreal serve is still gated; the SQLite-backed compatibility path remains the default. |
 | Context windows | `SurrealContextWindowRepository` (`context_windows.rs`). | API `Extras.context_window_repository`; `AppState::context_windows()` centralizes optional fallback. | CLI passes `None`, so the helper falls back to SQLite Store. |
-| Runs and run events | `SurrealRunRepository` (`run_repository.rs`). | API `Extras.run_repository`; agent and API use `with_run_repository`/repository branches. Thread-scoped run inspection routes now use the injected owner-scoped repository. | CLI injects SQLite Store. Streaming, browser, run listing, recovery and other handlers still call Store directly. |
+| Runs and run events | `SurrealRunRepository` (`run_repository.rs`). | API `Extras.run_repository`; agent and API use `with_run_repository`/repository branches. Thread-scoped run listing/inspection, active-run listing, AgentRunner child-run activity, and `GET /api/threads/{thread_id}/runs/{run_id}/events` use the owner-scoped repository. The event page supports cursor, event-type and task filters, returning legacy fields plus frontend aliases. | CLI injects SQLite Store. Streaming, browser, recovery and other handlers still call Store directly. |
+| Workforce bots | `SurrealBotRepository` (`bot_repository.rs`) now persists owner-scoped bot profiles, revisions, workforce events, usage/inbox views, and the shared fleet kill switch. | It is exported through `SurrealRepositories.bots`; storage-level lifecycle and owner-isolation coverage has been added. | `phoenix serve` still injects SQLite, and API workforce handlers still call `Store`; swarms and the remaining workforce surface are not covered by this adapter. |
 | Tasks and dependency edges | `SurrealTaskRepository` (`task_repository.rs`); core facade also has owner-scoped task, lease, dependency and event operations. | API `Extras.task_repository`; agent, task routes and `TaskScheduler::with_repository` consume the trait. | CLI injects SQLite Store. Rich task/workforce paths continue to call Store directly; scheduler/executor also retain Store for assignment, dispatch, budget, result and swarm behavior. |
 | Goal contract/integrity | `SurrealGoalContractRepository` (`goal_contract_repository.rs`). | API `Extras.goal_contract_repository`; goal completion and contract routes have repository-aware branches. | CLI passes `None`; core goal create/list/state and several goal-task graph paths remain Store-backed. |
 | Tool invocation ledger | `SurrealToolLedgerRepository` (`tool_ledger.rs`). | API extra and `AgentRunner::with_tool_ledger_repository`. | CLI injects SQLite Store; startup pending-invocation reconciliation and some API reads still use Store. |
 | Approval lifecycle | `SurrealApprovalRepository` now exposes owner-scoped pending reads, create with run checkpoint, decision, expiry, one-time consume and revoke. Core approval lifecycle operations use transactions to update run state and append run events. | API extras wires list/decision routes through caller-scoped repository; `AgentRunner` routes approval creation, lookup, expiry, consume and revalidation revoke through the injected repository. API-level list/decision test and storage-level checkpoint/decision/consume/expiry lifecycle test pass. | CLI still selects SQLite and Surreal server startup remains gated. Agent-initiated park/resume and revoke behavior still need end-to-end verification. |
-| Identity and resource ownership | `SurrealIdentityRepository` implements both `IdentityRepository` and `OwnershipRepository` (`identity.rs`). | API `Extras.identity_repository` and `ownership_repository`; auth and ownership middleware can be constructed with them. | CLI passes `None`, causing Store-backed auth/ownership. |
+| Identity and resource ownership | `SurrealIdentityRepository` implements both `IdentityRepository` and `OwnershipRepository` (`identity.rs`). | API `Extras.identity_repository` and `ownership_repository`; AuthService now uses only `IdentityRepository`, and router composition selects the injected identity repository. PAT resolution uses the same repository. | CLI passes `None`, so the compatibility `Store` adapters remain selected. |
 | Provider usage | `SurrealUsageRepository` (`usage_repository.rs`). | API `Extras.usage_repository`; the usage sink has a repository constructor. | CLI passes no API usage repo and constructs `StoreUsageSink::new`; usage observation sink remains SQLite-backed. |
 | Automations | `SurrealAutomationRepository` (`automation.rs`). | `AutomationService::new(Arc<dyn AutomationRepository>)`; CLI helper accepts an automation repository. | Serve passes Store. Even after repository selection, `RuntimeExecutor` uses Store for thread/message persistence. |
 | Scheduled jobs | `SurrealScheduledJobRepository` (`scheduled_repository.rs`) implements the scheduled-job repository contract, including an atomic occurrence ledger. | `phoenix_scheduler::Scheduler::with_repository` can use the contract. | API `AppState::scheduler()` and CLI serve still construct the scheduler from SQLite Store; it is not wired into the Surreal runtime. Cron jobs are a separate SQLite-backed family. |
@@ -72,6 +73,23 @@ The frontend has no client for `/api/sessions/search`; it currently exposes that
 `src/lib/agent-ui.ts`. Verify that agent retrieval tools call the same owner-scoped Surreal
 session-search repository as the API route, rather than treating the existence of that route as
 proof that the agent UI can use it.
+
+### Thread route repository coverage
+
+`crates/phoenix-api/src/routes/threads.rs` now uses the injected, principal-scoped
+`ConversationRepository` for thread search/content search, detail/update/move/delete, message
+listing and pagination, thread state/history, thread goals, compaction/undo, branch creation, and
+queued-message draining. Each corresponding `state.store` occurrence in those paths is the
+existing SQLite-mode fallback. The Surreal conversation integration test exercises the routes,
+including foreign-owner denial and non-disclosure for thread and transcript search.
+
+The remaining direct Store calls in `routes/threads.rs` are a separate set of dependencies:
+run inspection/event reads use the optional `RunRepository` with a SQLite fallback;
+`insert_thread_scheduled_task`, `insert_thread_artifact`, thread feedback insert/delete,
+`insert_thread_agent_message`, and `insert_thread_upload` have no methods on
+`ConversationRepository` and remain SQLite-only until their domain repositories are added.
+This route-level coverage does not remove the CLI serve gate or the SQLite Store required by
+`AppState` and AgentRunner.
 
 ## SQLite Store usage that remains in the request/runtime path
 
@@ -119,7 +137,7 @@ Some API handlers now select an injected repository for the main operation and s
 * `crates/phoenix-cli/src/automation_runtime.rs`: concrete Store for automation thread/message persistence.
 * `crates/phoenix-cli/src/usage.rs`: Store constructor exists alongside repository constructor; the live serve path uses the Store constructor.
 * `crates/phoenix-cli/src/setup.rs` (called by serve): tooling setup is passed Store. Inspect/port its persisted tool permissions and related startup state before cutover.
-* `crates/phoenix-agent/src/lib.rs`: `AgentRunner::new` requires Store. Repository setters cover memory, conversation, context windows, runs, tasks and tool ledger, but do not remove the underlying Store dependency for the other agent state and operations.
+* `crates/phoenix-agent/src/lib.rs`: `AgentRunner::new` requires Store. Repository setters cover memory, conversation, context windows, runs, tasks and tool ledger; child-run activity now reads through `RunRepository`. Other agent state and operations still depend on Store.
 
 ## Separate persistence that a Surreal engine switch would not automatically absorb
 

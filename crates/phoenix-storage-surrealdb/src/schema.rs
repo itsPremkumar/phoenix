@@ -536,6 +536,17 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS thread_history_owner_seq ON TABLE thread_history FIELDS owner_id, thread_id, seq UNIQUE;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS thread_branch SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_branch TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_branch TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_branch TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE thread_branch TYPE string;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE thread_branch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE thread_branch TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_branch TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_branch_owner_thread ON TABLE thread_branch FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS automation SCHEMAFULL
         CHANGEFEED 30d
         PERMISSIONS NONE;
@@ -966,10 +977,71 @@ pub const CORE_SCHEMA: &[&str] = &[
         REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS heartbeat_details ON TABLE bot TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS version ON TABLE bot TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS event_seq ON TABLE bot TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS metadata ON TABLE bot TYPE option<object> FLEXIBLE;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot TYPE datetime;
     DEFINE FIELD IF NOT EXISTS archived_at ON TABLE bot TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS bot_owner_name ON TABLE bot FIELDS owner_id, name UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS bot_profile_revision SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_id ON TABLE bot_profile_revision TYPE record<bot> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS revision ON TABLE bot_profile_revision TYPE number;
+    DEFINE FIELD IF NOT EXISTS soul ON TABLE bot_profile_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS author ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE bot_profile_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot_profile_revision TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS bot_profile_revision_version ON TABLE bot_profile_revision FIELDS owner_id, bot_id, revision UNIQUE;
+    DEFINE INDEX IF NOT EXISTS bot_profile_revision_history ON TABLE bot_profile_revision FIELDS owner_id, bot_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS workforce_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_kind ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE workforce_event TYPE number;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_state ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS to_state ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS message ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE workforce_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS workforce_event_seq ON TABLE workforce_event FIELDS owner_id, entity_kind, entity_id, seq UNIQUE;
+    DEFINE INDEX IF NOT EXISTS workforce_event_history ON TABLE workforce_event FIELDS owner_id, entity_kind, entity_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS kill_switch SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE kill_switch TYPE string;
+    DEFINE FIELD IF NOT EXISTS active ON TABLE kill_switch TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE kill_switch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE kill_switch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS event_seq ON TABLE kill_switch TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS changed_at ON TABLE kill_switch TYPE datetime;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS agent_message SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS swarm_id ON TABLE agent_message TYPE option<record<swarm>> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS topic ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS from_bot ON TABLE agent_message TYPE record<bot> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS to_bot ON TABLE agent_message TYPE option<record<bot>> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE agent_message TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS correlation_id ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE agent_message TYPE string DEFAULT 'unread';
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS acked_at ON TABLE agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE agent_message TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS agent_message_inbox ON TABLE agent_message FIELDS owner_id, to_bot, status, created_at;
+    DEFINE INDEX IF NOT EXISTS agent_message_swarm ON TABLE agent_message FIELDS owner_id, swarm_id, status, created_at;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS swarm SCHEMAFULL

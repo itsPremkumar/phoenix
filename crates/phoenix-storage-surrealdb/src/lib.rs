@@ -46,6 +46,7 @@ pub mod audit_repository;
 pub mod approval_repository;
 pub mod automation;
 pub mod backup;
+pub mod bot_repository;
 pub mod config;
 pub mod context_windows;
 pub mod conversation;
@@ -71,6 +72,7 @@ pub use audit_repository::SurrealAuditRepository;
 pub use approval_repository::SurrealApprovalRepository;
 pub use automation::SurrealAutomationRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
+pub use bot_repository::SurrealBotRepository;
 pub use context_windows::SurrealContextWindowRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{

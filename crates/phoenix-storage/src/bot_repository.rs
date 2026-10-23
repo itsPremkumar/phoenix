@@ -1,27 +1,60 @@
 //! Backend-neutral persistence contract for workforce bots and swarms.
 
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result, Budget, SpecialistRole};
+use phoenix_core::{Budget, GoalId, PhoenixError, Result, SwarmState};
 use std::sync::Arc;
 
-use crate::{BotRow, BotPatch, BotProfileRevisionRow, BotProfileProposalRow, Store, SwarmRow, SwarmStrategy};
+use crate::{
+    BotPatch, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow, Store, SwarmBudget,
+    SwarmMemberRow, SwarmRow, SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
+};
 
 #[async_trait]
 pub trait BotRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotRepository>;
 
-    async fn create_bot(&self, bot: &BotRow) -> Result<()>;
+    async fn create_bot(
+        &self,
+        name: &str,
+        display_name: Option<&str>,
+        role: &str,
+        soul: Option<&str>,
+        model: Option<&str>,
+        department: Option<&str>,
+        capabilities: &[String],
+        toolsets: &[String],
+        skills: &[String],
+        budget: Option<Budget>,
+        max_concurrency: u32,
+        metadata: Option<&serde_json::Value>,
+        actor: &str,
+    ) -> Result<BotRow>;
     async fn get_bot(&self, id: &str) -> Result<Option<BotRow>>;
     async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>>;
-    async fn list_bots(&self, state: Option<&str>, limit: usize) -> Result<Vec<BotRow>>;
-    async fn patch_bot(&self, id: &str, patch: &BotPatch, actor: &str) -> Result<()>;
-    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<()>;
-    async fn resume_bot(&self, id: &str, actor: &str) -> Result<()>;
-    async fn list_bot_profile_revisions(&self, bot_id: &str, limit: usize) -> Result<Vec<BotProfileRevisionRow>>;
-    async fn bot_usage_totals(&self, bot_id: &str) -> Result<Option<crate::UsageTotals>>;
+    async fn list_bots(
+        &self,
+        state: Option<&str>,
+        department: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotRow>>;
+    async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow>;
+    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
+    async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
+    async fn list_bot_profile_revisions(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<BotProfileRevisionRow>>;
+    async fn bot_usage_totals(&self, bot_id: &str) -> Result<BotUsageTotals>;
     async fn bot_inbox_unread_count(&self, bot_id: &str) -> Result<u64>;
-    async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<crate::BotEventRow>>;
-    async fn get_kill_switch(&self) -> Result<Option<crate::KillSwitchRow>>;
+    async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>>;
+    async fn get_kill_switch(&self) -> Result<KillSwitchRow>;
+    async fn set_kill_switch(
+        &self,
+        active: bool,
+        reason: Option<&str>,
+        actor: &str,
+    ) -> Result<KillSwitchRow>;
 }
 
 #[async_trait]
@@ -33,8 +66,39 @@ impl BotRepository for Store {
         })
     }
 
-    async fn create_bot(&self, bot: &BotRow) -> Result<()> {
-        Store::create_bot(self, bot).await
+    async fn create_bot(
+        &self,
+        name: &str,
+        display_name: Option<&str>,
+        role: &str,
+        soul: Option<&str>,
+        model: Option<&str>,
+        department: Option<&str>,
+        capabilities: &[String],
+        toolsets: &[String],
+        skills: &[String],
+        budget: Option<Budget>,
+        max_concurrency: u32,
+        metadata: Option<&serde_json::Value>,
+        actor: &str,
+    ) -> Result<BotRow> {
+        Store::create_bot(
+            self,
+            name,
+            display_name,
+            role,
+            soul,
+            model,
+            department,
+            capabilities,
+            toolsets,
+            skills,
+            budget,
+            max_concurrency,
+            metadata,
+            actor,
+        )
+        .await
     }
 
     async fn get_bot(&self, id: &str) -> Result<Option<BotRow>> {
@@ -45,40 +109,60 @@ impl BotRepository for Store {
         Store::get_bot_by_name(self, name).await
     }
 
-    async fn list_bots(&self, state: Option<&str>, limit: usize) -> Result<Vec<BotRow>> {
-        Store::list_bots(self, state, limit).await
+    async fn list_bots(
+        &self,
+        state: Option<&str>,
+        department: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotRow>> {
+        Store::list_bots(self, state, department, limit).await
     }
 
-    async fn patch_bot(&self, id: &str, patch: &BotPatch, actor: &str) -> Result<()> {
+    async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow> {
         Store::patch_bot(self, id, patch, actor).await
     }
 
-    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<()> {
+    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
         Store::pause_bot(self, id, reason, actor).await
     }
 
-    async fn resume_bot(&self, id: &str, actor: &str) -> Result<()> {
+    async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
         Store::resume_bot(self, id, actor).await
     }
 
-    async fn list_bot_profile_revisions(&self, bot_id: &str, limit: usize) -> Result<Vec<BotProfileRevisionRow>> {
+    async fn list_bot_profile_revisions(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<BotProfileRevisionRow>> {
         Store::list_bot_profile_revisions(self, bot_id, limit).await
     }
 
-    async fn bot_usage_totals(&self, bot_id: &str) -> Result<Option<crate::UsageTotals>> {
+    async fn bot_usage_totals(&self, bot_id: &str) -> Result<BotUsageTotals> {
         Store::bot_usage_totals(self, bot_id).await
     }
 
     async fn bot_inbox_unread_count(&self, bot_id: &str) -> Result<u64> {
-        Store::bot_inbox_unread_count(self, bot_id).await
+        let count = Store::bot_inbox_unread_count(self, bot_id).await?;
+        u64::try_from(count)
+            .map_err(|_| PhoenixError::Storage(format!("negative unread count for bot `{bot_id}`")))
     }
 
-    async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<crate::BotEventRow>> {
+    async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>> {
         Store::bot_events(self, bot_id, limit).await
     }
 
-    async fn get_kill_switch(&self) -> Result<Option<crate::KillSwitchRow>> {
+    async fn get_kill_switch(&self) -> Result<KillSwitchRow> {
         Store::get_kill_switch(self).await
+    }
+
+    async fn set_kill_switch(
+        &self,
+        active: bool,
+        reason: Option<&str>,
+        actor: &str,
+    ) -> Result<KillSwitchRow> {
+        Store::set_kill_switch(self, active, reason, actor).await
     }
 }
 
@@ -89,7 +173,11 @@ struct ScopedSqliteBotRepository {
 
 impl ScopedSqliteBotRepository {
     async fn ensure_owned(&self, id: &str) -> Result<()> {
-        match self.store.resource_owner(crate::OwnedResource::Bots, id).await? {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Bots, id)
+            .await?
+        {
             Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => Ok(()),
             Some(_) | None => Err(PhoenixError::NotFound {
                 entity: "bot",
@@ -108,19 +196,59 @@ impl BotRepository for ScopedSqliteBotRepository {
         })
     }
 
-    async fn create_bot(&self, bot: &BotRow) -> Result<()> {
-        self.store.create_bot(bot).await?;
-        if !self.store.set_resource_owner(crate::OwnedResource::Bots, &bot.id, &self.owner_id).await? {
+    async fn create_bot(
+        &self,
+        name: &str,
+        display_name: Option<&str>,
+        role: &str,
+        soul: Option<&str>,
+        model: Option<&str>,
+        department: Option<&str>,
+        capabilities: &[String],
+        toolsets: &[String],
+        skills: &[String],
+        budget: Option<Budget>,
+        max_concurrency: u32,
+        metadata: Option<&serde_json::Value>,
+        actor: &str,
+    ) -> Result<BotRow> {
+        let row = self
+            .store
+            .create_bot(
+                name,
+                display_name,
+                role,
+                soul,
+                model,
+                department,
+                capabilities,
+                toolsets,
+                skills,
+                budget,
+                max_concurrency,
+                metadata,
+                actor,
+            )
+            .await?;
+        if !self
+            .store
+            .set_resource_owner(crate::OwnedResource::Bots, &row.id, &self.owner_id)
+            .await?
+        {
             return Err(PhoenixError::NotFound {
                 entity: "bot",
-                id: bot.id.clone(),
+                id: row.id,
             });
         }
-        Ok(())
+        Ok(row)
     }
 
     async fn get_bot(&self, id: &str) -> Result<Option<BotRow>> {
-        match self.store.resource_owner(crate::OwnedResource::Bots, id).await? {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Bots, id)
+            .await?
+        {
             Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => {
                 self.store.get_bot(id).await
             }
@@ -131,8 +259,14 @@ impl BotRepository for ScopedSqliteBotRepository {
     async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>> {
         let bot = self.store.get_bot_by_name(name).await?;
         if let Some(ref bot) = bot {
-            match self.store.resource_owner(crate::OwnedResource::Bots, &bot.id).await? {
-                Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => Ok(bot.clone()),
+            match self
+                .store
+                .resource_owner(crate::OwnedResource::Bots, &bot.id)
+                .await?
+            {
+                Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => {
+                    Ok(Some(bot.clone()))
+                }
                 _ => Ok(None),
             }
         } else {
@@ -140,52 +274,78 @@ impl BotRepository for ScopedSqliteBotRepository {
         }
     }
 
-    async fn list_bots(&self, state: Option<&str>, limit: usize) -> Result<Vec<BotRow>> {
-        let ids = self.store.list_owned_ids(crate::OwnedResource::Bots, &self.owner_id, limit).await?;
+    async fn list_bots(
+        &self,
+        state: Option<&str>,
+        department: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotRow>> {
+        let ids = self
+            .store
+            .list_owned_ids(crate::OwnedResource::Bots, &self.owner_id, limit)
+            .await?;
         let allowed = ids.into_iter().collect::<std::collections::HashSet<_>>();
-        Ok(self.store.list_bots(state, limit).await?
+        Ok(self
+            .store
+            .list_bots(state, department, limit)
+            .await?
             .into_iter()
             .filter(|row| allowed.contains(&row.id))
             .collect())
     }
 
-    async fn patch_bot(&self, id: &str, patch: &BotPatch, actor: &str) -> Result<()> {
+    async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow> {
         self.ensure_owned(id).await?;
         self.store.patch_bot(id, patch, actor).await
     }
 
-    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<()> {
+    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
         self.ensure_owned(id).await?;
         self.store.pause_bot(id, reason, actor).await
     }
 
-    async fn resume_bot(&self, id: &str, actor: &str) -> Result<()> {
+    async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
         self.ensure_owned(id).await?;
         self.store.resume_bot(id, actor).await
     }
 
-    async fn list_bot_profile_revisions(&self, bot_id: &str, limit: usize) -> Result<Vec<BotProfileRevisionRow>> {
+    async fn list_bot_profile_revisions(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<BotProfileRevisionRow>> {
         self.ensure_owned(bot_id).await?;
         self.store.list_bot_profile_revisions(bot_id, limit).await
     }
 
-    async fn bot_usage_totals(&self, bot_id: &str) -> Result<Option<crate::UsageTotals>> {
+    async fn bot_usage_totals(&self, bot_id: &str) -> Result<BotUsageTotals> {
         self.ensure_owned(bot_id).await?;
         self.store.bot_usage_totals(bot_id).await
     }
 
     async fn bot_inbox_unread_count(&self, bot_id: &str) -> Result<u64> {
         self.ensure_owned(bot_id).await?;
-        self.store.bot_inbox_unread_count(bot_id).await
+        let count = self.store.bot_inbox_unread_count(bot_id).await?;
+        u64::try_from(count)
+            .map_err(|_| PhoenixError::Storage(format!("negative unread count for bot `{bot_id}`")))
     }
 
-    async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<crate::BotEventRow>> {
+    async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>> {
         self.ensure_owned(bot_id).await?;
         self.store.bot_events(bot_id, limit).await
     }
 
-    async fn get_kill_switch(&self) -> Result<Option<crate::KillSwitchRow>> {
+    async fn get_kill_switch(&self) -> Result<KillSwitchRow> {
         self.store.get_kill_switch().await
+    }
+
+    async fn set_kill_switch(
+        &self,
+        active: bool,
+        reason: Option<&str>,
+        actor: &str,
+    ) -> Result<KillSwitchRow> {
+        self.store.set_kill_switch(active, reason, actor).await
     }
 }
 
@@ -193,14 +353,29 @@ impl BotRepository for ScopedSqliteBotRepository {
 pub trait SwarmRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn SwarmRepository>;
 
-    async fn create_swarm(&self, swarm: &SwarmRow) -> Result<()>;
+    async fn create_swarm(
+        &self,
+        goal_id: GoalId,
+        strategy: SwarmStrategy,
+        name: Option<&str>,
+        max_concurrency: u32,
+        budget: Option<SwarmBudget>,
+        plan_summary: Option<&str>,
+        members: &[(String, Option<String>)],
+        actor: &str,
+    ) -> Result<SwarmRow>;
     async fn get_swarm(&self, id: &str) -> Result<Option<SwarmRow>>;
-    async fn list_swarms(&self, limit: usize) -> Result<Vec<SwarmRow>>;
-    async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<crate::SwarmMemberRow>>;
-    async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<crate::TaskRow>>;
-    async fn start_swarm(&self, id: &str, actor: &str) -> Result<()>;
+    async fn list_swarms(
+        &self,
+        goal_id: Option<GoalId>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SwarmRow>>;
+    async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<SwarmMemberRow>>;
+    async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>>;
+    async fn start_swarm(&self, id: &str, actor: &str) -> Result<(SwarmRow, usize)>;
     async fn remove_swarm_member(&self, swarm_id: &str, bot_id: &str) -> Result<()>;
-    async fn settle_swarms_for_goal(&self, goal_id: &str) -> Result<()>;
+    async fn settle_swarms_for_goal(&self, goal_id: GoalId) -> Result<Vec<(String, SwarmState)>>;
 }
 
 #[async_trait]
@@ -212,27 +387,53 @@ impl SwarmRepository for Store {
         })
     }
 
-    async fn create_swarm(&self, swarm: &SwarmRow) -> Result<()> {
-        Store::create_swarm(self, swarm).await
+    async fn create_swarm(
+        &self,
+        goal_id: GoalId,
+        strategy: SwarmStrategy,
+        name: Option<&str>,
+        max_concurrency: u32,
+        budget: Option<SwarmBudget>,
+        plan_summary: Option<&str>,
+        members: &[(String, Option<String>)],
+        actor: &str,
+    ) -> Result<SwarmRow> {
+        Store::create_swarm_with_strategy(
+            self,
+            goal_id,
+            strategy,
+            name,
+            max_concurrency,
+            budget,
+            plan_summary,
+            members,
+            actor,
+        )
+        .await
     }
 
     async fn get_swarm(&self, id: &str) -> Result<Option<SwarmRow>> {
         Store::get_swarm(self, id).await
     }
 
-    async fn list_swarms(&self, limit: usize) -> Result<Vec<SwarmRow>> {
-        Store::list_swarms(self, limit).await
+    async fn list_swarms(
+        &self,
+        goal_id: Option<GoalId>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SwarmRow>> {
+        Store::list_swarms(self, goal_id, state, limit).await
     }
 
     async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<crate::SwarmMemberRow>> {
         Store::list_swarm_members(self, swarm_id).await
     }
 
-    async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<crate::TaskRow>> {
+    async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>> {
         Store::list_swarm_tasks(self, swarm_id).await
     }
 
-    async fn start_swarm(&self, id: &str, actor: &str) -> Result<()> {
+    async fn start_swarm(&self, id: &str, actor: &str) -> Result<(SwarmRow, usize)> {
         Store::start_swarm(self, id, actor).await
     }
 
@@ -240,7 +441,7 @@ impl SwarmRepository for Store {
         Store::remove_swarm_member(self, swarm_id, bot_id).await
     }
 
-    async fn settle_swarms_for_goal(&self, goal_id: &str) -> Result<()> {
+    async fn settle_swarms_for_goal(&self, goal_id: GoalId) -> Result<Vec<(String, SwarmState)>> {
         Store::settle_swarms_for_goal(self, goal_id).await
     }
 }
@@ -252,10 +453,28 @@ struct ScopedSqliteSwarmRepository {
 
 impl ScopedSqliteSwarmRepository {
     async fn ensure_swarm_owned(&self, id: &str) -> Result<()> {
-        match self.store.resource_owner(crate::OwnedResource::Swarms, id).await? {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Swarms, id)
+            .await?
+        {
             Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => Ok(()),
             Some(_) | None => Err(PhoenixError::NotFound {
                 entity: "swarm",
+                id: id.to_string(),
+            }),
+        }
+    }
+
+    async fn ensure_bot_owned(&self, id: &str) -> Result<()> {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Bots, id)
+            .await?
+        {
+            Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => Ok(()),
+            Some(_) | None => Err(PhoenixError::NotFound {
+                entity: "bot",
                 id: id.to_string(),
             }),
         }
@@ -271,19 +490,65 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
         })
     }
 
-    async fn create_swarm(&self, swarm: &SwarmRow) -> Result<()> {
-        self.store.create_swarm(swarm).await?;
-        if !self.store.set_resource_owner(crate::OwnedResource::Swarms, &swarm.id, &self.owner_id).await? {
+    async fn create_swarm(
+        &self,
+        goal_id: GoalId,
+        strategy: SwarmStrategy,
+        name: Option<&str>,
+        max_concurrency: u32,
+        budget: Option<SwarmBudget>,
+        plan_summary: Option<&str>,
+        members: &[(String, Option<String>)],
+        actor: &str,
+    ) -> Result<SwarmRow> {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Goals, &goal_id.to_string())
+            .await?
+        {
+            Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => (),
+            _ => {
+                return Err(PhoenixError::NotFound {
+                    entity: "goal",
+                    id: goal_id.to_string(),
+                })
+            }
+        }
+        for (bot_id, _) in members {
+            self.ensure_bot_owned(bot_id).await?;
+        }
+        let row = self
+            .store
+            .create_swarm_with_strategy(
+                goal_id,
+                strategy,
+                name,
+                max_concurrency,
+                budget,
+                plan_summary,
+                members,
+                actor,
+            )
+            .await?;
+        if !self
+            .store
+            .set_resource_owner(crate::OwnedResource::Swarms, &row.id, &self.owner_id)
+            .await?
+        {
             return Err(PhoenixError::NotFound {
                 entity: "swarm",
-                id: swarm.id.clone(),
+                id: row.id,
             });
         }
-        Ok(())
+        Ok(row)
     }
 
     async fn get_swarm(&self, id: &str) -> Result<Option<SwarmRow>> {
-        match self.store.resource_owner(crate::OwnedResource::Swarms, id).await? {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Swarms, id)
+            .await?
+        {
             Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => {
                 self.store.get_swarm(id).await
             }
@@ -291,10 +556,21 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
         }
     }
 
-    async fn list_swarms(&self, limit: usize) -> Result<Vec<SwarmRow>> {
-        let ids = self.store.list_owned_ids(crate::OwnedResource::Swarms, &self.owner_id, limit).await?;
+    async fn list_swarms(
+        &self,
+        goal_id: Option<GoalId>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SwarmRow>> {
+        let ids = self
+            .store
+            .list_owned_ids(crate::OwnedResource::Swarms, &self.owner_id, limit)
+            .await?;
         let allowed = ids.into_iter().collect::<std::collections::HashSet<_>>();
-        Ok(self.store.list_swarms(limit).await?
+        Ok(self
+            .store
+            .list_swarms(goal_id, state, limit)
+            .await?
             .into_iter()
             .filter(|row| allowed.contains(&row.id))
             .collect())
@@ -305,22 +581,36 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
         self.store.list_swarm_members(swarm_id).await
     }
 
-    async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<crate::TaskRow>> {
+    async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>> {
         self.ensure_swarm_owned(swarm_id).await?;
         self.store.list_swarm_tasks(swarm_id).await
     }
 
-    async fn start_swarm(&self, id: &str, actor: &str) -> Result<()> {
+    async fn start_swarm(&self, id: &str, actor: &str) -> Result<(SwarmRow, usize)> {
         self.ensure_swarm_owned(id).await?;
         self.store.start_swarm(id, actor).await
     }
 
     async fn remove_swarm_member(&self, swarm_id: &str, bot_id: &str) -> Result<()> {
         self.ensure_swarm_owned(swarm_id).await?;
+        self.ensure_bot_owned(bot_id).await?;
         self.store.remove_swarm_member(swarm_id, bot_id).await
     }
 
-    async fn settle_swarms_for_goal(&self, goal_id: &str) -> Result<()> {
+    async fn settle_swarms_for_goal(&self, goal_id: GoalId) -> Result<Vec<(String, SwarmState)>> {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Goals, &goal_id.to_string())
+            .await?
+        {
+            Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => (),
+            _ => {
+                return Err(PhoenixError::NotFound {
+                    entity: "goal",
+                    id: goal_id.to_string(),
+                })
+            }
+        }
         self.store.settle_swarms_for_goal(goal_id).await
     }
 }

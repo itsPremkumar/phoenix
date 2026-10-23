@@ -947,7 +947,7 @@ impl SurrealCoreStore {
         &self.engine
     }
 
-    fn id(table: &str, identifier: &str) -> RecordId {
+    pub(crate) fn id(table: &str, identifier: &str) -> RecordId {
         RecordId::new(table, identifier)
     }
 
@@ -4084,7 +4084,7 @@ impl SurrealCoreStore {
             .engine
             .query_with(
                 "UPDATE approval SET state = 'consumed', consumed_at = time::now(), arguments = NONE \
-                 WHERE owner_id = $owner AND record_id = $id AND state IN ('approved', 'denied') \
+                 WHERE owner_id = $owner AND record_id = $id AND state IN ['approved', 'denied'] \
                  AND consumed_at IS NONE RETURN record_id;",
                 vec![
                     ("owner", value(owner_id)),

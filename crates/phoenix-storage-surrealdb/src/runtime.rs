@@ -13,18 +13,20 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    ApprovalRepository, AuditReadRepository, AutomationRepository, ContextWindowRepository,
-    ConversationRepository, GoalContractRepository, GoalRepository, IdentityRepository,
-    MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
-    ScheduledJobRepository, SessionSearchRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
+    ApprovalRepository, AuditReadRepository, AutomationRepository, BotRepository,
+    ContextWindowRepository, ConversationRepository, GoalContractRepository, GoalRepository,
+    IdentityRepository, MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
+    ScheduledJobRepository, SessionSearchRepository, TaskRepository, ToolLedgerRepository,
+    UsageRepository,
 };
 
 use crate::{
-    SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository, SurrealConfig,
-    SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
-    SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
-    SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository,
+    SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository,
+    SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealGoalContractRepository,
+    SurrealGoalRepository, SurrealIdentityRepository, SurrealMemoryStore, SurrealResult,
+    SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
+    SurrealSessionSearchRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository,
 };
 
@@ -47,6 +49,8 @@ pub struct SurrealRepositories {
     pub context_windows: Arc<dyn ContextWindowRepository>,
     /// Owner-bound run persistence.
     pub runs: Arc<dyn RunRepository>,
+    /// Owner-bound workforce bot profiles, revisions, events, and usage views.
+    pub bots: Arc<dyn BotRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
     /// Owner-bound routing decision persistence.
@@ -103,9 +107,13 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
-            session_search: Arc::new(SurrealSessionSearchRepository::new(engine.clone(), owner_id.clone())),
+            session_search: Arc::new(SurrealSessionSearchRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             context_windows: Arc::new(SurrealContextWindowRepository::new(engine.clone())),
             runs: Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
+            bots: Arc::new(SurrealBotRepository::new(core.clone(), owner_id.clone())),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
@@ -120,7 +128,10 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
-            approvals: Arc::new(SurrealApprovalRepository::new(core.clone(), owner_id.clone())),
+            approvals: Arc::new(SurrealApprovalRepository::new(
+                core.clone(),
+                owner_id.clone(),
+            )),
             audit: Arc::new(SurrealAuditRepository::new(core.clone())),
             scheduled_jobs: Arc::new(SurrealScheduledJobRepository::new(engine.clone())),
             usage: Arc::new(SurrealUsageRepository::new(core, owner_id)),
@@ -159,6 +170,7 @@ mod tests {
 
         // Assert the adapters remain usable through their backend-neutral contracts.
         let _runs: Arc<dyn RunRepository> = repositories.runs.clone();
+        let _bots: Arc<dyn BotRepository> = repositories.bots.clone();
         let _tasks: Arc<dyn TaskRepository> = repositories.tasks.clone();
         let _usage: Arc<dyn UsageRepository> = repositories.usage.clone();
         let _identity: Arc<dyn IdentityRepository> = repositories.identity.clone();

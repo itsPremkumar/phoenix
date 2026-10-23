@@ -260,13 +260,31 @@ fn render_cost(micros: i64) -> String {
 /// Run `phoenix insights`.
 pub async fn run(args: InsightsArgs) -> Result<()> {
     let config = phoenix_config::Config::load().unwrap_or_default();
-    crate::exec::ensure_sqlite_engine(&config)?;
-    let store = phoenix_storage::Store::new(std::path::Path::new(&config.database.url))
-        .map_err(|error| anyhow::anyhow!(error.public_message()))?;
-    let records = store
-        .list_usage_records(args.run.clone(), args.limit.clamp(1, 500))
-        .await
-        .map_err(|error| anyhow::anyhow!(error.public_message()))?;
+    let records = match config.database.engine {
+        phoenix_config::DatabaseEngine::Sqlite => {
+            let store = phoenix_storage::Store::new(std::path::Path::new(&config.database.url))
+                .map_err(|error| anyhow::anyhow!(error.public_message()))?;
+            phoenix_storage::UsageRepository::list_usage_records(
+                &store,
+                args.run.clone(),
+                args.limit.clamp(1, 500),
+            )
+            .await
+            .map_err(|error| anyhow::anyhow!(error.public_message()))?
+        }
+        phoenix_config::DatabaseEngine::Surreal => {
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                    .map_err(anyhow::Error::msg)?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            repositories
+                .usage
+                .list_usage_records(args.run.clone(), args.limit.clamp(1, 500))
+                .await
+                .map_err(|error| anyhow::anyhow!(error.public_message()))?
+        }
+    };
     let report = build(&records);
     if args.json {
         let payload = serde_json::json!({
@@ -414,9 +432,11 @@ mod tests {
         );
         assert_eq!(report.slowest.len(), 5);
         assert_eq!(report.slowest[0].latency_ms, 100);
-        assert!(report
-            .slowest
-            .windows(2)
-            .all(|pair| pair[0].latency_ms >= pair[1].latency_ms));
+        assert!(
+            report
+                .slowest
+                .windows(2)
+                .all(|pair| pair[0].latency_ms >= pair[1].latency_ms)
+        );
     }
 }

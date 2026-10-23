@@ -280,6 +280,34 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0017_routing_decisions",
         include_str!("../../../migrations/0017_routing_decisions.sql"),
     ),
+    // These feature migrations were present in the repository but not registered
+    // with the runner. Give them stable append-only identities so fresh databases
+    // and existing installations both receive the missing tables without changing
+    // the identities or order of migrations already recorded in the wild.
+    (
+        "0061_cron_jobs",
+        include_str!("../../../migrations/0028_cron_jobs.sql"),
+    ),
+    (
+        "0062_brain",
+        include_str!("../../../migrations/0029_brain.sql"),
+    ),
+    (
+        "0063_feedback_decisions_beliefs",
+        include_str!("../../../migrations/0030_feedback_decisions_beliefs.sql"),
+    ),
+    (
+        "0064_channels",
+        include_str!("../../../migrations/0031_channels.sql"),
+    ),
+    (
+        "0065_memory_vectors",
+        include_str!("../../../migrations/0065_memory_vectors.sql"),
+    ),
+    (
+        "0066_memory_chunks",
+        include_str!("../../../migrations/0033_memory_chunks.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -4166,7 +4194,24 @@ impl Store {
     pub async fn insert_memory(&self, item: &MemoryRow) -> Result<()> {
         let pool = self.pool.clone();
         let item = item.clone();
-        tokio::task::spawn_blocking(move || pool.with_conn(|c| insert_memory_in_conn(c, &item)))
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                insert_memory_in_conn(&tx, &item)?;
+                tx.execute("DELETE FROM memory_fts WHERE record_id = ?1", params![item.id])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.execute(
+                    "INSERT INTO memory_fts(record_id, body) VALUES (?1, ?2)",
+                    params![item.id, item.content],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        })
             .await
             .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
