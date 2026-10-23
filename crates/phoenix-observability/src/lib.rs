@@ -2,6 +2,12 @@
 //!
 //! The event bus is the bridge between the execution engine and the UI/API: producers call
 //! [`EventSink::emit`] and never block, consumers subscribe per-run for SSE streaming.
+pub mod dashboard;
+
+pub use dashboard::{
+    cache_efficiency, classify, CategoryUsage, DailyUsage, ModelUsage, SessionCategory,
+    SessionClassification, UsageDashboard, UsagePeriod,
+};
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

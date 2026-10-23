@@ -5,7 +5,15 @@ members = [
     "crates/phoenix-arch-tests",
     "crates/phoenix-trust",
     "crates/phoenix-config",
-    
+    "crates/phoenix-cron",
+    "crates/phoenix-channels",
+    "crates/phoenix-codegraph",
+    "crates/phoenix-documents",
+    "crates/phoenix-voice",
+    "crates/phoenix-browser",
+    "crates/phoenix-decisions",
+    "crates/phoenix-epistemic",
+    "crates/phoenix-brain",
     "crates/phoenix-evolution",
     "crates/phoenix-extensions",
     "crates/phoenix-events",
@@ -70,6 +78,15 @@ phoenix-core = { path = "crates/phoenix-core" }
 phoenix-arch-tests = { path = "crates/phoenix-arch-tests" }
 phoenix-trust = { path = "crates/phoenix-trust" }
 phoenix-config = { path = "crates/phoenix-config" }
+phoenix-cron = { path = "crates/phoenix-cron" }
+phoenix-channels = { path = "crates/phoenix-channels" }
+phoenix-codegraph = { path = "crates/phoenix-codegraph" }
+phoenix-documents = { path = "crates/phoenix-documents" }
+phoenix-voice = { path = "crates/phoenix-voice" }
+phoenix-browser = { path = "crates/phoenix-browser" }
+phoenix-decisions = { path = "crates/phoenix-decisions" }
+phoenix-epistemic = { path = "crates/phoenix-epistemic" }
+phoenix-brain = { path = "crates/phoenix-brain" }
 phoenix-evolution = { path = "crates/phoenix-evolution" }
 phoenix-extensions = { path = "crates/phoenix-extensions" }
 phoenix-events = { path = "crates/phoenix-events" }

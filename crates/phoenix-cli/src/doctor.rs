@@ -98,6 +98,27 @@ pub async fn run(args: &DoctorArgs) -> anyhow::Result<i32> {
     } else {
         print!("{}", render_human(&report));
     }
+    // The repairs run after the report, so the operator sees the diagnosis before the
+    // runtime changes anything.
+    if args.fix {
+        if let Ok(config) = config_result.as_ref() {
+            let (store, _) = crate::exec::open_store(config, false)?;
+            let repairs = crate::repair::repair(&store).await;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&repairs)?);
+            } else if repairs.changed() {
+                println!("Repairs applied:");
+                for outcome in &repairs.applied {
+                    println!("  {}: {}", outcome.name, outcome.detail);
+                }
+            } else {
+                println!("\nNothing needed repairing.");
+            }
+            for (name, reason) in &repairs.skipped {
+                println!("  not repaired — {name}: {reason}");
+            }
+        }
+    }
     Ok(if report.overall_status == CheckStatus::Fail {
         1
     } else {

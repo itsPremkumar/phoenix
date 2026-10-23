@@ -271,7 +271,7 @@ pub fn adapter_configs(providers: &[phoenix_config::ProviderConfig]) -> Vec<Adap
     providers
         .iter()
         .map(|p| {
-            AdapterConfig::from_parts(
+            let mut config = AdapterConfig::from_parts(
                 p.id.clone(),
                 p.kind,
                 p.wire_api,
@@ -280,7 +280,13 @@ pub fn adapter_configs(providers: &[phoenix_config::ProviderConfig]) -> Vec<Adap
                 p.timeout_ms,
                 p.max_retries,
                 p.headers.clone(),
-            )
+            );
+            config.cache_enabled = p.cache_enabled;
+            config.cache_ttl_secs = p.cache_ttl_secs;
+            config.context_window = p.context_window;
+            config.vision_model = p.vision_model.clone();
+            config.generation_model = p.generation_model.clone();
+            config
         })
         .collect()
 }
