@@ -58,8 +58,16 @@ pub struct AppState {
     pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional owner-scoped goal contract and evidence repository.
+    pub(crate) goal_contract_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
     /// Optional owner-scoped write-ahead tool invocation ledger.
-    pub(crate) tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    pub(crate) tool_ledger_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    /// Owner-scoped access checks and resource claims, shared with route handlers.
+    pub(crate) ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository>,
+    /// Optional backend-neutral provider usage ledger.
+    pub(crate) usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -279,9 +287,11 @@ pub fn router_with_automations(
             context_window_repository: None,
             run_repository: None,
             task_repository: None,
+            goal_contract_repository: None,
             tool_ledger_repository: None,
             identity_repository: None,
             ownership_repository: None,
+            usage_repository: None,
         },
     )
 }
@@ -307,13 +317,17 @@ pub struct Extras {
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional owner-scoped goal contract and evidence repository.
+    pub goal_contract_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
     /// Optional owner-scoped write-ahead tool invocation ledger.
-    pub tool_ledger_repository:
-        Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    pub tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
     /// Optional backend for accounts, sessions and personal access tokens.
     pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage::IdentityRepository>>,
     /// Optional backend for owner checks and account resource claims.
     pub ownership_repository: Option<std::sync::Arc<dyn phoenix_storage::OwnershipRepository>>,
+    /// Optional backend for provider usage observations and aggregates.
+    pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -360,6 +374,7 @@ pub fn router_with_extras(
         .ownership_repository
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
+    let state_ownership_repository = ownership_repository.clone();
     let app = Router::new()
         .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
@@ -589,7 +604,10 @@ pub fn router_with_extras(
             context_window_repository: extras.context_window_repository,
             run_repository: extras.run_repository,
             task_repository: extras.task_repository,
+            goal_contract_repository: extras.goal_contract_repository,
             tool_ledger_repository: extras.tool_ledger_repository,
+            ownership_repository: state_ownership_repository,
+            usage_repository: extras.usage_repository,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -1330,7 +1348,7 @@ async fn create_memory(
     if !state.memory_repository_injected {
         if let Some(owner) = resolve_owner(&state, &principal).await {
             if let Err(error) = state
-                .store
+                .ownership_repository
                 .set_resource_owner(
                     phoenix_storage::OwnedResource::Memories,
                     &id.to_string(),
@@ -1406,15 +1424,31 @@ async fn list_usage(
             return api_error(StatusCode::FORBIDDEN, "the run belongs to another account");
         }
     }
-    let totals = match state.store.usage_totals(run_filter.clone()).await {
+    let usage_repository = state.usage_repository.as_ref().map(|repository| {
+        if principal.can_own_resources() {
+            repository.scoped_to(&principal.id.to_string())
+        } else {
+            repository.clone()
+        }
+    });
+    let totals_result = match usage_repository.as_ref() {
+        Some(repository) => repository.usage_totals(run_filter.clone()).await,
+        None => state.store.usage_totals(run_filter.clone()).await,
+    };
+    let totals = match totals_result {
         Ok(totals) => totals,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
-    let records = match state
-        .store
-        .list_usage_records(run_filter.clone(), limit)
-        .await
-    {
+    let records_result = match usage_repository.as_ref() {
+        Some(repository) => repository
+            .list_usage_records(run_filter.clone(), limit)
+            .await,
+        None => state
+            .store
+            .list_usage_records(run_filter.clone(), limit)
+            .await,
+    };
+    let records = match records_result {
         Ok(records) => records,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
@@ -1729,11 +1763,37 @@ async fn get_run(
     }
 }
 
-async fn list_child_runs(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn list_child_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
+    if let Some(repository) = state.run_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        return match repository.list_child_run_activity(id, 128).await {
+            Ok(children) => Json(json!({"data":children.into_iter().map(|activity| {
+                let run = activity.run;
+                let progress = activity.latest_progress_payload
+                    .as_deref()
+                    .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok())
+                    .and_then(|payload| payload.get("note").and_then(serde_json::Value::as_str).map(str::to_owned));
+                json!({
+                    "id":run.id,"parent_run_id":run.parent_run_id,"thread_id":run.thread_id,
+                    "agent_id":run.agent_id,"state":run.state,"model":run.model,
+                    "input":run.input,"output":run.output,"error":run.error,
+                    "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
+                    "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
+                    "cost_micros":run.cost_micros,
+                    "latest_progress":progress,"latest_progress_at":activity.latest_progress_at,
+                })
+            }).collect::<Vec<_>>()})).into_response(),
+            Err(error) => phoenix_error(error),
+        };
+    }
     match state.store.get_run(id).await {
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1942,7 +2002,7 @@ async fn owned_ids(
         return None;
     }
     match state
-        .store
+        .ownership_repository
         .list_owned_ids(resource, &principal.id.to_string(), 10_000)
         .await
     {
@@ -2043,7 +2103,7 @@ async fn create_goal(
             // The creator owns the goal.
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
-                    .store
+                    .ownership_repository
                     .set_resource_owner(phoenix_storage::OwnedResource::Goals, &goal.id, &owner)
                     .await
                 {
@@ -2106,6 +2166,46 @@ async fn update_goal_state(
         .task_repository
         .as_ref()
         .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    if next == phoenix_core::GoalState::Completed {
+        let integrity = if let Some(repository) = state.goal_contract_repository.as_ref() {
+            repository
+                .scoped_to(&memory_owner_for_principal(&principal))
+                .check_goal_integrity(id)
+                .await
+        } else if goal_repository.is_some() {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "goal integrity checks are unavailable for the configured storage backend",
+            );
+        } else {
+            state.store.check_goal_integrity(id).await
+        };
+        let integrity = match integrity {
+            Ok(integrity) => integrity,
+            Err(error) => return phoenix_error(error),
+        };
+        if !integrity.complete {
+            let goal = match if let Some(repository) = &goal_repository {
+                repository.get_goal(id).await
+            } else {
+                state.store.get_goal(id).await
+            } {
+                Ok(Some(goal)) => goal,
+                Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+                Err(error) => return phoenix_error(error),
+            };
+            return Json(json!({
+                "data": goal_json(goal),
+                "integrity": {
+                    "met": integrity.met,
+                    "unmet": integrity.unmet,
+                    "tasks_without_result": integrity.tasks_without_result,
+                    "complete": false,
+                },
+            }))
+            .into_response();
+        }
+    }
     let update = if let Some(repository) = &goal_repository {
         repository.update_goal_state(id, next).await
     } else {
@@ -2123,25 +2223,6 @@ async fn update_goal_state(
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
-    // The goal integrity check runs when a goal is completed: a goal whose contract is
-    // unmet, or that still has a task with no result, is reported rather than quietly
-    // closed.
-    if next == phoenix_core::GoalState::Completed {
-        if let Ok(integrity) = state.store.check_goal_integrity(id).await {
-            if !integrity.complete {
-                return Json(json!({
-                    "data": goal_json(goal),
-                    "integrity": json!({
-                        "met": integrity.met,
-                        "unmet": integrity.unmet,
-                        "tasks_without_result": integrity.tasks_without_result,
-                        "complete": false,
-                    }),
-                }))
-                .into_response();
-            }
-        }
-    }
     Json(goal_json(goal)).into_response()
 }
 
@@ -2276,10 +2357,8 @@ async fn list_tasks(
             .list_tasks_by_state(task_state, limit)
             .await
         {
-            Ok(tasks) => {
-                Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
-                    .into_response()
-            }
+            Ok(tasks) => Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
+                .into_response(),
             Err(error) => phoenix_error(error),
         };
     }
@@ -3002,6 +3081,7 @@ struct SetTaskDependencies {
 
 async fn set_goal_task_dependencies(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
     Json(input): Json<SetTaskDependencies>,
 ) -> Response {
@@ -3015,10 +3095,18 @@ async fn set_goal_task_dependencies(
             "a task may have at most 50 direct dependencies",
         );
     }
-    match state.store.get_task(task_id).await {
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    match if let Some(repository) = &repository {
+        repository.get_task(task_id).await
+    } else {
+        state.store.get_task(task_id).await
+    } {
         Ok(Some(task)) if task.goal_id == goal_id.to_string() => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "task not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     }
     let mut dependencies = Vec::with_capacity(input.depends_on.len());
     for raw_dependency in input.depends_on {
@@ -3027,16 +3115,25 @@ async fn set_goal_task_dependencies(
             Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid dependency task id"),
         }
     }
-    match state
-        .store
-        .set_task_dependencies(task_id, dependencies)
-        .await
-    {
-        Ok(()) => match state.store.list_task_dependencies(task_id).await {
+    match if let Some(repository) = &repository {
+        repository
+            .replace_task_dependencies(task_id, dependencies)
+            .await
+    } else {
+        state
+            .store
+            .set_task_dependencies(task_id, dependencies)
+            .await
+    } {
+        Ok(()) => match if let Some(repository) = &repository {
+            repository.list_task_dependencies(task_id).await
+        } else {
+            state.store.list_task_dependencies(task_id).await
+        } {
             Ok(dependencies) => {
                 Json(json!({"task_id":task_id,"depends_on":dependencies})).into_response()
             }
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => phoenix_error(error),
         },
         Err(error) => phoenix_error(error),
     }
@@ -3170,13 +3267,13 @@ async fn resolve_goal_task(
                 state.store.get_task(task_id).await
             };
             match updated_result {
-            Ok(Some(updated)) => Json(json!({
-                "task": task_json(updated),
-                "next_state": next.as_str(),
-            }))
-            .into_response(),
-            Ok(None) => api_error(StatusCode::NOT_FOUND, "task not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+                Ok(Some(updated)) => Json(json!({
+                    "task": task_json(updated),
+                    "next_state": next.as_str(),
+                }))
+                .into_response(),
+                Ok(None) => api_error(StatusCode::NOT_FOUND, "task not found"),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
             }
         }
         Err(error) => phoenix_error(error),
@@ -3237,7 +3334,7 @@ async fn create_thread(
             // The creator owns the thread.
             if let Some(owner) = resolve_owner(&state, &principal).await {
                 if let Err(error) = state
-                    .store
+                    .ownership_repository
                     .set_resource_owner(
                         phoenix_storage::OwnedResource::Threads,
                         &id.to_string(),

@@ -7,10 +7,29 @@ use phoenix_storage::{
     TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision, TaskRoute, TaskRouteCondition,
     TaskRouteRow, TaskRow,
 };
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::{SurrealCoreStore, TaskRecord};
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DependencyTaskMeta {
+    record_id: String,
+    goal_id: Option<RecordId>,
+    state: String,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DependencyEdge {
+    task: RecordId,
+    dependency: RecordId,
+}
+
+#[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+struct RouteCount {
+    total: u64,
+}
 
 #[derive(Clone)]
 pub struct SurrealTaskRepository {
@@ -473,6 +492,161 @@ impl TaskRepository for SurrealTaskRepository {
                 .unwrap_or_else(Datetime::now),
         };
         self.core.create_task(&record).await.map_err(Self::error)
+    }
+
+    async fn replace_task_dependencies(
+        &self,
+        task_id: TaskId,
+        dependencies: Vec<TaskId>,
+    ) -> Result<()> {
+        if dependencies.len() > 50 {
+            return Err(PhoenixError::Invalid(
+                "a task may have at most 50 direct dependencies".into(),
+            ));
+        }
+        let mut unique = HashSet::with_capacity(dependencies.len());
+        if dependencies
+            .iter()
+            .any(|dependency| !unique.insert(*dependency))
+        {
+            return Err(PhoenixError::Invalid(
+                "duplicate task dependencies are not allowed".into(),
+            ));
+        }
+        if unique.contains(&task_id) {
+            return Err(PhoenixError::Invalid(
+                "a task cannot depend on itself".into(),
+            ));
+        }
+
+        let owner = self.owner_id.clone();
+        let task_key = task_id.to_string();
+        let task_key_for_error = task_key.clone();
+        let dependency_keys = dependencies
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        let result = self.core.engine().transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query(
+                    "SELECT record_id, goal_id, state FROM task WHERE record_id = $task AND owner_id = $owner LIMIT 1;"
+                ).bind(("task", task_key.clone())).bind(("owner", owner.clone())).await
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                    .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                let rows: Vec<DependencyTaskMeta> = response.take(0)
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                let task = rows.into_iter().next().ok_or_else(|| crate::SurrealError::Record(
+                    format!("task {task_key} was not found for owner {owner}")))?;
+                let goal_id = task.goal_id.ok_or_else(|| crate::SurrealError::Record(
+                    "task dependencies require a task attached to a goal".into()))?;
+                if !matches!(task.state.as_str(), "pending" | "waiting_dependency") {
+                    return Err(crate::SurrealError::Record(
+                        "dependencies can only change while a task is pending or waiting on dependencies".into()));
+                }
+
+                let mut response = transaction.query(
+                    "SELECT count() AS total FROM task_route WHERE owner_id = $owner AND target_task_id = $task GROUP ALL;"
+                ).bind(("owner", owner.clone())).bind(("task", crate::engine::value(RecordId::new("task", task_key.clone())))).await
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                    .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                let route_counts: Vec<RouteCount> = response.take(0)
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                if route_counts.first().is_some_and(|count| count.total > 0) {
+                    return Err(crate::SurrealError::Record(
+                        "dependencies for a conditional workflow task can only change by replacing its unstarted goal plan".into()));
+                }
+
+                let mut dependency_tasks = Vec::new();
+                if !dependency_keys.is_empty() {
+                    let mut response = transaction.query(
+                        "SELECT record_id, goal_id, state FROM task WHERE record_id IN $ids AND owner_id = $owner AND goal_id = $goal;"
+                    ).bind(("ids", crate::engine::value(dependency_keys.clone())))
+                     .bind(("owner", owner.clone())).bind(("goal", crate::engine::value(goal_id.clone()))).await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    dependency_tasks = response.take::<Vec<DependencyTaskMeta>>(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let found = dependency_tasks.iter().map(|row| row.record_id.as_str()).collect::<HashSet<_>>();
+                    if let Some(missing) = dependency_keys.iter().find(|id| !found.contains(id.as_str())) {
+                        return Err(crate::SurrealError::Record(format!(
+                            "dependency task {missing} was not found for this owner and goal")));
+                    }
+                }
+
+                let mut response = transaction.query(
+                    "SELECT in AS task, out AS dependency FROM task_dep WHERE in.goal_id = $goal AND in.owner_id = $owner;"
+                ).bind(("goal", crate::engine::value(goal_id.clone()))).bind(("owner", owner.clone())).await
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                    .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                let existing_edges: Vec<DependencyEdge> = response.take(0)
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                let mut adjacency: HashMap<String, HashSet<String>> = HashMap::new();
+                for edge in existing_edges {
+                    let from = Self::key(&edge.task);
+                    if from != task_key {
+                        adjacency.entry(from).or_default().insert(Self::key(&edge.dependency));
+                    }
+                }
+                for dependency in &dependency_keys {
+                    let mut pending = vec![dependency.clone()];
+                    let mut visited = HashSet::new();
+                    while let Some(current) = pending.pop() {
+                        if current == task_key {
+                            return Err(crate::SurrealError::Record("task dependencies would create a cycle".into()));
+                        }
+                        if visited.insert(current.clone()) {
+                            if let Some(next) = adjacency.get(&current) { pending.extend(next.iter().cloned()); }
+                        }
+                    }
+                }
+
+                transaction.query("DELETE task_dep WHERE in = $task;")
+                    .bind(("task", crate::engine::value(RecordId::new("task", task_key.clone())))).await
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                    .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                for dependency in &dependency_keys {
+                    transaction.query("RELATE $task->task_dep->$dependency SET kind = 'depends_on', weight = 1, created_at = time::now();")
+                        .bind(("task", crate::engine::value(RecordId::new("task", task_key.clone()))))
+                        .bind(("dependency", crate::engine::value(RecordId::new("task", dependency.as_str())))).await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                }
+                let waiting = dependency_tasks.iter().any(|dependency| !matches!(dependency.state.as_str(), "completed" | "skipped"));
+                transaction.query("UPDATE $task SET state = $state, updated_at = time::now() WHERE owner_id = $owner;")
+                    .bind(("task", crate::engine::value(RecordId::new("task", task_key))))
+                    .bind(("state", crate::engine::value(if waiting { "waiting_dependency" } else { "pending" })))
+                    .bind(("owner", crate::engine::value(owner))).await
+                    .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                    .check().map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                Ok(())
+            })
+        }).await;
+        match result {
+            Ok(()) => Ok(()),
+            Err(crate::SurrealError::Record(message))
+                if message.contains("was not found for owner") =>
+            {
+                Err(PhoenixError::NotFound {
+                    entity: "task",
+                    id: task_key_for_error,
+                })
+            }
+            Err(crate::SurrealError::Record(message))
+                if message.starts_with("dependency task ") =>
+            {
+                let id = message
+                    .strip_prefix("dependency task ")
+                    .and_then(|message| message.split_whitespace().next())
+                    .unwrap_or_default()
+                    .to_string();
+                Err(PhoenixError::NotFound {
+                    entity: "dependency task",
+                    id,
+                })
+            }
+            Err(crate::SurrealError::Record(message)) => Err(PhoenixError::Invalid(message)),
+            Err(error) => Err(Self::error(error)),
+        }
     }
 
     async fn update_task_state(&self, id: TaskId, state: phoenix_core::TaskState) -> Result<()> {

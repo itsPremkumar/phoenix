@@ -50,6 +50,7 @@ pub mod conversation;
 pub mod core;
 pub mod engine;
 pub mod error;
+pub mod goal_contract_repository;
 pub mod identity;
 pub mod memory;
 pub mod migrate;
@@ -70,6 +71,7 @@ pub use core::{
 };
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
+pub use goal_contract_repository::SurrealGoalContractRepository;
 pub use identity::SurrealIdentityRepository;
 pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,

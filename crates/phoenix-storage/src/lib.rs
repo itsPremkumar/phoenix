@@ -28,6 +28,7 @@ pub mod evolution;
 pub mod export;
 pub mod feedback;
 pub mod goals;
+pub mod goal_contract_repository;
 pub mod groups;
 pub mod harness;
 pub mod identity;
@@ -77,6 +78,7 @@ pub use context_windows::{
     WindowReason,
 };
 pub use conversation_repository::ConversationRepository;
+pub use contracts::{GoalContract, GoalIntegrity};
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
@@ -84,6 +86,7 @@ pub use export::{
     ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
 };
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
+pub use goal_contract_repository::GoalContractRepository;
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,

@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use phoenix_core::{GoalId, RunId};
+use phoenix_identity::Principal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -98,18 +99,34 @@ pub struct JobQuery {
 }
 
 /// The contract of a goal, with its integrity check.
-async fn goal_contract(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn goal_contract(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    let contracts = match state.store.list_goal_contracts(goal_id).await {
+    let repository = state
+        .goal_contract_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&crate::memory_owner_for_principal(&principal)));
+    let contracts = match if let Some(repository) = &repository {
+        repository.list_goal_contracts(goal_id).await
+    } else {
+        state.store.list_goal_contracts(goal_id).await
+    } {
         Ok(contracts) => contracts,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
-    let integrity = match state.store.check_goal_integrity(goal_id).await {
+    let integrity = match if let Some(repository) = &repository {
+        repository.check_goal_integrity(goal_id).await
+    } else {
+        state.store.check_goal_integrity(goal_id).await
+    } {
         Ok(integrity) => integrity,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
@@ -131,6 +148,7 @@ async fn goal_contract(State(state): State<AppState>, Path(raw_id): Path<String>
 /// Write a contract for a goal.
 async fn set_goal_contract(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(body): Json<ContractRequest>,
 ) -> Response {
@@ -138,11 +156,18 @@ async fn set_goal_contract(
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    match state
-        .store
-        .set_goal_contract(goal_id, &body.criteria, body.verification.as_deref())
-        .await
-    {
+    let result = if let Some(repository) = state.goal_contract_repository.as_ref() {
+        repository
+            .scoped_to(&crate::memory_owner_for_principal(&principal))
+            .set_goal_contract(goal_id, &body.criteria, body.verification.as_deref())
+            .await
+    } else {
+        state
+            .store
+            .set_goal_contract(goal_id, &body.criteria, body.verification.as_deref())
+            .await
+    };
+    match result {
         Ok(contract) => (
             StatusCode::CREATED,
             Json(json!({"data": contract_json(&contract)})),

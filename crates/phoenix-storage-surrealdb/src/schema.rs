@@ -751,6 +751,21 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE goal TYPE datetime;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS goal_contract SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal_contract TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_contract TYPE string;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE goal_contract TYPE record<goal>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS criteria ON TABLE goal_contract TYPE string;
+    DEFINE FIELD IF NOT EXISTS verification ON TABLE goal_contract TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE goal_contract TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE goal_contract TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE goal_contract TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS goal_contract_owner_goal ON TABLE goal_contract FIELDS owner_id, goal_id, created_at;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS task SCHEMAFULL
         CHANGEFEED 30d
         PERMISSIONS NONE;

@@ -6,8 +6,6 @@ use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
 use futures_util::FutureExt;
 use phoenix_config::{Config, DatabaseEngine};
-use phoenix_storage::Store;
-
 use crate::setup;
 use crate::usage;
 
@@ -43,6 +41,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(parent)?;
     }
     let store = phoenix_storage::Store::new(&database)?;
+    let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = Arc::new(store.clone());
     // The scheduler and the task HTTP surface use the backend-neutral contract even
     // on the SQLite compatibility path. A SurrealDB runtime can inject its own
     // repository without changing the callers.
@@ -50,7 +49,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let run_repository: Arc<dyn phoenix_storage::RunRepository> = Arc::new(store.clone());
     let tool_ledger_repository: Arc<dyn phoenix_storage::ToolLedgerRepository> =
         Arc::new(store.clone());
-    let expired_memories = store.prune_expired_memories().await?;
+    let expired_memories = memory_repository.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
     }
@@ -110,12 +109,18 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
-    spawn_memory_maintenance(&config, &store, cancellation.clone());
-    spawn_memory_sentinel(&config, &store, cancellation.clone());
+    spawn_memory_maintenance(&config, &memory_repository, cancellation.clone());
+    spawn_memory_sentinel(&config, &memory_repository, cancellation.clone());
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
-    let automations =
-        build_automation_service(&config, store.clone(), models.clone(), tools.clone());
+    let automations = build_automation_service_with_repositories(
+        &config,
+        store.clone(),
+        Arc::new(store.clone()),
+        memory_repository.clone(),
+        models.clone(),
+        tools.clone(),
+    );
     let automation_worker = spawn_automation_scheduler(
         automations.clone(),
         config.automations.tick_seconds,
@@ -163,7 +168,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             config.clone(),
             models.clone(),
             tools.clone(),
-        );
+        )
+        .with_memory_repository(memory_repository.clone());
         let agent = match letta.clone() {
             Some(service) => agent.with_letta(service),
             None => agent,
@@ -211,11 +217,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 automations: Some(automations),
                 capture: capture_sink,
                 letta,
-                memory_repository: None,
+                memory_repository: Some(memory_repository.clone()),
                 conversation_repository: None,
                 context_window_repository: None,
                 run_repository: Some(run_repository),
                 task_repository: Some(task_repository),
+                goal_contract_repository: None,
                 tool_ledger_repository: Some(tool_ledger_repository),
                 identity_repository: None,
                 ownership_repository: None,
@@ -252,38 +259,21 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Build the automation service with the executor that runs the jobs.
+/// Build an automation service while injecting both durable schedules and agent memory.
 ///
-/// The executor uses the same agent runtime and the same tool registry as the chat surface,
-/// so a scheduled turn is persisted, budgeted and audited exactly like an interactive one.
-pub fn build_automation_service(
-    config: &Config,
-    store: phoenix_storage::Store,
-    models: phoenix_models::ModelRouter,
-    tools: phoenix_tools::ToolRegistry,
-) -> phoenix_automations::AutomationService {
-    build_automation_service_with_repository(
-        config,
-        store.clone(),
-        std::sync::Arc::new(store),
-        models,
-        tools,
-    )
-}
-
-/// Build the automation service with a separately injected scheduler repository.
-///
-/// This keeps agent execution dependencies on the host runtime while allowing the
-/// durable scheduler state to move to SurrealDB independently.
-pub fn build_automation_service_with_repository(
+/// The executor still receives the host runtime store for the operations whose repositories
+/// have not yet been ported; memory and scheduler writes use their explicit backends.
+pub fn build_automation_service_with_repositories(
     config: &Config,
     store: phoenix_storage::Store,
     automation_repository: std::sync::Arc<dyn phoenix_storage::AutomationRepository>,
+    memory_repository: std::sync::Arc<dyn phoenix_storage::MemoryRepository>,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
     let agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
+            .with_memory_repository(memory_repository)
             .with_run_repository(std::sync::Arc::new(store.clone()))
             .with_task_repository(std::sync::Arc::new(store.clone()))
             .with_tool_ledger_repository(std::sync::Arc::new(store.clone()));
@@ -407,7 +397,7 @@ fn spawn_automation_scheduler(
 /// for is a write the operator did not want.
 fn spawn_memory_maintenance(
     config: &Config,
-    store: &Store,
+    repository: &Arc<dyn phoenix_storage::MemoryRepository>,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     if !config.memory.consolidation_enabled {
@@ -422,9 +412,9 @@ fn spawn_memory_maintenance(
     );
     let scope = config.memory.scope_name();
     let max_items_per_type = config.memory.max_items_per_type;
-    let store = store.clone();
+    let repository = repository.clone();
     spawn_supervised("memory-maintenance", shutdown.clone(), move || {
-        let store = store.clone();
+        let repository = repository.clone();
         let scope = scope.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
@@ -434,7 +424,7 @@ fn spawn_memory_maintenance(
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
-                        let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                        let memory = phoenix_memory::MemoryService::with_repository(repository.clone())
                             .with_retention_days(0);
                         let consolidation = phoenix_memory::ConsolidationService::new(memory)
                             .with_policy(phoenix_memory::ConsolidationPolicy {
@@ -473,7 +463,7 @@ fn spawn_memory_maintenance(
 /// that has expired.
 fn spawn_memory_sentinel(
     config: &Config,
-    store: &Store,
+    repository: &Arc<dyn phoenix_storage::MemoryRepository>,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     if !config.memory.consolidation_enabled {
@@ -490,7 +480,7 @@ fn spawn_memory_sentinel(
     // The embedder is built here, before the task is spawned, because the task
     // outlives the borrow of the configuration.
     let embedder = phoenix_memory::embedder_for(config);
-    let store = store.clone();
+    let repository = repository.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.tick().await;
@@ -498,7 +488,7 @@ fn spawn_memory_sentinel(
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {
-                    let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                    let memory = phoenix_memory::MemoryService::with_repository(repository.clone())
                         .with_retention_days(0)
                         .with_embedder(embedder.clone());
                     let sentinel = phoenix_memory::Sentinel::new(memory);

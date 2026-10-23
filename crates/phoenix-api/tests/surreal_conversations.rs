@@ -2,10 +2,14 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{BeliefRow, MemoryRepository, RunRepository, Store, ToolLedgerRepository};
+use phoenix_storage::{
+    BeliefRow, MemoryRepository, RunRepository, Store, ToolLedgerRepository, UsageRecord,
+    UsageRepository,
+};
 use phoenix_storage_surrealdb::{
-    RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
-    SurrealRunRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
+    SurrealGoalContractRepository, SurrealMemoryStore, SurrealRunRepository, SurrealTaskRepository,
+    SurrealToolLedgerRepository, SurrealUsageRepository,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -37,6 +41,57 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     let memory = SurrealMemoryStore::new(engine);
     let run_id = phoenix_core::RunId::new();
     let runs = SurrealRunRepository::new(core.clone(), "local-user");
+    let usage = SurrealUsageRepository::new(core.clone(), "local-user");
+    let usage_run_id = phoenix_core::RunId::new();
+    core.start_run(&RunRecord {
+        id: surrealdb::types::RecordId::new("run", usage_run_id.to_string()),
+        record_id: usage_run_id.to_string(),
+        owner_id: "local-user".into(),
+        thread_id: None,
+        goal_id: None,
+        parent_run_id: None,
+        agent_id: None,
+        state: "completed".into(),
+        input: None,
+        output: None,
+        error: None,
+        failure_class: None,
+        model: Some("test-model".into()),
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: None,
+        started_at: surrealdb::types::Datetime::now(),
+        ended_at: None,
+        finished_at: Some(surrealdb::types::Datetime::now()),
+        steps: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        cancel_requested: false,
+        checkpoint: None,
+    })
+    .await
+    .unwrap();
+    usage
+        .apply_provider_usage(
+            &UsageRecord {
+                id: "surreal-usage-api-1".into(),
+                ts: chrono::Utc::now().to_rfc3339(),
+                provider: "local".into(),
+                model: "test-model".into(),
+                run_id: Some(usage_run_id.to_string()),
+                input_tokens: 31,
+                output_tokens: 9,
+                cached: None,
+                reasoning: None,
+                cost_micros: 0,
+                latency_ms: 2,
+                ok: true,
+                error_kind: None,
+            },
+            1,
+        )
+        .await
+        .unwrap();
     let now = surrealdb::types::Datetime::now();
     core.start_run(&RunRecord {
         id: surrealdb::types::RecordId::new("run", "failed-run"),
@@ -76,6 +131,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
             memory_repository: Some(std::sync::Arc::new(memory)),
             conversation_repository: Some(std::sync::Arc::new(conversations)),
             run_repository: Some(std::sync::Arc::new(runs.clone())),
+            usage_repository: Some(std::sync::Arc::new(usage)),
             task_repository: None,
             ..Default::default()
         },
@@ -100,6 +156,17 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert_eq!(status, StatusCode::CREATED, "{memory}");
     let memory_id = memory["data"]["id"].as_str().unwrap();
     assert!(sqlite.get_memory(memory_id).await.unwrap().is_none());
+
+    let (status, usage_response) = request(
+        app.clone(),
+        Request::get(format!("/api/usage?run_id={usage_run_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{usage_response}");
+    assert_eq!(usage_response["totals"]["input_tokens"], 31);
+    assert_eq!(usage_response["data"][0]["output_tokens"], 9);
 
     let (status, failures) = request(
         app.clone(),
@@ -346,7 +413,8 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     let tools = ToolRegistry::new(&[], true, &[]).unwrap();
     let engine = SurrealEngine::open_in_memory().await.unwrap();
     let core = SurrealCoreStore::new(engine);
-    let tasks = SurrealTaskRepository::new(core, "local-user");
+    let tasks = SurrealTaskRepository::new(core.clone(), "local-user");
+    let contracts = SurrealGoalContractRepository::new(core, "local-user");
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,
@@ -355,6 +423,7 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
         Vec::new(),
         phoenix_api::Extras {
             task_repository: Some(std::sync::Arc::new(tasks)),
+            goal_contract_repository: Some(std::sync::Arc::new(contracts)),
             ..Default::default()
         },
     );
@@ -437,11 +506,9 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     );
     let (status, first_events) = request(
         app.clone(),
-        Request::get(format!(
-            "/api/goals/{goal_id}/tasks/{first_task_id}/events"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        Request::get(format!("/api/goals/{goal_id}/tasks/{first_task_id}/events"))
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{first_events}");
@@ -492,6 +559,73 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert_eq!(listed["data"].as_array().unwrap().len(), 3);
+    let (status, dependency_task) = request(
+        app.clone(),
+        Request::post(format!("/api/goals/{goal_id}/tasks"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"title":"Add dependency"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{dependency_task}");
+    let dependency_task_id = dependency_task["id"].as_str().unwrap();
+    let (status, dependency_result) = request(
+        app.clone(),
+        Request::put(format!(
+            "/api/goals/{goal_id}/tasks/{dependency_task_id}/dependencies"
+        ))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"depends_on":[first_task_id]}).to_string(),
+        ))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dependency_result}");
+    assert_eq!(dependency_result["depends_on"][0], first_task_id);
+    let (status, rejected_cycle) = request(
+        app.clone(),
+        Request::put(format!(
+            "/api/goals/{goal_id}/tasks/{first_task_id}/dependencies"
+        ))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"depends_on":[dependency_task_id]}).to_string(),
+        ))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected_cycle}");
+    let (status, contract) = request(
+        app.clone(),
+        Request::post(format!("/api/goals/{goal_id}/contract"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"criteria":"all tasks have results"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{contract}");
+    let (status, completion) = request(
+        app.clone(),
+        Request::patch(format!("/api/goals/{goal_id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"state":"completed"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{completion}");
+    assert_eq!(completion["integrity"]["complete"], false);
+    let (status, unchanged_goal) = request(
+        app.clone(),
+        Request::get(format!("/api/goals/{goal_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unchanged_goal}");
+    assert_ne!(unchanged_goal["state"], "completed");
     let (status, cancelled) = request(
         app.clone(),
         Request::post(format!("/api/goals/{goal_id}/tasks/{task_id}/cancel"))
@@ -503,11 +637,9 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     assert_eq!(cancelled["status"], "cancelled");
     let (status, cancelled_events) = request(
         app.clone(),
-        Request::get(format!(
-            "/api/goals/{goal_id}/tasks/{task_id}/events"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        Request::get(format!("/api/goals/{goal_id}/tasks/{task_id}/events"))
+            .body(Body::empty())
+            .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{cancelled_events}");
@@ -848,5 +980,9 @@ async fn frontend_tool_ledger_route_uses_injected_surreal_repository() {
     assert_eq!(body["data"][0]["call_id"], "call-1");
     assert_eq!(body["data"][0]["tool"], "fs_write");
     assert_eq!(body["data"][0]["status"], "pending");
-    assert!(sqlite.list_tool_invocations(run_id).await.unwrap().is_empty());
+    assert!(sqlite
+        .list_tool_invocations(run_id)
+        .await
+        .unwrap()
+        .is_empty());
 }

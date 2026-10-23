@@ -67,6 +67,36 @@ async fn run_repository_persists_lifecycle_output_agent_and_cancellation() {
         events.last().unwrap().seq
     );
 
+    let child_id = RunId::new();
+    runs.create_run_with_parent(child_id, thread_id, "child work", Some(run_id))
+        .await
+        .unwrap();
+    runs.append_event(&EventRow {
+        id: "event_child_progress".into(),
+        run_id: child_id.to_string(),
+        seq: 0,
+        kind: "agent.progress".into(),
+        severity: "info".into(),
+        message: "progress".into(),
+        payload: serde_json::json!({"note":"child is working"}).to_string(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    })
+    .await
+    .unwrap();
+    let children = runs.list_child_run_activity(run_id, 128).await.unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].run.id, child_id.to_string());
+    assert!(children[0]
+        .latest_progress_payload
+        .as_deref()
+        .unwrap()
+        .contains("child is working"));
+    assert!(runs
+        .scoped_to("other-run-owner")
+        .list_child_run_activity(run_id, 128)
+        .await
+        .is_err());
+
     let parked = RunId::new();
     runs.create_run_with_parent(parked, thread_id, "parked work", None)
         .await

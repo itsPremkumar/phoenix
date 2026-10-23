@@ -62,6 +62,11 @@ pub trait TaskRepository: Send + Sync {
 
     async fn get_task(&self, id: TaskId) -> Result<Option<TaskRow>>;
     async fn insert_task(&self, task: &TaskRow) -> Result<()>;
+    async fn replace_task_dependencies(
+        &self,
+        task_id: TaskId,
+        dependencies: Vec<TaskId>,
+    ) -> Result<()>;
     /// Apply a bounded operator transition. Worker-owned states remain reachable only
     /// through the corresponding lease-fenced scheduler operation.
     async fn update_task_state(&self, id: TaskId, state: phoenix_core::TaskState) -> Result<()>;
@@ -224,6 +229,14 @@ impl TaskRepository for Store {
     }
     async fn insert_task(&self, task: &TaskRow) -> Result<()> {
         Store::insert_task(self, task).await
+    }
+
+    async fn replace_task_dependencies(
+        &self,
+        task_id: TaskId,
+        dependencies: Vec<TaskId>,
+    ) -> Result<()> {
+        Store::set_task_dependencies(self, task_id, dependencies).await
     }
 
     async fn update_task_state(&self, id: TaskId, state: phoenix_core::TaskState) -> Result<()> {
