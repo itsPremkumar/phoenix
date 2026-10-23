@@ -654,6 +654,105 @@ async fn event_loop(
                 }
             }
         }
+        // Drain the agent events.
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                phoenix_agent::AgentStreamEvent::TextDelta { text, .. } => {
+                    let entry = app.streaming.get_or_insert_with(String::new);
+                    entry.push_str(&text);
+                }
+                phoenix_agent::AgentStreamEvent::ToolCallStarted { tool, .. } => {
+                    if let Some(text) = app.streaming.take() {
+                        app.rows.push(Row::Assistant(text));
+                    }
+                    app.rows.push(Row::Tool {
+                        name: tool,
+                        detail: "running…".into(),
+                    });
+                }
+                phoenix_agent::AgentStreamEvent::ToolCallCompleted { tool, output, .. } => {
+                    let detail = output.lines().next().unwrap_or("").to_string();
+                    if let Some(row) = app
+                        .rows
+                        .iter_mut()
+                        .rev()
+                        .find(|row| matches!(row, Row::Tool { name, .. } if *name == tool))
+                    {
+                        if let Row::Tool { detail: d, .. } = row {
+                            *d = detail;
+                        }
+                    }
+                }
+                phoenix_agent::AgentStreamEvent::Error { message, .. } => {
+                    if let Some(text) = app.streaming.take() {
+                        app.rows.push(Row::Assistant(text));
+                    }
+                    app.rows.push(Row::Error(message));
+                }
+                phoenix_agent::AgentStreamEvent::TurnDiff { .. } => {
+                    app.rows.push(Row::Notice("workspace diff recorded".into()));
+                }
+                _ => {}
+            }
+        }
+        if !running {
+            if let Some(text) = app.streaming.take() {
+                if !text.is_empty() {
+                    app.rows.push(Row::Assistant(text));
+                }
+            }
+        }
+        // Detect the end of a turn by watching the persisted run state.
+        if running {
+            let runs = store
+                .list_runs_for_thread(app.thread_id, 1)
+                .await
+                .unwrap_or_default();
+            if let Some(run) = runs.first() {
+                if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") {
+                    running = false;
+                    cancel = None;
+                    app.status = if run.state == "completed" {
+                        "ready".into()
+                    } else {
+                        format!("turn {}", run.state)
+                    };
+                }
+            }
+        }
+        // A parked call keeps its approval request visible until an operator decides.
+        if app.pending_approval.is_none() {
+            if let Ok(pending) = store.list_pending_approvals(10).await {
+                if let Some(approval) = pending.iter().find(|approval| {
+                    approval.thread_id.as_deref() == Some(app.thread_id.to_string().as_str())
+                }) {
+                    let tool = approval.tool.clone();
+                    let detail = approval
+                        .args_json
+                        .as_deref()
+                        .unwrap_or("")
+                        .chars()
+                        .take(120)
+                        .collect::<String>();
+                    app.pending_approval = Some(PendingApproval {
+                        id: approval.id.clone(),
+                        tool: tool.clone(),
+                        detail,
+                    });
+                    app.status = format!("approval required: {tool} (y/n)");
+                }
+            }
+        } else if let Ok(pending) = store.list_pending_approvals(10).await {
+            if !pending.iter().any(|approval| {
+                Some(approval.id.as_str())
+                    == app
+                        .pending_approval
+                        .as_ref()
+                        .map(|pending| pending.id.as_str())
+            }) {
+                app.pending_approval = None;
+            }
+        }
         if app.should_quit {
             break;
         }

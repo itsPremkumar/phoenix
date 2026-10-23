@@ -21,6 +21,8 @@
 
 
 
+
+
 [crates.phoenix-a2a]
 depends_on = [
     "phoenix-core",
@@ -130,6 +132,7 @@ depends_on = [
     "phoenix-security",
     "phoenix-skills",
     "phoenix-storage",
+    "phoenix-storage-surrealdb",
     "phoenix-supervisor",
     "phoenix-tools",
     "phoenix-trust",
@@ -356,8 +359,10 @@ depends_on = [
 
 [crates.phoenix-storage-surrealdb]
 depends_on = [
+    "phoenix-config",
     "phoenix-core",
     "phoenix-memory",
+    "phoenix-storage",
 ]
 
 [crates.phoenix-supervisor]

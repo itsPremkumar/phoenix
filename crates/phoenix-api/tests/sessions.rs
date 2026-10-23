@@ -351,6 +351,77 @@ async fn a_fork_carries_the_conversation_and_leaves_the_original_alone() {
 }
 
 #[tokio::test]
+async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
+    let (client, store, _dir) = Client::new().await;
+    let thread = ThreadId::new();
+    store
+        .create_thread(thread, Some("owned"), None)
+        .await
+        .unwrap();
+
+    // A second account is created and signs in.
+    let stranger = client
+        .send(
+            Request::post("/api/v1/auth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "email": "stranger@example.com",
+                        "password": "correct horse battery staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(stranger.status(), StatusCode::OK);
+    let login = client
+        .send(
+            Request::post("/api/v1/auth/login/local")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "email": "stranger@example.com",
+                        "password": "correct horse battery staple"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    let stranger_cookie = login
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // The stranger may not raise somebody else's session to bypass permissions.
+    let response = client
+        .send(
+            Request::put(format!("/api/threads/{thread}/mode"))
+                .header(
+                    header::COOKIE,
+                    header::HeaderValue::from_str(&stranger_cookie).unwrap(),
+                )
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"mode": "bypassPermissions"}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    // And the session's mode is unchanged.
+    let response = client.get(&format!("/api/threads/{thread}/mode")).await;
+    let body = body_json(response).await;
+    assert_eq!(body["mode"], "default");
+}
+
+#[tokio::test]
 async fn a_thread_sub_resource_carries_the_thread_ownership() {
     // The ownership check itself lives in `phoenix_api::ownership` and is verified
     // there. This test only pins the contract at the route level: a thread's mode

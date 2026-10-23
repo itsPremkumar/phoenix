@@ -21,6 +21,7 @@ pub mod contrast;
 pub mod decisions;
 pub mod enterprise;
 pub mod flow;
+pub mod graph;
 pub mod guardian;
 pub mod mods;
 pub mod parallel;
@@ -39,6 +40,61 @@ pub use phoenix_core::SpecialistRole;
 
 const MAX_PREREQUISITE_CONTEXT_BYTES: usize = 32 * 1024 - 128;
 const MAX_PREREQUISITE_RESULT_CHARS: usize = 4096;
+
+/// Build the inspection graph of a persisted goal plan.
+///
+/// The mapping from stored rows onto the analysis model is kept next to the analysis so the API,
+/// the CLI and the tests all see the same node and edge semantics. It reads rows only; it never
+/// changes state.
+pub fn inspect_goal_plan(
+    tasks: &[phoenix_storage::TaskGraphRow],
+    dependency_edges: &[(String, String)],
+    routes: &[phoenix_storage::TaskRouteRow],
+) -> Result<graph::PlanGraph> {
+    let nodes = tasks
+        .iter()
+        .map(|task| graph::PlanNode {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            role: task.role.clone(),
+            state: task.state.clone(),
+            assigned_bot: task.assigned_bot.clone(),
+            attempts: task.attempts,
+        })
+        .collect::<Vec<_>>();
+    let mut edges = dependency_edges
+        .iter()
+        .map(|(task_id, depends_on)| graph::PlanEdge {
+            // The stored relation is `(task_id, depends_on)`; the analysis wants source -> target.
+            from: depends_on.clone(),
+            to: task_id.clone(),
+            condition: None,
+            outcome: None,
+        })
+        .collect::<Vec<_>>();
+    for route in routes {
+        let outcome = match (route.resolved, route.taken) {
+            (true, Some(true)) => Some(graph::EdgeOutcome::Taken),
+            (true, Some(false)) => Some(graph::EdgeOutcome::Rejected),
+            _ => Some(graph::EdgeOutcome::Undecided),
+        };
+        if let Some(edge) = edges
+            .iter_mut()
+            .find(|edge| edge.from == route.source && edge.to == route.target)
+        {
+            edge.condition = Some(route.condition.describe());
+            edge.outcome = outcome;
+        } else {
+            edges.push(graph::PlanEdge {
+                from: route.source.clone(),
+                to: route.target.clone(),
+                condition: Some(route.condition.describe()),
+                outcome,
+            });
+        }
+    }
+    graph::analyze_plan(&nodes, &edges)
+}
 
 /// Result accepted from a trusted executor/verifier pair. Model text alone is not evidence.
 #[derive(Debug, Clone)]
@@ -146,6 +202,8 @@ impl AgentTaskExecutor {
                 name: bot.name.clone(),
                 display_name: bot.display_name.clone(),
                 soul: bot.soul.clone(),
+                toolsets: serde_json::from_str(&bot.toolsets)
+                    .unwrap_or_else(|_| vec!["<invalid-toolsets>".into()]),
             };
             self.agent
                 .specialize(Some(identity), bot.model.clone(), budget)
@@ -838,9 +896,121 @@ mod tests {
         ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry, ModelRouter,
         UpstreamModel,
     };
-    use phoenix_storage::{GoalRow, TaskRow};
+    use phoenix_storage::{GoalRow, TaskGraphRow, TaskRow};
     use phoenix_tools::ToolRegistry;
     use std::sync::Arc;
+
+    #[test]
+    fn persisted_plan_inspection_maps_routes_onto_edges() {
+        let tasks = vec![
+            TaskGraphRow {
+                id: "root".into(),
+                title: "Classify".into(),
+                role: Some("general".into()),
+                state: "completed".into(),
+                assigned_bot: None,
+                attempts: 1,
+            },
+            TaskGraphRow {
+                id: "taken".into(),
+                title: "Continue".into(),
+                role: Some("coder".into()),
+                state: "pending".into(),
+                assigned_bot: Some("bot-1".into()),
+                attempts: 0,
+            },
+            TaskGraphRow {
+                id: "rejected".into(),
+                title: "Stop".into(),
+                role: Some("reviewer".into()),
+                state: "skipped".into(),
+                assigned_bot: None,
+                attempts: 0,
+            },
+        ];
+        let edges = vec![
+            ("taken".to_string(), "root".to_string()),
+            ("rejected".to_string(), "root".to_string()),
+        ];
+        let routes = vec![
+            phoenix_storage::TaskRouteRow {
+                source: "root".into(),
+                target: "taken".into(),
+                condition: phoenix_storage::TaskRouteCondition::Contains {
+                    value: "continue".into(),
+                },
+                resolved: true,
+                taken: Some(true),
+                evaluated_at: Some("2026-10-20T00:00:00Z".into()),
+            },
+            phoenix_storage::TaskRouteRow {
+                source: "root".into(),
+                target: "rejected".into(),
+                condition: phoenix_storage::TaskRouteCondition::NotContains {
+                    value: "continue".into(),
+                },
+                resolved: true,
+                taken: Some(false),
+                evaluated_at: Some("2026-10-20T00:00:00Z".into()),
+            },
+        ];
+        let graph = inspect_goal_plan(&tasks, &edges, &routes).unwrap();
+        assert_eq!(graph.analysis.node_count, 3);
+        assert_eq!(graph.analysis.edge_count, 2);
+        assert_eq!(graph.analysis.roots, ["root"]);
+        assert_eq!(graph.analysis.terminals.len(), 2);
+        assert_eq!(graph.analysis.progress.completed, 1);
+        assert_eq!(graph.analysis.progress.skipped, 1);
+        assert_eq!(graph.analysis.progress.pending, 1);
+        // The taken branch can run; the rejected branch was already skipped.
+        assert_eq!(graph.analysis.ready_nodes, ["taken"]);
+        assert!(graph.analysis.blocked_nodes.is_empty());
+        let edge = graph
+            .edges
+            .iter()
+            .find(|edge| edge.to == "taken")
+            .expect("the taken branch has an edge");
+        assert_eq!(edge.condition.as_deref(), Some("contains:continue"));
+        assert_eq!(edge.outcome, Some(graph::EdgeOutcome::Taken));
+        assert!(graph.analysis.dot.contains("contains:continue"));
+    }
+
+    #[test]
+    fn persisted_plan_inspection_reports_the_critical_path() {
+        let tasks = vec![
+            TaskGraphRow {
+                id: "a".into(),
+                title: "A".into(),
+                role: None,
+                state: "completed".into(),
+                assigned_bot: None,
+                attempts: 0,
+            },
+            TaskGraphRow {
+                id: "b".into(),
+                title: "B".into(),
+                role: None,
+                state: "pending".into(),
+                assigned_bot: None,
+                attempts: 0,
+            },
+            TaskGraphRow {
+                id: "c".into(),
+                title: "C".into(),
+                role: None,
+                state: "pending".into(),
+                assigned_bot: None,
+                attempts: 0,
+            },
+        ];
+        let edges = vec![
+            ("c".to_string(), "b".to_string()),
+            ("b".to_string(), "a".to_string()),
+        ];
+        let graph = inspect_goal_plan(&tasks, &edges, &[]).unwrap();
+        assert_eq!(graph.analysis.critical_path, ["a", "b", "c"]);
+        assert_eq!(graph.analysis.critical_path_length, 3);
+    }
 
     struct TestVerifiedExecutor;
 
@@ -1043,6 +1213,89 @@ mod tests {
         let store = Store::new(std::path::Path::new(":memory:")).unwrap();
         assert!(TaskScheduler::new(store.clone(), 0, Duration::from_secs(60)).is_err());
         assert!(TaskScheduler::new(store, 2, Duration::from_secs(1)).is_err());
+    }
+
+    #[tokio::test]
+    async fn expired_task_lease_is_reclaimed_after_store_and_scheduler_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("phoenix-recovery.db");
+        let store = Store::new(&database).unwrap();
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Restart recovery test".into(),
+                description: None,
+                state: GoalState::Active.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task_id = TaskId::new();
+        store
+            .insert_task(&TaskRow {
+                id: task_id.to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "Recover after the worker stops".into(),
+                description: None,
+                role: None,
+                state: TaskState::Pending.as_str().into(),
+                priority: 1,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 3,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+
+        let scheduler = TaskScheduler::new(store.clone(), 1, Duration::from_secs(5)).unwrap();
+        let first_claim = scheduler.claim("crashed-worker").await.unwrap().unwrap();
+        assert_eq!(first_claim.task.attempts, 1);
+        assert_eq!(first_claim.task.state, "running");
+        drop(scheduler);
+        drop(store);
+
+        tokio::time::sleep(Duration::from_millis(5_200)).await;
+        let restarted_store = Store::new(&database).unwrap();
+        let restarted_scheduler =
+            TaskScheduler::new(restarted_store.clone(), 1, Duration::from_secs(5)).unwrap();
+        let retry_claim = restarted_scheduler
+            .claim("restarted-worker")
+            .await
+            .unwrap()
+            .expect("expired persisted lease should be retried");
+        assert_eq!(retry_claim.task.id, task_id.to_string());
+        assert_eq!(retry_claim.task.attempts, 2);
+        assert_eq!(
+            retry_claim.task.owner_agent.as_deref(),
+            Some("restarted-worker")
+        );
+        assert_eq!(
+            restarted_store
+                .get_task(task_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            "running"
+        );
     }
 
     #[tokio::test]

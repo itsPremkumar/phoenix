@@ -47,13 +47,22 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
     }
-    // Runs only progress inside the process that created them. Any run left in flight by a
-    // previous process is finalized here so `GET /api/runs` never reports ghost work.
+    // Reconcile work owned by a previous process before accepting new requests.
+    // A tool invocation that was still pending when the process stopped may already have taken
+    // effect outside the process, so it is marked indeterminate instead of being replayed.
+    let interrupted_tools = store.mark_pending_tool_invocations_indeterminate().await?;
+    if interrupted_tools > 0 {
+        tracing::warn!(
+            count = interrupted_tools,
+            "tool invocations interrupted by an earlier process stop are indeterminate"
+        );
+    }
     let recovery = store.recover_in_flight_runs().await?;
     if recovery.total() > 0 {
         tracing::warn!(
             failed = recovery.failed,
             cancelled = recovery.cancelled,
+            resumable = recovery.resumable,
             "reconciled runs interrupted by an earlier process stop"
         );
     }

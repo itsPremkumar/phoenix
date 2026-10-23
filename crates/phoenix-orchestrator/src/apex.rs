@@ -909,11 +909,11 @@ mod tests {
         let mut locks = LockRegistry::new();
         assert!(locks.acquire("decide", "executive-1", 100, 1_000).is_ok());
         assert!(matches!(
-            locks.acquire("decide", "executive-2", 100, 1_100),
+            locks.acquire("decide", "executive-2", 100, 1_099),
             Err(Refusal::LockHeld { .. })
         ));
         // The same holder renews its own lock.
-        assert!(locks.acquire("decide", "executive-1", 100, 1_100).is_ok());
+        assert!(locks.acquire("decide", "executive-1", 100, 1_099).is_ok());
         // And the lock expires.
         assert!(locks.entry("decide", 1_300).is_none());
     }

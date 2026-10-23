@@ -341,7 +341,7 @@ async fn a_mod_is_installed_and_toggled() {
         tools: Vec::new(),
         events: Vec::new(),
     };
-    let installed = phoenix_letta::mods::install(
+    let mut installed = phoenix_letta::mods::install(
         &manifest,
         phoenix_letta::ModSource::Project,
         ".phoenix/mods/statusline.json",

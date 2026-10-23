@@ -599,10 +599,13 @@ impl McpRegistry {
 
     pub async fn list_all_tools(&self) -> HashMap<String, Vec<McpTool>> {
         let mut out = HashMap::new();
-        let configs = self.configs.lock().await;
-        for (id, config) in configs.iter() {
-            if let Ok(tools) = self.tools(id).await {
-                out.insert(id.clone(), tools);
+        // The config lock is not held while a client starts: a start may wait on the
+        // child process, and a lock held across that wait would block every other
+        // registry call.
+        let server_ids: Vec<String> = self.configs.lock().await.keys().cloned().collect();
+        for id in server_ids {
+            if let Ok(tools) = self.tools(&id).await {
+                out.insert(id, tools);
             }
         }
         out
@@ -681,5 +684,25 @@ mod tests {
         let serialized = serde_json::to_string(&request).unwrap();
         let deserialized: JsonRpcRequest = serde_json::from_str(&serialized).unwrap();
         assert_eq!(deserialized.method, "initialize");
+    }
+
+    #[tokio::test]
+    async fn list_all_tools_does_not_hold_config_lock_while_starting_clients() {
+        let registry = McpRegistry::new();
+        registry
+            .register_config(McpServerConfig {
+                id: "disabled".into(),
+                command: "unused".into(),
+                args: Vec::new(),
+                env: HashMap::new(),
+                enabled: false,
+                allowed_tools: Vec::new(),
+            })
+            .await;
+
+        let tools = tokio::time::timeout(Duration::from_secs(1), registry.list_all_tools())
+            .await
+            .expect("registry listing must not deadlock on its config lock");
+        assert!(tools.is_empty());
     }
 }

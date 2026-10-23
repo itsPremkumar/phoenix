@@ -82,6 +82,7 @@ pub(crate) fn router() -> Router<AppState> {
             get(swarm_messages).post(post_swarm_message),
         )
         .route("/api/swarms/{swarm_id}/tasks", get(swarm_tasks))
+        .route("/api/swarms/{swarm_id}/graph", get(swarm_graph))
 }
 
 // ------------------------------------------------------------------ json shapes
@@ -1180,26 +1181,15 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
             "joined_at": member.joined_at,
         }));
     }
-    let Ok(goal_id) = swarm.goal_id.parse::<GoalId>() else {
-        return phoenix_error(phoenix_core::PhoenixError::Internal(
-            "swarm has an invalid goal id".into(),
-        ));
-    };
-    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
     let mut by_state: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    for task in &tasks {
-        *by_state.entry(task.state.clone()).or_insert(0) += 1;
-    }
-    let assignments = match state.store.goal_task_assignments(goal_id).await {
-        Ok(assignments) => assignments,
-        Err(error) => return phoenix_error(error),
-    };
     let mut assigned: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    for (_, bot_id) in &assignments {
-        if let Some(bot_id) = bot_id {
+    for task in &tasks {
+        *by_state.entry(task.task.state.clone()).or_insert(0) += 1;
+        if let Some(bot_id) = &task.assigned_bot {
             *assigned.entry(bot_id.clone()).or_insert(0) += 1;
         }
     }
@@ -1418,23 +1408,14 @@ async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>
         Ok(swarm) => swarm,
         Err(response) => return response,
     };
-    let Ok(goal_id) = swarm.goal_id.parse::<GoalId>() else {
-        return phoenix_error(phoenix_core::PhoenixError::Internal(
-            "swarm has an invalid goal id".into(),
-        ));
-    };
-    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
         Ok(tasks) => tasks,
         Err(error) => return phoenix_error(error),
     };
-    let assignments: std::collections::HashMap<String, Option<String>> =
-        match state.store.goal_task_assignments(goal_id).await {
-            Ok(assignments) => assignments.into_iter().collect(),
-            Err(error) => return phoenix_error(error),
-        };
     let data = tasks
         .into_iter()
-        .map(|task| {
+        .map(|swarm_task| {
+            let task = swarm_task.task;
             json!({
                 "id": task.id,
                 "title": task.title,
@@ -1442,13 +1423,86 @@ async fn swarm_tasks(State(state): State<AppState>, Path(swarm_id): Path<String>
                 "state": task.state,
                 "attempts": task.attempts,
                 "max_attempts": task.max_attempts,
-                "assigned_bot": assignments.get(&task.id).cloned().flatten(),
+                "assigned_bot": swarm_task.assigned_bot,
                 "owner_agent": task.owner_agent,
                 "updated_at": task.updated_at,
             })
         })
         .collect::<Vec<_>>();
     Json(json!({"data": data})).into_response()
+}
+
+/// Inspect the workflow graph of the tasks this swarm owns.
+///
+/// The report is scoped to the swarm's explicit task assignments, so it shows the shape of the
+/// work this swarm is responsible for rather than the whole goal plan.
+async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>) -> Response {
+    let swarm = match swarm_or_404(&state, &swarm_id).await {
+        Ok(swarm) => swarm,
+        Err(response) => return response,
+    };
+    let tasks = match state.store.list_swarm_tasks(&swarm.id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return phoenix_error(error),
+    };
+    if tasks.is_empty() {
+        return api_error(
+            StatusCode::CONFLICT,
+            "swarm has no assigned tasks to inspect",
+        );
+    }
+    let goal_id = match swarm.goal_id.parse::<GoalId>() {
+        Ok(id) => id,
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "swarm has an invalid goal",
+            )
+        }
+    };
+    let owned = tasks
+        .iter()
+        .map(|swarm_task| swarm_task.task.id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let all_edges = match state.store.list_goal_task_dependency_edges(goal_id).await {
+        Ok(edges) => edges,
+        Err(error) => return phoenix_error(error),
+    };
+    // Only edges whose two endpoints belong to this swarm describe the swarm's own workflow.
+    let edges = all_edges
+        .into_iter()
+        .filter(|(task_id, depends_on)| owned.contains(task_id) && owned.contains(depends_on))
+        .collect::<Vec<_>>();
+    let all_routes = match state.store.list_goal_task_routes(goal_id).await {
+        Ok(routes) => routes,
+        Err(error) => return phoenix_error(error),
+    };
+    let routes = all_routes
+        .into_iter()
+        .filter(|route| owned.contains(&route.source) && owned.contains(&route.target))
+        .collect::<Vec<_>>();
+    let graph_rows = tasks
+        .iter()
+        .map(|swarm_task| phoenix_storage::TaskGraphRow {
+            id: swarm_task.task.id.clone(),
+            title: swarm_task.task.title.clone(),
+            role: swarm_task.task.role.clone(),
+            state: swarm_task.task.state.clone(),
+            assigned_bot: swarm_task.assigned_bot.clone(),
+            attempts: swarm_task.task.attempts,
+        })
+        .collect::<Vec<_>>();
+    match phoenix_orchestrator::inspect_goal_plan(&graph_rows, &edges, &routes) {
+        Ok(graph) => Json(json!({
+            "swarm_id": swarm.id,
+            "goal_id": swarm.goal_id,
+            "nodes": graph.nodes,
+            "edges": graph.edges,
+            "workflow": graph.analysis,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, error.public_message()),
+    }
 }
 
 #[cfg(test)]

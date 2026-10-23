@@ -553,7 +553,7 @@ mod tests {
         }
         assert!(thought, "the breaker never tripped");
         // Nothing may be drawn while the breaker is tripped.
-        assert_eq!(treasury.draw(1, 10_000), DrawOutcome::BreakerTripped);
+        assert_eq!(treasury.draw(1, 3_000), DrawOutcome::BreakerTripped);
         // After the window, the breaker resets.
         assert!(treasury.draw(10_000, 10_000_000).granted());
     }

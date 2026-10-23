@@ -2231,6 +2231,8 @@ mod tests {
             sandbox,
             bypass_approvals_and_sandbox: bypass,
             approve_for_me: false,
+            permission_mode: None,
+            session_name: None,
             images: Vec::new(),
             config_overrides: Vec::new(),
             worktree: None,
