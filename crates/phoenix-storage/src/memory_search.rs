@@ -66,7 +66,7 @@ impl crate::Store {
     ///
     /// The query is passed through as a phrase query, with the terms OR-ed. The `bm25`
     /// function gives a *lower* number for a better match, so the ordering is inverted.
-    pub async fn search_memory_fts(
+    pub async fn search_memory_fts_ranked(
         &self,
         query: &str,
         scope: Option<&str>,
@@ -129,6 +129,24 @@ impl crate::Store {
                                 content_hash: row.get(15)?,
                                 superseded_by: row.get(16)?,
                                 metadata: row.get(17)?,
+                                memory_key: None,
+                                provenance: None,
+                                state: Some("active".into()),
+                                importance: 0.5,
+                                uncertainty: 0.0,
+                                valid_from: None,
+                                valid_to: None,
+                                observed_at: None,
+                                accessed_at: None,
+                                access_count: 0,
+                                embedding: None,
+                                embedding_dim: None,
+                                embedding_model: None,
+                                affect_valence: 0.0,
+                                affect_arousal: 0.0,
+                                success_count: 0,
+                                failure_count: 0,
+                                last_reinforced_at: None,
                             })
                         },
                     )
@@ -230,6 +248,24 @@ impl crate::Store {
                                 content_hash: row.get(15)?,
                                 superseded_by: row.get(16)?,
                                 metadata: row.get(17)?,
+                                memory_key: None,
+                                provenance: None,
+                                state: Some("active".into()),
+                                importance: 0.5,
+                                uncertainty: 0.0,
+                                valid_from: None,
+                                valid_to: None,
+                                observed_at: None,
+                                accessed_at: None,
+                                access_count: 0,
+                                embedding: None,
+                                embedding_dim: None,
+                                embedding_model: None,
+                                affect_valence: 0.0,
+                                affect_arousal: 0.0,
+                                success_count: 0,
+                                failure_count: 0,
+                                last_reinforced_at: None,
                             },
                             vector,
                             model,
@@ -267,7 +303,7 @@ impl crate::Store {
     ///
     /// The triggers keep the index current, so this is only needed after a restore or a
     /// repair.
-    pub async fn rebuild_memory_fts(&self) -> Result<usize> {
+    pub async fn rebuild_memory_search(&self) -> Result<usize> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
@@ -326,7 +362,7 @@ mod tests {
             .unwrap();
 
         let hits = store
-            .search_memory_fts("staging host", None, 10)
+            .search_memory_fts_ranked("staging host", None, 10)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);

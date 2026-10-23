@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
+mod browser;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
@@ -4268,6 +4269,14 @@ impl AgentRunner {
     /// Continue the exact persisted turn/call authorized by one approved request. No new model
     /// call is made until this one-time invocation is rechecked and dispatched.
     pub async fn resume_approved_call(&self, approval_id: ApprovalId) -> Result<MessageRow> {
+        self.resume_approved_call_inner(approval_id, None).await
+    }
+
+    async fn resume_approved_call_inner(
+        &self,
+        approval_id: ApprovalId,
+        events: Option<mpsc::Sender<AgentStreamEvent>>,
+    ) -> Result<MessageRow> {
         let approval =
             self.store
                 .get_approval(approval_id)
@@ -4583,7 +4592,7 @@ impl AgentRunner {
                     .ok_or_else(|| PhoenixError::Config("no default model is configured".into()))?,
                 user,
                 cancellation.clone(),
-                None,
+                events,
                 true,
                 Some(budget_snapshot),
                 patch_delta,

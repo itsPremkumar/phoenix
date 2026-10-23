@@ -75,6 +75,12 @@ pub struct Config {
     pub default_model: Option<String>,
     #[serde(default)]
     pub tools: ToolsConfig,
+    /// Workspace-local slash command settings.
+    #[serde(default)]
+    pub commands: CommandsConfig,
+    /// Workspace directive files used as durable agent context.
+    #[serde(default)]
+    pub brain: BrainConfig,
     /// Settings for Code Mode, where the model writes a program that calls the tools.
     #[serde(default)]
     pub code_mode: CodeModeSettings,
@@ -154,6 +160,61 @@ pub struct Config {
     /// The webhook automations: the events that start a turn without an operator present.
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+}
+
+/// Workspace-local slash command catalogue settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandsConfig {
+    /// Whether the slash-command catalogue is enabled.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Command definitions file, resolved relative to the Phoenix state directory.
+    #[serde(default = "default_commands_path")]
+    pub path: PathBuf,
+}
+
+/// Operator-owned instruction files and their prompt loading policy.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrainConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_brain_root")]
+    pub root: PathBuf,
+    #[serde(default = "default_brain_core_files")]
+    pub core_files: Vec<String>,
+    #[serde(default = "default_brain_contextual_files")]
+    pub contextual_files: Vec<String>,
+    #[serde(default = "default_brain_preamble")]
+    pub preamble: String,
+    #[serde(default = "default_brain_max_bytes")]
+    pub max_bytes_per_file: usize,
+    #[serde(default = "default_true")]
+    pub seed_templates: bool,
+}
+
+impl Default for BrainConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            root: default_brain_root(),
+            core_files: default_brain_core_files(),
+            contextual_files: default_brain_contextual_files(),
+            preamble: default_brain_preamble(),
+            max_bytes_per_file: default_brain_max_bytes(),
+            seed_templates: true,
+        }
+    }
+}
+
+impl Default for CommandsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: default_commands_path(),
+        }
+    }
 }
 
 /// An operator-defined toolset.
@@ -2454,6 +2515,21 @@ pub struct ProviderConfig {
     pub retry_jitter: bool,
     #[serde(default)]
     pub headers: HashMap<String, String>,
+    /// Whether the provider's prompt cache is enabled when supported.
+    #[serde(default = "default_true")]
+    pub cache_enabled: bool,
+    /// Provider prompt-cache lifetime in seconds.
+    #[serde(default = "default_cache_ttl_secs")]
+    pub cache_ttl_secs: u32,
+    /// Provider context window override, in tokens.
+    #[serde(default)]
+    pub context_window: Option<u32>,
+    /// Provider model used for image analysis.
+    #[serde(default)]
+    pub vision_model: Option<String>,
+    /// Provider model used for image generation.
+    #[serde(default)]
+    pub generation_model: Option<String>,
 }
 
 impl Default for ProviderConfig {
@@ -2472,6 +2548,11 @@ impl Default for ProviderConfig {
             retry_max_delay_ms: default_retry_max_delay_ms(),
             retry_jitter: true,
             headers: HashMap::new(),
+            cache_enabled: true,
+            cache_ttl_secs: default_cache_ttl_secs(),
+            context_window: None,
+            vision_model: None,
+            generation_model: None,
         }
     }
 }
@@ -2649,6 +2730,9 @@ pub struct ToolsConfig {
     /// not core".
     #[serde(default)]
     pub tool_search_defer: Vec<String>,
+    /// Offer a compact core tool set and resolve other tools on demand.
+    #[serde(default)]
+    pub lazy_tools: bool,
     /// Whether the `checkpoint` tool is available. Off by default: it writes refs into the
     /// workspace's repository.
     #[serde(default)]
@@ -2752,6 +2836,7 @@ impl Default for ToolsConfig {
             tool_search: default_tool_search_mode(),
             tool_search_threshold: default_tool_search_threshold(),
             tool_search_defer: Vec::new(),
+            lazy_tools: false,
             checkpoints: false,
             mixture_models: Vec::new(),
             execute_code: false,
@@ -3822,6 +3907,30 @@ fn default_max_output_bytes() -> usize {
 fn default_tool_search_mode() -> String {
     "off".to_string()
 }
+fn default_commands_path() -> PathBuf {
+    PathBuf::from("commands.toml")
+}
+fn default_brain_root() -> PathBuf {
+    PathBuf::from("brain")
+}
+fn default_brain_core_files() -> Vec<String> {
+    ["SOUL.md", "USER.md", "AGENTS.md"]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+fn default_brain_contextual_files() -> Vec<String> {
+    ["CODE.md", "TOOLS.md", "SECURITY.md", "MEMORY.md", "BOOT.md", "HEARTBEAT.md"]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+fn default_brain_preamble() -> String {
+    "default".into()
+}
+fn default_brain_max_bytes() -> usize {
+    256 * 1024
+}
 fn default_tool_search_threshold() -> usize {
     24
 }
@@ -3848,6 +3957,9 @@ fn default_retry_base_delay_ms() -> u64 {
 }
 fn default_retry_max_delay_ms() -> u64 {
     30_000
+}
+fn default_cache_ttl_secs() -> u32 {
+    300
 }
 fn default_interrupt_message() -> bool {
     true

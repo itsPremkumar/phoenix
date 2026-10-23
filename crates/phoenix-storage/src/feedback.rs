@@ -467,7 +467,7 @@ impl crate::Store {
     }
 
     /// The stored beliefs.
-    pub async fn list_beliefs(
+    pub async fn list_stored_beliefs(
         &self,
         confidence: Option<&str>,
         limit: usize,
@@ -669,7 +669,7 @@ mod tests {
             .await
             .unwrap();
         assert!(store.touch_belief("project:acme").await.unwrap());
-        let beliefs = store.list_beliefs(Some("verified"), 10).await.unwrap();
+        let beliefs = store.list_stored_beliefs(Some("verified"), 10).await.unwrap();
         assert_eq!(beliefs.len(), 1);
         assert_eq!(beliefs[0].hits, 1);
     }

@@ -280,17 +280,16 @@ pub fn report(config: &Config) -> Vec<Feature> {
     // The wall-clock scheduler.
     features.push(Feature {
         name: "scheduler",
-        state: if config.scheduler.enabled {
+        state: if config.scheduler.max_parallel_jobs > 0 {
             FeatureState::Enabled
         } else {
             FeatureState::Available
         },
-        control: "scheduler.enabled",
+        control: "scheduler.max_parallel_jobs",
         note: format!(
-            "the scheduler ticks every {}s in {} and runs at most {} job(s) at a time",
+            "the scheduler ticks every {}s and runs at most {} job(s) at a time",
             config.scheduler.tick_seconds,
-            config.scheduler.timezone,
-            config.scheduler.max_concurrent_jobs
+            config.scheduler.max_parallel_jobs
         ),
     });
 

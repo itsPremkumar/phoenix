@@ -4585,7 +4585,7 @@ pub(crate) fn insert_memory_in_conn(connection: &Connection, item: &MemoryRow) -
     Ok(())
 }
 
-fn append_event_in_conn(connection: &Connection, event: &EventRow) -> Result<i64> {
+pub(crate) fn append_event_in_conn(connection: &Connection, event: &EventRow) -> Result<i64> {
     let seq: i64 = connection
         .query_row(
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM run_events WHERE run_id = ?1",
@@ -4883,7 +4883,7 @@ pub struct ApprovalRow {
     pub note: Option<String>,
 }
 
-fn approval_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRow> {
+pub(crate) fn approval_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApprovalRow> {
     Ok(ApprovalRow {
         id: row.get(0)?,
         run_id: row.get(1)?,

@@ -425,6 +425,7 @@ pub fn router_with_extras(
             axum::routing::post(stream_message),
         )
         .merge(routes::auth::router())
+        .merge(routes::browser::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
         .merge(routes::checkpoints::router())

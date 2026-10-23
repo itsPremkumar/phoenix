@@ -10,6 +10,7 @@ pub mod arena;
 pub mod assistants;
 pub mod audit;
 pub mod auth;
+pub mod browser;
 pub mod automations;
 pub mod batches;
 pub mod capability_mesh;
