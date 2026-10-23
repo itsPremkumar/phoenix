@@ -13,15 +13,17 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    AuditReadRepository, AutomationRepository, ContextWindowRepository, ConversationRepository,
-    GoalContractRepository, IdentityRepository, MemoryRepository, OwnershipRepository, RunRepository,
+    ApprovalRepository, AuditReadRepository, AutomationRepository, ContextWindowRepository,
+    ConversationRepository, GoalContractRepository, GoalRepository, IdentityRepository,
+    MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
     ScheduledJobRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
 };
 
 use crate::{
-    SurrealAuditRepository, SurrealAutomationRepository, SurrealConfig, SurrealContextWindowRepository,
-    SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealGoalContractRepository,
-    SurrealIdentityRepository, SurrealMemoryStore, SurrealResult, SurrealRunRepository,
+    SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository, SurrealConfig,
+    SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
+    SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
+    SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
     SurrealScheduledJobRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository,
 };
@@ -45,10 +47,16 @@ pub struct SurrealRepositories {
     pub runs: Arc<dyn RunRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
+    /// Owner-bound routing decision persistence.
+    pub routing: Arc<dyn RoutingRepository>,
+    /// Owner-bound goal loop persistence.
+    pub goals: Arc<dyn GoalRepository>,
     /// Owner-bound goal-integrity persistence.
     pub goal_contracts: Arc<dyn GoalContractRepository>,
     /// Owner-bound tool invocation ledger.
     pub tool_ledger: Arc<dyn ToolLedgerRepository>,
+    /// Owner-bound approval persistence.
+    pub approvals: Arc<dyn ApprovalRepository>,
     /// Cursor-addressable audit event reads from the same engine.
     pub audit: Arc<dyn AuditReadRepository>,
     /// Scheduled jobs and their at-most-once occurrence ledger.
@@ -96,6 +104,11 @@ impl SurrealRepositories {
             context_windows: Arc::new(SurrealContextWindowRepository::new(engine.clone())),
             runs: Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
+            routing: Arc::new(SurrealRoutingRepository::new(
+                core.clone(),
+                owner_id.clone(),
+            )),
+            goals: Arc::new(SurrealGoalRepository::new(core.clone(), owner_id.clone())),
             goal_contracts: Arc::new(SurrealGoalContractRepository::new(
                 core.clone(),
                 owner_id.clone(),
@@ -104,6 +117,7 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            approvals: Arc::new(SurrealApprovalRepository::new(core.clone(), owner_id.clone())),
             audit: Arc::new(SurrealAuditRepository::new(core.clone())),
             scheduled_jobs: Arc::new(SurrealScheduledJobRepository::new(engine.clone())),
             usage: Arc::new(SurrealUsageRepository::new(core, owner_id)),

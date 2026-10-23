@@ -43,6 +43,7 @@
 //! application repositories have been ported and the API/frontend parity gate passes.
 
 pub mod audit_repository;
+pub mod approval_repository;
 pub mod automation;
 pub mod backup;
 pub mod config;
@@ -52,9 +53,11 @@ pub mod core;
 pub mod engine;
 pub mod error;
 pub mod goal_contract_repository;
+pub mod goal_repository;
 pub mod identity;
 pub mod memory;
 pub mod migrate;
+pub mod routing_repository;
 pub mod run_repository;
 pub mod runtime;
 pub mod scheduled_repository;
@@ -64,23 +67,30 @@ pub mod tool_ledger;
 pub mod usage_repository;
 
 pub use audit_repository::SurrealAuditRepository;
+pub use approval_repository::SurrealApprovalRepository;
 pub use automation::SurrealAutomationRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use context_windows::SurrealContextWindowRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{
-    ApprovalRecord, BotRecord, GoalRecord, MessageRecord, RunEventRecord, RunRecord,
+    ApprovalRecord, BotRecord, GoalLoopRecord, GoalLoopTurnRecord, GoalRecord, MessageRecord,
+    ProjectCheckpointRecord, ProjectConflictRecord, ProjectCrewRecord, ProjectDecisionRecord,
+    ProjectHandoffRecord, ProjectJournalRecord, ProjectLockRecord, ProjectLockRequestRecord,
+    ProjectPresenceRecord, ProjectRecord, ProjectTrajectoryRecord, RoutingDecisionRecord,
+    RunEventRecord, RunRecord,
     SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord, TaskEventRecord, TaskRecord,
     TaskRouteRecord, ThreadRecord, ToolInvocationRecord, UsageRecordRow, UsageTotalsRecord,
 };
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
 pub use goal_contract_repository::SurrealGoalContractRepository;
+pub use goal_repository::SurrealGoalRepository;
 pub use identity::SurrealIdentityRepository;
 pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
 pub use migrate::{MigrationReport, migrate_sqlite};
+pub use routing_repository::SurrealRoutingRepository;
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;
 pub use scheduled_repository::SurrealScheduledJobRepository;

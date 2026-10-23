@@ -3,6 +3,7 @@ pub mod artifacts;
 pub mod assistants;
 pub mod audit;
 pub mod audit_recorder;
+pub mod approval_repository;
 pub mod audit_repository;
 pub mod automations;
 pub mod backup;
@@ -29,6 +30,7 @@ pub mod evolution;
 pub mod export;
 pub mod feedback;
 pub mod goal_contract_repository;
+pub mod goal_repository;
 pub mod goals;
 pub mod groups;
 pub mod harness;
@@ -48,6 +50,7 @@ pub mod recipes;
 pub mod repair;
 pub mod restore;
 pub mod routing;
+pub mod routing_repository;
 pub mod rsi;
 pub mod run_repository;
 pub mod scheduled;
@@ -69,6 +72,7 @@ pub mod workforce_surface;
 pub use audit::AuditRow;
 pub use audit_recorder::AuditRecorder;
 pub use audit_repository::AuditReadRepository;
+pub use approval_repository::ApprovalRepository;
 pub use automations::{
     AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
 };
@@ -89,6 +93,7 @@ pub use export::{
     import_thread, parse_export, render_html, render_markdown,
 };
 pub use goal_contract_repository::GoalContractRepository;
+pub use goal_repository::GoalRepository;
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
@@ -116,6 +121,7 @@ pub use projects::{
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
+pub use routing_repository::RoutingRepository;
 pub use run_repository::RunRepository;
 pub use scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,

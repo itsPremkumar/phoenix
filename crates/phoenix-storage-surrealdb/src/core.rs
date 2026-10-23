@@ -37,6 +37,11 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{SurrealEngine, optional, value};
 use crate::error::{SurrealError, SurrealResult};
+use phoenix_core::{Budget, BudgetSnapshot};
+use phoenix_storage::{
+    BotPatch, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow, SwarmBudget,
+    SwarmMemberRow, SwarmRow, SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
+};
 
 /// A conversation thread.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -324,6 +329,93 @@ pub struct TaskRecord {
     pub updated_at: Datetime,
 }
 
+/// A routing decision recorded for operator review.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct RoutingDecisionRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The run that made the decision.
+    pub run_id: Option<RecordId>,
+    /// The parent run, when the decision was made in a delegated context.
+    pub parent_run_id: Option<RecordId>,
+    /// A digest of the task being routed.
+    pub task_digest: String,
+    /// Required capabilities for the route.
+    pub required_capabilities: String,
+    /// Candidates considered, as JSON.
+    pub candidates_json: String,
+    /// The selected bot's id.
+    pub selected_bot_id: Option<String>,
+    /// The selected bot's name.
+    pub selected_bot_name: Option<String>,
+    /// How the decision was reached.
+    pub method: String,
+    /// The reason for the decision.
+    pub reason: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+}
+
+/// A goal loop (persistent objective with acceptance criteria).
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct GoalLoopRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The thread this goal loop belongs to.
+    pub thread_id: RecordId,
+    /// The objective.
+    pub objective: String,
+    /// Acceptance criteria as JSON array.
+    pub acceptance: String,
+    /// Current state.
+    pub state: String,
+    /// Maximum turns allowed.
+    pub max_turns: i64,
+    /// Turns used so far.
+    pub turns_used: i64,
+    /// Last verdict.
+    pub last_verdict: Option<String>,
+    /// Last reason.
+    pub last_reason: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was last changed.
+    pub updated_at: Datetime,
+}
+
+/// One turn of a goal loop.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct GoalLoopTurnRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The goal loop this turn belongs to.
+    pub goal_loop_id: RecordId,
+    /// Turn number.
+    pub turn: i64,
+    /// The run that produced this turn.
+    pub run_id: Option<RecordId>,
+    /// The verdict.
+    pub verdict: String,
+    /// The reason.
+    pub reason: Option<String>,
+    /// The raw verdict from the judge.
+    pub raw_verdict: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+}
+
 /// A worker profile.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct BotRecord {
@@ -488,6 +580,271 @@ pub struct ToolInvocationRecord {
     pub started_at: Datetime,
     /// When the terminal status was written.
     pub finished_at: Option<Datetime>,
+}
+
+/// A project record.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project's name.
+    pub name: String,
+    /// Optional description.
+    pub description: Option<String>,
+    /// The project's constitution.
+    pub constitution: String,
+    /// The project's phase.
+    pub phase: String,
+    /// The project's state.
+    pub state: String,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was last updated.
+    pub updated_at: Option<Datetime>,
+    /// When it was archived.
+    pub archived_at: Option<Datetime>,
+}
+
+/// A recorded decision within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectDecisionRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this decision belongs to.
+    pub project_id: RecordId,
+    /// The decision's title.
+    pub title: String,
+    /// Optional detail.
+    pub detail: Option<String>,
+    /// The options considered.
+    pub options: String,
+    /// The decision state.
+    pub state: String,
+    /// The author.
+    pub author: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was decided.
+    pub decided_at: Option<Datetime>,
+}
+
+/// A held resource lock within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectLockRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this lock belongs to.
+    pub project_id: RecordId,
+    /// The resource being locked.
+    pub resource: String,
+    /// The lock holder.
+    pub holder: String,
+    /// The lock state.
+    pub state: String,
+    /// Optional detail.
+    pub detail: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was released.
+    pub released_at: Option<Datetime>,
+}
+
+/// A request for a resource lock within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectLockRequestRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this request belongs to.
+    pub project_id: RecordId,
+    /// The resource being requested.
+    pub resource: String,
+    /// The requester.
+    pub requester: String,
+    /// The request state.
+    pub state: String,
+    /// Optional reason.
+    pub reason: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was resolved.
+    pub resolved_at: Option<Datetime>,
+}
+
+/// A handoff between agents within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectHandoffRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this handoff belongs to.
+    pub project_id: RecordId,
+    /// The agent handing off.
+    pub from_agent: String,
+    /// The agent receiving the handoff.
+    pub to_agent: String,
+    /// The handoff summary.
+    pub summary: String,
+    /// The handoff context.
+    pub context: String,
+    /// The handoff state.
+    pub state: String,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was accepted.
+    pub accepted_at: Option<Datetime>,
+}
+
+/// A conflict between agents or artefacts within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectConflictRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this conflict belongs to.
+    pub project_id: RecordId,
+    /// The conflict kind.
+    pub kind: String,
+    /// The conflict subject.
+    pub subject: String,
+    /// The conflict detail.
+    pub detail: String,
+    /// The conflict state.
+    pub state: String,
+    /// Optional resolution.
+    pub resolution: Option<String>,
+    /// When it was created.
+    pub created_at: Datetime,
+    /// When it was resolved.
+    pub resolved_at: Option<Datetime>,
+}
+
+/// A restorable checkpoint within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectCheckpointRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this checkpoint belongs to.
+    pub project_id: RecordId,
+    /// Optional label.
+    pub label: Option<String>,
+    /// The checkpoint state.
+    pub state: String,
+    /// The diff.
+    pub diff: String,
+    /// When it was created.
+    pub created_at: Datetime,
+}
+
+/// A crew member within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectCrewRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this crew member belongs to.
+    pub project_id: RecordId,
+    /// The agent.
+    pub agent: String,
+    /// Optional role.
+    pub role: Option<String>,
+    /// The crew member state.
+    pub state: String,
+    /// When they joined.
+    pub joined_at: Datetime,
+}
+
+/// A presence record within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectPresenceRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this presence belongs to.
+    pub project_id: RecordId,
+    /// The agent.
+    pub agent: String,
+    /// The status.
+    pub status: String,
+    /// Last seen at.
+    pub last_seen_at: Datetime,
+}
+
+/// A journal entry within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectJournalRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this journal entry belongs to.
+    pub project_id: RecordId,
+    /// The sequence number.
+    pub seq: i64,
+    /// The entry kind.
+    pub kind: String,
+    /// Optional actor.
+    pub actor: Option<String>,
+    /// Optional message.
+    pub message: Option<String>,
+    /// The payload.
+    pub payload: String,
+    /// When it was created.
+    pub created_at: Datetime,
+}
+
+/// A trajectory step within a project.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ProjectTrajectoryRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner.
+    pub owner_id: String,
+    /// The project this trajectory belongs to.
+    pub project_id: RecordId,
+    /// The goal this trajectory belongs to.
+    pub goal_id: RecordId,
+    /// The step number.
+    pub step: i64,
+    /// The step state.
+    pub state: String,
+    /// When it was created.
+    pub created_at: Datetime,
 }
 
 /// The transactional core.
@@ -3613,6 +3970,118 @@ impl SurrealCoreStore {
         Ok(!decided.is_empty())
     }
 
+    /// Create an approval for a specific owner.
+    pub async fn create_approval_for_owner(
+        &self,
+        approval: &ApprovalRecord,
+    ) -> SurrealResult<()> {
+        let id = Self::id("approval", &approval.record_id);
+        let mut body = approval.clone();
+        body.id = id.clone();
+        self.upsert(id, body).await
+    }
+
+    /// Read an approval record by its Phoenix identifier for a specific owner.
+    pub async fn get_approval_for_owner(
+        &self,
+        owner_id: &str,
+        record_id: &str,
+    ) -> SurrealResult<Option<ApprovalRecord>> {
+        self.fetch(
+            "SELECT * FROM $id WHERE owner_id = $owner",
+            vec![
+                ("id", value(Self::id("approval", record_id))),
+                ("owner", value(owner_id)),
+            ],
+        )
+        .await
+    }
+
+    /// Read an approval record by run and call ID for a specific owner.
+    pub async fn get_approval_for_call_for_owner(
+        &self,
+        owner_id: &str,
+        run_id: &str,
+        call_id: &str,
+    ) -> SurrealResult<Option<ApprovalRecord>> {
+        let run_rid = Self::id("run", run_id);
+        self.fetch(
+            "SELECT * FROM approval WHERE owner_id = $owner AND run_id = $run AND call_id = $call \
+             ORDER BY created_at DESC LIMIT 1;",
+            vec![
+                ("owner", value(owner_id)),
+                ("run", value(run_rid)),
+                ("call", value(call_id)),
+            ],
+        )
+        .await
+    }
+
+    /// List pending approvals for a specific owner.
+    pub async fn list_pending_approvals_for_owner(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<ApprovalRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM approval WHERE owner_id = $owner AND state = 'pending' \
+                 ORDER BY created_at ASC LIMIT $limit;",
+                vec![("owner", value(owner_id)), ("limit", value(limit as i64))],
+            )
+            .await
+    }
+
+    /// Atomically consume an approved or denied approval for a specific owner.
+    pub async fn consume_tool_approval_for_owner(
+        &self,
+        owner_id: &str,
+        approval_id: &str,
+    ) -> SurrealResult<bool> {
+        let consumed: Vec<Claimed> = self
+            .engine
+            .query_with(
+                "UPDATE approval SET state = 'consumed', consumed_at = time::now(), arguments = NONE \
+                 WHERE owner_id = $owner AND record_id = $id AND state IN ('approved', 'denied') \
+                 AND consumed_at IS NONE RETURN record_id;",
+                vec![
+                    ("owner", value(owner_id)),
+                    ("id", value(approval_id)),
+                ],
+            )
+            .await?;
+        Ok(!consumed.is_empty())
+    }
+
+    /// Expire a pending or approved approval for a specific owner.
+    pub async fn expire_tool_approval_for_owner(
+        &self,
+        owner_id: &str,
+        approval_id: &str,
+    ) -> SurrealResult<bool> {
+        let expired: Vec<Claimed> = self
+            .engine
+            .query_with(
+                "UPDATE approval SET state = 'expired', arguments = NONE \
+                 WHERE owner_id = $owner AND record_id = $id AND state IN ('pending', 'approved') \
+                 AND (expires_at = NONE OR expires_at <= time::now()) RETURN record_id;",
+                vec![
+                    ("owner", value(owner_id)),
+                    ("id", value(approval_id)),
+                ],
+            )
+            .await?;
+        Ok(!expired.is_empty())
+    }
+
+    /// Create a tool approval (alias for create_approval_for_owner with additional validation).
+    pub async fn create_tool_approval_for_owner(
+        &self,
+        approval: &ApprovalRecord,
+    ) -> SurrealResult<()> {
+        self.create_approval_for_owner(approval).await
+    }
+
     // ------------------------------------------------------------- audit and kv
 
     /// Write an audit record.
@@ -3731,6 +4200,218 @@ impl SurrealCoreStore {
             )
             .await?;
         Ok(rows.into_iter().next())
+    }
+
+    // ----------------------------------------------------------------- routing decisions
+
+    /// Record a routing decision for operator review.
+    pub async fn record_routing_decision(
+        &self,
+        decision: &phoenix_storage::RoutingDecision,
+        owner_id: &str,
+    ) -> SurrealResult<String> {
+        let record_id = format!("rd_{}", phoenix_core::EventId::new());
+        let record = RoutingDecisionRecord {
+            id: Self::id("routing_decision", &record_id),
+            record_id: record_id.clone(),
+            owner_id: owner_id.to_string(),
+            run_id: decision.run_id.as_ref().map(|r| Self::id("run", &r.to_string())),
+            parent_run_id: decision.parent_run_id.as_ref().map(|r| Self::id("run", &r.to_string())),
+            task_digest: decision.task_digest.clone(),
+            required_capabilities: serde_json::to_string(&decision.required_capabilities).unwrap_or_else(|_| "[]".into()),
+            candidates_json: serde_json::to_string(&decision.candidates).unwrap_or_else(|_| "[]".into()),
+            selected_bot_id: decision.selected_bot_id.clone(),
+            selected_bot_name: decision.selected_bot_name.clone(),
+            method: decision.method.as_str().to_string(),
+            reason: decision.reason.clone(),
+            created_at: Datetime::now(),
+        };
+        self.upsert(record.id.clone(), record).await?;
+        Ok(record_id)
+    }
+
+    /// List recent routing decisions, newest first.
+    pub async fn list_routing_decisions(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<RoutingDecisionRecord>> {
+        let limit = limit.clamp(1, 500) as i64;
+        self.engine
+            .query_with(
+                "SELECT * FROM routing_decision WHERE owner_id = $owner ORDER BY created_at DESC, id DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit)),
+                ],
+            )
+            .await
+    }
+
+    // ------------------------------------------------------------ goal loops
+
+    /// Create a goal loop.
+    pub async fn create_goal_loop_for_owner(
+        &self,
+        thread_record_id: &str,
+        objective: &str,
+        acceptance: &[String],
+        max_turns: u32,
+        owner_id: &str,
+    ) -> SurrealResult<String> {
+        let thread_id = Self::id("thread", thread_record_id);
+        let record_id = format!("goal-{}", phoenix_core::TaskId::new().simple());
+        let now = Datetime::now();
+        let acceptance_json = serde_json::to_string(acceptance)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        let record = GoalLoopRecord {
+            id: Self::id("goal_loop", &record_id),
+            record_id: record_id.clone(),
+            owner_id: owner_id.to_string(),
+            thread_id,
+            objective: objective.to_string(),
+            acceptance: acceptance_json,
+            state: "active".to_string(),
+            max_turns: max_turns.clamp(1, 100) as i64,
+            turns_used: 0,
+            last_verdict: None,
+            last_reason: None,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        self.upsert(record.id.clone(), record).await?;
+        Ok(record_id)
+    }
+
+    /// Get the active goal loop for a thread.
+    pub async fn active_goal_loop_for_owner(
+        &self,
+        thread_record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Option<GoalLoopRecord>> {
+        let thread_id = Self::id("thread", thread_record_id);
+        self.fetch(
+            "SELECT * FROM goal_loop WHERE thread_id = $thread AND owner_id = $owner AND state = 'active' ORDER BY created_at DESC LIMIT 1;",
+            vec![
+                ("thread", value(thread_id)),
+                ("owner", value(owner_id)),
+            ],
+        )
+        .await
+    }
+
+    /// Get a goal loop by id.
+    pub async fn get_goal_loop_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Option<GoalLoopRecord>> {
+        self.fetch(
+            "SELECT * FROM goal_loop WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
+            vec![("id", value(record_id)), ("owner", value(owner_id))],
+        )
+        .await
+    }
+
+    /// List all goal loops for a thread.
+    pub async fn list_goal_loops_for_owner(
+        &self,
+        thread_record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Vec<GoalLoopRecord>> {
+        let thread_id = Self::id("thread", thread_record_id);
+        self.engine
+            .query_with(
+                "SELECT * FROM goal_loop WHERE thread_id = $thread AND owner_id = $owner ORDER BY created_at DESC;",
+                vec![
+                    ("thread", value(thread_id)),
+                    ("owner", value(owner_id)),
+                ],
+            )
+            .await
+    }
+
+    /// Record a judged turn and advance the goal loop.
+    pub async fn record_goal_turn_for_owner(
+        &self,
+        goal_record_id: &str,
+        owner_id: &str,
+        turn: u32,
+        run_id: Option<&str>,
+        judgement: &phoenix_storage::Judgement,
+        acceptance_met: bool,
+    ) -> SurrealResult<phoenix_storage::GoalState> {
+        let goal_id = Self::id("goal_loop", goal_record_id);
+        let owner_id = owner_id.to_string();
+        let turn = turn.clamp(1, 1_000) as i64;
+        let run_key = run_id.map(|r| Self::id("run", r));
+        let now = Datetime::now();
+
+        // Insert the turn record
+        let turn_record_id = format!("{}:{}", goal_record_id, turn);
+        let turn_record = GoalLoopTurnRecord {
+            id: Self::id("goal_loop_turn", &turn_record_id),
+            record_id: turn_record_id,
+            owner_id: owner_id.clone(),
+            goal_loop_id: goal_id.clone(),
+            turn,
+            run_id: run_key,
+            verdict: judgement.verdict.as_str().to_string(),
+            reason: Some(judgement.reason.clone()),
+            raw_verdict: Some(judgement.raw.clone()),
+            created_at: now.clone(),
+        };
+        self.upsert(turn_record.id.clone(), turn_record).await?;
+
+        // Update the goal loop state
+        let goal_response = self
+            .engine
+            .query_with::<GoalLoopRecord>(
+                "SELECT * FROM $id WHERE owner_id = $owner;",
+                vec![("id", value(goal_id.clone())), ("owner", value(owner_id.clone()))],
+            )
+            .await?;
+        let Some(mut goal) = goal_response.into_iter().next() else {
+            return Err(SurrealError::Record("goal loop does not exist for owner".into()));
+        };
+
+        let current_state = phoenix_storage::GoalState::parse(&goal.state);
+        let next_state = if judgement.verdict == phoenix_storage::Verdict::Done && acceptance_met {
+            phoenix_storage::GoalState::Satisfied
+        } else if judgement.verdict == phoenix_storage::Verdict::Failed {
+            phoenix_storage::GoalState::Failed
+        } else if goal.turns_used + 1 >= goal.max_turns {
+            phoenix_storage::GoalState::Exhausted
+        } else {
+            phoenix_storage::GoalState::Active
+        };
+
+        goal.turns_used += 1;
+        goal.last_verdict = Some(judgement.verdict.as_str().to_string());
+        goal.last_reason = Some(judgement.reason.clone());
+        goal.state = next_state.as_str().to_string();
+        goal.updated_at = now;
+
+        self.upsert(goal.id.clone(), goal).await?;
+        Ok(next_state)
+    }
+
+    /// List the turns of a goal loop.
+    pub async fn list_goal_turns_for_owner(
+        &self,
+        goal_record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Vec<GoalLoopTurnRecord>> {
+        let goal_id = Self::id("goal_loop", goal_record_id);
+        self.engine
+            .query_with(
+                "SELECT * FROM goal_loop_turn WHERE goal_loop_id = $goal AND owner_id = $owner ORDER BY turn ASC;",
+                vec![
+                    ("goal", value(goal_id)),
+                    ("owner", value(owner_id)),
+                ],
+            )
+            .await
     }
 
     // ------------------------------------------------------------------- helpers

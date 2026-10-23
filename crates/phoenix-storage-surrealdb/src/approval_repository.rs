@@ -1,0 +1,257 @@
+//! Phoenix approval repository backed by SurrealDB.
+
+use async_trait::async_trait;
+use phoenix_core::{PhoenixError, Result};
+use phoenix_storage::{ApprovalRepository, ApprovalRow};
+use std::sync::Arc;
+use surrealdb::types::RecordIdKey;
+
+use crate::{SurrealCoreStore, ApprovalRecord};
+
+#[derive(Clone)]
+pub struct SurrealApprovalRepository {
+    core: SurrealCoreStore,
+    owner_id: String,
+}
+
+impl SurrealApprovalRepository {
+    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
+        Self {
+            core,
+            owner_id: owner_id.into(),
+        }
+    }
+
+    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+
+    fn key(key: &RecordIdKey) -> String {
+        match key {
+            RecordIdKey::String(value) => value.clone(),
+            RecordIdKey::Uuid(value) => value.to_string(),
+            RecordIdKey::Number(value) => value.to_string(),
+            _ => serde_json::to_string(key).unwrap_or_default(),
+        }
+    }
+
+    fn approval_row(approval: ApprovalRecord) -> ApprovalRow {
+        ApprovalRow {
+            id: approval.record_id,
+            run_id: approval.run_id.map(Self::key).unwrap_or_default(),
+            thread_id: approval.thread_id.map(Self::key),
+            call_id: Some(approval.call_id),
+            tool: approval.tool_name,
+            args_json: approval.arguments,
+            argument_digest: approval.argument_digest,
+            risk: approval.risk.unwrap_or_default(),
+            reason: approval.reason,
+            state: approval.state,
+            decision_scope: approval.decision_scope,
+            created_at: Some(approval.created_at.to_string()),
+            expires_at: approval.expires_at.map(|dt| dt.to_string()),
+            decided_at: approval.decided_at.map(|dt| dt.to_string()),
+            actor: approval.decided_by,
+            consumed_at: approval.consumed_at.map(|dt| dt.to_string()),
+            note: approval.note,
+        }
+    }
+}
+
+#[async_trait]
+impl ApprovalRepository for SurrealApprovalRepository {
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn ApprovalRepository> {
+        Arc::new(Self::new(self.core.clone(), owner_id))
+    }
+
+    async fn create_approval(&self, approval: &ApprovalRow) -> Result<()> {
+        let record = approval_row_to_record(approval, &self.owner_id)?;
+        self.core
+            .create_approval_for_owner(&record)
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn get_approval(&self, id: &str) -> Result<Option<ApprovalRow>> {
+        self.core
+            .get_approval_for_owner(&self.owner_id, id)
+            .await
+            .map(|record| record.map(Self::approval_row))
+            .map_err(Self::storage_error)
+    }
+
+    async fn get_approval_for_call(&self, run_id: &str, call_id: &str) -> Result<Option<ApprovalRow>> {
+        self.core
+            .get_approval_for_call_for_owner(&self.owner_id, run_id, call_id)
+            .await
+            .map(|record| record.map(Self::approval_row))
+            .map_err(Self::storage_error)
+    }
+
+    async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
+        self.core
+            .list_pending_approvals_for_owner(&self.owner_id, limit)
+            .await
+            .map(|records| records.into_iter().map(Self::approval_row).collect())
+            .map_err(Self::storage_error)
+    }
+
+    async fn consume_tool_approval(&self, approval_id: &str) -> Result<bool> {
+        self.core
+            .consume_tool_approval_for_owner(&self.owner_id, approval_id)
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn expire_tool_approval(&self, approval_id: &str) -> Result<bool> {
+        self.core
+            .expire_tool_approval_for_owner(&self.owner_id, approval_id)
+            .await
+            .map_err(Self::storage_error)
+    }
+
+    async fn create_tool_approval(&self, approval: &ApprovalRow) -> Result<()> {
+        let record = approval_row_to_record(approval, &self.owner_id)?;
+        self.core
+            .create_tool_approval_for_owner(&record)
+            .await
+            .map_err(Self::storage_error)
+    }
+}
+
+/// Convert an ApprovalRow (domain type) to ApprovalRecord (storage type).
+fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<ApprovalRecord> {
+    let run_id = if approval.run_id.is_empty() {
+        None
+    } else {
+        Some(SurrealCoreStore::id("run", &approval.run_id))
+    };
+
+    let thread_id = approval.thread_id.as_deref().map(SurrealCoreStore::id);
+
+    let created_at = approval
+        .created_at
+        .as_deref()
+        .and_then(|s| s.parse::<surrealdb::types::Datetime>().ok())
+        .unwrap_or_else(surrealdb::types::Datetime::now);
+
+    let expires_at = approval
+        .expires_at
+        .as_deref()
+        .and_then(|s| s.parse::<surrealdb::types::Datetime>().ok());
+
+    let decided_at = approval
+        .decided_at
+        .as_deref()
+        .and_then(|s| s.parse::<surrealdb::types::Datetime>().ok());
+
+    let consumed_at = approval
+        .consumed_at
+        .as_deref()
+        .and_then(|s| s.parse::<surrealdb::types::Datetime>().ok());
+
+    Ok(ApprovalRecord {
+        id: SurrealCoreStore::id("approval", &approval.id),
+        record_id: approval.id.clone(),
+        owner_id: owner_id.to_string(),
+        run_id,
+        thread_id,
+        call_id: approval.call_id.clone().unwrap_or_default(),
+        tool_name: approval.tool.clone(),
+        arguments: approval.args_json.clone(),
+        args_redacted: None,
+        argument_digest: approval.argument_digest.clone(),
+        risk: Some(approval.risk.clone()),
+        state: approval.state.clone(),
+        decided_by: approval.actor.clone(),
+        decided_at,
+        expires_at,
+        consumed_at,
+        decision_scope: approval.decision_scope.clone(),
+        note: approval.note.clone(),
+        reason: approval.reason.clone(),
+        created_at,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::SurrealRepositories;
+
+    #[tokio::test]
+    async fn in_memory_approval_repository_works() {
+        let repositories = SurrealRepositories::open_in_memory("test-owner")
+            .await
+            .expect("repositories open");
+
+        let approval_repo = repositories.core;
+
+        // Test create and get approval
+        let approval = ApprovalRecord {
+            id: SurrealCoreStore::id("approval", "test-approval-1"),
+            record_id: "test-approval-1".to_string(),
+            owner_id: "test-owner".to_string(),
+            run_id: Some(SurrealCoreStore::id("run", "test-run-1")),
+            thread_id: Some(SurrealCoreStore::id("thread", "test-thread-1")),
+            call_id: "test-call-1".to_string(),
+            tool_name: "test_tool".to_string(),
+            arguments: Some(r#"{"arg": "value"}"#.to_string()),
+            args_redacted: Some(r#"{"arg": "***"}"#.to_string()),
+            argument_digest: Some("abc123".to_string()),
+            risk: Some("low".to_string()),
+            state: "pending".to_string(),
+            decided_by: None,
+            decided_at: None,
+            expires_at: Some(surrealdb::types::Datetime::from(
+                chrono::Utc::now() + chrono::Duration::hours(1),
+            )),
+            consumed_at: None,
+            decision_scope: None,
+            note: None,
+            reason: Some("Test approval".to_string()),
+            created_at: surrealdb::types::Datetime::now(),
+        };
+
+        approval_repo
+            .create_approval_for_owner(&approval)
+            .await
+            .expect("create approval");
+
+        let fetched = approval_repo
+            .get_approval_for_owner("test-owner", "test-approval-1")
+            .await
+            .expect("get approval");
+        assert!(fetched.is_some());
+        assert_eq!(fetched.unwrap().record_id, "test-approval-1");
+
+        // Test get approval for call
+        let by_call = approval_repo
+            .get_approval_for_call_for_owner("test-owner", "test-run-1", "test-call-1")
+            .await
+            .expect("get approval for call");
+        assert!(by_call.is_some());
+        assert_eq!(by_call.unwrap().call_id, "test-call-1");
+
+        // Test list pending
+        let pending = approval_repo
+            .list_pending_approvals_for_owner("test-owner", 10)
+            .await
+            .expect("list pending");
+        assert!(!pending.is_empty());
+
+        // Test consume
+        let consumed = approval_repo
+            .consume_tool_approval_for_owner("test-owner", "test-approval-1")
+            .await
+            .expect("consume approval");
+        assert!(consumed);
+
+        // Test expire on non-existent
+        let expired = approval_repo
+            .expire_tool_approval_for_owner("test-owner", "non-existent")
+            .await
+            .expect("expire approval");
+        assert!(!expired);
+    }
+}

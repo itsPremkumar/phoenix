@@ -1095,6 +1095,71 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS usage_record_owner_run ON TABLE usage_record
         FIELDS owner_id, run_id;
     "#,
+    // Routing decisions for operator review.
+    r#"
+    DEFINE TABLE IF NOT EXISTS routing_decision SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE routing_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE routing_decision TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE routing_decision TYPE option<record<run>>
+        REFERENCE ON DELETE SET NULL;
+    DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE routing_decision TYPE option<record<run>>
+        REFERENCE ON DELETE SET NULL;
+    DEFINE FIELD IF NOT EXISTS task_digest ON TABLE routing_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS required_capabilities ON TABLE routing_decision TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS candidates_json ON TABLE routing_decision TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS selected_bot_id ON TABLE routing_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS selected_bot_name ON TABLE routing_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS method ON TABLE routing_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE routing_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE routing_decision TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS routing_decision_owner ON TABLE routing_decision FIELDS owner_id, created_at;
+    "#,
+    // Goal loops (persistent objectives with acceptance criteria).
+    r#"
+    DEFINE TABLE IF NOT EXISTS goal_loop SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal_loop TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_loop TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE goal_loop TYPE record<thread>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS objective ON TABLE goal_loop TYPE string;
+    DEFINE FIELD IF NOT EXISTS acceptance ON TABLE goal_loop TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE goal_loop TYPE string;
+    DEFINE FIELD IF NOT EXISTS max_turns ON TABLE goal_loop TYPE int DEFAULT 4;
+    DEFINE FIELD IF NOT EXISTS turns_used ON TABLE goal_loop TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS last_verdict ON TABLE goal_loop TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_reason ON TABLE goal_loop TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE goal_loop TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE goal_loop TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS goal_loop_owner_thread ON TABLE goal_loop FIELDS owner_id, thread_id, created_at;
+    "#,
+    // Individual turns of a goal loop.
+    r#"
+    DEFINE TABLE IF NOT EXISTS goal_loop_turn SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE goal_loop_turn TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE goal_loop_turn TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS goal_loop_id ON TABLE goal_loop_turn TYPE record<goal_loop>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS turn ON TABLE goal_loop_turn TYPE int;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE goal_loop_turn TYPE option<record<run>>
+        REFERENCE ON DELETE SET NULL;
+    DEFINE FIELD IF NOT EXISTS verdict ON TABLE goal_loop_turn TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE goal_loop_turn TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS raw_verdict ON TABLE goal_loop_turn TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE goal_loop_turn TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS goal_loop_turn_goal ON TABLE goal_loop_turn FIELDS goal_loop_id, turn;
+    "#,
     // The lossless envelope holds tables without a Phoenix-native SurrealDB
     // repository until their domain adapters are implemented.
     r#"
