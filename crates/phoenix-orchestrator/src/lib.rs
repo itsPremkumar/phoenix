@@ -139,6 +139,8 @@ pub struct AgentTaskExecutor {
     agent: AgentRunner,
     verifier: std::sync::Arc<dyn TaskVerifier>,
     store: Store,
+    /// Optional backend-neutral task reads. SQLite remains the compatibility fallback.
+    task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     swarm_budgets: std::sync::Arc<
         std::sync::Mutex<
             std::collections::HashMap<String, std::sync::Arc<phoenix_core::BudgetTracker>>,
@@ -158,9 +160,19 @@ impl AgentTaskExecutor {
             agent,
             verifier,
             store,
+            task_repository: None,
             swarm_budgets: std::sync::Arc::default(),
             collaboration: CollaborationMode::default(),
         }
+    }
+
+    /// Read task assignment and execution policy through the shared repository.
+    pub fn with_task_repository(
+        mut self,
+        repository: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+    ) -> Self {
+        self.task_repository = Some(repository);
+        self
     }
 
     /// Select the collaboration mode.
@@ -169,12 +181,46 @@ impl AgentTaskExecutor {
         self
     }
 
+    async fn task_assigned_bot(&self, task_id: TaskId) -> Result<Option<String>> {
+        match &self.task_repository {
+            Some(repository) => repository.task_assigned_bot(task_id).await,
+            None => self.store.task_assigned_bot(task_id).await,
+        }
+    }
+
+    async fn task_dispatch_blockers(&self, task_id: TaskId) -> Result<Vec<String>> {
+        match &self.task_repository {
+            Some(repository) => repository.task_dispatch_blockers(task_id).await,
+            None => self.store.task_dispatch_blockers(task_id).await,
+        }
+    }
+
+    async fn task_swarm_budget(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<phoenix_storage::SwarmBudgetState>> {
+        match &self.task_repository {
+            Some(repository) => repository.task_swarm_budget(task_id).await,
+            None => self.store.task_swarm_budget(task_id).await,
+        }
+    }
+
+    async fn completed_task_dependency_results(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<phoenix_storage::TaskDependencyResult>> {
+        match &self.task_repository {
+            Some(repository) => repository.completed_task_dependency_results(task_id).await,
+            None => self.store.completed_task_dependency_results(task_id).await,
+        }
+    }
+
     /// Clone the base runner for the bot assigned to this task, or the base runner unchanged
     /// when the task is unassigned. Assigned tasks whose bot or swarm is currently blocked fail
     /// closed instead of executing without the profile's narrowings.
     async fn specialized_runner(&self, task_id: TaskId) -> Result<AgentRunner> {
-        let mut runner = if let Some(bot_id) = self.store.task_assigned_bot(task_id).await? {
-            let blockers = self.store.task_dispatch_blockers(task_id).await?;
+        let mut runner = if let Some(bot_id) = self.task_assigned_bot(task_id).await? {
+            let blockers = self.task_dispatch_blockers(task_id).await?;
             if !blockers.is_empty() {
                 return Err(PhoenixError::PermissionDenied(format!(
                     "task is assigned to bot `{bot_id}` which is not dispatchable: {}",
@@ -211,7 +257,7 @@ impl AgentTaskExecutor {
             self.agent.clone()
         };
 
-        if let Some(state) = self.store.task_swarm_budget(task_id).await? {
+        if let Some(state) = self.task_swarm_budget(task_id).await? {
             let existing = self
                 .swarm_budgets
                 .lock()
@@ -244,10 +290,7 @@ impl AgentTaskExecutor {
     /// explicitly untrusted. Upstream attribution and license are in `THIRD_PARTY_NOTICES.md`.
     async fn add_prerequisite_context(&self, claim: &TaskClaim) -> Result<TaskClaim> {
         let task_id = parse_claim_task_id(claim)?;
-        let dependencies = self
-            .store
-            .completed_task_dependency_results(task_id)
-            .await?;
+        let dependencies = self.completed_task_dependency_results(task_id).await?;
         if dependencies.is_empty() {
             return Ok(claim.clone());
         }
@@ -1984,6 +2027,113 @@ mod tests {
         assert_eq!(
             store.get_run(run_id).await.unwrap().unwrap().state,
             "completed"
+        );
+    }
+
+    #[tokio::test]
+    async fn executor_reads_prerequisite_context_through_injected_repository() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(&directory.path().join("executor-runtime.db")).unwrap();
+        let engine = phoenix_storage_surrealdb::SurrealEngine::open_in_memory()
+            .await
+            .unwrap();
+        let repository: Arc<dyn phoenix_storage::TaskRepository> =
+            Arc::new(phoenix_storage_surrealdb::SurrealTaskRepository::new(
+                phoenix_storage_surrealdb::SurrealCoreStore::new(engine),
+                "local-user",
+            ));
+        let goal_id = GoalId::new();
+        repository
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "repository-backed executor".into(),
+                description: None,
+                state: GoalState::Planning.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let task = |id: TaskId, title: &str| TaskRow {
+            id: id.to_string(),
+            goal_id: goal_id.to_string(),
+            parent_id: None,
+            title: title.into(),
+            description: None,
+            role: Some("general".into()),
+            state: TaskState::Pending.as_str().into(),
+            priority: 0,
+            acceptance: Some("produce a verified result".into()),
+            result: None,
+            error: None,
+            attempts: 0,
+            max_attempts: 1,
+            model: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            owner_agent: None,
+        };
+        let prerequisite = TaskId::new();
+        let dependent = TaskId::new();
+        repository
+            .apply_goal_task_plan(
+                goal_id,
+                r#"{"version":2}"#.into(),
+                vec![
+                    task(prerequisite, "Research source"),
+                    task(dependent, "Use source"),
+                ],
+                vec![(prerequisite, vec![]), (dependent, vec![prerequisite])],
+                vec![],
+            )
+            .await
+            .unwrap();
+        repository
+            .update_goal_state(goal_id, GoalState::Active)
+            .await
+            .unwrap();
+
+        let scheduler =
+            TaskScheduler::with_repository(repository.clone(), 1, Duration::from_secs(60))
+                .unwrap();
+        let prerequisite_claim = scheduler.claim("repository-worker").await.unwrap().unwrap();
+        assert_eq!(prerequisite_claim.task.id, prerequisite.to_string());
+        repository
+            .complete_task_claim(
+                prerequisite,
+                "repository-worker",
+                "UPSTREAM-SURREAL-MARKER",
+                &serde_json::json!({"verified": true}),
+            )
+            .await
+            .unwrap();
+        let dependent_claim = scheduler.claim("repository-worker").await.unwrap().unwrap();
+
+        let config = Config::default();
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(Vec::new(), registry, None, None);
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let agent = AgentRunner::new(store.clone(), config, models, tools);
+        let executor = AgentTaskExecutor::new(agent, Arc::new(AcceptAgentOutputVerifier), store)
+            .with_task_repository(repository);
+
+        let enriched = executor
+            .add_prerequisite_context(&dependent_claim)
+            .await
+            .unwrap();
+        let description = enriched.task.description.as_deref().unwrap();
+        assert!(
+            description.contains("UPSTREAM-SURREAL-MARKER"),
+            "injected repository prerequisite result missing: {description}"
         );
     }
 }

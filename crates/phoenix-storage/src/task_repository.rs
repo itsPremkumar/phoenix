@@ -1,11 +1,12 @@
 //! Backend-neutral contract for leased task execution.
 
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result, TaskId};
+use phoenix_core::{PhoenixError, Result, RunId, TaskId};
 use std::sync::Arc;
 
 use crate::{
-    GoalRow, Store, TaskCancellationStatus, TaskClaim, TaskReviewDecision, TaskRoute, TaskRow,
+    GoalRow, Store, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
+    TaskEventRow, TaskGraphRow, TaskReviewDecision, TaskRoute, TaskRouteRow, TaskRow,
 };
 
 /// Atomic operations used by durable task workers.
@@ -25,9 +26,49 @@ pub trait TaskRepository: Send + Sync {
         state: phoenix_core::GoalState,
     ) -> Result<()>;
     async fn list_tasks_by_goal(&self, goal_id: phoenix_core::GoalId) -> Result<Vec<TaskRow>>;
+    async fn list_tasks_by_state(
+        &self,
+        state: phoenix_core::TaskState,
+        limit: usize,
+    ) -> Result<Vec<TaskRow>>;
+    async fn list_task_events(&self, task_id: TaskId, limit: usize) -> Result<Vec<TaskEventRow>>;
+    async fn link_task_run_claim(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        run_id: RunId,
+    ) -> Result<()>;
+    async fn list_task_run_ids(&self, task_id: TaskId) -> Result<Vec<RunId>>;
+    async fn list_task_dependencies(&self, task_id: TaskId) -> Result<Vec<TaskId>>;
+    async fn completed_task_dependency_results(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<TaskDependencyResult>>;
+    async fn task_assigned_bot(&self, task_id: TaskId) -> Result<Option<String>>;
+    async fn task_dispatch_blockers(&self, task_id: TaskId) -> Result<Vec<String>>;
+    async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>>;
+    async fn list_goal_task_graph_rows(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<TaskGraphRow>>;
+    async fn list_goal_task_dependency_edges(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<(String, String)>>;
+    async fn list_goal_task_routes(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<TaskRouteRow>>;
 
     async fn get_task(&self, id: TaskId) -> Result<Option<TaskRow>>;
     async fn insert_task(&self, task: &TaskRow) -> Result<()>;
+    /// Apply a bounded operator transition. Worker-owned states remain reachable only
+    /// through the corresponding lease-fenced scheduler operation.
+    async fn update_task_state(
+        &self,
+        id: TaskId,
+        state: phoenix_core::TaskState,
+    ) -> Result<()>;
     async fn apply_goal_task_plan(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -103,11 +144,88 @@ impl TaskRepository for Store {
         Store::list_tasks_by_goal(self, goal_id).await
     }
 
+    async fn list_tasks_by_state(
+        &self,
+        state: phoenix_core::TaskState,
+        limit: usize,
+    ) -> Result<Vec<TaskRow>> {
+        Store::list_tasks_by_state(self, state, limit).await
+    }
+
+    async fn list_task_events(&self, task_id: TaskId, limit: usize) -> Result<Vec<TaskEventRow>> {
+        Store::list_task_events(self, task_id, limit).await
+    }
+
+    async fn link_task_run_claim(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        run_id: RunId,
+    ) -> Result<()> {
+        Store::link_task_run_claim(self, task_id, worker_id, run_id).await
+    }
+
+    async fn list_task_run_ids(&self, task_id: TaskId) -> Result<Vec<RunId>> {
+        Store::list_task_run_ids(self, task_id).await
+    }
+
+    async fn list_task_dependencies(&self, task_id: TaskId) -> Result<Vec<TaskId>> {
+        Store::list_task_dependencies(self, task_id).await
+    }
+
+    async fn completed_task_dependency_results(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<TaskDependencyResult>> {
+        Store::completed_task_dependency_results(self, task_id).await
+    }
+
+    async fn task_assigned_bot(&self, task_id: TaskId) -> Result<Option<String>> {
+        Store::task_assigned_bot(self, task_id).await
+    }
+
+    async fn task_dispatch_blockers(&self, task_id: TaskId) -> Result<Vec<String>> {
+        Store::task_dispatch_blockers(self, task_id).await
+    }
+
+    async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>> {
+        Store::task_swarm_budget(self, task_id).await
+    }
+
+    async fn list_goal_task_graph_rows(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<TaskGraphRow>> {
+        Store::list_goal_task_graph_rows(self, goal_id).await
+    }
+
+    async fn list_goal_task_dependency_edges(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<(String, String)>> {
+        Store::list_goal_task_dependency_edges(self, goal_id).await
+    }
+
+    async fn list_goal_task_routes(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<TaskRouteRow>> {
+        Store::list_goal_task_routes(self, goal_id).await
+    }
+
     async fn get_task(&self, id: TaskId) -> Result<Option<TaskRow>> {
         Store::get_task(self, id).await
     }
     async fn insert_task(&self, task: &TaskRow) -> Result<()> {
         Store::insert_task(self, task).await
+    }
+
+    async fn update_task_state(
+        &self,
+        id: TaskId,
+        state: phoenix_core::TaskState,
+    ) -> Result<()> {
+        Store::update_task_state(self, id, state).await
     }
     async fn apply_goal_task_plan(
         &self,

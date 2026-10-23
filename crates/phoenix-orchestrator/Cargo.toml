@@ -29,5 +29,6 @@ tracing.workspace = true
 async-trait.workspace = true
 phoenix-config.workspace = true
 phoenix-tools.workspace = true
+phoenix-storage-surrealdb.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

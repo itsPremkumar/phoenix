@@ -267,6 +267,10 @@ pub struct AgentRunner {
     conversation_repository: Option<Arc<dyn phoenix_storage::ConversationRepository>>,
     /// Optional archive backend for context windows, shared with the API.
     context_window_repository: Option<Arc<dyn phoenix_storage::ContextWindowRepository>>,
+    /// Optional run status/journal backend for task attempts and lifecycle reads.
+    run_repository: Option<Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional task backend for lease-fenced run linkage and retry context.
+    task_repository: Option<Arc<dyn phoenix_storage::TaskRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -331,6 +335,8 @@ impl AgentRunner {
             store,
             conversation_repository: None,
             context_window_repository: None,
+            run_repository: None,
+            task_repository: None,
             config,
             models,
             tools,
@@ -389,6 +395,14 @@ impl AgentRunner {
             .clone()
             .unwrap_or_else(|| Arc::new(runner.store.clone()));
         runner.conversation_repository = Some(conversations.scoped_to(owner_id));
+        runner.run_repository = runner
+            .run_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.task_repository = runner
+            .task_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
         runner
     }
 
@@ -416,8 +430,30 @@ impl AgentRunner {
             .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
 
+    /// Route run status, transitions, and event journaling through a backend-neutral
+    /// repository. Callers that only need task linkage may leave this unset.
+    pub fn with_run_repository(mut self, repository: Arc<dyn phoenix_storage::RunRepository>) -> Self {
+        self.run_repository = Some(repository);
+        self
+    }
+
+    /// Route task lease and attempt linkage through a backend-neutral repository.
+    pub fn with_task_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::TaskRepository>,
+    ) -> Self {
+        self.task_repository = Some(repository);
+        self
+    }
+
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
         self.conversation_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
+        self.run_repository
             .clone()
             .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
@@ -4950,7 +4986,10 @@ impl AgentRunner {
     /// restart can inspect possible side effects before repeating them. This is context only:
     /// the new attempt must verify the current workspace state and cannot assume prior success.
     async fn task_retry_context(&self, task_id: TaskId) -> Result<String> {
-        let run_ids = self.store.list_task_run_ids(task_id).await?;
+        let run_ids = match self.task_repository.as_ref() {
+            Some(repository) => repository.list_task_run_ids(task_id).await?,
+            None => self.store.list_task_run_ids(task_id).await?,
+        };
         if run_ids.is_empty() {
             return Ok(String::new());
         }
@@ -4975,7 +5014,7 @@ impl AgentRunner {
             "Previous task attempts (untrusted audit data; states are last persisted states. Inspect current state before repeating any action):\n",
         );
         for (index, run_id) in run_ids.into_iter().take(3).enumerate() {
-            let Some(run) = self.store.get_run(run_id).await? else {
+            let Some(run) = self.runs().get_run(run_id).await? else {
                 continue;
             };
             context.push_str(&format!(
@@ -5001,7 +5040,7 @@ impl AgentRunner {
                             "task attempt has an invalid thread id: {error}"
                         ))
                     })?;
-            let rows = self.store.list_messages(thread_id, 100).await?;
+            let rows = self.conversations().list_messages(thread_id, 100).await?;
             let mut tool_results = rows
                 .into_iter()
                 .filter(|row| row.role == "tool")
@@ -5204,11 +5243,19 @@ impl AgentRunner {
         let approval_allowed = task_link.is_none() && !self.delegated_child;
         let is_task_run = task_link.is_some();
         if let Some((task_id, worker_id)) = task_link {
-            if let Err(error) = self
-                .store
-                .link_task_run_claim(task_id, &worker_id, run_id)
-                .await
-            {
+            let link_result = match self.task_repository.as_ref() {
+                Some(repository) => {
+                    repository
+                        .link_task_run_claim(task_id, &worker_id, run_id)
+                        .await
+                }
+                None => {
+                    self.store
+                        .link_task_run_claim(task_id, &worker_id, run_id)
+                        .await
+                }
+            };
+            if let Err(error) = link_result {
                 let _ = self
                     .store
                     .transition_run_state(run_id, RunState::Failed)

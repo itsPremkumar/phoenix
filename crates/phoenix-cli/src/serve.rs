@@ -43,6 +43,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(parent)?;
     }
     let store = phoenix_storage::Store::new(&database)?;
+    // The scheduler and the task HTTP surface use the backend-neutral contract even
+    // on the SQLite compatibility path. A SurrealDB runtime can inject its own
+    // repository without changing the callers.
+    let task_repository: Arc<dyn phoenix_storage::TaskRepository> = Arc::new(store.clone());
     let expired_memories = store.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -113,8 +117,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         cancellation.clone(),
     );
     let subagent_worker = if config.orchestrator.enable_subagents {
-        let mut scheduler = phoenix_orchestrator::TaskScheduler::new(
-            store.clone(),
+        let mut scheduler = phoenix_orchestrator::TaskScheduler::with_repository(
+            task_repository.clone(),
             config.orchestrator.max_concurrency,
             Duration::from_secs(300),
         )?;
@@ -159,12 +163,17 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             Some(service) => agent.with_letta(service),
             None => agent,
         };
+        // Keep the executor's task lease and run-linkage reads on the same
+        // repository as the scheduler. On SQLite this is the compatibility
+        // implementation; a SurrealDB runtime can supply its owner-scoped adapter.
+        let agent = agent.with_task_repository(task_repository.clone());
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
         )?;
         let executor = Arc::new(
             phoenix_orchestrator::AgentTaskExecutor::new(agent, Arc::new(verifier), store.clone())
+                .with_task_repository(task_repository.clone())
                 .with_collaboration(collaboration),
         );
         let worker_shutdown = cancellation.clone();
@@ -199,7 +208,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 conversation_repository: None,
                 context_window_repository: None,
                 run_repository: None,
-                task_repository: None,
+                task_repository: Some(task_repository),
                 identity_repository: None,
                 ownership_repository: None,
             },

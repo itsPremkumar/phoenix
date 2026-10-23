@@ -1,10 +1,11 @@
 //! Phoenix task worker contract backed by SurrealDB's transactional task graph.
 
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result, TaskId};
+use phoenix_core::{PhoenixError, Result, RunId, TaskId};
 use phoenix_storage::{
-    GoalRow, TaskCancellationStatus, TaskClaim, TaskRepository, TaskReviewDecision, TaskRoute,
-    TaskRow,
+    GoalRow, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
+    TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision, TaskRoute,
+    TaskRouteCondition, TaskRouteRow, TaskRow,
 };
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey};
@@ -190,6 +191,228 @@ impl TaskRepository for SurrealTaskRepository {
             .map(|tasks| tasks.into_iter().map(Self::row).collect())
     }
 
+    async fn list_tasks_by_state(
+        &self,
+        state: phoenix_core::TaskState,
+        limit: usize,
+    ) -> Result<Vec<TaskRow>> {
+        self.core
+            .list_tasks_for_owner_state(&self.owner_id, state.as_str(), limit)
+            .await
+            .map_err(Self::error)
+            .map(|tasks| tasks.into_iter().map(Self::row).collect())
+    }
+
+    async fn list_task_events(&self, task_id: TaskId, limit: usize) -> Result<Vec<TaskEventRow>> {
+        self.core
+            .list_task_events_for_owner(&task_id.to_string(), &self.owner_id, limit)
+            .await
+            .map_err(Self::error)
+            .map(|events| {
+                events
+                    .into_iter()
+                    .map(|event| TaskEventRow {
+                        id: event.record_id,
+                        task_id: Self::key(&event.task_id),
+                        seq: event.seq,
+                        kind: event.kind,
+                        from_state: event.from_state,
+                        to_state: event.to_state,
+                        worker_id: event.worker_id,
+                        detail: event.detail,
+                        created_at: event.created_at.to_string(),
+                    })
+                    .collect()
+            })
+    }
+
+    async fn link_task_run_claim(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        run_id: RunId,
+    ) -> Result<()> {
+        self.core
+            .link_task_run_claim_for_owner(
+                &task_id.to_string(),
+                &self.owner_id,
+                worker_id,
+                &run_id.to_string(),
+            )
+            .await
+            .map_err(|error| {
+                let message = error.to_string();
+                if message.contains("task lease is stale") {
+                    PhoenixError::PermissionDenied(message)
+                } else {
+                    Self::error(error)
+                }
+            })
+    }
+
+    async fn list_task_run_ids(&self, task_id: TaskId) -> Result<Vec<RunId>> {
+        self.core
+            .list_task_run_ids_for_owner(&task_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)?
+            .into_iter()
+            .map(|raw| {
+                raw.parse::<RunId>().map_err(|error| {
+                    PhoenixError::Storage(format!("invalid linked run id: {error}"))
+                })
+            })
+            .collect()
+    }
+
+    async fn list_task_dependencies(&self, task_id: TaskId) -> Result<Vec<TaskId>> {
+        self.core
+            .task_dependencies_for_owner(&task_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)?
+            .into_iter()
+            .map(|task| {
+                task.record_id.parse::<TaskId>().map_err(|error| {
+                    PhoenixError::Storage(format!("invalid dependency task id: {error}"))
+                })
+            })
+            .collect()
+    }
+
+    async fn completed_task_dependency_results(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Vec<TaskDependencyResult>> {
+        self.core
+            .completed_task_dependency_results_for_owner(&task_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)?
+            .into_iter()
+            .map(|task| {
+                let id = task.record_id.parse::<TaskId>().map_err(|error| {
+                    PhoenixError::Storage(format!("invalid dependency task id: {error}"))
+                })?;
+                let result = task.result.ok_or_else(|| {
+                    PhoenixError::Storage("completed dependency has no stored result".into())
+                })?;
+                Ok(TaskDependencyResult {
+                    id,
+                    title: task.title,
+                    result,
+                })
+            })
+            .collect()
+    }
+
+    async fn task_assigned_bot(&self, task_id: TaskId) -> Result<Option<String>> {
+        self.core
+            .get_task_for_owner(&task_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|task| task.and_then(|task| task.assigned_bot.as_ref().map(Self::key)))
+    }
+
+    async fn task_dispatch_blockers(&self, task_id: TaskId) -> Result<Vec<String>> {
+        let task = self
+            .core
+            .get_task_for_owner(&task_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "task",
+                id: task_id.to_string(),
+            })?;
+        if task.assigned_bot.is_some() {
+            return Ok(vec![
+                "assigned-bot dispatch is not yet supported by the SurrealDB task repository"
+                    .into(),
+            ]);
+        }
+        Ok(Vec::new())
+    }
+
+    async fn task_swarm_budget(&self, task_id: TaskId) -> Result<Option<SwarmBudgetState>> {
+        // SurrealDB claims currently exclude assigned tasks and the schema has no task/swarm
+        // assignment relation, so there is no swarm budget to meter for a claimable task.
+        if self.get_task(task_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "task",
+                id: task_id.to_string(),
+            });
+        }
+        Ok(None)
+    }
+
+    async fn list_goal_task_graph_rows(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<TaskGraphRow>> {
+        self.core
+            .list_tasks_for_goal_owner(&goal_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|tasks| {
+                tasks
+                    .into_iter()
+                    .map(|task| TaskGraphRow {
+                        id: task.record_id,
+                        title: task.title,
+                        role: task.role,
+                        state: task.state,
+                        assigned_bot: task.assigned_bot.as_ref().map(Self::key),
+                        attempts: task.attempt,
+                    })
+                    .collect()
+            })
+    }
+
+    async fn list_goal_task_dependency_edges(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<(String, String)>> {
+        self.core
+            .list_goal_task_dependency_edges_for_owner(&goal_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|edges| {
+                let mut edges = edges
+                    .into_iter()
+                    .map(|edge| (Self::key(&edge.task), Self::key(&edge.dependency)))
+                    .collect::<Vec<_>>();
+                edges.sort();
+                edges
+            })
+    }
+
+    async fn list_goal_task_routes(
+        &self,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<Vec<TaskRouteRow>> {
+        self.core
+            .list_goal_task_routes_for_owner(&goal_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|routes| {
+                let mut routes = routes
+                    .into_iter()
+                    .map(|route| TaskRouteRow {
+                        source: Self::key(&route.source_task_id),
+                        target: Self::key(&route.target_task_id),
+                        condition: serde_json::from_str::<TaskRouteCondition>(
+                            &route.condition_json,
+                        )
+                        .unwrap_or(TaskRouteCondition::Always),
+                        resolved: route.resolved,
+                        taken: route.taken,
+                        evaluated_at: route.evaluated_at.map(|time| time.to_string()),
+                    })
+                    .collect::<Vec<_>>();
+                routes.sort_by(|left, right| {
+                    (&left.source, &left.target).cmp(&(&right.source, &right.target))
+                });
+                routes
+            })
+    }
+
     async fn get_task(&self, id: TaskId) -> Result<Option<TaskRow>> {
         self.core
             .get_task_for_owner(&id.to_string(), &self.owner_id)
@@ -250,6 +473,17 @@ impl TaskRepository for SurrealTaskRepository {
                 .unwrap_or_else(Datetime::now),
         };
         self.core.create_task(&record).await.map_err(Self::error)
+    }
+
+    async fn update_task_state(
+        &self,
+        id: TaskId,
+        state: phoenix_core::TaskState,
+    ) -> Result<()> {
+        self.core
+            .update_task_state_for_owner(&id.to_string(), &self.owner_id, state.as_str())
+            .await
+            .map_err(Self::error)
     }
 
     async fn apply_goal_task_plan(

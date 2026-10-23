@@ -63,7 +63,8 @@ pub use context_windows::SurrealContextWindowRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalRecord, MessageRecord, RunEventRecord, RunRecord,
-    SurrealCoreStore, SwarmRecord, TaskEventRecord, TaskRecord, ThreadRecord,
+    SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord, TaskEventRecord, TaskRecord,
+    TaskRouteRecord, ThreadRecord,
 };
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};

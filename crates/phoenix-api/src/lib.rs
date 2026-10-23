@@ -2158,20 +2158,33 @@ async fn list_goal_tasks(
 /// branch and never grant capabilities.
 async fn analyze_persisted_goal_plan(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    match state.store.get_goal(goal_id).await {
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    match if let Some(repository) = &repository {
+        repository.get_goal(goal_id).await
+    } else {
+        state.store.get_goal(goal_id).await
+    } {
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-    }
-    let tasks = match state.store.list_goal_task_graph_rows(goal_id).await {
+        Err(error) => return phoenix_error(error),
+    };
+    let tasks = match if let Some(repository) = &repository {
+        repository.list_goal_task_graph_rows(goal_id).await
+    } else {
+        state.store.list_goal_task_graph_rows(goal_id).await
+    } {
         Ok(tasks) => tasks,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     };
     if tasks.is_empty() {
         return api_error(StatusCode::CONFLICT, "goal has no persisted task plan");
@@ -2182,13 +2195,21 @@ async fn analyze_persisted_goal_plan(
             "plan exceeds graph analysis node limit",
         );
     }
-    let edges = match state.store.list_goal_task_dependency_edges(goal_id).await {
+    let edges = match if let Some(repository) = &repository {
+        repository.list_goal_task_dependency_edges(goal_id).await
+    } else {
+        state.store.list_goal_task_dependency_edges(goal_id).await
+    } {
         Ok(edges) => edges,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     };
-    let routes = match state.store.list_goal_task_routes(goal_id).await {
+    let routes = match if let Some(repository) = &repository {
+        repository.list_goal_task_routes(goal_id).await
+    } else {
+        state.store.list_goal_task_routes(goal_id).await
+    } {
         Ok(routes) => routes,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     };
     match phoenix_orchestrator::inspect_goal_plan(&tasks, &edges, &routes) {
         Ok(graph) => Json(json!({"workflow": graph.analysis})).into_response(),
@@ -2206,6 +2227,7 @@ struct TaskQuery {
 /// (`verifying`), which is where parked tasks wait for accept/reject decisions.
 async fn list_tasks(
     State(state): State<AppState>,
+    principal: Principal,
     axum::extract::Query(query): axum::extract::Query<TaskQuery>,
 ) -> Response {
     let raw_state = query.state.as_deref().unwrap_or("verifying");
@@ -2214,6 +2236,19 @@ async fn list_tasks(
         None => return api_error(StatusCode::BAD_REQUEST, "unknown task state"),
     };
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    if let Some(repository) = &state.task_repository {
+        return match repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .list_tasks_by_state(task_state, limit)
+            .await
+        {
+            Ok(tasks) => {
+                Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
+                    .into_response()
+            }
+            Err(error) => phoenix_error(error),
+        };
+    }
     match state.store.list_tasks_by_state(task_state, limit).await {
         Ok(tasks) => Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
             .into_response(),
@@ -2288,14 +2323,26 @@ async fn apply_goal_flow(
 /// The projection is computed from the persisted plan with no model call: the operator
 /// sees the same numbers every time they ask. The lint says whether the plan may be
 /// registered as it stands.
-async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn project_goal_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    let tasks = match state.store.list_tasks_by_goal(goal_id).await {
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let tasks = match if let Some(repository) = &repository {
+        repository.list_tasks_by_goal(goal_id).await
+    } else {
+        state.store.list_tasks_by_goal(goal_id).await
+    } {
         Ok(tasks) => tasks,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     };
     if tasks.is_empty() {
         return api_error(StatusCode::CONFLICT, "the goal has no persisted plan");
@@ -2308,11 +2355,13 @@ async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<Str
                 "the plan holds a task with an invalid id",
             );
         };
-        let dependencies = match state.store.list_task_dependencies(task_id).await {
+        let dependencies = match if let Some(repository) = &repository {
+            repository.list_task_dependencies(task_id).await
+        } else {
+            state.store.list_task_dependencies(task_id).await
+        } {
             Ok(dependencies) => dependencies,
-            Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
-            }
+            Err(error) => return phoenix_error(error),
         };
         plan.push(phoenix_orchestrator::projection::PlanTask {
             id: task.id.clone(),
@@ -2647,6 +2696,7 @@ async fn apply_goal_plan(
 
 async fn create_goal_task(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<CreateGoalTask>,
 ) -> Response {
@@ -2654,7 +2704,16 @@ async fn create_goal_task(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    let goal = match state.store.get_goal(goal_id).await {
+    let task_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let goal_result = if let Some(repository) = &task_repository {
+        repository.get_goal(goal_id).await
+    } else {
+        state.store.get_goal(goal_id).await
+    };
+    let goal = match goal_result {
         Ok(Some(goal)) => goal,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -2698,7 +2757,12 @@ async fn create_goal_task(
                 Ok(parent) => parent,
                 Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid parent task id"),
             };
-            match state.store.get_task(parent).await {
+            let parent_result = if let Some(repository) = &task_repository {
+                repository.get_task(parent).await
+            } else {
+                state.store.get_task(parent).await
+            };
+            match parent_result {
                 Ok(Some(task)) if task.goal_id == goal.id => Some(parent.to_string()),
                 Ok(Some(_)) => {
                     return api_error(
@@ -2738,7 +2802,12 @@ async fn create_goal_task(
         cost_micros: 0,
         owner_agent: None,
     };
-    match state.store.insert_task(&task).await {
+    let insert_result = if let Some(repository) = &task_repository {
+        repository.insert_task(&task).await
+    } else {
+        state.store.insert_task(&task).await
+    };
+    match insert_result {
         Ok(()) => (StatusCode::CREATED, Json(task_json(task))).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
@@ -2746,32 +2815,46 @@ async fn create_goal_task(
 
 async fn update_goal_task_state(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
     Json(input): Json<StateUpdate>,
 ) -> Response {
-    let goal_id = match GoalId::from_str(&raw_goal_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
-    };
-    let task_id = match TaskId::from_str(&raw_task_id) {
-        Ok(id) => id,
-        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid task id"),
+    let (goal_id, task_id) = match parse_goal_task_ids(&raw_goal_id, &raw_task_id) {
+        Ok(ids) => ids,
+        Err(response) => return response,
     };
     let next = match phoenix_core::TaskState::parse(&input.state) {
         Some(next) => next,
         None => return api_error(StatusCode::BAD_REQUEST, "unknown task state"),
     };
-    match state.store.get_task(task_id).await {
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    match if let Some(repository) = &repository {
+        repository.get_task(task_id).await
+    } else {
+        state.store.get_task(task_id).await
+    } {
         Ok(Some(task)) if task.goal_id == goal_id.to_string() => {}
         Ok(Some(_)) => return api_error(StatusCode::NOT_FOUND, "task not found"),
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "task not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     }
-    match state.store.update_task_state(task_id, next).await {
-        Ok(()) => match state.store.get_task(task_id).await {
+    let update = if let Some(repository) = &repository {
+        repository.update_task_state(task_id, next).await
+    } else {
+        state.store.update_task_state(task_id, next).await
+    };
+    match update {
+        Ok(()) => match if let Some(repository) = &repository {
+            repository.get_task(task_id).await
+        } else {
+            state.store.get_task(task_id).await
+        } {
             Ok(Some(updated)) => Json(task_json(updated)).into_response(),
             Ok(None) => api_error(StatusCode::NOT_FOUND, "task not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            Err(error) => phoenix_error(error),
         },
         Err(error) => phoenix_error(error),
     }
@@ -2779,18 +2862,33 @@ async fn update_goal_task_state(
 
 async fn cancel_goal_task(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
 ) -> Response {
     let (goal_id, task_id) = match parse_goal_task_ids(&raw_goal_id, &raw_task_id) {
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    match state.store.get_task(task_id).await {
+    let task_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let task_result = if let Some(repository) = &task_repository {
+        repository.get_task(task_id).await
+    } else {
+        state.store.get_task(task_id).await
+    };
+    match task_result {
         Ok(Some(task)) if task.goal_id == goal_id.to_string() => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "task not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
-    match state.store.request_task_cancellation(task_id).await {
+    let cancellation_result = if let Some(repository) = &task_repository {
+        repository.request_task_cancellation(task_id).await
+    } else {
+        state.store.request_task_cancellation(task_id).await
+    };
+    match cancellation_result {
         Ok(phoenix_storage::TaskCancellationStatus::Requested) => (
             StatusCode::ACCEPTED,
             Json(json!({"task_id":task_id,"status":"cancellation_requested"})),
@@ -2812,22 +2910,35 @@ async fn cancel_goal_task(
 
 async fn get_goal_task_dependencies(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
 ) -> Response {
     let (goal_id, task_id) = match parse_goal_task_ids(&raw_goal_id, &raw_task_id) {
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    match state.store.get_task(task_id).await {
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    match if let Some(repository) = &repository {
+        repository.get_task(task_id).await
+    } else {
+        state.store.get_task(task_id).await
+    } {
         Ok(Some(task)) if task.goal_id == goal_id.to_string() => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "task not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     }
-    match state.store.list_task_dependencies(task_id).await {
+    match if let Some(repository) = &repository {
+        repository.list_task_dependencies(task_id).await
+    } else {
+        state.store.list_task_dependencies(task_id).await
+    } {
         Ok(dependencies) => {
             Json(json!({"task_id":task_id,"depends_on":dependencies})).into_response()
         }
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -2881,18 +2992,31 @@ async fn set_goal_task_dependencies(
 
 async fn get_goal_task_events(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
 ) -> Response {
     let (goal_id, task_id) = match parse_goal_task_ids(&raw_goal_id, &raw_task_id) {
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    match state.store.get_task(task_id).await {
+    let repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    match if let Some(repository) = &repository {
+        repository.get_task(task_id).await
+    } else {
+        state.store.get_task(task_id).await
+    } {
         Ok(Some(task)) if task.goal_id == goal_id.to_string() => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "task not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => return phoenix_error(error),
     }
-    match state.store.list_task_events(task_id, 200).await {
+    match if let Some(repository) = &repository {
+        repository.list_task_events(task_id, 200).await
+    } else {
+        state.store.list_task_events(task_id, 200).await
+    } {
         Ok(events) => Json(json!({"data":events.into_iter().map(|event| {
             let detail = serde_json::from_str::<Value>(&event.detail).unwrap_or(Value::Null);
             json!({"id":event.id,"task_id":event.task_id,"seq":event.seq,"kind":event.kind,
@@ -2900,7 +3024,7 @@ async fn get_goal_task_events(
                 "detail":detail,"created_at":event.created_at})
         }).collect::<Vec<_>>()}))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Err(error) => phoenix_error(error),
     }
 }
 
@@ -2918,6 +3042,7 @@ struct TaskReviewRequest {
 /// decision, reviewer, reason and evidence are journaled as a `task.review_resolved` event.
 async fn resolve_goal_task(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_goal_id, raw_task_id)): Path<(String, String)>,
     Json(input): Json<TaskReviewRequest>,
 ) -> Response {
@@ -2934,7 +3059,16 @@ async fn resolve_goal_task(
             );
         }
     };
-    match state.store.get_task(task_id).await {
+    let task_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let task_result = if let Some(repository) = &task_repository {
+        repository.get_task(task_id).await
+    } else {
+        state.store.get_task(task_id).await
+    };
+    match task_result {
         Ok(Some(task)) if task.goal_id == goal_id.to_string() => {
             if task.state != "verifying" {
                 return api_error(
@@ -2966,12 +3100,24 @@ async fn resolve_goal_task(
     let evidence = input
         .evidence
         .unwrap_or_else(|| json!({"kind": "operator_review"}));
-    match state
-        .store
-        .resolve_task_review(task_id, decision, reviewer, &reason, evidence)
-        .await
-    {
-        Ok(next) => match state.store.get_task(task_id).await {
+    let review_result = if let Some(repository) = &task_repository {
+        repository
+            .resolve_task_review(task_id, decision, reviewer, &reason, &evidence)
+            .await
+    } else {
+        state
+            .store
+            .resolve_task_review(task_id, decision, reviewer, &reason, evidence)
+            .await
+    };
+    match review_result {
+        Ok(next) => {
+            let updated_result = if let Some(repository) = &task_repository {
+                repository.get_task(task_id).await
+            } else {
+                state.store.get_task(task_id).await
+            };
+            match updated_result {
             Ok(Some(updated)) => Json(json!({
                 "task": task_json(updated),
                 "next_state": next.as_str(),
@@ -2979,7 +3125,8 @@ async fn resolve_goal_task(
             .into_response(),
             Ok(None) => api_error(StatusCode::NOT_FOUND, "task not found"),
             Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        },
+            }
+        }
         Err(error) => phoenix_error(error),
     }
 }

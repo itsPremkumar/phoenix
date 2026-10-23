@@ -134,12 +134,19 @@ database-engine toggle may silently leave those paths on SQLite.
   Surreal setting; this is safer than creating a hidden second SQLite store while
   the agent and worker graph still needs `Store`.
 - Added `phoenix_storage::TaskRepository` as the typed scheduler contract with the
-  SQLite adapter as the behavior reference. SurrealDB now defines an append-only
+  SQLite adapter as the behavior reference. SurrealDB defines an append-only
   `task_event` table, and `SurrealCoreStore::append_task_event_next` allocates the
   per-task sequence and verifies task ownership in one transaction. The embedded
-  core fixture verifies ordered sequence numbers and rejects a foreign owner. Task
-  claim selection, lease fencing/recovery, retries, cancellation, verification,
-  worker injection and `TaskScheduler` are not yet switched to this contract.
+  core fixture verifies ordered sequence numbers and rejects a foreign owner.
+  `TaskRepository` now also exposes owner-scoped task reads for the event journal,
+  dependencies, completed prerequisite results, assignment/dispatch policy, swarm
+  budget, workflow graph rows, dependency edges, and persisted route rows. The
+  Surreal adapter implements all of them over native task, relation, and route
+  records; the embedded read-model test verifies ordering, scoping, route
+  persistence, prerequisite results, assigned-bot fail-closed blockers, and
+  cross-owner isolation. Task claim selection, lease fencing/recovery, retries,
+  cancellation, verification, worker injection and `TaskScheduler` route through
+  this contract.
 - Added `SurrealCoreStore::claim_next_unassigned_task`: one transaction checks
   active task capacity and goal state, traverses task dependency edges, promotes
   unblocked pending tasks to ready with a journal event, then writes the live lease
@@ -168,11 +175,31 @@ database-engine toggle may silently leave those paths on SQLite.
   listing all go through the injected Surreal repository while SQLite has no goal
   rows. Conditional route *evaluation* and assigned bot/swarm selection remain
   unsupported by the worker claim path.
+- `TaskScheduler` now accepts an injected `TaskRepository` and routes task claims,
+  heartbeats, attempt failures, completions, cancellation polling/finalization, and
+  verification parking through it. The SQLite constructor remains as a compatibility
+  adapter; swarm settlement still uses the optional SQLite store. `AgentTaskExecutor`
+  accepts the same owner-scoped repository for assignment/dispatch checks, swarm
+  budget lookup, and prerequisite context, while bot profile lookup and reviewer
+  thread creation still use SQLite. `serve` builds the repository once and passes it
+  to the scheduler, executor, and API extras. `TaskRepository::update_task_state`
+  now validates the bounded operator transition table, dependency readiness, and
+  journals `task.state_changed` on both backends. Verification:
+  `cargo test -p phoenix-storage-surrealdb --test task_repository -j 1` passes 5
+  tests; `cargo test -p phoenix-orchestrator --lib task_ -j 1` passes 11 tests;
+  `cargo test -p phoenix-orchestrator --test surreal_task_scheduler -j 1` passes 1
+  test. The worker acceptance test claims a pending task, runs a verified executor,
+  persists completion in embedded SurrealDB, and exits cleanly with no SQLite store.
+  The server does not yet select the Surreal repository at runtime.
 - API repository injection now covers goal create/list/get/state update, task listing
-  by goal, and atomic plan apply. Goal plan analysis/projection, generated plans,
-  standalone task create/update/cancel/review/event/dependency routes, and
-  `AgentTaskExecutor` are still SQLite-bound. `TaskScheduler` is not yet injected
-  with `TaskRepository`.
+  by goal, atomic plan apply, standalone task create, the owner-scoped task queue
+  filtered by lifecycle state, persisted plan analysis and projection, task
+  dependencies, task events, cancellation, operator task-state transitions, and
+  operator review. The API integration test exercises plan analysis, projection,
+  dependency/event reads, the pending queue, a PATCH to `ready`, cancellation
+  journaling, and confirms goals/tasks are absent from SQLite. Goal plan generation
+  remains SQLite-bound. Runtime composition constructs the repository from SQLite, so
+  these paths are repository-shaped but not yet backed by SurrealDB in `serve`.
 - `phoenix serve` still fails fast for `database.engine = surreal`: authentication,
   usage, tools, operational routes, and core agent execution remain Store-bound.
   This work makes the tested task and goal paths portable but does not claim the

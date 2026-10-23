@@ -5368,6 +5368,7 @@ dependencies = [
  "phoenix-models",
  "phoenix-runtime",
  "phoenix-storage",
+ "phoenix-storage-surrealdb",
  "phoenix-tools",
  "serde",
  "serde_json",

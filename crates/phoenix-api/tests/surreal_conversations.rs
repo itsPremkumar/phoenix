@@ -333,7 +333,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
 }
 
 #[tokio::test]
-async fn frontend_goal_plan_routes_use_injected_surreal_task_repository() {
+async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     let directory = tempdir().unwrap();
     let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
     let config = Config::default();
@@ -386,16 +386,138 @@ async fn frontend_goal_plan_routes_use_injected_surreal_task_repository() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{plan}");
     assert_eq!(plan["tasks"].as_array().unwrap().len(), 2);
+    let first_task_id = plan["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["title"] == "First")
+        .and_then(|task| task["id"].as_str())
+        .expect("first plan task id");
+    let second_task_id = plan["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["title"] == "Second")
+        .and_then(|task| task["id"].as_str())
+        .expect("second plan task id");
+    let (status, analysis) = request(
+        app.clone(),
+        Request::get(format!("/api/goals/{goal_id}/plan/analysis"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{analysis}");
+    assert_eq!(analysis["workflow"]["node_count"], 2);
+    assert_eq!(analysis["workflow"]["edge_count"], 1);
+    assert_eq!(analysis["workflow"]["critical_path_length"], 2);
+    let (status, projection) = request(
+        app.clone(),
+        Request::get(format!("/api/goals/{goal_id}/projection"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{projection}");
+    assert_eq!(projection["projection"]["task_count"], 2);
+    assert_eq!(projection["projection"]["depth"], 2);
+    let (status, dependencies) = request(
+        app.clone(),
+        Request::get(format!(
+            "/api/goals/{goal_id}/tasks/{second_task_id}/dependencies"
+        ))
+        .body(Body::empty())
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dependencies}");
+    assert_eq!(
+        dependencies["depends_on"],
+        json!([first_task_id.to_string()])
+    );
+    let (status, first_events) = request(
+        app.clone(),
+        Request::get(format!(
+            "/api/goals/{goal_id}/tasks/{first_task_id}/events"
+        ))
+        .body(Body::empty())
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first_events}");
+    assert!(first_events["data"].as_array().unwrap().is_empty());
+    let (status, created_task) = request(
+        app.clone(),
+        Request::post(format!("/api/goals/{goal_id}/tasks"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"title":"Add a task through the frontend API"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created_task}");
+    assert_eq!(created_task["state"], "pending");
+    let task_id = created_task["id"].as_str().unwrap();
+    let (status, ready_task) = request(
+        app.clone(),
+        Request::patch(format!("/api/goals/{goal_id}/tasks/{task_id}/state"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"state":"ready"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ready_task}");
+    assert_eq!(ready_task["state"], "ready");
+    let (status, pending) = request(
+        app.clone(),
+        Request::get("/api/tasks?state=pending")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    assert_eq!(pending["data"].as_array().unwrap().len(), 1);
+    assert!(!pending["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|task| task["id"] == created_task["id"]));
     let (status, listed) = request(
-        app,
+        app.clone(),
         Request::get(format!("/api/goals/{goal_id}/tasks"))
             .body(Body::empty())
             .unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
-    assert_eq!(listed["data"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["data"].as_array().unwrap().len(), 3);
+    let (status, cancelled) = request(
+        app.clone(),
+        Request::post(format!("/api/goals/{goal_id}/tasks/{task_id}/cancel"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled");
+    let (status, cancelled_events) = request(
+        app.clone(),
+        Request::get(format!(
+            "/api/goals/{goal_id}/tasks/{task_id}/events"
+        ))
+        .body(Body::empty())
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled_events}");
+    assert!(cancelled_events["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|event| event["kind"] == "task.cancelled"));
     assert_eq!(sqlite.list_goals(20).await.unwrap().len(), 0);
+    assert_eq!(sqlite.list_tasks(20).await.unwrap().len(), 0);
 }
 
 #[tokio::test]

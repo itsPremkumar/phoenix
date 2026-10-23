@@ -812,6 +812,17 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS weight ON TABLE task_dep TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_dep TYPE datetime;
     "#,
+    // The run that executed one leased task attempt. This is a relation rather
+    // than a column on the run so the task history survives run deletion policy
+    // and the attempt ordering is queryable without a join table in Rust.
+    r#"
+    DEFINE TABLE IF NOT EXISTS task_run TYPE RELATION IN task OUT run SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS attempt ON TABLE task_run TYPE number;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_run TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS task_run_edge ON TABLE task_run FIELDS in, out UNIQUE;
+    DEFINE INDEX IF NOT EXISTS task_run_task ON TABLE task_run FIELDS owner_id, in, attempt;
+    "#,
     r#"
     DEFINE TABLE IF NOT EXISTS task_route SCHEMAFULL PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE task_route TYPE string;
