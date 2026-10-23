@@ -47,6 +47,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // on the SQLite compatibility path. A SurrealDB runtime can inject its own
     // repository without changing the callers.
     let task_repository: Arc<dyn phoenix_storage::TaskRepository> = Arc::new(store.clone());
+    let run_repository: Arc<dyn phoenix_storage::RunRepository> = Arc::new(store.clone());
+    let tool_ledger_repository: Arc<dyn phoenix_storage::ToolLedgerRepository> =
+        Arc::new(store.clone());
     let expired_memories = store.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -54,7 +57,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Reconcile work owned by a previous process before accepting new requests.
     // A tool invocation that was still pending when the process stopped may already have taken
     // effect outside the process, so it is marked indeterminate instead of being replayed.
-    let interrupted_tools = store.mark_pending_tool_invocations_indeterminate().await?;
+    let interrupted_tools = tool_ledger_repository
+        .mark_pending_tool_invocations_indeterminate()
+        .await?;
     if interrupted_tools > 0 {
         tracing::warn!(
             count = interrupted_tools,
@@ -167,6 +172,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         // repository as the scheduler. On SQLite this is the compatibility
         // implementation; a SurrealDB runtime can supply its owner-scoped adapter.
         let agent = agent.with_task_repository(task_repository.clone());
+        let agent = agent.with_run_repository(run_repository.clone());
+        let agent = agent.with_tool_ledger_repository(tool_ledger_repository.clone());
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
@@ -207,8 +214,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 memory_repository: None,
                 conversation_repository: None,
                 context_window_repository: None,
-                run_repository: None,
+                run_repository: Some(run_repository),
                 task_repository: Some(task_repository),
+                tool_ledger_repository: Some(tool_ledger_repository),
                 identity_repository: None,
                 ownership_repository: None,
             },
@@ -275,7 +283,10 @@ pub fn build_automation_service_with_repository(
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
     let agent =
-        phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone());
+        phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
+            .with_run_repository(std::sync::Arc::new(store.clone()))
+            .with_task_repository(std::sync::Arc::new(store.clone()))
+            .with_tool_ledger_repository(std::sync::Arc::new(store.clone()));
     let workspace = config
         .security
         .workspace_roots

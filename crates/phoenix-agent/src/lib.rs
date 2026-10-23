@@ -271,6 +271,8 @@ pub struct AgentRunner {
     run_repository: Option<Arc<dyn phoenix_storage::RunRepository>>,
     /// Optional task backend for lease-fenced run linkage and retry context.
     task_repository: Option<Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional write-ahead ledger for tool invocations.
+    tool_ledger_repository: Option<Arc<dyn phoenix_storage::ToolLedgerRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -337,6 +339,7 @@ impl AgentRunner {
             context_window_repository: None,
             run_repository: None,
             task_repository: None,
+            tool_ledger_repository: None,
             config,
             models,
             tools,
@@ -403,6 +406,10 @@ impl AgentRunner {
             .task_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
+        runner.tool_ledger_repository = runner
+            .tool_ledger_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
         runner
     }
 
@@ -432,7 +439,10 @@ impl AgentRunner {
 
     /// Route run status, transitions, and event journaling through a backend-neutral
     /// repository. Callers that only need task linkage may leave this unset.
-    pub fn with_run_repository(mut self, repository: Arc<dyn phoenix_storage::RunRepository>) -> Self {
+    pub fn with_run_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::RunRepository>,
+    ) -> Self {
         self.run_repository = Some(repository);
         self
     }
@@ -446,6 +456,16 @@ impl AgentRunner {
         self
     }
 
+    /// Route write-ahead tool invocation journaling through a backend-neutral
+    /// repository. Callers that have not injected one keep the SQLite ledger.
+    pub fn with_tool_ledger_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ToolLedgerRepository>,
+    ) -> Self {
+        self.tool_ledger_repository = Some(repository);
+        self
+    }
+
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
         self.conversation_repository
             .clone()
@@ -454,6 +474,12 @@ impl AgentRunner {
 
     fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
         self.run_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    fn tool_ledger(&self) -> Arc<dyn phoenix_storage::ToolLedgerRepository> {
+        self.tool_ledger_repository
             .clone()
             .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
@@ -691,7 +717,7 @@ impl AgentRunner {
             "model routing was degraded"
         );
         let _ = self
-            .store
+            .runs()
             .append_event(&EventRow {
                 id: EventId::new().to_string(),
                 run_id: run_id.to_string(),
@@ -969,6 +995,7 @@ impl AgentRunner {
         mode: phoenix_tools::SessionMode,
     ) -> ToolOutcome {
         let digest = phoenix_storage::tool_ledger::args_digest(&arguments);
+        let ledger = self.tool_ledger();
         // A tool that declares itself idempotent may be retried safely, so it is never blocked.
         let retry_safe = self
             .tools
@@ -978,8 +1005,7 @@ impl AgentRunner {
             .map(|spec| spec.idempotent)
             .unwrap_or(false);
         if !retry_safe {
-            let prior = match self
-                .store
+            let prior = match ledger
                 .latest_invocation_for_digest(run_id, &call.name, &digest)
                 .await
             {
@@ -996,8 +1022,7 @@ impl AgentRunner {
             };
             if let Some(prior) = prior {
                 if prior.status == phoenix_storage::ToolInvocationStatus::Indeterminate {
-                    if let Err(error) = self
-                        .store
+                    if let Err(error) = ledger
                         .begin_tool_invocation(run_id, &call.id, &call.name, &digest, retry_safe)
                         .await
                     {
@@ -1009,8 +1034,7 @@ impl AgentRunner {
                             ),
                         );
                     }
-                    if let Err(error) = self
-                        .store
+                    if let Err(error) = ledger
                         .finish_tool_invocation(
                             run_id,
                             &call.id,
@@ -1042,8 +1066,7 @@ impl AgentRunner {
                 }
             }
         }
-        if let Err(error) = self
-            .store
+        if let Err(error) = ledger
             .begin_tool_invocation(run_id, &call.id, &call.name, &digest, retry_safe)
             .await
         {
@@ -1058,8 +1081,7 @@ impl AgentRunner {
         let outcome = self
             .invoke_tool(call, arguments, approval, cancellation, context, mode)
             .await;
-        if let Err(error) = self
-            .store
+        if let Err(error) = ledger
             .finish_tool_invocation(run_id, &call.id, tool_invocation_status(&outcome))
             .await
         {
@@ -1484,7 +1506,7 @@ impl AgentRunner {
         }
         if !taken.is_empty() {
             let _ = self
-                .store
+                .runs()
                 .append_event(&EventRow {
                     id: EventId::new().to_string(),
                     run_id: run_id.to_string(),
@@ -1975,7 +1997,7 @@ impl AgentRunner {
         // The parent link makes a routing decision attributable to a subagent chain.
         if decision.parent_run_id.is_none() {
             if let Ok(Some(run)) = match decision.run_id {
-                Some(run_id) => self.store.get_run(run_id).await,
+                Some(run_id) => self.runs().get_run(run_id).await,
                 None => Ok(None),
             } {
                 decision.parent_run_id = run
@@ -1998,7 +2020,7 @@ impl AgentRunner {
         transfer_call_id: &str,
     ) -> Result<String> {
         let parent =
-            self.store
+            self.runs()
                 .get_run(parent_run_id)
                 .await?
                 .ok_or_else(|| PhoenixError::NotFound {
@@ -2012,7 +2034,7 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        let messages = self.store.list_messages(thread_id, 500).await?;
+        let messages = self.conversations().list_messages(thread_id, 500).await?;
         let configured_secrets: Vec<&str> = self
             .config
             .providers
@@ -2796,7 +2818,7 @@ impl AgentRunner {
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
         loop {
-            let run = match self.store.get_run(child_id).await {
+            let run = match self.runs().get_run(child_id).await {
                 Ok(Some(run))
                     if run.parent_run_id.as_deref() == Some(parent_run_id.to_string().as_str()) =>
                 {
@@ -3205,7 +3227,7 @@ impl AgentRunner {
         if let Some(consequence) = &consequence {
             if !consequence.touches.is_empty() || !consequence.reversible {
                 let _ = self
-                    .store
+                    .runs()
                     .append_event(&EventRow {
                         id: EventId::new().to_string(),
                         run_id: run_id.to_string(),
@@ -3384,7 +3406,7 @@ impl AgentRunner {
 
     /// Request cancellation durably, then signal an in-process run if it is active.
     pub async fn request_run_cancellation(&self, run_id: RunId) -> Result<()> {
-        self.store.request_run_cancellation(run_id).await?;
+        self.runs().request_run_cancellation(run_id).await?;
         if let Some(token) = self
             .active_runs
             .lock()
@@ -3532,7 +3554,7 @@ impl AgentRunner {
         let grounder = phoenix_memory::ClaimGrounder::new();
         let grounded = grounder.ground_report(&claims, evidence);
         let _ = self
-            .store
+            .runs()
             .append_event(&EventRow {
                 id: EventId::new().to_string(),
                 run_id: run_id.to_string(),
@@ -4058,7 +4080,7 @@ impl AgentRunner {
     /// again, because the previous process may have completed their side effects before stopping.
     pub async fn resume_interrupted_run(&self, run_id: RunId) -> Result<MessageRow> {
         let run = self
-            .store
+            .runs()
             .get_run(run_id)
             .await?
             .ok_or_else(|| PhoenixError::NotFound {
@@ -4085,7 +4107,7 @@ impl AgentRunner {
         let mut child_model = None;
         // A tool call that was still pending when the previous process stopped may already have
         // taken effect outside the process. Mark it indeterminate before anything can replay it.
-        self.store
+        self.tool_ledger()
             .mark_pending_tool_invocations_indeterminate_for_run(run_id)
             .await?;
         let _delegation_permit =
@@ -4153,7 +4175,7 @@ impl AgentRunner {
                             .map_err(|error: phoenix_core::ids::IdParseError| {
                                 PhoenixError::Storage(error.to_string())
                             })?;
-                    let parent = self.store.get_run(parent_run_id).await?.ok_or_else(|| {
+                    let parent = self.runs().get_run(parent_run_id).await?.ok_or_else(|| {
                         PhoenixError::NotFound {
                             entity: "parent run",
                             id: parent_run_id.to_string(),
@@ -4192,7 +4214,7 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        let rows = self.store.list_messages(thread_id, 500).await?;
+        let rows = self.conversations().list_messages(thread_id, 500).await?;
         let run_rows = rows
             .iter()
             .filter(|row| row.run_id.as_deref() == Some(run_id.to_string().as_str()))
@@ -4604,7 +4626,7 @@ impl AgentRunner {
         };
         let (output, patch_delta) = outcome.into_parts();
         record_tool_event(
-            &self.store,
+            self.runs(),
             run_id,
             if output.is_error {
                 EventKind::ToolCallFailed
@@ -4626,7 +4648,7 @@ impl AgentRunner {
             .insert_message(&message_row(thread_id, Some(run_id), &result)?)
             .await?;
         let history = self
-            .store
+            .conversations()
             .list_messages(thread_id, 500)
             .await?
             .into_iter()
@@ -4660,7 +4682,7 @@ impl AgentRunner {
             .await;
         match result {
             Ok(row) => {
-                self.store
+                self.runs()
                     .complete_run_with_output(
                         run_id,
                         truncate_text_bytes(
@@ -4694,15 +4716,15 @@ impl AgentRunner {
                     RunState::Failed
                 };
                 let _ = self
-                    .store
-                    .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
+                    .runs()
+                    .transition_state(run_id, terminal, Some(&error.public_message()))
                     .await;
                 // The class is recorded next to the message, so an operator can see what kind
                 // of failure it was without reading the text.
                 let class = phoenix_core::classify(&error);
                 let _ = self
-                    .store
-                    .set_run_failure_class(run_id, class.as_str())
+                    .runs()
+                    .classify_run_failure(run_id, class.as_str())
                     .await;
                 self.audit
                     .run_finished(
@@ -5190,13 +5212,13 @@ impl AgentRunner {
         let mode = self.session_mode(thread_id).await;
         let run_id = run_id_override.unwrap_or_default();
         if !run_precreated {
-            self.store
+            self.runs()
                 .create_run_with_parent(run_id, thread_id, content, parent_run_id)
                 .await?;
         }
         if let Some(identity) = &self.identity {
             // Attribute the run to its bot so per-bot usage and budgets stay auditable.
-            self.store
+            self.runs()
                 .set_run_agent(run_id, &identity.agent_id.to_string())
                 .await?;
         }
@@ -5207,7 +5229,8 @@ impl AgentRunner {
         );
         // The evaluation is recorded so that a reader can see what the turn was taken to
         // be asking for, and so that nothing later re-evaluates it and disagrees.
-        self.store
+        let _ = self
+            .runs()
             .append_event(&EventRow {
                 id: EventId::new().to_string(),
                 run_id: run_id.to_string(),
@@ -5233,7 +5256,7 @@ impl AgentRunner {
             )
             .await;
         if self
-            .store
+            .runs()
             .get_run(run_id)
             .await?
             .is_some_and(|run| run.cancel_requested)
@@ -5257,20 +5280,20 @@ impl AgentRunner {
             };
             if let Err(error) = link_result {
                 let _ = self
-                    .store
-                    .transition_run_state(run_id, RunState::Failed)
+                    .runs()
+                    .transition_state(run_id, RunState::Failed, None)
                     .await;
                 return Err(error);
             }
         }
         if let Err(error) = self
-            .store
+            .conversations()
             .insert_message(&message_row(thread_id, Some(run_id), &user_message)?)
             .await
         {
             let _ = self
-                .store
-                .transition_run_state(run_id, RunState::Failed)
+                .runs()
+                .transition_state(run_id, RunState::Failed, None)
                 .await;
             return Err(error);
         }
@@ -5280,17 +5303,17 @@ impl AgentRunner {
         for guidance in self.project_instructions(thread_id).await {
             user_message.parts.push(ContentPart::text(guidance));
         }
-        self.store
-            .transition_run_state(run_id, RunState::Ready)
+        self.runs()
+            .transition_state(run_id, RunState::Ready, None)
             .await?;
         if let Err(error) = self
-            .store
-            .transition_run_state(run_id, RunState::Running)
+            .runs()
+            .transition_state(run_id, RunState::Running, None)
             .await
         {
             let _ = self
-                .store
-                .transition_run_state(run_id, RunState::Failed)
+                .runs()
+                .transition_state(run_id, RunState::Failed, None)
                 .await;
             return Err(error);
         }
@@ -5311,7 +5334,7 @@ impl AgentRunner {
             .await
         {
             Ok(row) => {
-                self.store
+                self.runs()
                     .complete_run_with_output(
                         run_id,
                         truncate_text_bytes(
@@ -5354,7 +5377,7 @@ impl AgentRunner {
                 };
                 if let PhoenixError::BudgetExhausted(reason) = &error {
                     let _ = self
-                        .store
+                        .runs()
                         .append_event(&EventRow {
                             id: EventId::new().to_string(),
                             run_id: run_id.to_string(),
@@ -5368,16 +5391,16 @@ impl AgentRunner {
                         .await;
                 }
                 let _ = self
-                    .store
-                    .transition_run_state_with_error(run_id, terminal, Some(error.public_message()))
+                    .runs()
+                    .transition_state(run_id, terminal, Some(&error.public_message()))
                     .await;
                 // The failure is classified, so the operator can ask what keeps going
                 // wrong instead of reading every transcript.
                 if terminal == RunState::Failed {
                     let kind = classify_failure(&error);
                     if let Err(classify_error) = self
-                        .store
-                        .classify_run_failure(run_id.to_string().as_str(), kind.as_str(), None)
+                        .runs()
+                        .classify_run_failure(run_id, kind.as_str())
                         .await
                     {
                         tracing::debug!(%classify_error, "the run failure could not be classified");
@@ -5498,7 +5521,7 @@ impl AgentRunner {
             let min_bytes = self.config.agent.micro_compaction_min_bytes;
             if let Some(plan) = micro::plan(&history, keep_tool_results, min_bytes) {
                 let _ = append_micro_compaction_event(
-                    &self.store,
+                    self.runs(),
                     run_id,
                     plan.pruned,
                     plan.saved_bytes,
@@ -5516,7 +5539,7 @@ impl AgentRunner {
                     .summarize_for_compaction(&plan.summarized, &model_id, run_id)
                     .await;
                 let _ = append_compaction_event(
-                    &self.store,
+                    self.runs(),
                     run_id,
                     &summary,
                     older_count,
@@ -5586,7 +5609,8 @@ impl AgentRunner {
             match retrieval {
                 Ok(Ok(recall)) => {
                     if !recall.memory_ids.is_empty() {
-                        self.store
+                        let _ = self
+                            .runs()
                             .append_event(&EventRow {
                                 id: EventId::new().to_string(),
                                 run_id: run_id.to_string(),
@@ -6232,7 +6256,7 @@ impl AgentRunner {
                 self.remember_turn(thread_id, run_id, &response.content)
                     .await;
                 if let Some(unified) = turn_diff.finish() {
-                    append_turn_diff_event(&self.store, run_id, &unified).await?;
+                    append_turn_diff_event(self.runs(), run_id, &unified).await?;
                     if let Some(event_tx) = events.as_ref() {
                         if event_tx
                             .send(AgentStreamEvent::TurnDiff {
@@ -6283,7 +6307,7 @@ impl AgentRunner {
                 self.check_budget_hierarchy(&budget)?;
                 self.record_tool_call_hierarchy(&budget);
                 record_tool_event(
-                    &self.store,
+                    self.runs(),
                     run_id,
                     EventKind::ToolCallRequested,
                     Severity::Info,
@@ -6371,7 +6395,7 @@ impl AgentRunner {
                                     .await?;
                                 history.push(result_message);
                                 record_tool_event(
-                                    &self.store,
+                                    self.runs(),
                                     run_id,
                                     EventKind::ToolCallFailed,
                                     Severity::Warn,
@@ -6413,7 +6437,7 @@ impl AgentRunner {
                 } else {
                     Severity::Info
                 };
-                record_tool_event(&self.store, run_id, kind, severity, &call, Some(&output))
+                record_tool_event(self.runs(), run_id, kind, severity, &call, Some(&output))
                     .await?;
                 self.audit
                     .tool_finished(
@@ -6428,7 +6452,7 @@ impl AgentRunner {
                     .await;
                 if let Some(delta) = outcome.patch_delta() {
                     if let Some(unified) = turn_diff.track(delta) {
-                        append_turn_diff_event(&self.store, run_id, &unified).await?;
+                        append_turn_diff_event(self.runs(), run_id, &unified).await?;
                         if let Some(event_tx) = events.as_ref() {
                             if event_tx
                                 .send(AgentStreamEvent::TurnDiff {
@@ -6472,7 +6496,7 @@ impl AgentRunner {
                         "a tool output carried a screened pattern and was redacted"
                     );
                     let _ = self
-                        .store
+                        .runs()
                         .append_event(&EventRow {
                             id: EventId::new().to_string(),
                             run_id: run_id.to_string(),
@@ -7378,7 +7402,7 @@ impl AgentRunner {
                     tracing::warn!(%error, "could not prune the context window archive");
                 }
                 let _ = append_context_archive_event(
-                    &self.store,
+                    self.runs(),
                     run_id,
                     seq,
                     captured.messages.len(),
@@ -7389,7 +7413,7 @@ impl AgentRunner {
             }
             Err(error) => {
                 tracing::warn!(%error, "could not archive the context window");
-                let _ = append_context_archive_event(&self.store, run_id, seq, 0, 0).await;
+                let _ = append_context_archive_event(self.runs(), run_id, seq, 0, 0).await;
                 None
             }
         }
@@ -7750,7 +7774,7 @@ fn audit_outcome_for(kind: &EventKind) -> phoenix_core::AuditOutcome {
 }
 
 async fn record_tool_event(
-    store: &Store,
+    repository: Arc<dyn phoenix_storage::RunRepository>,
     run_id: RunId,
     kind: EventKind,
     severity: Severity,
@@ -7763,7 +7787,7 @@ async fn record_tool_event(
         "truncated":output.map(|value| value.truncated),
         "duration_ms":output.map(|value| value.duration_ms),
     });
-    store
+    repository
         .append_event(&EventRow {
             id: EventId::new().to_string(),
             run_id: run_id.to_string(),
@@ -7831,8 +7855,12 @@ impl RunTurnDiff {
 
 /// Persist a `turn.diff` event. The payload's `unified_diff` is the whole accumulated turn diff,
 /// or an empty string when an inexact patch invalidated tracking (Codex parity).
-async fn append_turn_diff_event(store: &Store, run_id: RunId, unified_diff: &str) -> Result<()> {
-    store
+async fn append_turn_diff_event(
+    repository: Arc<dyn phoenix_storage::RunRepository>,
+    run_id: RunId,
+    unified_diff: &str,
+) -> Result<()> {
+    repository
         .append_event(&EventRow {
             id: EventId::new().to_string(),
             run_id: run_id.to_string(),
@@ -7849,12 +7877,12 @@ async fn append_turn_diff_event(store: &Store, run_id: RunId, unified_diff: &str
 
 /// Record a micro-compaction: the old tool results that were replaced by markers in place.
 async fn append_micro_compaction_event(
-    store: &Store,
+    repository: Arc<dyn phoenix_storage::RunRepository>,
     run_id: RunId,
     pruned: usize,
     saved_bytes: usize,
 ) -> Result<()> {
-    store
+    repository
         .append_event(&EventRow {
             id: EventId::new().to_string(),
             run_id: run_id.to_string(),
@@ -7875,13 +7903,13 @@ async fn append_micro_compaction_event(
 
 /// Record a compaction: the summary that replaced the older messages.
 async fn append_compaction_event(
-    store: &Store,
+    repository: Arc<dyn phoenix_storage::RunRepository>,
     run_id: RunId,
     summary: &str,
     replaced: usize,
     model_written: bool,
 ) -> Result<()> {
-    store
+    repository
         .append_event(&EventRow {
             id: EventId::new().to_string(),
             run_id: run_id.to_string(),
@@ -7903,13 +7931,13 @@ async fn append_compaction_event(
 
 /// Record a context window archive: the window that was saved, and how big it was.
 async fn append_context_archive_event(
-    store: &Store,
+    repository: Arc<dyn phoenix_storage::RunRepository>,
     run_id: RunId,
     seq: i64,
     messages: usize,
     bytes: usize,
 ) -> Result<()> {
-    store
+    repository
         .append_event(&EventRow {
             id: EventId::new().to_string(),
             run_id: run_id.to_string(),

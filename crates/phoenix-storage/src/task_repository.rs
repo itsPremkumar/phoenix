@@ -64,11 +64,7 @@ pub trait TaskRepository: Send + Sync {
     async fn insert_task(&self, task: &TaskRow) -> Result<()>;
     /// Apply a bounded operator transition. Worker-owned states remain reachable only
     /// through the corresponding lease-fenced scheduler operation.
-    async fn update_task_state(
-        &self,
-        id: TaskId,
-        state: phoenix_core::TaskState,
-    ) -> Result<()>;
+    async fn update_task_state(&self, id: TaskId, state: phoenix_core::TaskState) -> Result<()>;
     async fn apply_goal_task_plan(
         &self,
         goal_id: phoenix_core::GoalId,
@@ -114,8 +110,18 @@ pub trait TaskRepository: Send + Sync {
         evidence: &serde_json::Value,
     ) -> Result<()>;
     async fn request_task_cancellation(&self, task_id: TaskId) -> Result<TaskCancellationStatus>;
-    async fn task_cancellation_requested(&self, task_id: TaskId, worker_id: &str, attempt: i64) -> Result<bool>;
-    async fn finish_task_cancellation(&self, task_id: TaskId, worker_id: &str, attempt: i64) -> Result<()>;
+    async fn task_cancellation_requested(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        attempt: i64,
+    ) -> Result<bool>;
+    async fn finish_task_cancellation(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        attempt: i64,
+    ) -> Result<()>;
 }
 
 #[async_trait]
@@ -220,11 +226,7 @@ impl TaskRepository for Store {
         Store::insert_task(self, task).await
     }
 
-    async fn update_task_state(
-        &self,
-        id: TaskId,
-        state: phoenix_core::TaskState,
-    ) -> Result<()> {
+    async fn update_task_state(&self, id: TaskId, state: phoenix_core::TaskState) -> Result<()> {
         Store::update_task_state(self, id, state).await
     }
     async fn apply_goal_task_plan(
@@ -302,10 +304,20 @@ impl TaskRepository for Store {
     async fn request_task_cancellation(&self, task_id: TaskId) -> Result<TaskCancellationStatus> {
         Store::request_task_cancellation(self, task_id).await
     }
-    async fn task_cancellation_requested(&self, task_id: TaskId, worker_id: &str, attempt: i64) -> Result<bool> {
+    async fn task_cancellation_requested(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        attempt: i64,
+    ) -> Result<bool> {
         Store::task_cancellation_requested(self, task_id, worker_id, attempt).await
     }
-    async fn finish_task_cancellation(&self, task_id: TaskId, worker_id: &str, attempt: i64) -> Result<()> {
+    async fn finish_task_cancellation(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        attempt: i64,
+    ) -> Result<()> {
         Store::finish_task_cancellation(self, task_id, worker_id, attempt).await
     }
 }

@@ -56,6 +56,8 @@ pub mod migrate;
 pub mod run_repository;
 pub mod schema;
 pub mod task_repository;
+pub mod tool_ledger;
+pub mod usage_repository;
 
 pub use automation::SurrealAutomationRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
@@ -64,7 +66,7 @@ pub use conversation::SurrealConversationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalRecord, MessageRecord, RunEventRecord, RunRecord,
     SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord, TaskEventRecord, TaskRecord,
-    TaskRouteRecord, ThreadRecord,
+    TaskRouteRecord, ThreadRecord, ToolInvocationRecord, UsageRecordRow, UsageTotalsRecord,
 };
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
@@ -75,6 +77,8 @@ pub use memory::{
 pub use migrate::{migrate_sqlite, MigrationReport};
 pub use run_repository::SurrealRunRepository;
 pub use task_repository::SurrealTaskRepository;
+pub use tool_ledger::SurrealToolLedgerRepository;
+pub use usage_repository::SurrealUsageRepository;
 
 /// The version of the engine this crate is written against.
 pub const ENGINE_VERSION: &str = "3.3.4";

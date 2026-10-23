@@ -58,6 +58,8 @@ pub struct AppState {
     pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional owner-scoped write-ahead tool invocation ledger.
+    pub(crate) tool_ledger_repository: Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -277,6 +279,7 @@ pub fn router_with_automations(
             context_window_repository: None,
             run_repository: None,
             task_repository: None,
+            tool_ledger_repository: None,
             identity_repository: None,
             ownership_repository: None,
         },
@@ -304,6 +307,9 @@ pub struct Extras {
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional owner-scoped write-ahead tool invocation ledger.
+    pub tool_ledger_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>>,
     /// Optional backend for accounts, sessions and personal access tokens.
     pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage::IdentityRepository>>,
     /// Optional backend for owner checks and account resource claims.
@@ -558,6 +564,18 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_context_window_repository(repository),
                     None => runner,
                 };
+                let runner = match extras.run_repository.clone() {
+                    Some(repository) => runner.with_run_repository(repository),
+                    None => runner,
+                };
+                let runner = match extras.task_repository.clone() {
+                    Some(repository) => runner.with_task_repository(repository),
+                    None => runner,
+                };
+                let runner = match extras.tool_ledger_repository.clone() {
+                    Some(repository) => runner.with_tool_ledger_repository(repository),
+                    None => runner,
+                };
                 match extras.letta.clone() {
                     Some(service) => runner.with_letta(service),
                     None => runner,
@@ -571,6 +589,7 @@ pub fn router_with_extras(
             context_window_repository: extras.context_window_repository,
             run_repository: extras.run_repository,
             task_repository: extras.task_repository,
+            tool_ledger_repository: extras.tool_ledger_repository,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -1472,18 +1491,33 @@ async fn list_routing_decisions(
 /// have taken effect outside the process, so it is never replayed automatically.
 async fn list_run_tool_invocations(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
     let run_id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    match state.store.get_run(run_id).await {
+    let owner = memory_owner_for_principal(&principal);
+    let run = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&owner).get_run(run_id).await,
+        None => state.store.get_run(run_id).await,
+    };
+    match run {
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         Ok(Some(_)) => {}
     }
-    match state.store.list_tool_invocations(run_id).await {
+    let invocations = match state.tool_ledger_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .scoped_to(&owner)
+                .list_tool_invocations(run_id)
+                .await
+        }
+        None => state.store.list_tool_invocations(run_id).await,
+    };
+    match invocations {
         Ok(invocations) => Json(json!({
             "run_id": run_id.to_string(),
             "data": invocations.into_iter().map(|invocation| json!({
@@ -2395,7 +2429,15 @@ async fn generate_goal_plan(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
-    let goal = match state.store.get_goal(goal_id).await {
+    let task_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let goal = match if let Some(repository) = &task_repository {
+        repository.get_goal(goal_id).await
+    } else {
+        state.store.get_goal(goal_id).await
+    } {
         Ok(Some(goal)) => goal,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -2406,7 +2448,11 @@ async fn generate_goal_plan(
             "only draft or planning goals can be decomposed",
         );
     }
-    match state.store.list_tasks_by_goal(goal_id).await {
+    match if let Some(repository) = &task_repository {
+        repository.list_tasks_by_goal(goal_id).await
+    } else {
+        state.store.list_tasks_by_goal(goal_id).await
+    } {
         Ok(tasks) if !tasks.is_empty() => {
             return api_error(StatusCode::CONFLICT, "goal already has tasks");
         }
@@ -2414,11 +2460,18 @@ async fn generate_goal_plan(
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
     let thread_id = ThreadId::new();
-    if let Err(error) = state
-        .store
-        .create_thread(thread_id, Some("Phoenix swarm plan"), None)
-        .await
-    {
+    let create_thread = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .create_thread(thread_id, Some("Phoenix swarm plan"), None)
+            .await
+    } else {
+        state
+            .store
+            .create_thread(thread_id, Some("Phoenix swarm plan"), None)
+            .await
+    };
+    if let Err(error) = create_thread {
         return phoenix_error(error);
     }
     let prompt = format!(
@@ -2664,8 +2717,7 @@ async fn apply_goal_plan(
         Ok(value) => value,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "plan could not be serialized"),
     };
-    if let Some(repository) = &state.task_repository {
-        let scoped = repository.scoped_to(&memory_owner_for_principal(&principal));
+    if let Some(scoped) = &task_repository {
         match scoped.apply_goal_task_plan(goal_id, plan_json, task_rows, edges, routes).await {
             Ok(()) => return match scoped.list_tasks_by_goal(goal_id).await {
                 Ok(tasks) => (StatusCode::CREATED, Json(json!({"goal_id":goal_id,"summary":input.summary.trim(),"tasks":tasks.into_iter().map(task_json).collect::<Vec<_>>(),"workflow":workflow_analysis,"next_state":"planning","requires_operator_activation":true}))).into_response(),

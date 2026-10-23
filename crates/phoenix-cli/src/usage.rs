@@ -6,15 +6,22 @@
 
 use async_trait::async_trait;
 use phoenix_models::{UsageRecord as ProviderUsage, UsageSink};
-use phoenix_storage::{Store, UsageRecord};
+use phoenix_storage::{Store, UsageRecord, UsageRepository};
+use std::sync::Arc;
 
 pub struct StoreUsageSink {
-    store: Store,
+    usage: Arc<dyn UsageRepository>,
 }
 
 impl StoreUsageSink {
     pub fn new(store: Store) -> Self {
-        Self { store }
+        Self {
+            usage: Arc::new(store),
+        }
+    }
+
+    pub fn with_repository(usage: Arc<dyn UsageRepository>) -> Self {
+        Self { usage }
     }
 }
 
@@ -40,7 +47,7 @@ impl UsageSink for StoreUsageSink {
         };
         // One observation equals one model call attributed to the run; failed calls count as a
         // step but contribute no tokens or cost.
-        if let Err(error) = self.store.apply_provider_usage(&record, 1).await {
+        if let Err(error) = self.usage.apply_provider_usage(&record, 1).await {
             tracing::warn!(%error, "failed to persist provider usage");
         }
     }

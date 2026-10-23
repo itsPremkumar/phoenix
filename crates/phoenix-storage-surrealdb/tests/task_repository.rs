@@ -494,11 +494,7 @@ async fn repository_exposes_scoped_goal_task_read_models() {
             planned_task(second, goal_id, "second"),
             planned_task(third, goal_id, "third"),
         ],
-        vec![
-            (first, vec![]),
-            (second, vec![first]),
-            (third, vec![first]),
-        ],
+        vec![(first, vec![]), (second, vec![first]), (third, vec![first])],
         vec![
             phoenix_storage::TaskRoute {
                 source: first,
@@ -525,10 +521,10 @@ async fn repository_exposes_scoped_goal_task_read_models() {
         .await
         .expect("read graph rows");
     assert_eq!(graph.len(), 3);
-    assert!(graph
-        .iter()
-        .all(|row| (row.state == "pending" || row.state == "waiting_dependency")
-            && row.assigned_bot.is_none()));
+    assert!(graph.iter().all(
+        |row| (row.state == "pending" || row.state == "waiting_dependency")
+            && row.assigned_bot.is_none()
+    ));
     assert_eq!(
         graph
             .iter()
@@ -583,7 +579,9 @@ async fn repository_exposes_scoped_goal_task_read_models() {
         .expect("read empty journal")
         .is_empty());
     assert_eq!(
-        repo.task_assigned_bot(first).await.expect("read assignment"),
+        repo.task_assigned_bot(first)
+            .await
+            .expect("read assignment"),
         None
     );
     assert!(repo
@@ -627,7 +625,9 @@ async fn repository_exposes_scoped_goal_task_read_models() {
         .expect("read task journal");
     assert!(events.len() >= 2);
     assert!(events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
-    assert!(events.iter().all(|event| event.task_id == first.to_string()));
+    assert!(events
+        .iter()
+        .all(|event| event.task_id == first.to_string()));
     assert!(events.iter().any(|event| event.kind == "task.claimed"));
     assert!(events.iter().any(|event| event.kind == "task.completed"));
     assert_eq!(
@@ -820,19 +820,18 @@ async fn repository_applies_bounded_operator_task_transitions() {
         .list_task_events(prerequisite, 20)
         .await
         .expect("read transition journal");
-    assert!(events
-        .iter()
-        .any(|event| event.kind == "task.state_changed"
-            && event.from_state.as_deref() == Some("pending")
-            && event.to_state.as_deref() == Some("ready")));
+    assert!(events.iter().any(|event| event.kind == "task.state_changed"
+        && event.from_state.as_deref() == Some("pending")
+        && event.to_state.as_deref() == Some("ready")));
     let dependent_events = repo
         .list_task_events(dependent, 20)
         .await
         .expect("read dependent journal");
-    assert!(dependent_events.iter().any(|event| event.kind
-        == "task.state_changed"
-        && event.from_state.as_deref() == Some("waiting_dependency")
-        && event.to_state.as_deref() == Some("ready")));
+    assert!(dependent_events
+        .iter()
+        .any(|event| event.kind == "task.state_changed"
+            && event.from_state.as_deref() == Some("waiting_dependency")
+            && event.to_state.as_deref() == Some("ready")));
 
     assert!(repo
         .update_task_state(prerequisite, phoenix_core::TaskState::Cancelled)

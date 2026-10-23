@@ -54,6 +54,11 @@ Build Rust components only for Phoenix application semantics that SurrealDB does
 - SurrealDB run lookup and event replay now also have owner-bound variants. The replay query checks event ownership and verifies the parent run owner inside the same query, while the run lookup filters by both its Phoenix ID and owner. Embedded-engine coverage confirms foreign owners see neither the run nor its event journal. API/SSE and agent run lifecycle wiring remains pending.
 - The SurrealDB core can now perform an owner-bound run-state transition transaction: it reads the current state, applies Phoenix's `RunState` transition table, updates terminal timestamps/error state, allocates a journal sequence, and creates the state-change event before commit. Invalid transitions and foreign owners fail without changing either projection. The embedded-engine test verifies both denials and a complete created → planning → ready → running → completed path with all four ordered events. This is still a core primitive; `AgentRunner` and API run/SSE routes have not switched from SQLite.
 - Added the shared `phoenix_storage::RunRepository` contract, with SQLite and SurrealDB implementations for owner-scoped run status, transition, event replay, and latest event cursor. The API run detail, event-list, and SSE cursor/replay routes can use an injected repository while preserving the existing response shape; the API integration fixture exercises SurrealDB and confirms the run is not in SQLite. The production server still injects no Surreal run repository, and `AgentRunner` still creates and transitions runs through SQLite, so this is a verified adapter seam rather than a production cutover.
+- Run repository coverage has since expanded to include cancellation requests, agent assignment, final output, and failure classification. `AgentRunner` routes its ordinary run lifecycle, events, usage observations, and tool side-effect ledger through injected `RunRepository`, `UsageRepository`, and `ToolLedgerRepository` contracts; the API exposes an owner-filtered tool ledger. SurrealDB tests pass for run lifecycle/output/cancellation, transactional provider-usage aggregates, recoverable owner-scoped tool invocation intents, and an end-to-end claimed-task execution using Surreal task/run/ledger repositories. The task API fixture also passes goal planning/projection, dependency and event reads, queue listing, state changes, cancellation, and SQLite non-write assertions.
+- Agent polling, routing ancestry checks, transfer-context transcript reads, and interrupted-run transcript reconstruction now use the injected run and conversation repositories. `cargo check -p phoenix-agent -p phoenix-api -j 1` passes after this wiring. Some APIs and agent maintenance paths still call `Store` directly, so this does not yet enable the Surreal server.
+- The API's model-assisted goal-plan generation now reads its goal and existing tasks from the injected scoped `TaskRepository`, creates its planner transcript through the injected scoped `ConversationRepository`, and applies the returned plan through the same task repository. The existing focused Surreal goal/task route integration test passes after this change, and `cargo check -p phoenix-api -j 1` passes. This removes SQLite from that planning request when both adapters are injected; other task/goal routes and operational writes remain under active porting.
+- Verification run on 2026-10-23: combined `cargo check -p phoenix-api -p phoenix-cli -p phoenix-agent -p phoenix-orchestrator -p phoenix-storage-surrealdb -j 1` passed; the focused injected-Surreal task API test passed; `cargo test -p phoenix-storage-surrealdb --test run_repository --test tool_ledger --test usage_repository --test task_repository -j 1` passed (9 tests); and `cargo test -p phoenix-orchestrator --test surreal_agent_executor -j 1` passed. `git diff --check` passed. These tests validate adapter slices, not the full server or browser flow.
+- Runtime cutover is still blocked: `phoenix serve` rejects `database.engine = surreal`; startup recovery, automations, usage sink construction, tooling, memory maintenance, identity, and several operational paths still depend on SQLite `Store`. The API also retains direct Store reads for child-run activity and some goal/task views. Run and transcript lookups in `AgentRunner` now use injected repositories, but its approval, audit, bot-profile, and board-message workflows still have SQLite dependencies. Continue porting and injecting the remaining active repositories before removing the guard. Do not describe this as production-ready or a completed database conversion yet.
 
 ### Runtime and migration scope inventory
 
@@ -185,12 +190,47 @@ database-engine toggle may silently leave those paths on SQLite.
   to the scheduler, executor, and API extras. `TaskRepository::update_task_state`
   now validates the bounded operator transition table, dependency readiness, and
   journals `task.state_changed` on both backends. Verification:
-  `cargo test -p phoenix-storage-surrealdb --test task_repository -j 1` passes 5
+  `cargo test -p phoenix-storage-surrealdb --test task_repository -j 1` passes 6
   tests; `cargo test -p phoenix-orchestrator --lib task_ -j 1` passes 11 tests;
   `cargo test -p phoenix-orchestrator --test surreal_task_scheduler -j 1` passes 1
   test. The worker acceptance test claims a pending task, runs a verified executor,
   persists completion in embedded SurrealDB, and exits cleanly with no SQLite store.
   The server does not yet select the Surreal repository at runtime.
+- Task-run linkage is now part of `TaskRepository`. `link_task_run_claim` verifies
+  the live task lease and run ownership before writing a native `task_run` relation
+  and a `task.run_linked` event in one transaction; `list_task_run_ids` reads the
+  relation back. The owner-scoped `task_run` schema stores owner, attempt, and
+  timestamps with unique-edge and lookup indexes. The embedded test proves a run can
+  only be linked while its task lease is live and that foreign owners are refused.
+- Extended `RunRepository` with `set_run_agent`, `complete_run_with_output`, and
+  `request_run_cancellation`, backed by transactional Surreal core methods that
+  append the matching state/journal events. The new embedded
+  `cargo test -p phoenix-storage-surrealdb --test run_repository -j 1` test covers
+  agent attribution, ready/running transitions, completion output and end time,
+  direct lifecycle events, parked cancellation, idempotent repeat cancellation, and
+  cross-owner denial; 1/1 passes.
+- `AgentRunner` now accepts injected `TaskRepository` and `RunRepository` handles.
+  Its main turn lifecycle creates runs, attributes bot identity, appends directive,
+  budget, tool, compaction, archive, routing, and turn-diff events, handles
+  cancellation, completes or fails runs, inserts the user message through the
+  conversation repository, and reads retry context through run/task repositories when
+  supplied. The approved-call resume path also reads its transcript and transitions
+  its run through the injected repositories. `RunRepository::classify_run_failure`
+  now records the coarse Phoenix failure class (and keeps the SQLite failure-kind
+  projection in step), so failed agent runs are visible to SurrealDB's failure health
+  queries. Remaining `Store` paths in the runner are approvals, tool ledger/usage/
+  audit writes, bot profile lookup, board messages, reviewer threads, and interrupted
+  run recovery; `serve` therefore still constructs SQLite repositories and keeps the
+  fail-fast gate.
+- Added an end-to-end repository-backed executor acceptance test:
+  `cargo test -p phoenix-orchestrator --test surreal_agent_executor -j 1` passes 1/1.
+  It claims a task with `SurrealTaskRepository`, runs the real `AgentRunner` with a
+  scripted `ChatProvider` and injected task/run/conversation/context repositories,
+  then asserts the completed run, output, task-run link, and user/assistant transcript
+  are persisted in embedded SurrealDB while SQLite holds no goal, task, run, thread,
+  or message rows. The test still constructs a temporary SQLite store because the
+  runner's remaining operational seams have not moved; it proves the tested execution
+  slice, not a complete `serve` cutover.
 - API repository injection now covers goal create/list/get/state update, task listing
   by goal, atomic plan apply, standalone task create, the owner-scoped task queue
   filtered by lifecycle state, persisted plan analysis and projection, task

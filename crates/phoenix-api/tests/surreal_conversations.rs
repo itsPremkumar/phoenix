@@ -2,10 +2,10 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{BeliefRow, MemoryRepository, RunRepository, Store};
+use phoenix_storage::{BeliefRow, MemoryRepository, RunRepository, Store, ToolLedgerRepository};
 use phoenix_storage_surrealdb::{
     RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
-    SurrealRunRepository, SurrealTaskRepository,
+    SurrealRunRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -772,4 +772,81 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert_eq!(cleared["cleared"], 1);
+}
+
+#[tokio::test]
+async fn frontend_tool_ledger_route_uses_injected_surreal_repository() {
+    let directory = tempdir().unwrap();
+    let sqlite = Store::new(&directory.path().join("legacy-ledger.db")).unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let core = SurrealCoreStore::new(engine);
+    let run_repository = SurrealRunRepository::new(core.clone(), "local-user");
+    let ledger = SurrealToolLedgerRepository::new(core.clone(), "local-user");
+    let run_id = phoenix_core::RunId::new();
+    let now = surrealdb::types::Datetime::now();
+    core.start_run(&RunRecord {
+        id: surrealdb::types::RecordId::new("run", run_id.to_string()),
+        record_id: run_id.to_string(),
+        owner_id: "local-user".into(),
+        thread_id: None,
+        goal_id: None,
+        parent_run_id: None,
+        agent_id: None,
+        state: "running".into(),
+        input: Some("call a tool".into()),
+        output: None,
+        error: None,
+        failure_class: None,
+        model: None,
+        created_at: now.clone(),
+        updated_at: None,
+        started_at: now,
+        ended_at: None,
+        finished_at: None,
+        steps: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        cancel_requested: false,
+        checkpoint: None,
+    })
+    .await
+    .unwrap();
+    ledger
+        .begin_tool_invocation(run_id, "call-1", "fs_write", "digest-1", false)
+        .await
+        .unwrap();
+
+    let app = phoenix_api::router_with_extras(
+        sqlite.clone(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            run_repository: Some(std::sync::Arc::new(run_repository)),
+            tool_ledger_repository: Some(std::sync::Arc::new(ledger)),
+            ..Default::default()
+        },
+    );
+    let (status, body) = request(
+        app,
+        Request::get(format!("/api/runs/{run_id}/tools"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"][0]["call_id"], "call-1");
+    assert_eq!(body["data"][0]["tool"], "fs_write");
+    assert_eq!(body["data"][0]["status"], "pending");
+    assert!(sqlite.list_tool_invocations(run_id).await.unwrap().is_empty());
 }

@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, TaskId};
 use phoenix_storage::{
     GoalRow, SwarmBudgetState, TaskCancellationStatus, TaskClaim, TaskDependencyResult,
-    TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision, TaskRoute,
-    TaskRouteCondition, TaskRouteRow, TaskRow,
+    TaskEventRow, TaskGraphRow, TaskRepository, TaskReviewDecision, TaskRoute, TaskRouteCondition,
+    TaskRouteRow, TaskRow,
 };
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey};
@@ -475,11 +475,7 @@ impl TaskRepository for SurrealTaskRepository {
         self.core.create_task(&record).await.map_err(Self::error)
     }
 
-    async fn update_task_state(
-        &self,
-        id: TaskId,
-        state: phoenix_core::TaskState,
-    ) -> Result<()> {
+    async fn update_task_state(&self, id: TaskId, state: phoenix_core::TaskState) -> Result<()> {
         self.core
             .update_task_state_for_owner(&id.to_string(), &self.owner_id, state.as_str())
             .await
@@ -701,11 +697,37 @@ impl TaskRepository for SurrealTaskRepository {
         }
     }
 
-    async fn task_cancellation_requested(&self, task_id: TaskId, worker_id: &str, attempt: i64) -> Result<bool> {
-        self.core.task_cancellation_requested_for_owner(&task_id.to_string(), &self.owner_id, worker_id, attempt).await.map_err(Self::error)
+    async fn task_cancellation_requested(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        attempt: i64,
+    ) -> Result<bool> {
+        self.core
+            .task_cancellation_requested_for_owner(
+                &task_id.to_string(),
+                &self.owner_id,
+                worker_id,
+                attempt,
+            )
+            .await
+            .map_err(Self::error)
     }
 
-    async fn finish_task_cancellation(&self, task_id: TaskId, worker_id: &str, attempt: i64) -> Result<()> {
-        self.core.finish_task_cancellation_for_owner(&task_id.to_string(), &self.owner_id, worker_id, attempt).await.map_err(Self::error)
+    async fn finish_task_cancellation(
+        &self,
+        task_id: TaskId,
+        worker_id: &str,
+        attempt: i64,
+    ) -> Result<()> {
+        self.core
+            .finish_task_cancellation_for_owner(
+                &task_id.to_string(),
+                &self.owner_id,
+                worker_id,
+                attempt,
+            )
+            .await
+            .map_err(Self::error)
     }
 }

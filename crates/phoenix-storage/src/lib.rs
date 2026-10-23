@@ -57,6 +57,7 @@ pub mod threads;
 pub mod tool_ledger;
 pub mod tool_permissions;
 pub mod usage;
+pub mod usage_repository;
 pub mod war_rooms;
 pub mod workflow;
 pub mod workforce;
@@ -129,8 +130,9 @@ pub use threads::{
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
     ThreadSuggestionRow, ThreadUploadRow,
 };
-pub use tool_ledger::{ToolInvocationRow, ToolInvocationStatus};
+pub use tool_ledger::{ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository};
 pub use tool_permissions::ToolPermissionRow;
+pub use usage_repository::UsageRepository;
 pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,

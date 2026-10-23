@@ -899,6 +899,30 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS joined_at ON TABLE swarm_member TYPE datetime;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS tool_invocation SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE tool_invocation TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE tool_invocation TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE tool_invocation TYPE record<run>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS call_id ON TABLE tool_invocation TYPE string;
+    DEFINE FIELD IF NOT EXISTS tool_name ON TABLE tool_invocation TYPE string;
+    DEFINE FIELD IF NOT EXISTS args_digest ON TABLE tool_invocation TYPE string;
+    DEFINE FIELD IF NOT EXISTS retry_safe ON TABLE tool_invocation TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE tool_invocation TYPE string DEFAULT 'pending';
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE tool_invocation TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS finished_at ON TABLE tool_invocation TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS tool_invocation_call ON TABLE tool_invocation
+        FIELDS run_id, call_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS tool_invocation_lookup ON TABLE tool_invocation
+        FIELDS owner_id, run_id, tool_name, args_digest, started_at;
+    DEFINE INDEX IF NOT EXISTS tool_invocation_pending ON TABLE tool_invocation
+        FIELDS owner_id, status;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS approval SCHEMAFULL
         CHANGEFEED 30d
         PERMISSIONS NONE;
@@ -959,9 +983,17 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS model ON TABLE usage_record TYPE string;
     DEFINE FIELD IF NOT EXISTS tokens_in ON TABLE usage_record TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS tokens_out ON TABLE usage_record TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS cached ON TABLE usage_record TYPE option<number>;
+    DEFINE FIELD IF NOT EXISTS reasoning ON TABLE usage_record TYPE option<number>;
     DEFINE FIELD IF NOT EXISTS cost_micros ON TABLE usage_record TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS latency_ms ON TABLE usage_record TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS ok ON TABLE usage_record TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS error_kind ON TABLE usage_record TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE usage_record TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS usage_record_owner_record ON TABLE usage_record
+        FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS usage_record_owner_run ON TABLE usage_record
+        FIELDS owner_id, run_id;
     "#,
     // The lossless envelope holds tables without a Phoenix-native SurrealDB
     // repository until their domain adapters are implemented.

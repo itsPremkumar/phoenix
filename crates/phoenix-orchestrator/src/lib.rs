@@ -492,7 +492,8 @@ impl TaskScheduler {
             || !(Duration::from_secs(5)..=Duration::from_secs(3600)).contains(&lease_duration)
         {
             return Err(PhoenixError::Config(
-                "task scheduler concurrency must be 1..128 and lease duration 5..3600 seconds".into(),
+                "task scheduler concurrency must be 1..128 and lease duration 5..3600 seconds"
+                    .into(),
             ));
         }
         Ok(Self {
@@ -779,7 +780,9 @@ impl TaskScheduler {
         let Ok(goal_id) = claim.task.goal_id.parse::<GoalId>() else {
             return;
         };
-        let Some(store) = &self.store else { return; };
+        let Some(store) = &self.store else {
+            return;
+        };
         match store.settle_swarms_for_goal(goal_id).await {
             Ok(settled) => {
                 for (swarm_id, state) in settled {
@@ -2103,8 +2106,7 @@ mod tests {
             .unwrap();
 
         let scheduler =
-            TaskScheduler::with_repository(repository.clone(), 1, Duration::from_secs(60))
-                .unwrap();
+            TaskScheduler::with_repository(repository.clone(), 1, Duration::from_secs(60)).unwrap();
         let prerequisite_claim = scheduler.claim("repository-worker").await.unwrap().unwrap();
         assert_eq!(prerequisite_claim.task.id, prerequisite.to_string());
         repository

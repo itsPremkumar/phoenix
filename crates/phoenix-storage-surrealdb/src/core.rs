@@ -158,6 +158,43 @@ pub struct RunEventRecord {
     pub created_at: Datetime,
 }
 
+/// One provider-usage observation.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct UsageRecordRow {
+    pub id: RecordId,
+    pub record_id: String,
+    pub owner_id: String,
+    pub run_id: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+    pub cached: Option<i64>,
+    pub reasoning: Option<i64>,
+    pub cost_micros: i64,
+    pub latency_ms: i64,
+    pub ok: bool,
+    pub error_kind: Option<String>,
+    pub created_at: Datetime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct RunParentRecord {
+    parent_run_id: Option<RecordId>,
+}
+
+/// Aggregated usage for one owner or run.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, SurrealValue, Default)]
+pub struct UsageTotalsRecord {
+    pub requests: Option<i64>,
+    pub failures: Option<i64>,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub cached_input_tokens: Option<i64>,
+    pub reasoning_output_tokens: Option<i64>,
+    pub cost_micros: Option<i64>,
+}
+
 /// One immutable event in a task's state history.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct TaskEventRecord {
@@ -426,6 +463,33 @@ pub struct ApprovalRecord {
     pub created_at: Datetime,
 }
 
+/// A durable write-ahead record for one tool invocation.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct ToolInvocationRecord {
+    /// The record id.
+    pub id: RecordId,
+    /// Phoenix's identifier.
+    pub record_id: String,
+    /// The owner of the run.
+    pub owner_id: String,
+    /// The run that invoked the tool.
+    pub run_id: RecordId,
+    /// The tool call's identifier.
+    pub call_id: String,
+    /// The tool's name.
+    pub tool_name: String,
+    /// Digest of the exact arguments.
+    pub args_digest: String,
+    /// Whether the tool declares that replay is safe.
+    pub retry_safe: bool,
+    /// `pending`, `completed`, `failed`, `denied`, `aborted`, or `indeterminate`.
+    pub status: String,
+    /// When the intent was committed.
+    pub started_at: Datetime,
+    /// When the terminal status was written.
+    pub finished_at: Option<Datetime>,
+}
+
 /// The transactional core.
 #[derive(Clone)]
 pub struct SurrealCoreStore {
@@ -445,6 +509,11 @@ struct Count {
 #[derive(Deserialize, SurrealValue)]
 struct RunOwner {
     owner_id: String,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct RecordIdentity {
+    record_id: String,
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -587,10 +656,7 @@ impl SurrealCoreStore {
                     let runs: Vec<RunOwner> = run_response.take(0).map_err(|error| {
                         SurrealError::Query(format!("cannot decode run owner: {error}"))
                     })?;
-                    if !runs
-                        .first()
-                        .is_some_and(|run| run.owner_id == owner_id)
-                    {
+                    if !runs.first().is_some_and(|run| run.owner_id == owner_id) {
                         return Err(SurrealError::Record(
                             "run does not exist for task owner".into(),
                         ));
@@ -1206,7 +1272,13 @@ impl SurrealCoreStore {
         }).await
     }
 
-    pub async fn task_cancellation_requested_for_owner(&self, task_record_id: &str, owner_id: &str, worker_id: &str, attempt: i64) -> SurrealResult<bool> {
+    pub async fn task_cancellation_requested_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+        attempt: i64,
+    ) -> SurrealResult<bool> {
         let rows: Vec<TaskRecord> = self.engine.query_with(
             "SELECT * FROM task WHERE record_id = $id AND owner_id = $owner AND state = 'running' AND lease_owner = $worker AND attempt = $attempt LIMIT 1;",
             vec![("id", value(task_record_id)), ("owner", value(owner_id)), ("worker", value(worker_id)), ("attempt", value(attempt))],
@@ -1214,9 +1286,16 @@ impl SurrealCoreStore {
         Ok(rows.first().is_some_and(|task| task.cancel_requested))
     }
 
-    pub async fn finish_task_cancellation_for_owner(&self, task_record_id: &str, owner_id: &str, worker_id: &str, attempt: i64) -> SurrealResult<()> {
+    pub async fn finish_task_cancellation_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+        attempt: i64,
+    ) -> SurrealResult<()> {
         let task_id = Self::id("task", task_record_id);
-        let owner_id = owner_id.to_string(); let worker_id = worker_id.to_string();
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
         self.engine.transaction(move |transaction| Box::pin(async move {
             let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND state = 'running' AND lease_owner = $worker AND attempt = $attempt AND cancel_requested = true;")
                 .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).bind(("attempt", value(attempt))).await
@@ -1733,6 +1812,545 @@ impl SurrealCoreStore {
                         .check()
                         .map_err(|error| {
                             SurrealError::Query(format!("cannot append state transition event: {error}"))
+                        })?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    /// Attribute a run to the bot profile that owns it.
+    pub async fn set_run_agent_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        agent_id: &str,
+    ) -> SurrealResult<()> {
+        let updated: Vec<Claimed> = self
+            .engine
+            .query_with(
+                "UPDATE run SET agent_id = $agent WHERE record_id = $id \
+                 AND owner_id = $owner RETURN record_id;",
+                vec![
+                    ("id", value(record_id)),
+                    ("owner", value(owner_id)),
+                    ("agent", value(agent_id)),
+                ],
+            )
+            .await?;
+        if updated.is_empty() {
+            return Err(SurrealError::Record("run does not exist for owner".into()));
+        }
+        Ok(())
+    }
+
+    /// Record Phoenix's coarse failure classification on a terminal run.
+    pub async fn classify_run_failure_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        class: &str,
+    ) -> SurrealResult<bool> {
+        let class = class.trim();
+        if class.is_empty() || class.len() > 64 {
+            return Err(SurrealError::Record(
+                "a failure class must be 1-64 bytes".into(),
+            ));
+        }
+        let updated: Vec<Claimed> = self
+            .engine
+            .query_with(
+                "UPDATE run SET failure_class = $class, updated_at = time::now() \
+                 WHERE record_id = $id AND owner_id = $owner \
+                 AND state IN ['failed', 'cancelled'] RETURN record_id;",
+                vec![
+                    ("id", value(record_id)),
+                    ("owner", value(owner_id)),
+                    ("class", value(class)),
+                ],
+            )
+            .await?;
+        Ok(!updated.is_empty())
+    }
+
+    /// Persist one provider-usage observation and fold it into the owning run and its
+    /// ancestors in one transaction.
+    pub async fn apply_provider_usage_for_owner(
+        &self,
+        owner_id: &str,
+        record: &phoenix_storage::UsageRecord,
+        steps: u64,
+    ) -> SurrealResult<()> {
+        let owner_id = owner_id.to_string();
+        let record = record.clone();
+        let steps = steps.min(i64::MAX as u64) as i64;
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let run_id = match record.run_id.as_deref() {
+                        Some(run_id) => {
+                            let mut response = transaction
+                                .query(
+                                    "SELECT record_id FROM run WHERE record_id = $run \
+                                     AND owner_id = $owner LIMIT 1;",
+                                )
+                                .bind(("run", value(run_id)))
+                                .bind(("owner", value(owner_id.clone())))
+                                .await
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot verify usage run owner: {error}"
+                                    ))
+                                })?
+                                .check()
+                                .map_err(|error| {
+                                    SurrealError::Query(format!(
+                                        "cannot verify usage run owner: {error}"
+                                    ))
+                                })?;
+                            let runs: Vec<Claimed> = response.take(0).map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot decode usage run owner: {error}"
+                                ))
+                            })?;
+                            if runs.is_empty() {
+                                return Err(SurrealError::Record(
+                                    "run does not exist for usage owner".into(),
+                                ));
+                            }
+                            Some(Self::id("run", run_id))
+                        }
+                        None => None,
+                    };
+                    transaction
+                        .query(
+                            "CREATE usage_record CONTENT { \
+                             record_id: $record_id, owner_id: $owner, run_id: $run_id, \
+                             provider: $provider, model: $model, tokens_in: $tokens_in, \
+                             tokens_out: $tokens_out, cached: $cached, reasoning: $reasoning, \
+                             cost_micros: $cost_micros, latency_ms: $latency_ms, ok: $ok, \
+                             error_kind: $error_kind, created_at: time::now() };",
+                        )
+                        .bind(("record_id", value(record.id.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("run_id", optional(record.run_id.clone())))
+                        .bind(("provider", value(record.provider.clone())))
+                        .bind(("model", value(record.model.clone())))
+                        .bind(("tokens_in", value(record.input_tokens.max(0))))
+                        .bind(("tokens_out", value(record.output_tokens.max(0))))
+                        .bind(("cached", optional(record.cached)))
+                        .bind(("reasoning", optional(record.reasoning)))
+                        .bind(("cost_micros", value(record.cost_micros.max(0))))
+                        .bind(("latency_ms", value(record.latency_ms.max(0))))
+                        .bind(("ok", value(record.ok)))
+                        .bind(("error_kind", optional(record.error_kind.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot record provider usage: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot record provider usage: {error}"))
+                        })?;
+
+                    let Some(mut current) = run_id else {
+                        return Ok(());
+                    };
+                    let mut visited: Vec<String> = Vec::new();
+                    while visited.len() < 64 {
+                        let key = format!("{current:?}");
+                        if visited.contains(&key) {
+                            break;
+                        }
+                        visited.push(key);
+                        let mut response = transaction
+                            .query(
+                                "UPDATE $run SET tokens_in = tokens_in + $tokens_in, \
+                                 tokens_out = tokens_out + $tokens_out, \
+                                 cost_micros = cost_micros + $cost_micros, \
+                                 steps = steps + $steps, updated_at = time::now() \
+                                 WHERE owner_id = $owner RETURN parent_run_id;",
+                            )
+                            .bind(("run", value(current.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .bind(("tokens_in", value(record.input_tokens.max(0))))
+                            .bind(("tokens_out", value(record.output_tokens.max(0))))
+                            .bind(("cost_micros", value(record.cost_micros.max(0))))
+                            .bind(("steps", value(steps)))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot fold provider usage into run: {error}"
+                                ))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot fold provider usage into run: {error}"
+                                ))
+                            })?;
+                        let parents: Vec<RunParentRecord> = response.take(0).map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot decode run parent for usage: {error}"
+                            ))
+                        })?;
+                        match parents.into_iter().next().and_then(|row| row.parent_run_id) {
+                            Some(parent) => current = parent,
+                            None => break,
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    /// List an owner's provider-usage observations, newest first.
+    pub async fn list_usage_records_for_owner(
+        &self,
+        owner_id: &str,
+        run_id: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<Vec<UsageRecordRow>> {
+        let limit = limit.clamp(1, 500) as i64;
+        let sql = match run_id {
+            Some(_) => {
+                "SELECT * FROM usage_record WHERE owner_id = $owner AND run_id = $run \
+                 ORDER BY created_at DESC, record_id DESC LIMIT $limit;"
+            }
+            None => {
+                "SELECT * FROM usage_record WHERE owner_id = $owner \
+                 ORDER BY created_at DESC, record_id DESC LIMIT $limit;"
+            }
+        };
+        let mut bindings = vec![("owner", value(owner_id)), ("limit", value(limit))];
+        if let Some(run_id) = run_id {
+            bindings.push(("run", value(run_id)));
+        }
+        self.engine.query_with(sql, bindings).await
+    }
+
+    /// Aggregate an owner's (or one run's) provider usage.
+    pub async fn usage_totals_for_owner(
+        &self,
+        owner_id: &str,
+        run_id: Option<&str>,
+    ) -> SurrealResult<UsageTotalsRecord> {
+        let sql = match run_id {
+            Some(_) => {
+                "SELECT count() AS requests, \
+                 math::sum(IF ok THEN 0 ELSE 1 END) AS failures, \
+                 math::sum(tokens_in) AS input_tokens, \
+                 math::sum(tokens_out) AS output_tokens, \
+                 math::sum(cached ?? 0) AS cached_input_tokens, \
+                 math::sum(reasoning ?? 0) AS reasoning_output_tokens, \
+                 math::sum(cost_micros) AS cost_micros \
+                 FROM usage_record WHERE owner_id = $owner AND run_id = $run GROUP ALL;"
+            }
+            None => {
+                "SELECT count() AS requests, \
+                 math::sum(IF ok THEN 0 ELSE 1 END) AS failures, \
+                 math::sum(tokens_in) AS input_tokens, \
+                 math::sum(tokens_out) AS output_tokens, \
+                 math::sum(cached ?? 0) AS cached_input_tokens, \
+                 math::sum(reasoning ?? 0) AS reasoning_output_tokens, \
+                 math::sum(cost_micros) AS cost_micros \
+                 FROM usage_record WHERE owner_id = $owner GROUP ALL;"
+            }
+        };
+        let mut bindings = vec![("owner", value(owner_id))];
+        if let Some(run_id) = run_id {
+            bindings.push(("run", value(run_id)));
+        }
+        let rows: Vec<UsageTotalsRecord> = self.engine.query_with(sql, bindings).await?;
+        Ok(rows.into_iter().next().unwrap_or_default())
+    }
+
+    /// Complete a run and persist its bounded final response atomically.
+    pub async fn complete_run_with_output_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        output: &str,
+    ) -> SurrealResult<()> {
+        if output.len() > 64 * 1024 {
+            return Err(SurrealError::Record(
+                "run output must be at most 64 KiB".into(),
+            ));
+        }
+        let record_id = record_id.to_string();
+        let owner_id = owner_id.to_string();
+        let output = output.to_string();
+        let run_id = Self::id("run", &record_id);
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM $id WHERE owner_id = $owner;")
+                        .bind(("id", value(run_id.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run before completion: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run before completion: {error}"))
+                        })?;
+                    let runs: Vec<RunRecord> = response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode run before completion: {error}"))
+                    })?;
+                    let Some(current) = runs.into_iter().next() else {
+                        return Err(SurrealError::Record("run does not exist for owner".into()));
+                    };
+                    let current_state = phoenix_core::RunState::parse(&current.state)
+                        .ok_or_else(|| SurrealError::Record("invalid persisted run state".into()))?;
+                    current_state
+                        .transition_to(phoenix_core::RunState::Completed)
+                        .map_err(|error| {
+                            SurrealError::Record(format!("invalid run state transition: {error}"))
+                        })?;
+                    transaction
+                        .query(
+                            "UPDATE $id SET state = 'completed', output = $output, \
+                             updated_at = time::now(), ended_at = time::now(), \
+                             finished_at = time::now(), checkpoint = NONE \
+                             WHERE owner_id = $owner;",
+                        )
+                        .bind(("id", value(run_id.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("output", value(output.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot complete run: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot complete run: {error}"))
+                        })?;
+
+                    let mut cursor_response = transaction
+                        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
+                        .bind(("run", value(run_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
+                        })?;
+                    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode run event cursor: {error}"))
+                    })?;
+                    let seq = prior.first().map_or(1, |row| row.seq + 1);
+                    let event_id = format!("event_{}", uuid::Uuid::now_v7());
+                    let event = RunEventRecord {
+                        id: Self::id("run_event", &event_id),
+                        record_id: event_id.clone(),
+                        owner_id: owner_id.clone(),
+                        run_id: run_id.clone(),
+                        seq,
+                        kind: "run.state_changed".into(),
+                        payload: Some(serde_json::json!({
+                            "from": current_state.as_str(),
+                            "to": "completed",
+                            "has_output": true,
+                        }).to_string()),
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(Self::id("run_event", &event_id))))
+                        .bind(("event", value(event)))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot append completion event: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot append completion event: {error}"))
+                        })?;
+                    Ok(())
+                })
+            })
+            .await
+    }
+
+    /// Persist an idempotent cancellation request. Parked runs transition to
+    /// `cancelled` immediately; a running run only records the request and is
+    /// finalized by its worker.
+    pub async fn request_run_cancellation_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<()> {
+        let record_id = record_id.to_string();
+        let owner_id = owner_id.to_string();
+        let run_id = Self::id("run", &record_id);
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM $id WHERE owner_id = $owner;")
+                        .bind(("id", value(run_id.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run before cancellation: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run before cancellation: {error}"))
+                        })?;
+                    let runs: Vec<RunRecord> = response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode run before cancellation: {error}"))
+                    })?;
+                    let Some(current) = runs.into_iter().next() else {
+                        return Err(SurrealError::Record("run does not exist for owner".into()));
+                    };
+                    if current.cancel_requested {
+                        return Ok(());
+                    }
+                    let current_state = phoenix_core::RunState::parse(&current.state)
+                        .ok_or_else(|| SurrealError::Record("invalid persisted run state".into()))?;
+                    if current_state.is_terminal() {
+                        return Err(SurrealError::Record(
+                            "cannot cancel a terminal run".into(),
+                        ));
+                    }
+                    let parked =
+                        matches!(current_state, phoenix_core::RunState::AwaitingApproval | phoenix_core::RunState::Ready);
+                    if parked {
+                        current_state
+                            .transition_to(phoenix_core::RunState::Cancelled)
+                            .map_err(|error| {
+                                SurrealError::Record(format!(
+                                    "invalid run state transition: {error}"
+                                ))
+                            })?;
+                        transaction
+                            .query(
+                                "UPDATE $id SET cancel_requested = true, state = 'cancelled', \
+                                 updated_at = time::now(), ended_at = time::now(), \
+                                 finished_at = time::now(), \
+                                 error = IF error = NONE THEN 'run cancelled while awaiting resumption' ELSE error END \
+                                 WHERE owner_id = $owner;",
+                            )
+                            .bind(("id", value(run_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot cancel parked run: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot cancel parked run: {error}"))
+                            })?;
+                        transaction
+                            .query(
+                                "UPDATE approval SET state = 'expired', arguments = NONE, \
+                                 args_redacted = NONE \
+                                 WHERE run_id = $run AND state IN ['pending','approved'];",
+                            )
+                            .bind(("run", value(run_id.clone())))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot expire run approvals: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot expire run approvals: {error}"))
+                            })?;
+                    } else {
+                        transaction
+                            .query(
+                                "UPDATE $id SET cancel_requested = true, updated_at = time::now() \
+                                 WHERE owner_id = $owner;",
+                            )
+                            .bind(("id", value(run_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot request run cancellation: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot request run cancellation: {error}"))
+                            })?;
+                    }
+
+                    let mut cursor_response = transaction
+                        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
+                        .bind(("run", value(run_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
+                        })?;
+                    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode run event cursor: {error}"))
+                    })?;
+                    let mut seq = prior.first().map_or(1, |row| row.seq + 1);
+                    if parked {
+                        let event_id = format!("event_{}", uuid::Uuid::now_v7());
+                        let event = RunEventRecord {
+                            id: Self::id("run_event", &event_id),
+                            record_id: event_id.clone(),
+                            owner_id: owner_id.clone(),
+                            run_id: run_id.clone(),
+                            seq,
+                            kind: "run.state_changed".into(),
+                            payload: Some(serde_json::json!({
+                                "from": current_state.as_str(),
+                                "to": "cancelled",
+                                "error": "run cancelled while awaiting resumption",
+                            }).to_string()),
+                            created_at: Datetime::now(),
+                        };
+                        transaction
+                            .query("CREATE $id CONTENT $event;")
+                            .bind(("id", value(Self::id("run_event", &event_id))))
+                            .bind(("event", value(event)))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot append cancellation event: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot append cancellation event: {error}"))
+                            })?;
+                        seq += 1;
+                    }
+                    let cancel_id = format!("event_{}", uuid::Uuid::now_v7());
+                    let cancel = RunEventRecord {
+                        id: Self::id("run_event", &cancel_id),
+                        record_id: cancel_id.clone(),
+                        owner_id,
+                        run_id,
+                        seq,
+                        kind: "run.cancel_requested".into(),
+                        payload: Some(serde_json::json!({
+                            "severity": "warn",
+                            "message": "Run cancellation requested",
+                            "payload": {},
+                        }).to_string()),
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(Self::id("run_event", &cancel_id))))
+                        .bind(("event", value(cancel)))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot journal cancellation request: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot journal cancellation request: {error}"))
                         })?;
                     Ok(())
                 })
@@ -2640,6 +3258,287 @@ impl SurrealCoreStore {
             .query_with(
                 "SELECT * FROM $swarm->swarm_member->bot;",
                 vec![("swarm", value(Self::id("swarm", swarm_id)))],
+            )
+            .await
+    }
+
+    // ------------------------------------------------------------ tool ledger
+
+    /// Commit the intent to run a tool before its body executes.
+    ///
+    /// The record id is deterministic for `(run, call)`, so a retried dispatch reuses
+    /// the existing row instead of creating a second ledger entry.
+    pub async fn begin_tool_invocation_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        call_id: &str,
+        tool: &str,
+        args_digest: &str,
+        retry_safe: bool,
+    ) -> SurrealResult<String> {
+        if call_id.is_empty() || call_id.len() > 256 || tool.is_empty() || tool.len() > 128 {
+            return Err(SurrealError::Record(
+                "tool invocation identity is invalid".into(),
+            ));
+        }
+        let record_id = format!("ti_{run_record_id}_{call_id}");
+        let id = Self::id("tool_invocation", &record_id);
+        let run_id = Self::id("run", run_record_id);
+        let owner_id = owner_id.to_string();
+        let call_id = call_id.to_string();
+        let tool = tool.to_string();
+        let args_digest = args_digest.to_string();
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut run_response = transaction
+                        .query("SELECT owner_id FROM $run;")
+                        .bind(("run", value(run_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot verify run owner: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot verify run owner: {error}"))
+                        })?;
+                    let runs: Vec<RunOwner> = run_response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode run owner: {error}"))
+                    })?;
+                    if !runs.first().is_some_and(|run| run.owner_id == owner_id) {
+                        return Err(SurrealError::Record(
+                            "tool invocation run does not belong to this owner".into(),
+                        ));
+                    }
+
+                    let mut existing_response = transaction
+                        .query("SELECT record_id FROM $id;")
+                        .bind(("id", value(id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read tool invocation: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot read tool invocation: {error}"))
+                        })?;
+                    let existing: Vec<RecordIdentity> =
+                        existing_response.take(0).map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot decode tool invocation: {error}"
+                            ))
+                        })?;
+                    if let Some(existing) = existing.first() {
+                        return Ok(existing.record_id.clone());
+                    }
+
+                    transaction
+                        .query(
+                            "CREATE $id SET record_id = $record, owner_id = $owner, \
+                             run_id = $run, call_id = $call, tool_name = $tool, \
+                             args_digest = $digest, retry_safe = $retry, status = 'pending', \
+                             started_at = time::now(), finished_at = NONE;",
+                        )
+                        .bind(("id", value(id.clone())))
+                        .bind(("record", value(record_id.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("run", value(run_id.clone())))
+                        .bind(("call", value(call_id.clone())))
+                        .bind(("tool", value(tool.clone())))
+                        .bind(("digest", value(args_digest.clone())))
+                        .bind(("retry", value(retry_safe)))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot create tool invocation: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot create tool invocation: {error}"))
+                        })?;
+                    Ok(record_id)
+                })
+            })
+            .await
+    }
+
+    /// Write the terminal status of one journaled invocation.
+    pub async fn finish_tool_invocation_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        call_id: &str,
+        status: &str,
+    ) -> SurrealResult<()> {
+        let id = Self::id("tool_invocation", &format!("ti_{run_record_id}_{call_id}"));
+        self.engine
+            .execute_with(
+                "UPDATE $id SET status = $status, finished_at = time::now() \
+                 WHERE owner_id = $owner RETURN NONE;",
+                vec![
+                    ("id", value(id)),
+                    ("owner", value(owner_id.to_string())),
+                    ("status", value(status.to_string())),
+                ],
+            )
+            .await
+    }
+
+    /// The most recent invocation of one exact call, whatever its status.
+    pub async fn latest_tool_invocation_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        tool: &str,
+        args_digest: &str,
+    ) -> SurrealResult<Option<ToolInvocationRecord>> {
+        self.tool_invocation_for_owner(run_record_id, owner_id, tool, args_digest, false)
+            .await
+    }
+
+    /// The most recent invocation of one exact non-retry-safe call whose side
+    /// effect is unknown.
+    pub async fn indeterminate_tool_invocation_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        tool: &str,
+        args_digest: &str,
+    ) -> SurrealResult<Option<ToolInvocationRecord>> {
+        self.tool_invocation_for_owner(run_record_id, owner_id, tool, args_digest, true)
+            .await
+    }
+
+    async fn tool_invocation_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+        tool: &str,
+        args_digest: &str,
+        indeterminate_only: bool,
+    ) -> SurrealResult<Option<ToolInvocationRecord>> {
+        let filter = if indeterminate_only {
+            "AND status = 'indeterminate' AND retry_safe = false "
+        } else {
+            ""
+        };
+        let query = format!(
+            "SELECT * FROM tool_invocation WHERE owner_id = $owner AND run_id = $run \
+             AND tool_name = $tool AND args_digest = $digest {filter}\
+             ORDER BY started_at DESC LIMIT 1;"
+        );
+        let rows: Vec<ToolInvocationRecord> = self
+            .engine
+            .query_with(
+                &query,
+                vec![
+                    ("owner", value(owner_id.to_string())),
+                    ("run", value(Self::id("run", run_record_id))),
+                    ("tool", value(tool.to_string())),
+                    ("digest", value(args_digest.to_string())),
+                ],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Mark every still-pending invocation of this owner as indeterminate.
+    pub async fn mark_pending_tool_invocations_indeterminate_for_owner(
+        &self,
+        owner_id: &str,
+    ) -> SurrealResult<usize> {
+        self.mark_pending_invocations(owner_id, None).await
+    }
+
+    /// Mark every still-pending invocation of one run as indeterminate.
+    pub async fn mark_pending_tool_invocations_indeterminate_for_run(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<usize> {
+        self.mark_pending_invocations(owner_id, Some(run_record_id))
+            .await
+    }
+
+    async fn mark_pending_invocations(
+        &self,
+        owner_id: &str,
+        run_record_id: Option<&str>,
+    ) -> SurrealResult<usize> {
+        let owner_id = owner_id.to_string();
+        let run_id = run_record_id.map(|id| Self::id("run", id));
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let (count_query, update_query) = match run_id.as_ref() {
+                        Some(_) => (
+                            "SELECT count() AS total FROM tool_invocation \
+                             WHERE owner_id = $owner AND run_id = $run AND status = 'pending' \
+                             GROUP ALL;",
+                            "UPDATE tool_invocation SET status = 'indeterminate', \
+                             finished_at = time::now() WHERE owner_id = $owner AND run_id = $run \
+                             AND status = 'pending' RETURN NONE;",
+                        ),
+                        None => (
+                            "SELECT count() AS total FROM tool_invocation \
+                             WHERE owner_id = $owner AND status = 'pending' GROUP ALL;",
+                            "UPDATE tool_invocation SET status = 'indeterminate', \
+                             finished_at = time::now() WHERE owner_id = $owner \
+                             AND status = 'pending' RETURN NONE;",
+                        ),
+                    };
+                    let mut count_response = transaction
+                        .query(count_query)
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("run", value(run_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot count pending tools: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot count pending tools: {error}"))
+                        })?;
+                    let counts: Vec<Count> = count_response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode pending tools: {error}"))
+                    })?;
+                    let total = counts.first().map(|count| count.total).unwrap_or(0).max(0);
+                    transaction
+                        .query(update_query)
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("run", value(run_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot mark pending tools indeterminate: {error}"
+                            ))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot mark pending tools indeterminate: {error}"
+                            ))
+                        })?;
+                    Ok(total as usize)
+                })
+            })
+            .await
+    }
+
+    /// List one run's ledger entries, oldest first.
+    pub async fn list_tool_invocations_for_owner(
+        &self,
+        run_record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Vec<ToolInvocationRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM tool_invocation WHERE owner_id = $owner AND run_id = $run \
+                 ORDER BY started_at ASC, call_id ASC;",
+                vec![
+                    ("owner", value(owner_id.to_string())),
+                    ("run", value(Self::id("run", run_record_id))),
+                ],
             )
             .await
     }

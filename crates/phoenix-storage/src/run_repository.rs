@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
 
-use crate::{EventRow, OwnedResource, RunRow, Store, LEGACY_OWNER};
+use crate::{ChildRunActivity, EventRow, OwnedResource, RunRow, Store, LEGACY_OWNER};
 
 #[async_trait]
 pub trait RunRepository: Send + Sync {
@@ -18,12 +18,19 @@ pub trait RunRepository: Send + Sync {
         parent_run_id: Option<RunId>,
     ) -> Result<()>;
     async fn get_run(&self, id: RunId) -> Result<Option<RunRow>>;
+    async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()>;
+    /// Record Phoenix's coarse failure classification on a terminal run.
+    async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool>;
     async fn transition_state(
         &self,
         id: RunId,
         next_state: RunState,
         error: Option<&str>,
     ) -> Result<()>;
+    /// Complete a run and persist its bounded final response in one transaction.
+    async fn complete_run_with_output(&self, id: RunId, output: &str) -> Result<()>;
+    /// Persist an idempotent cancellation request.
+    async fn request_run_cancellation(&self, id: RunId) -> Result<()>;
     async fn append_event(&self, event: &EventRow) -> Result<i64>;
     async fn list_events_after(
         &self,
@@ -32,6 +39,8 @@ pub trait RunRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<EventRow>>;
     async fn latest_event_seq(&self, id: RunId) -> Result<i64>;
+    /// List direct child runs and each child's latest bounded progress event.
+    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>>;
 }
 
 #[async_trait]
@@ -57,6 +66,18 @@ impl RunRepository for Store {
         Store::get_run(self, id).await
     }
 
+    async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
+        Store::set_run_agent(self, id, agent_id).await
+    }
+
+    async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool> {
+        let changed = Store::set_run_failure_class(self, id, class).await?;
+        // Keep the older failure-kind projection in step so failure_counts and the run
+        // detail surface agree on why the run stopped.
+        Store::classify_run_failure(self, &id.to_string(), class, None).await?;
+        Ok(changed)
+    }
+
     async fn transition_state(
         &self,
         id: RunId,
@@ -65,6 +86,14 @@ impl RunRepository for Store {
     ) -> Result<()> {
         Store::transition_run_state_with_error(self, id, next_state, error.map(str::to_string))
             .await
+    }
+
+    async fn complete_run_with_output(&self, id: RunId, output: &str) -> Result<()> {
+        Store::complete_run_with_output(self, id, output).await
+    }
+
+    async fn request_run_cancellation(&self, id: RunId) -> Result<()> {
+        Store::request_run_cancellation(self, id).await
     }
 
     async fn append_event(&self, event: &EventRow) -> Result<i64> {
@@ -82,6 +111,10 @@ impl RunRepository for Store {
 
     async fn latest_event_seq(&self, id: RunId) -> Result<i64> {
         Store::latest_event_seq(self, id).await
+    }
+
+    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>> {
+        Store::list_child_run_activity(self, id, limit).await
     }
 }
 
@@ -149,6 +182,28 @@ impl RunRepository for ScopedSqliteRunRepository {
         }
     }
 
+    async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        self.store.set_run_agent(id, agent_id).await
+    }
+
+    async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        let changed = Store::set_run_failure_class(&self.store, id, class).await?;
+        Store::classify_run_failure(&self.store, &id.to_string(), class, None).await?;
+        Ok(changed)
+    }
+
     async fn transition_state(
         &self,
         id: RunId,
@@ -164,6 +219,26 @@ impl RunRepository for ScopedSqliteRunRepository {
         self.store
             .transition_run_state_with_error(id, next_state, error.map(str::to_string))
             .await
+    }
+
+    async fn complete_run_with_output(&self, id: RunId, output: &str) -> Result<()> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        self.store.complete_run_with_output(id, output).await
+    }
+
+    async fn request_run_cancellation(&self, id: RunId) -> Result<()> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        self.store.request_run_cancellation(id).await
     }
 
     async fn append_event(&self, event: &EventRow) -> Result<i64> {
@@ -203,5 +278,20 @@ impl RunRepository for ScopedSqliteRunRepository {
             });
         }
         self.store.latest_event_seq(id).await
+    }
+
+    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound { entity: "run", id: id.to_string() });
+        }
+        let mut children = self.store.list_child_run_activity(id, limit).await?;
+        let mut visible = Vec::with_capacity(children.len());
+        for child in children.drain(..) {
+            let Ok(child_id) = child.run.id.parse::<RunId>() else { continue };
+            if self.can_read(child_id).await? {
+                visible.push(child);
+            }
+        }
+        Ok(visible)
     }
 }

@@ -21,7 +21,9 @@
 //! file contents, shell commands or secrets into a second copy of the transcript.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use async_trait::async_trait;
 use phoenix_core::ids::RunId;
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::params;
@@ -154,6 +156,108 @@ fn row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<ToolInvocationRow> 
 
 const SELECT_COLUMNS: &str =
     "id, run_id, call_id, tool, args_digest, retry_safe, status, started_at, finished_at";
+
+/// Backend-neutral write-ahead ledger for tool invocations.
+///
+/// Implementations must make the intent durable before the tool body runs, so an
+/// interrupted call can never disappear from recovery.
+#[async_trait]
+pub trait ToolLedgerRepository: Send + Sync {
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn ToolLedgerRepository>;
+
+    async fn begin_tool_invocation(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+        tool: &str,
+        args_digest: &str,
+        retry_safe: bool,
+    ) -> Result<String>;
+    async fn finish_tool_invocation(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+        status: ToolInvocationStatus,
+    ) -> Result<()>;
+    async fn find_indeterminate_invocation(
+        &self,
+        run_id: RunId,
+        tool: &str,
+        args_digest: &str,
+    ) -> Result<Option<ToolInvocationRow>>;
+    async fn latest_invocation_for_digest(
+        &self,
+        run_id: RunId,
+        tool: &str,
+        args_digest: &str,
+    ) -> Result<Option<ToolInvocationRow>>;
+    async fn mark_pending_tool_invocations_indeterminate(&self) -> Result<usize>;
+    async fn mark_pending_tool_invocations_indeterminate_for_run(
+        &self,
+        run_id: RunId,
+    ) -> Result<usize>;
+    async fn list_tool_invocations(&self, run_id: RunId) -> Result<Vec<ToolInvocationRow>>;
+}
+
+#[async_trait]
+impl ToolLedgerRepository for Store {
+    fn scoped_to(&self, _owner_id: &str) -> Arc<dyn ToolLedgerRepository> {
+        Arc::new(self.clone())
+    }
+
+    async fn begin_tool_invocation(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+        tool: &str,
+        args_digest: &str,
+        retry_safe: bool,
+    ) -> Result<String> {
+        Store::begin_tool_invocation(self, run_id, call_id, tool, args_digest, retry_safe).await
+    }
+
+    async fn finish_tool_invocation(
+        &self,
+        run_id: RunId,
+        call_id: &str,
+        status: ToolInvocationStatus,
+    ) -> Result<()> {
+        Store::finish_tool_invocation(self, run_id, call_id, status).await
+    }
+
+    async fn find_indeterminate_invocation(
+        &self,
+        run_id: RunId,
+        tool: &str,
+        args_digest: &str,
+    ) -> Result<Option<ToolInvocationRow>> {
+        Store::find_indeterminate_invocation(self, run_id, tool, args_digest).await
+    }
+
+    async fn latest_invocation_for_digest(
+        &self,
+        run_id: RunId,
+        tool: &str,
+        args_digest: &str,
+    ) -> Result<Option<ToolInvocationRow>> {
+        Store::latest_invocation_for_digest(self, run_id, tool, args_digest).await
+    }
+
+    async fn mark_pending_tool_invocations_indeterminate(&self) -> Result<usize> {
+        Store::mark_pending_tool_invocations_indeterminate(self).await
+    }
+
+    async fn mark_pending_tool_invocations_indeterminate_for_run(
+        &self,
+        run_id: RunId,
+    ) -> Result<usize> {
+        Store::mark_pending_tool_invocations_indeterminate_for_run(self, run_id).await
+    }
+
+    async fn list_tool_invocations(&self, run_id: RunId) -> Result<Vec<ToolInvocationRow>> {
+        Store::list_tool_invocations(self, run_id).await
+    }
+}
 
 impl Store {
     /// Commit the intent to run a tool before the tool is allowed to touch anything.
