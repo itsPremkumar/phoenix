@@ -106,3 +106,40 @@ pub async fn delete(id: &str) -> Result<()> {
     println!("deleted thread `{id}`");
     Ok(())
 }
+
+/// Run `phoenix threads export`.
+pub async fn export(id: &str, format: &str, output: Option<&str>) -> Result<()> {
+    let format = phoenix_storage::ExportFormat::parse(format).ok_or_else(|| {
+        anyhow::anyhow!("`{format}` is not a known format: json, markdown or html")
+    })?;
+    let config = Config::load().unwrap_or_default();
+    let (store, _) = crate::exec::open_store(&config, false)?;
+    let thread: ThreadId = id
+        .parse()
+        .with_context(|| format!("`{id}` is not a thread id"))?;
+    let content = phoenix_storage::export_thread(&store, thread, format).await?;
+    match output {
+        Some(path) => {
+            std::fs::write(path, content).with_context(|| format!("cannot write `{path}`"))?;
+            println!("wrote {path}");
+        }
+        None => {
+            print!("{content}");
+            if !content.ends_with('\n') {
+                println!();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Run `phoenix threads import`.
+pub async fn import(file: &str) -> Result<()> {
+    let content = std::fs::read_to_string(file).with_context(|| format!("cannot read `{file}`"))?;
+    let export = phoenix_storage::parse_export(&content)?;
+    let config = Config::load().unwrap_or_default();
+    let (store, _) = crate::exec::open_store(&config, false)?;
+    let (thread_id, imported) = phoenix_storage::import_thread(&store, &export).await?;
+    println!("imported {imported} message(s) into thread `{thread_id}`");
+    Ok(())
+}

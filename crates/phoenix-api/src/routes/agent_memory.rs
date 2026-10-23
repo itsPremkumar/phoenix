@@ -90,6 +90,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/memory/consequence", post(simulate_consequence))
         .route("/api/memory/failures", get(failure_counts))
+        .route("/api/memory/ground", post(ground_claim))
+        .route("/api/memory/repair", post(repair))
 }
 
 /// The query of `GET /api/memory/records`.
@@ -1364,6 +1366,77 @@ async fn failure_counts(State(state): State<AppState>) -> Response {
                 .collect();
             Json(json!({"data": data})).into_response()
         }
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    }
+}
+
+/// The body of `POST /api/memory/ground`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundClaimRequest {
+    /// The claim to check.
+    pub claim: String,
+    /// The evidence to check it against.
+    #[serde(default)]
+    pub evidence: Vec<GroundEvidence>,
+}
+
+/// One piece of evidence in a grounding request.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundEvidence {
+    /// Where the evidence came from.
+    #[serde(default = "default_evidence_kind")]
+    pub kind: String,
+    /// The identifier of the evidence.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The text of the evidence.
+    pub content: String,
+}
+
+fn default_evidence_kind() -> String {
+    "tool_output".to_string()
+}
+
+/// Check whether a claim is backed by evidence.
+async fn ground_claim(
+    State(_state): State<AppState>,
+    Json(body): Json<GroundClaimRequest>,
+) -> Response {
+    if body.claim.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "`claim` must be a non-empty string");
+    }
+    let evidence: Vec<phoenix_memory::Evidence> = body
+        .evidence
+        .iter()
+        .map(|item| phoenix_memory::Evidence {
+            kind: item.kind.clone(),
+            id: item.id.clone(),
+            content: item.content.clone(),
+        })
+        .collect();
+    let grounder = phoenix_memory::ClaimGrounder::new();
+    let grounding = grounder.ground(&body.claim, &evidence);
+    Json(json!({
+        "data": grounding,
+        "summary": grounding.summary(),
+    }))
+    .into_response()
+}
+
+/// Run a repair pass over the memory store.
+async fn repair(
+    State(state): State<AppState>,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
+    let scope = body
+        .scope
+        .clone()
+        .unwrap_or_else(|| state.config.memory.scope_name());
+    let sentinel = phoenix_memory::Sentinel::new(state.memory.clone());
+    match sentinel.repair(&scope).await {
+        Ok(report) => Json(json!({"data": report, "summary": report.summary()})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }

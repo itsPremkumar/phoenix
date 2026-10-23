@@ -11,7 +11,7 @@ use phoenix_storage_surrealdb::{
 
 fn thread(record_id: &str, owner: &str) -> ThreadRecord {
     ThreadRecord {
-        id: surrealdb::types::RecordId::from(("thread", record_id)),
+        id: surrealdb::types::RecordId::new("thread", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         title: Some("a conversation".to_string()),
@@ -23,7 +23,7 @@ fn thread(record_id: &str, owner: &str) -> ThreadRecord {
 
 fn message(record_id: &str, owner: &str, thread_id: &str, role: &str, parts: &str) -> MessageRecord {
     MessageRecord {
-        id: surrealdb::types::RecordId::from(("message", record_id)),
+        id: surrealdb::types::RecordId::new("message", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         thread_id: thread_id.to_string(),
@@ -39,7 +39,7 @@ fn message(record_id: &str, owner: &str, thread_id: &str, role: &str, parts: &st
 
 fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
     TaskRecord {
-        id: surrealdb::types::RecordId::from(("task", record_id)),
+        id: surrealdb::types::RecordId::new("task", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         goal_id: None,
@@ -57,7 +57,7 @@ fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
 
 fn bot(record_id: &str, owner: &str) -> BotRecord {
     BotRecord {
-        id: surrealdb::types::RecordId::from(("bot", record_id)),
+        id: surrealdb::types::RecordId::new("bot", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         name: record_id.to_string(),
@@ -234,7 +234,7 @@ async fn a_swarm_membership_is_a_graph() {
     store.upsert_bot(&bot("bot-1", "owner-1")).await.expect("the bot is written");
     store
         .upsert_swarm(&SwarmRecord {
-            id: surrealdb::types::RecordId::from(("swarm", "swarm-1")),
+            id: surrealdb::types::RecordId::new("swarm", "swarm-1"),
             record_id: "swarm-1".to_string(),
             owner_id: "owner-1".to_string(),
             goal_id: None,
@@ -262,7 +262,7 @@ async fn an_approval_is_decided_once() {
     let store = core().await;
     store
         .create_approval(&ApprovalRecord {
-            id: surrealdb::types::RecordId::from(("approval", "ap-1")),
+            id: surrealdb::types::RecordId::new("approval", "ap-1"),
             record_id: "ap-1".to_string(),
             owner_id: "owner-1".to_string(),
             run_id: None,
@@ -302,7 +302,7 @@ async fn a_run_journal_is_append_only_and_replayable() {
     let store = core().await;
     store
         .start_run(&RunRecord {
-            id: surrealdb::types::RecordId::from(("run", "run-1")),
+            id: surrealdb::types::RecordId::new("run", "run-1"),
             record_id: "run-1".to_string(),
             owner_id: "owner-1".to_string(),
             thread_id: Some("thread-1".to_string()),
@@ -317,7 +317,7 @@ async fn a_run_journal_is_append_only_and_replayable() {
     for seq in 0..5 {
         store
             .append_run_event(&RunEventRecord {
-                id: surrealdb::types::RecordId::from(("run_event", format!("re-{seq}"))),
+                id: surrealdb::types::RecordId::new("run_event", format!("re-{seq}")),
                 record_id: format!("re-{seq}"),
                 owner_id: "owner-1".to_string(),
                 run_id: "run-1".to_string(),
@@ -350,7 +350,7 @@ async fn a_goal_owns_its_tasks_by_the_engines_cascade() {
     let store = core().await;
     store
         .create_goal(&GoalRecord {
-            id: surrealdb::types::RecordId::from(("goal", "goal-1")),
+            id: surrealdb::types::RecordId::new("goal", "goal-1"),
             record_id: "goal-1".to_string(),
             owner_id: "owner-1".to_string(),
             title: "ship the agent".to_string(),

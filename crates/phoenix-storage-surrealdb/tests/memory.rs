@@ -12,7 +12,7 @@ use serde_json::json;
 /// A record, with only the fields the tests care about filled in.
 fn record(record_id: &str, memory_type: &str, content: &str, summary: Option<&str>) -> MemoryRecord {
     MemoryRecord {
-        id: surrealdb::types::RecordId::from(("memory_item", record_id)),
+        id: surrealdb::types::RecordId::new("memory_item", record_id),
         record_id: record_id.to_string(),
         memory_type: memory_type.to_string(),
         kind: "semantic".to_string(),
@@ -30,9 +30,9 @@ fn record(record_id: &str, memory_type: &str, content: &str, summary: Option<&st
         salience: 0.8,
         importance: 0.7,
         uncertainty: 0.1,
-        affect: json!({ "valence": 0.0, "arousal": 0.0, "label": "neutral" }),
+        affect: serde_json::from_value(json!({ "valence": 0.0, "arousal": 0.0, "label": "neutral" })).unwrap(),
         state: "active".to_string(),
-        provenance: vec![json!({ "kind": "test", "ref": "thread-1" })],
+        provenance: vec![serde_json::from_value(json!({ "kind": "test", "ref": "thread-1" })).unwrap()],
         valid_from: None,
         valid_to: None,
         observed_at: None,

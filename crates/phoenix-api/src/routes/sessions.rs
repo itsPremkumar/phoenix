@@ -194,20 +194,34 @@ async fn list_messages(
     }
 }
 
+/// Parse an operator's decision on a held message.
+///
+/// `Some(true)` delivers the message and `Some(false)` drops it. `None` means the
+/// word is not a decision at all, and the caller refuses it rather than guessing:
+/// a held message is a human's call, so an unrecognised answer must not be read as
+/// either one.
+fn parse_decision(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "accept" | "approve" | "deliver" => Some(true),
+        "refuse" | "reject" | "deny" => Some(false),
+        _ => None,
+    }
+}
+
 /// Decide what happens to a message that is waiting for a human.
 async fn decide_message(
     State(state): State<AppState>,
     Path(message_id): Path<String>,
     Json(body): Json<MessageDecision>,
 ) -> Response {
-    let accept = match body.decision.trim().to_ascii_lowercase().as_str() {
-        "accept" | "approve" | "deliver" => true,
-        "refuse" | "reject" | "deny" => false,
-        other => {
+    let accept = match parse_decision(&body.decision) {
+        Some(accept) => accept,
+        None => {
+            let other = body.decision.trim().to_ascii_lowercase();
             return api_error(
                 StatusCode::BAD_REQUEST,
                 &format!("`{other}` is not a decision; use `accept` or `refuse`"),
-            )
+            );
         }
     };
     let status = if accept {
@@ -262,10 +276,16 @@ mod tests {
 
     #[test]
     fn an_unknown_decision_is_refused() {
-        // The decision is matched in the handler so the wording is testable without a
-        // store.
-        let decision = "maybe".trim().to_ascii_lowercase();
-        assert!(matches!(decision.as_str(), "accept" | "approve" | "deliver"));
-        assert!(matches!(decision.as_str(), "refuse" | "reject" | "deny"));
+        // The delivered words and the refused words are the same decision, and anything
+        // else is nothing at all: a held message must not be delivered because a typo
+        // was read as an acceptance.
+        assert_eq!(parse_decision("accept"), Some(true));
+        assert_eq!(parse_decision("  APPROVE "), Some(true));
+        assert_eq!(parse_decision("deliver"), Some(true));
+        assert_eq!(parse_decision("refuse"), Some(false));
+        assert_eq!(parse_decision("Deny"), Some(false));
+        assert_eq!(parse_decision("reject"), Some(false));
+        assert_eq!(parse_decision("maybe"), None);
+        assert_eq!(parse_decision(""), None);
     }
 }

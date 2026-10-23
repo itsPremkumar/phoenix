@@ -323,6 +323,12 @@ pub fn builtin_toolsets() -> Vec<Toolset> {
             &[],
         ),
         Toolset::new(
+            "code",
+            "Call the tools from a JavaScript program instead of one call at a time.",
+            &[crate::code_mode::CODE_MODE_TOOL],
+            &[],
+        ),
+        Toolset::new(
             "orchestration",
             "Delegate to specialists and exchange messages with them.",
             &[

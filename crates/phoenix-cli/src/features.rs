@@ -215,6 +215,26 @@ pub fn report(config: &Config) -> Vec<Feature> {
         },
     });
 
+    // Code Mode, where the model writes a program that calls the tools.
+    features.push(Feature {
+        name: "code_mode",
+        state: match config.code_mode.mode.trim() {
+            "full" => FeatureState::Enabled,
+            "off" | "false" | "disabled" => FeatureState::Available,
+            _ => FeatureState::Enabled,
+        },
+        control: "code_mode.mode",
+        note: match config.code_mode.mode.trim() {
+            "full" => "the model reaches the tool catalogue through a JavaScript program".into(),
+            "off" | "false" | "disabled" => {
+                "the model calls tools one at a time; Code Mode can be turned on".into()
+            }
+            other => format!(
+                "Code Mode is `{other}`: the model may write a program that calls the tools"
+            ),
+        },
+    });
+
     // The hooks.
     let hooks = config.tools.hooks.len();
     features.push(Feature {
@@ -286,6 +306,22 @@ pub fn report(config: &Config) -> Vec<Feature> {
         note: format!(
             "the history is compacted above {} message(s), keeping {}",
             config.agent.compaction_threshold, config.agent.compaction_keep_recent
+        ),
+    });
+    features.push(Feature {
+        name: "context-archive",
+        state: if config.agent.context_archive.enabled {
+            FeatureState::Enabled
+        } else {
+            FeatureState::Available
+        },
+        control: "agent.context_archive.enabled",
+        note: format!(
+            "a window is archived every {} message(s), keeping {} window(s) and naming {} of them in the lineage; each window is bounded at {} byte(s)",
+            config.agent.context_archive.window_span,
+            config.agent.context_archive.max_windows,
+            config.agent.context_archive.lineage_windows,
+            config.agent.context_archive.max_window_bytes,
         ),
     });
     features.push(Feature {

@@ -24,6 +24,9 @@ impl Client {
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
         let mut config = Config::default();
         config.auth.enabled = true;
+        // The stranger's account is created through the public surface, so registration
+        // has to be open for the test to be about ownership rather than about signup.
+        config.auth.allow_registration = true;
         config.auth.secure_cookies = false;
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -326,9 +329,16 @@ async fn a_fork_carries_the_conversation_and_leaves_the_original_alone() {
 
 #[tokio::test]
 async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
-    let (client, store, _dir) = Client::new().await;
-    let thread = ThreadId::new();
-    store.create_thread(thread, Some("owned"), None).await.unwrap();
+    let (client, _store, _dir) = Client::new().await;
+    // The thread is created through the surface that records its owner: a thread made
+    // through the API belongs to the account that made it, and that is the fact this
+    // test is about.
+    let created = client
+        .post("/api/threads", json!({ "title": "owned" }))
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let body = body_json(created).await;
+    let thread = body["id"].as_str().expect("the created thread id").to_string();
 
     // A second account is created and signs in.
     let stranger = client
@@ -372,8 +382,14 @@ async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
         .to_string();
 
     // The stranger may not raise somebody else's session to bypass permissions.
+    //
+    // The request is built on the router directly rather than through `send`, because
+    // `send` stamps the client's own cookie onto every request — and the point here is
+    // that this cookie is somebody else's.
     let response = client
-        .send(
+        .app
+        .clone()
+        .oneshot(
             Request::put(format!("/api/threads/{thread}/mode"))
                 .header(header::COOKIE, header::HeaderValue::from_str(&stranger_cookie).unwrap())
                 .header(header::CONTENT_TYPE, "application/json")
@@ -382,7 +398,8 @@ async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
                 ))
                 .unwrap(),
         )
-        .await;
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     // And the session's mode is unchanged.

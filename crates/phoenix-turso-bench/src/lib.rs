@@ -360,13 +360,19 @@ async fn run_turso(path: &std::path::Path, workers: usize) -> Result<Outcome, Bo
         handle.await?;
     }
     let elapsed = start.elapsed();
+    // Take the clone under its own binding: the guard is a temporary inside a struct
+    // literal, and the borrow would end before the value it is cloned into is built.
+    let latencies_ms = latencies
+        .lock()
+        .expect("the latency mutex is not poisoned")
+        .clone();
 
     Ok(Outcome {
         transactions: transactions.load(Ordering::Relaxed),
         failures: failures.load(Ordering::Relaxed),
         busy: busy.load(Ordering::Relaxed),
         elapsed,
-        latencies_ms: latencies.lock().expect("the latency mutex is not poisoned").clone(),
+        latencies_ms,
     })
 }
 

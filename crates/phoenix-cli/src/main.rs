@@ -18,6 +18,7 @@ mod captures;
 mod checkpoint;
 mod cli;
 mod commands;
+mod context;
 mod doctor;
 mod effects;
 mod evolution;
@@ -40,11 +41,14 @@ mod models;
 mod onboard;
 mod plugins;
 mod queue;
+mod recipe;
+mod recipe_run;
 mod repair;
 mod sandbox;
 mod serve;
 mod secrets;
 mod sessions;
+mod service;
 mod setup;
 mod skills;
 mod threads;
@@ -53,19 +57,13 @@ mod tui;
 mod usage;
 mod watch;
 mod worktree;
-
 use clap::{CommandFactory, Parser};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "phoenix=info,tower_http=info".into()),
-        )
-        .init();
-
     let cli = cli::Cli::parse();
+    init_tracing(&cli);
+
     match cli.command {
         None | Some(cli::Command::Serve(_)) => {
             let config = phoenix_config::Config::load()?;
@@ -401,6 +399,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         threads::archive(&a.thread_id, true).await
                     }
                     cli::ThreadsSubcommand::Delete(a) => threads::delete(&a.thread_id).await,
+                    cli::ThreadsSubcommand::Export(a) => {
+                        threads::export(&a.thread_id, &a.format, a.output.as_deref()).await
+                    }
+                    cli::ThreadsSubcommand::Import(a) => threads::import(&a.file).await,
                 };
             match result {
                 Ok(()) => Ok(()),
@@ -421,6 +423,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cli::SessionsSubcommand::Messages(a) => sessions::messages(a.json).await,
                     cli::SessionsSubcommand::Mode(a) => sessions::mode(a.json).await,
                 };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    eprintln!("error: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Some(cli::Command::Context(args)) => {
+            let result = match args.command {
+                Some(cli::ContextSubcommand::List(a)) => {
+                    context::list(&a.thread, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Show(a)) => {
+                    context::show(&a.thread, a.window, a.offset, a.limit, a.json).await
+                }
+                Some(cli::ContextSubcommand::Search(a)) => {
+                    context::search(&a.thread, &a.query, a.limit, a.json).await
+                }
+                None => {
+                    eprintln!("error: `phoenix context` needs a subcommand: list, show or search");
+                    std::process::exit(2);
+                }
+            };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -750,6 +776,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Service(args)) => match service::run(args).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -799,6 +833,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
+        Some(cli::Command::Recipe(args)) => match recipe::run(args).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
         Some(cli::Command::Acp {
             print_startup_config,
         }) => {
@@ -811,7 +852,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             } else {
-                match acp::serve().await {
+                match acp::run().await {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         eprintln!("error: {error}");
@@ -828,6 +869,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     }
+}
+
+/// Set the log filter and the log destination.
+///
+/// The supervisor is the one command that runs where nobody is watching, so its log
+/// goes to a file as well as to the console. Every other command logs to the console,
+/// which is where the operator is.
+fn init_tracing(cli: &cli::Cli) {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "phoenix=info,tower_http=info".into());
+    let writer = match &cli.command {
+        Some(cli::Command::Service(_)) => service::TeeWriter::with_file(&supervisor_log_path()),
+        _ => service::TeeWriter::console(),
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(writer)
+        .init();
+}
+
+/// The file the supervisor's own log is written to.
+fn supervisor_log_path() -> std::path::PathBuf {
+    let home = phoenix_supervisor::state::state_home();
+    home.join("logs").join("supervisor.log")
 }
 
 /// Generate a completion script for the full CLI (including the exec subcommands).

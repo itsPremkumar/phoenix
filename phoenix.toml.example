@@ -414,6 +414,33 @@ process_sandbox = "disabled"
 # This host's identifier. Two sessions on the same machine are not isolated from each
 # other; two on different machines are. An empty value means "this machine".
 # machine_id = ""
+# Code Mode. Off by default.
+#
+# In Code Mode the model writes a JavaScript program that calls the tools, instead of asking
+# for one tool call at a time. The program runs in a sandbox with no filesystem, shell or
+# network of its own: `tools.call` is the only way it reaches anything, and every call goes
+# through the normal policy, approval and timeout pipeline.
+#
+# `off`    — the model calls tools the ordinary way. The default.
+# `bridge` — the program tool is offered beside the ordinary tools. Nothing is taken away.
+# `full`   — the program tool replaces the ordinary listing. The model reaches the catalogue
+#            through the program, which is where the context saving is real.
+#
+# A program that names a tool the policy would ask about is held for an approval, and an
+# approval covers exactly the tools the program names in plain sight. A program that
+# computes a tool's name at run time earns no approval.
+#
+# When `[security] gate.enabled` is on, `code_mode` must be classified in the gate matrix
+# like every other capability: an unclassified capability is refused at every origin.
+[code_mode]
+mode = "off"
+# How long one program may run. `[tools] default_timeout_ms` is still an upper bound.
+# timeout_ms = 120000
+# The largest output one program may produce, and the largest program the model may submit.
+# max_output_bytes = 1048576
+# max_code_bytes = 131072
+# How many programs may run at once.
+# worker_slots = 4
 
 [tools]
 # Global upper bounds applied to every built-in tool.
@@ -463,7 +490,7 @@ shell_allowlist = []
 
 # The toolsets the model may see. Leave this unset to show every tool. A list narrows the
 # catalogue to the union of the named toolsets. The built-in groups are `core`, `filesystem`,
-# `read`, `write`, `shell`, `memory`, `skills`, `web`, `research`, `planning` and
+# `read`, `write`, `shell`, `memory`, `skills`, `web`, `research`, `planning`, `code` and
 # `orchestration`.
 # enabled_toolsets = ["core", "read", "shell"]
 # Toolsets that stay inactive even when `enabled_toolsets` is unset.
@@ -610,6 +637,34 @@ max_steps = 6
 # provider's default. `phoenix exec --reasoning-effort high` overrides it for one run.
 # reasoning_effort = "medium"
 
+# The context window archive. Compaction shortens a conversation so the model can keep
+# working; the archive keeps what compaction throws away. Every window the model held is
+# stored whole — every message, verbatim — together with the request that opened it and
+# the summary that replaced it. A task that spans ten windows can read the first one back
+# through `context_history`, `context_window_read` and `context_history_search`, or from
+# the command line with `phoenix context`.
+# [agent.context_archive]
+# Archive the full context window when the conversation is compacted.
+# enabled = true
+# How many new messages must accumulate before the next window is archived. A window is a
+# checkpoint, not a turn: without this the archive would hold one near-identical window
+# per turn, and the sequence would say nothing.
+# window_span = 40
+# How many archived windows a thread keeps. The oldest are dropped.
+# max_windows = 64
+# How many of the newest windows the carried lineage names. The lineage is the model's own
+# record of the windows it has been through, and it is what lets a continuing task know
+# what it has already done.
+# lineage_windows = 20
+# The byte budget of one archived window. A window over the budget keeps its head and its
+# tail and drops the bulkiest middle messages; if that is still too much, the remaining
+# content is cut and marked. The row records that the window was stored in part, and the
+# lineage says so too. 0 disables the bound.
+# max_window_bytes = 4194304
+# Whether the model may read the archive back. An archive the model cannot consult is a
+# record, not a tool.
+# retrieve_enabled = true
+
 # A personality is a named overlay on the system prompt — a change of tone, not of capability.
 # The built-in names are: helpful, concise, technical, creative, teacher, kawaii, catgirl,
 # pirate, shakespeare, surfer, noir, uwu, philosopher, hype. `none` applies no overlay. An
@@ -623,8 +678,7 @@ max_steps = 6
 # `.windsurfrules` are read from the working directory only and quoted into the prompt as
 # reference data. A file that tries to install a backdoor, a persistence hook or an
 # exfiltration path is refused rather than loaded.
-# [agent.context_files]
-# enabled = true
+# [agent.context_files]# enabled = true
 # max_chars = 16384
 # total_max_chars = 49152
 # read_timeout_ms = 5000
@@ -666,6 +720,60 @@ tags = ["chat"]
 enabled = true
 # How often the scheduler looks for due automations, in seconds.
 tick_seconds = 5
+
+# The always-on service.
+#
+# The service is a supervisor: a separate process that owns the Phoenix server, keeps it
+# alive, probes it while it lives, and repairs the state a crash leaves behind. It is
+# what makes Phoenix a service rather than a program that happens to be running.
+#
+# Turn it on with `phoenix service install`, which registers the supervisor with the
+# operating system so it comes back at boot. Every bound here is checked when the
+# configuration is loaded: a service that would retry forever is refused at load time
+# rather than discovered at three in the morning.
+[service]
+enabled = false
+# Start the service by itself. This is the auto-start switch.
+autostart = true
+# Where the registration lives: "user" starts it at every login and needs no
+# privileges; "system" starts it at boot and needs an administrator to install.
+scope = "user"
+# What to do when the server dies: "always" restarts it, "on_failure" restarts it
+# only when it failed, "never" leaves it down for a human to look at.
+restart_policy = "always"
+# How many restarts are allowed inside the restart window. The failure that exceeds
+# the bound is a crash loop: the supervisor stops and says so, rather than hiding
+# the break behind an endless restart.
+max_restarts = 10
+restart_window_seconds = 300
+# The delay before the first restart, how much it grows, and the longest it may get.
+# Half of every delay is randomised, so two instances that failed together do not
+# fail together again.
+backoff_base_ms = 1000
+backoff_max_ms = 60000
+backoff_multiplier = 2.0
+backoff_jitter = 0.5
+# How often the supervisor probes the server, how long a probe may take, and how
+# many probes in a row have to fail before the server is restarted. One failed probe
+# is never enough: a busy server is not a dead server.
+health_check_interval_seconds = 15
+health_check_timeout_seconds = 5
+health_check_failure_threshold = 3
+# How long the server may take to become ready, and how long it may take to stop
+# before it is killed.
+startup_grace_seconds = 30
+shutdown_grace_seconds = 30
+# The free disk the service insists on. A database that cannot be written is a
+# service that cannot answer.
+min_free_disk_mb = 512
+# Where the logs go. Empty means the log directory inside the state directory.
+log_dir = ""
+log_max_bytes = 67108864
+log_max_files = 10
+# How often the recovery pass runs, and how often the database is checkpointed.
+# Zero turns either off.
+recovery_interval_seconds = 300
+vacuum_interval_seconds = 3600
 
 # Self-evolution: measure a skill, a prompt or a tool description against a fixed dataset
 # and promote a candidate only when it measurably beats the current version.

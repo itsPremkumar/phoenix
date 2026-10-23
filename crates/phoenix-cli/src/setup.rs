@@ -153,6 +153,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         python_program: config.tools.python_program.clone(),
         node_program: config.tools.node_program.clone(),
         code_timeout_ms: config.tools.code_timeout_ms,
+        code_mode: code_mode_config(config)?,
         browser_enabled: config.tools.browser,
         browser_program: config.tools.browser_program.clone(),
         browser_headless: Some(config.tools.browser_headless),
@@ -207,6 +208,28 @@ pub fn tool_search_config(config: &Config) -> Result<phoenix_tools::ToolSearchCo
         search_default_limit: 8,
         max_search_limit: 50,
         defer: config.tools.tool_search_defer.iter().cloned().collect(),
+    })
+}
+
+/// Build the Code Mode configuration from `[code_mode]`.
+///
+/// An unrecognised mode is a configuration error rather than a silent fallback, for the
+/// same reason as the tool search mode: an operator who asked for `full` and got `off`
+/// would have no way to tell.
+pub fn code_mode_config(config: &Config) -> Result<phoenix_tools::CodeModeConfig, String> {
+    let mode =
+        phoenix_tools::CodeModeMode::parse(config.code_mode.mode.trim()).ok_or_else(|| {
+            format!(
+                "code_mode.mode `{}` is not one of off, bridge or full",
+                config.code_mode.mode
+            )
+        })?;
+    Ok(phoenix_tools::CodeModeConfig {
+        mode,
+        timeout_ms: config.code_mode.timeout_ms,
+        max_output_bytes: config.code_mode.max_output_bytes,
+        max_code_bytes: config.code_mode.max_code_bytes,
+        worker_slots: config.code_mode.worker_slots,
     })
 }
 
@@ -622,6 +645,12 @@ pub async fn build_tooling(
     tools.register_plugin_tool(Arc::new(phoenix_tools::WorkforceInboxTool::acknowledger(
         store.clone(),
     )))?;
+    // The board is agent-callable: a worker marks its card done, asks for a review, blocks
+    // for input and comments on the thread. A card is a task row, so the board adds the
+    // coordination surface and nothing else.
+    for kanban in phoenix_tools::kanban::KanbanTool::all(store.clone()) {
+        tools.register_plugin_tool(Arc::new(kanban))?;
+    }
     // The agent's own view of the scheduler: it may manage automations, never anything wider.
     tools.register_plugin_tool(Arc::new(
         phoenix_tools::automations::AutomationManageTool::new(store.clone()),

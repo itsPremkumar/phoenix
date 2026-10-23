@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
+use futures_util::FutureExt;
 use phoenix_config::Config;
 use phoenix_storage::Store;
 
@@ -82,6 +83,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
     spawn_memory_maintenance(&config, &store, cancellation.clone());
+    spawn_memory_sentinel(&config, &store, cancellation.clone());
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
     let automations = build_automation_service(&config, store.clone(), models.clone(), tools.clone());
@@ -241,6 +243,47 @@ pub fn build_automation_service(
         .with_preflight(endpoints)
 }
 
+/// Spawn a background worker that is restarted when it fails.
+///
+/// A worker that dies takes its job with it: the automation scheduler stops firing,
+/// the memory stops being maintained, and nothing says so. The failure is loud in a
+/// log that nobody reads, and the service looks perfectly healthy while it is missing
+/// half of what it is for.
+///
+/// The wrapper restarts a failed worker after a short delay, and the delay grows, so
+/// a worker that is broken by something outside Phoenix does not spin.
+fn spawn_supervised<F>(
+    name: &'static str,
+    shutdown: tokio_util::sync::CancellationToken,
+    mut worker: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut attempt: u32 = 0;
+        loop {
+            if shutdown.is_cancelled() {
+                break;
+            }
+            let result = std::panic::AssertUnwindSafe(worker()).catch_unwind().await;
+            attempt = attempt.saturating_add(1);
+            if result.is_ok() {
+                // The worker returned on its own. A worker that is supposed to run
+                // until the service stops should not return, so this is a failure too.
+                tracing::error!(worker = name, attempt, "a background worker stopped and is being restarted");
+            } else {
+                tracing::error!(worker = name, attempt, "a background worker panicked and is being restarted");
+            }
+            let delay = Duration::from_millis((250u64.saturating_mul(attempt as u64)).min(30_000));
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = tokio::time::sleep(delay) => {}
+            }
+        }
+    })
+}
+
 /// Spawn the automation scheduler.
 ///
 /// The scheduler wakes every few seconds, claims the jobs that are due, runs them and records
@@ -252,25 +295,33 @@ fn spawn_automation_scheduler(
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let tick_seconds = tick_seconds.clamp(1, 3600);
-    Some(tokio::spawn(async move {
-        let tick = Duration::from_secs(tick_seconds);
-        let mut ticker = tokio::time::interval(tick);
-        ticker.tick().await;
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                _ = ticker.tick() => {
-                    match service.run_due(chrono::Utc::now()).await {
-                        Ok(jobs) if !jobs.is_empty() => {
-                            tracing::info!(count = jobs.len(), "ran due automations");
+    Some(spawn_supervised(
+        "automation-scheduler",
+        shutdown.clone(),
+        move || {
+            let service = service.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move {
+                let tick = Duration::from_secs(tick_seconds);
+                let mut ticker = tokio::time::interval(tick);
+                ticker.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = ticker.tick() => {
+                            match service.run_due(chrono::Utc::now()).await {
+                                Ok(jobs) if !jobs.is_empty() => {
+                                    tracing::info!(count = jobs.len(), "ran due automations");
+                                }
+                                Ok(_) => {}
+                                Err(error) => tracing::warn!(%error, "the automation scheduler tick failed"),
+                            }
                         }
-                        Ok(_) => {}
-                        Err(error) => tracing::warn!(%error, "the automation scheduler tick failed"),
                     }
                 }
-            }
-        }
-    }))
+            })
+        },
+    ))
 }
 
 /// Spawn the memory maintenance pass.
@@ -293,6 +344,74 @@ fn spawn_memory_maintenance(
     let scope = config.memory.scope_name();
     let max_items_per_type = config.memory.max_items_per_type;
     let store = store.clone();
+    spawn_supervised(
+        "memory-maintenance",
+        shutdown.clone(),
+        move || {
+            let store = store.clone();
+            let scope = scope.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move {
+                let mut ticker = tokio::time::interval(interval);
+                ticker.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = ticker.tick() => {
+                            let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                                .with_retention_days(0);
+                            let consolidation = phoenix_memory::ConsolidationService::new(memory)
+                                .with_policy(phoenix_memory::ConsolidationPolicy {
+                                    max_items_per_type,
+                                    ..phoenix_memory::ConsolidationPolicy::default()
+                                });
+                            match consolidation.consolidate(&scope).await {
+                                Ok(report) => tracing::info!(
+                                    scope=%scope,
+                                    expired=report.expired,
+                                    deduplicated=report.deduplicated,
+                                    promoted=report.promoted.len(),
+                                    conflicts=report.conflicts.len(),
+                                    trimmed=report.trimmed,
+                                    "memory maintenance pass finished"
+                                ),
+                                Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
+                            }
+                        }
+                    }
+                }
+            })
+        },
+    );
+}
+
+/// Spawn the memory sentinel.
+///
+/// The sentinel is the memory subsystem repairing itself: it rebuilds the
+/// full-text index where it has drifted, re-embeds the records whose vector came
+/// from a model that is no longer configured, expires the records that outlived
+/// their window, clears the working-memory slots that were never cleared, and
+/// retires the experiences that stopped working.
+///
+/// It never removes a live record and never invents one. Every write it makes is
+/// either a rebuild of something derived from the records or a mark of something
+/// that has expired.
+fn spawn_memory_sentinel(
+    config: &Config,
+    store: &Store,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    if !config.memory.consolidation_enabled {
+        return;
+    }
+    let interval = Duration::from_secs(
+        config.memory.consolidation_interval_hours.clamp(1, 24 * 365) * 3600,
+    );
+    let scope = config.memory.scope_name();
+    // The embedder is built here, before the task is spawned, because the task
+    // outlives the borrow of the configuration.
+    let embedder = phoenix_memory::embedder_for(config);
+    let store = store.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(interval);
         ticker.tick().await;
@@ -301,23 +420,17 @@ fn spawn_memory_maintenance(
                 _ = shutdown.cancelled() => break,
                 _ = ticker.tick() => {
                     let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
-                        .with_retention_days(0);
-                    let consolidation = phoenix_memory::ConsolidationService::new(memory)
-                        .with_policy(phoenix_memory::ConsolidationPolicy {
-                            max_items_per_type,
-                            ..phoenix_memory::ConsolidationPolicy::default()
-                        });
-                    match consolidation.consolidate(&scope).await {
-                        Ok(report) => tracing::info!(
-                            scope=%scope,
-                            expired=report.expired,
-                            deduplicated=report.deduplicated,
-                            promoted=report.promoted.len(),
-                            conflicts=report.conflicts.len(),
-                            trimmed=report.trimmed,
-                            "memory maintenance pass finished"
-                        ),
-                        Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
+                        .with_retention_days(0)
+                        .with_embedder(embedder.clone());
+                    let sentinel = phoenix_memory::Sentinel::new(memory);
+                    match sentinel.repair(&scope).await {
+                        Ok(report) if !report.is_clean() => {
+                            tracing::info!(scope=%scope, "{}", report.summary());
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            tracing::warn!(%error, scope=%scope, "the memory sentinel pass failed");
+                        }
                     }
                 }
             }
@@ -344,17 +457,25 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
     );
     roots.sort();
     roots.dedup();
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        ticker.tick().await;
-        loop {
-            tokio::select! {_ = shutdown.cancelled()=>break,_=ticker.tick()=>{
-                for root in &roots {
-                    let library=phoenix_skills::SkillLibrary::new(root.clone(),None);
-                    let result=tokio::task::spawn_blocking(move||library.archive_stale(chrono::Duration::days(stale_days as i64),chrono::Utc::now())).await;
-                    match result {Ok(Ok(items)) if !items.is_empty()=>tracing::info!(root=%root.display(),count=items.len(),"curated stale agent-managed skills"),Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(%error,root=%root.display(),"skill curator pass failed"),Err(error)=>tracing::warn!(%error,"skill curator worker failed")}
+    spawn_supervised(
+        "skill-curator",
+        shutdown.clone(),
+        move || {
+            let roots = roots.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move {
+                let mut ticker = tokio::time::interval(interval);
+                ticker.tick().await;
+                loop {
+                    tokio::select! {_ = shutdown.cancelled()=>break,_ = ticker.tick()=>{
+                        for root in &roots {
+                            let library=phoenix_skills::SkillLibrary::new(root.clone(),None);
+                            let result=tokio::task::spawn_blocking(move||library.archive_stale(chrono::Duration::days(stale_days as i64),chrono::Utc::now())).await;
+                            match result {Ok(Ok(items)) if !items.is_empty()=>tracing::info!(root=%root.display(),count=items.len(),"curated stale agent-managed skills"),Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(%error,root=%root.display(),"skill curator pass failed"),Err(error)=>tracing::warn!(%error,"skill curator worker failed")}
+                        }
+                    }}
                 }
-            }}
-        }
-    });
+            })
+        },
+    );
 }

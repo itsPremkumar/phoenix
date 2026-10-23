@@ -33,7 +33,7 @@
 //! }
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,10 @@ pub enum RegistryError {
     NotInstalled(String),
     #[error("plugin `{0}` is already installed")]
     AlreadyInstalled(String),
+    #[error("the package in `{0}` is `{1}`, not the plugin `{2}` being upgraded")]
+    IdMismatch(String, String, String),
+    #[error("plugin `{0}` is at version {1}; the package is at version {2}, which is not newer")]
+    VersionNotNewer(String, String, String),
     #[error("the plugin registry is corrupt: {0}")]
     Corrupt(String),
     #[error("cannot read the plugin registry: {0}")]
@@ -290,6 +294,48 @@ pub struct InstalledPackage {
     pub path: PathBuf,
 }
 
+/// The report of an upgrade.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpgradeReport {
+    /// The plugin that was upgraded.
+    pub id: String,
+    /// The version it was at.
+    pub from_version: String,
+    /// The version it is at.
+    pub to_version: String,
+    /// Whether the package is enabled afterwards.
+    pub enabled: bool,
+    /// The permissions it holds.
+    pub granted_permissions: Vec<String>,
+    /// The permissions it asks for and does not hold.
+    pub missing_permissions: Vec<String>,
+}
+
+/// Whether a version is newer than another.
+///
+/// The versions are dotted numbers. A version that cannot be read as numbers is not
+/// newer: an unreadable comparison is not a licence to install anything.
+fn version_is_newer(candidate: &str, current: &str) -> bool {
+    let parse = |value: &str| -> Option<Vec<u64>> {
+        value
+            .split('.')
+            .map(|part| part.trim().parse::<u64>().ok())
+            .collect()
+    };
+    let (Some(candidate), Some(current)) = (parse(candidate), parse(current)) else {
+        return false;
+    };
+    let length = candidate.len().max(current.len());
+    for index in 0..length {
+        let left = candidate.get(index).copied().unwrap_or(0);
+        let right = current.get(index).copied().unwrap_or(0);
+        if left != right {
+            return left > right;
+        }
+    }
+    false
+}
+
 /// A directory of plugin packages.
 #[derive(Debug, Clone)]
 pub struct Registry {
@@ -461,9 +507,91 @@ impl Registry {
         })
     }
 
+    /// Upgrade an installed package from a directory.
+    ///
+    /// The upgrade replaces the package and keeps the enabled state. It does *not* widen
+    /// the grants: a package whose new manifest asks for a permission the operator has
+    /// not granted is left disabled and the permission is named in the report. An
+    /// upgrade that quietly granted itself a capability would be worse than no upgrade.
+    ///
+    /// The version has to increase. A package that is not newer is refused, so
+    /// `upgrade` never quietly installs something older.
+    pub fn upgrade(&self, id: &str, source: &Path) -> Result<UpgradeReport, RegistryError> {
+        let packages = self.packages()?;
+        let Some(installed) = packages.into_iter().find(|package| package.manifest.id == id) else {
+            return Err(RegistryError::NotInstalled(id.to_string()));
+        };
+        let manifest = PackageManifest::read(source)?;
+        if manifest.id != id {
+            return Err(RegistryError::IdMismatch(
+                source.to_string_lossy().to_string(),
+                manifest.id,
+                id.to_string(),
+            ));
+        }
+        if !version_is_newer(&manifest.version, &installed.manifest.version) {
+            return Err(RegistryError::VersionNotNewer(
+                id.to_string(),
+                installed.manifest.version.clone(),
+                manifest.version.clone(),
+            ));
+        }
+
+        let destination = self.packages_dir().join(id);
+        // The old package is moved aside first: a copy that fails leaves the operator
+        // with a package that does not work rather than with no package at all.
+        let backup = self.packages_dir().join(format!(".{id}.previous"));
+        let _ = std::fs::remove_dir_all(&backup);
+        std::fs::rename(&destination, &backup)
+            .map_err(|error| RegistryError::Io(error.to_string()))?;
+        let copied = copy_directory(source, &destination);
+        if let Err(error) = copied {
+            let _ = std::fs::rename(&backup, &destination);
+            return Err(error);
+        }
+        let _ = std::fs::remove_dir_all(&backup);
+
+        let mut state = self.state()?;
+        let mut activation = state
+            .plugins
+            .get(id)
+            .cloned()
+            .unwrap_or_else(PluginActivation::default);
+        // The grants are kept, but only the ones the new manifest still asks for.
+        let requested: BTreeSet<String> = manifest.requested_permissions.iter().cloned().collect();
+        let granted: BTreeSet<String> = activation
+            .grants
+            .iter()
+            .filter(|grant| requested.contains(*grant))
+            .cloned()
+            .collect();
+        let missing: Vec<String> = requested
+            .iter()
+            .filter(|permission| !granted.contains(*permission))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            // A package that asks for something it was not granted is not enabled.
+            activation.enabled = false;
+            activation.grants.clear();
+        } else {
+            activation.grants = granted.clone();
+        }
+        state.plugins.insert(id.to_string(), activation.clone());
+        self.write_state(&state)?;
+
+        Ok(UpgradeReport {
+            id: id.to_string(),
+            from_version: installed.manifest.version,
+            to_version: manifest.version,
+            enabled: activation.enabled,
+            granted_permissions: granted.into_iter().collect(),
+            missing_permissions: missing,
+        })
+    }
+
     /// Remove an installed package.
-    pub fn remove(&self, id: &str) -> Result<(), RegistryError> {
-        let path = self.packages_dir().join(id);
+    pub fn remove(&self, id: &str) -> Result<(), RegistryError> {        let path = self.packages_dir().join(id);
         if !path.is_dir() {
             return Err(RegistryError::NotInstalled(id.to_string()));
         }
@@ -625,8 +753,85 @@ mod tests {
     }
 
     #[test]
-    fn installing_the_same_package_twice_is_refused() {
+    fn an_upgrade_keeps_the_enabled_state_and_the_grants() {
         let root = tempdir().unwrap();
+        let source = tempdir().unwrap();
+        let newer = tempdir().unwrap();
+        write_package(source.path(), &manifest("acme.status"));
+        let mut next = manifest("acme.status");
+        next.version = "1.1.0".into();
+        write_package(newer.path(), &next);
+
+        let registry = Registry::new(root.path());
+        registry.install(source.path()).unwrap();
+        registry.set_enabled("acme.status", true).unwrap();
+
+        let report = registry.upgrade("acme.status", newer.path()).unwrap();
+        assert_eq!(report.from_version, "1.0.0");
+        assert_eq!(report.to_version, "1.1.0");
+        assert!(report.enabled);
+        assert!(report.missing_permissions.is_empty());
+        assert_eq!(report.granted_permissions, vec!["tools.register".to_string()]);
+    }
+
+    #[test]
+    fn an_upgrade_that_asks_for_more_is_left_disabled() {
+        let root = tempdir().unwrap();
+        let source = tempdir().unwrap();
+        let newer = tempdir().unwrap();
+        write_package(source.path(), &manifest("acme.status"));
+        let mut next = manifest("acme.status");
+        next.version = "2.0.0".into();
+        next.requested_permissions = vec!["tools.register".into(), "net.fetch".into()];
+        write_package(newer.path(), &next);
+
+        let registry = Registry::new(root.path());
+        registry.install(source.path()).unwrap();
+        registry.set_enabled("acme.status", true).unwrap();
+
+        let report = registry.upgrade("acme.status", newer.path()).unwrap();
+        assert!(!report.enabled, "a package that asks for more is not enabled");
+        assert_eq!(report.missing_permissions, vec!["net.fetch".to_string()]);
+    }
+
+    #[test]
+    fn an_upgrade_to_an_older_version_is_refused() {
+        let root = tempdir().unwrap();
+        let source = tempdir().unwrap();
+        let older = tempdir().unwrap();
+        write_package(source.path(), &manifest("acme.status"));
+        let mut next = manifest("acme.status");
+        next.version = "0.9.0".into();
+        write_package(older.path(), &next);
+
+        let registry = Registry::new(root.path());
+        registry.install(source.path()).unwrap();
+        assert!(matches!(
+            registry.upgrade("acme.status", older.path()).unwrap_err(),
+            RegistryError::VersionNotNewer(_, _, _)
+        ));
+    }
+
+    #[test]
+    fn an_upgrade_of_a_different_plugin_is_refused() {
+        let root = tempdir().unwrap();
+        let source = tempdir().unwrap();
+        let other = tempdir().unwrap();
+        write_package(source.path(), &manifest("acme.status"));
+        let mut next = manifest("acme.other");
+        next.version = "2.0.0".into();
+        write_package(other.path(), &next);
+
+        let registry = Registry::new(root.path());
+        registry.install(source.path()).unwrap();
+        assert!(matches!(
+            registry.upgrade("acme.status", other.path()).unwrap_err(),
+            RegistryError::IdMismatch(_, _, _)
+        ));
+    }
+
+    #[test]
+    fn installing_the_same_package_twice_is_refused() {        let root = tempdir().unwrap();
         let source = tempdir().unwrap();
         write_package(source.path(), &manifest("acme.status"));
         let registry = Registry::new(root.path());
