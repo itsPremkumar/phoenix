@@ -419,6 +419,15 @@ impl crate::Store {
                 ));
             }
         }
+        // The pairing hangs off an identity: a peer that was never introduced
+        // cannot be paired, and the refusal names why instead of leaving the
+        // refusal to a database constraint no one can read.
+        if self.peer_identity(peer_id.trim()).await?.is_none() {
+            return Err(PhoenixError::Invalid(format!(
+                "the peer `{}` is not known; the peer must be introduced before it is paired",
+                peer_id.trim()
+            )));
+        }
         let pool = self.pool.clone();
         let peer_id = peer_id.trim().to_string();
         let scope = scope.to_string();
@@ -649,6 +658,11 @@ mod tests {
     #[tokio::test]
     async fn a_pairing_covers_three_scopes_and_revokes() {
         let store = store().await;
+        // A pairing hangs off an identity, so the peer is introduced first.
+        store
+            .upsert_peer_identity("fp-x", "neighbour", &[])
+            .await
+            .unwrap();
         for scope in ["reports", "transcript", "full"] {
             store.pair_with_peer("fp-x", scope, false).await.unwrap();
             let pairing = store.peer_pairing("fp-x").await.unwrap().unwrap();
@@ -668,10 +682,12 @@ mod tests {
     #[tokio::test]
     async fn a_receipt_moves_between_states_and_records_why_it_failed() {
         let store = store().await;
+        // A receipt hangs off a pairing, and a pairing hangs off an identity.
         store
-            .pair_with_peer("fp-1", SCOPE_REPORTS, false)
+            .upsert_peer_identity("fp-1", "neighbour", &[])
             .await
             .unwrap();
+        store.pair_with_peer("fp-1", SCOPE_REPORTS, false).await.unwrap();
         let receipt = store
             .record_peer_receipt("m1", "fp-1", "sent", None)
             .await

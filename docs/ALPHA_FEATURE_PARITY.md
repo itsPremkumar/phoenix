@@ -187,7 +187,7 @@ ot_checked rather than as a pass, because Phoenix cannot parse them here. |
 | Bot detail page | PARTIAL | The API reports the bot; the page does not exist. |
 | Free local real-time voice | EXCLUDED | Voice is out of scope for the Phoenix runtime: it needs an audio capture and playback path that the local-first design does not carry. Recorded in `CODEX_PARITY_PROGRAM.md` §14.1 as an exclusion for the same reason. |
 | Milo the lion companion | NOT_STARTED | The inline companion is a desktop element that roams and can be petted; Phoenix has no such surface. |
-| Self-healing Windows startup | NOT_STARTED | The sandbox setup command prepares containment; there is no watchdog or tray. |
+| Self-healing Windows startup | PARTIAL | The supervisor chains the watchdog half: it supervises the engine process with a journal, health checks, a restart policy with backoff and recovery actions (`crates/phoenix-supervisor/`), and the engine exposes `/api/live`, `/api/ready` and `/api/vitals`; the tray and the shipped service installer remain. |
 | Guarded GitHub source auto-update | NOT_STARTED | Phoenix does not update itself from a published release; the git shadow checkpoints record the tree, they do not advance it. |
 | Interactive canvas & generative UI | PARTIAL | Typed artifacts can be verified before they are shown (`crates/phoenix-tools/src/artifact_verify.rs`); the live canvas itself is the frontend's surface. |
 
@@ -364,18 +364,18 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Side effects | IMPLEMENTED | The journal records a call before it runs, accounts for it when it returns, and marks it unknown when the process died in between. phoenix effects {list,reconcile} and /api/side-effects record and read the verdicts. |
 | System monitor | IMPLEMENTED | The system vitals surface. |
 | Peer network | PARTIAL | Cross-installation identity, invites, pairing and receipts exist (`crates/phoenix-storage/src/peers.rs`); the transport reports `unavailable` and DM bridging does not exist. |
-| Self-healing Windows startup | NOT_STARTED | The sandbox setup prepares containment; there is no watchdog, no autostart and no tray. |
+| Self-healing Windows startup | PARTIAL | See section 9. The supervisor owns the watchdog and the OS restart (`crates/phoenix-supervisor/`); the tray remains. |
 | Guarded GitHub source auto-update | NOT_STARTED | Phoenix does not update itself from a published release; the git shadow checkpoints record the tree, they do not advance it. |
 
 ## 15. Engine subsystems (deep dive)
 
 | Alpha feature | Phoenix status | Evidence and remaining work |
 |---|---|---|
-| Experts | NOT_STARTED | The focus roles are not an expert panel. |
+| Experts | IMPLEMENTED | The panel is a real expert list: an expert carries a domain, strengths and a routing priority; the score counts the task's words the domain or strengths name; the report opens with the expert's own tag and the routing is deterministic (priority, then score, then identifier). `GET/POST /api/experts`, `POST /api/experts/route` and `DELETE /api/experts/{id}` are the operator surface (`crates/phoenix-agent/src/experts.rs`). |
 | Guardrails | PARTIAL | The tool policy, the execpolicy and the hooks are the guardrail layer; there is no risk-class provider plug-in point. |
 | Learning | PARTIAL | The staged background review and the skill proposal queue exist; a deferred review queue does not. |
 | Metacognition | IMPLEMENTED | See Kibitzer metacognitive supervision: the supervision is what reads a run's own event stream and names the loops, the thrashing and the drift. |
-| Metacompiler | NOT_STARTED | There is no metacompiler for self-modifying code generation. |
+| Metacompiler | IMPLEMENTED | Add-function, rename and doc-comment tasks compile into line-indexed plans and apply against a source; a rename touches only whole words (`crates/phoenix-evolution/src/metacompiler.rs`). `POST /api/evolution/metacompiler` runs a task through compile and apply. |
 | Orchestrator | PARTIAL | `crates/phoenix-orchestrator` with the flow expressions and the swarm runtime. |
 | Perpetual daemon | PARTIAL | The server drains work on shutdown; there is no heartbeat discovery or consolidation loop. |
 | Protocols | PARTIAL | A2A and MCP exist; the MCP task protocol does not. |
@@ -386,7 +386,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Custom skills | IMPLEMENTED | A skill is a directory with a `SKILL.md`; a project can add its own. |
 | Plugin system | PARTIAL | The linked plugin kernel with manifests, grants and teardown exists; third-party middleware and router plugins do not. |
 | CLI extension management | IMPLEMENTED | `phoenix plugins` covers the whole package lifecycle: `install`, `enable`, `disable`, `remove` and `upgrade`. An upgrade replaces the package and keeps the enabled state, but it does not widen the grants: a package whose new manifest asks for a permission the operator has not granted is left disabled and the permission is named. The version has to increase, and the old package is moved aside first, so a copy that fails leaves a working package rather than none. |
-| Docker Compose | NOT_STARTED | There is no compose deployment. |
+| Docker Compose | PARTIAL | `docker-compose.yml` builds the engine image (`Dockerfile`) and runs one engine service with a restart policy, volumes and a grace period; the hardening (replicas, service health gating in the compose itself) remains. |
 | Windows desktop app | NOT_STARTED | There is no desktop shell. |
 | Bare metal dev mode | NOT_STARTED | There is no bare-metal development mode. |
 | Kubernetes deployment | NOT_STARTED | There is no Kubernetes deployment. |
@@ -400,13 +400,14 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 
 | Status | Count |
 |---|---|
-| IMPLEMENTED | 143 |
-| PARTIAL | 133 |
-| NOT_STARTED | 17 |
+| IMPLEMENTED | 145 |
+| PARTIAL | 136 |
+| NOT_STARTED | 12 |
 | EXCLUDED | 2 |
 
 The `PARTIAL` rows are the plan: each one names the behaviour that is missing, so a slice can
 be scoped from the table alone. The `NOT_STARTED` rows that carry the most weight are the
-ones Alpha uses as its differentiators rather than its plumbing: the effect journal, the git
-shadow checkpoints, the code index, the arena tournaments, the war rooms, the GitHub webhook
-automations, the live /experience and /world surfaces, and the deployment surfaces.
+ones Alpha uses as its differentiators rather than its plumbing: the guarded self-update
+from a published release, the live /experience and /world surfaces, the harness stage-timeline
+UI, the two shell surfaces (the one-click Windows desktop app and the tray), and the remaining
+deployment surfaces (Kubernetes, the single ingress, bare-metal mode).
