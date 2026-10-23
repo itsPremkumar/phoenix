@@ -142,9 +142,18 @@ async fn the_operator_may_set_any_mode_on_a_session() {
         .unwrap();
 
     // The modes that a settings file may not name are still settable by the operator.
-    for mode in ["plan", "acceptEdits", "auto", "bypassPermissions", "dontAsk"] {
+    for mode in [
+        "plan",
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "dontAsk",
+    ] {
         let response = client
-            .put(&format!("/api/threads/{thread}/mode"), json!({"mode": mode}))
+            .put(
+                &format!("/api/threads/{thread}/mode"),
+                json!({"mode": mode}),
+            )
             .await;
         assert_eq!(response.status(), StatusCode::OK, "mode {mode} was refused");
         let body = body_json(response).await;
@@ -175,17 +184,26 @@ async fn a_session_name_addresses_exactly_one_session() {
     let first = ThreadId::new();
     let second = ThreadId::new();
     store.create_thread(first, Some("one"), None).await.unwrap();
-    store.create_thread(second, Some("two"), None).await.unwrap();
+    store
+        .create_thread(second, Some("two"), None)
+        .await
+        .unwrap();
 
     let response = client
-        .put(&format!("/api/threads/{first}/name"), json!({"name": "backend"}))
+        .put(
+            &format!("/api/threads/{first}/name"),
+            json!({"name": "backend"}),
+        )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
 
     // A second session cannot take the same name: an ambiguous address is a message
     // that might have gone to the wrong session.
     let response = client
-        .put(&format!("/api/threads/{second}/name"), json!({"name": "backend"}))
+        .put(
+            &format!("/api/threads/{second}/name"),
+            json!({"name": "backend"}),
+        )
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
 }
@@ -194,7 +212,10 @@ async fn a_session_name_addresses_exactly_one_session() {
 async fn a_registered_session_is_listed_as_a_peer() {
     let (client, store, _dir) = Client::new().await;
     let thread = ThreadId::new();
-    store.create_thread(thread, Some("backend"), None).await.unwrap();
+    store
+        .create_thread(thread, Some("backend"), None)
+        .await
+        .unwrap();
 
     let response = client
         .post(
@@ -242,7 +263,9 @@ async fn a_held_message_is_decided_by_the_operator() {
     store.insert_session_message(&message).await.unwrap();
 
     // The message is waiting, and the operator is told so.
-    let response = client.get(&format!("/api/sessions/messages?session_id={to}")).await;
+    let response = client
+        .get(&format!("/api/sessions/messages?session_id={to}"))
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = body_json(response).await;
     assert_eq!(body["messages"][0]["status"], "held");
@@ -298,7 +321,10 @@ async fn the_modes_are_listed_with_their_labels() {
 async fn a_fork_carries_the_conversation_and_leaves_the_original_alone() {
     let (client, store, _dir) = Client::new().await;
     let thread = ThreadId::new();
-    store.create_thread(thread, Some("original"), None).await.unwrap();
+    store
+        .create_thread(thread, Some("original"), None)
+        .await
+        .unwrap();
     store
         .set_thread_mode(&thread.to_string(), "plan")
         .await
@@ -328,7 +354,10 @@ async fn a_fork_carries_the_conversation_and_leaves_the_original_alone() {
 async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
     let (client, store, _dir) = Client::new().await;
     let thread = ThreadId::new();
-    store.create_thread(thread, Some("owned"), None).await.unwrap();
+    store
+        .create_thread(thread, Some("owned"), None)
+        .await
+        .unwrap();
 
     // A second account is created and signs in.
     let stranger = client
@@ -375,11 +404,12 @@ async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
     let response = client
         .send(
             Request::put(format!("/api/threads/{thread}/mode"))
-                .header(header::COOKIE, header::HeaderValue::from_str(&stranger_cookie).unwrap())
+                .header(
+                    header::COOKIE,
+                    header::HeaderValue::from_str(&stranger_cookie).unwrap(),
+                )
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({"mode": "bypassPermissions"}).to_string(),
-                ))
+                .body(Body::from(json!({"mode": "bypassPermissions"}).to_string()))
                 .unwrap(),
         )
         .await;

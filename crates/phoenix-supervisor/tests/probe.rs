@@ -11,9 +11,15 @@ use std::time::Duration;
 use phoenix_supervisor::{HealthProbe, HealthState};
 
 /// A one-shot HTTP server that answers with the given status line and body.
-fn a_server(status_line: &'static str, body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+fn a_server(
+    status_line: &'static str,
+    body: &'static str,
+) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port is available");
-    let address = format!("http://{}", listener.local_addr().expect("the address is known"));
+    let address = format!(
+        "http://{}",
+        listener.local_addr().expect("the address is known")
+    );
     let handle = std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
@@ -33,7 +39,8 @@ fn a_server(status_line: &'static str, body: &'static str) -> (String, std::thre
 #[tokio::test]
 async fn a_server_that_answers_ready_is_healthy() {
     let (address, handle) = a_server("200 OK", r#"{"status":"ready"}"#);
-    let probe = HealthProbe::new(&address, Duration::from_secs(5), None).expect("the probe is built");
+    let probe =
+        HealthProbe::new(&address, Duration::from_secs(5), None).expect("the probe is built");
     let report = probe.probe().await;
     assert_eq!(report.state, HealthState::Healthy, "{}", report.detail);
     assert_eq!(report.status_code, Some(200));
@@ -44,7 +51,8 @@ async fn a_server_that_answers_ready_is_healthy() {
 #[tokio::test]
 async fn a_server_that_says_it_is_not_ready_is_degraded() {
     let (address, handle) = a_server("503 Service Unavailable", r#"{"status":"not ready"}"#);
-    let probe = HealthProbe::new(&address, Duration::from_secs(5), None).expect("the probe is built");
+    let probe =
+        HealthProbe::new(&address, Duration::from_secs(5), None).expect("the probe is built");
     let report = probe.probe().await;
     assert_eq!(report.state, HealthState::Degraded, "{}", report.detail);
     assert_eq!(report.status_code, Some(503));
@@ -55,9 +63,13 @@ async fn a_server_that_says_it_is_not_ready_is_degraded() {
 async fn a_server_that_is_not_there_is_unreachable() {
     // A port that is bound and released: nothing is listening on it now.
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port is available");
-    let address = format!("http://{}", listener.local_addr().expect("the address is known"));
+    let address = format!(
+        "http://{}",
+        listener.local_addr().expect("the address is known")
+    );
     drop(listener);
-    let probe = HealthProbe::new(&address, Duration::from_secs(2), None).expect("the probe is built");
+    let probe =
+        HealthProbe::new(&address, Duration::from_secs(2), None).expect("the probe is built");
     let report = probe.probe().await;
     assert_eq!(report.state, HealthState::Unreachable, "{}", report.detail);
     assert_eq!(report.status_code, None);

@@ -97,7 +97,10 @@ async fn check_proposals(
 }
 
 /// Run the eight-question contrast.
-async fn run_contrast(State(_state): State<AppState>, Json(body): Json<ContrastRequest>) -> Response {
+async fn run_contrast(
+    State(_state): State<AppState>,
+    Json(body): Json<ContrastRequest>,
+) -> Response {
     let report = contrast(&body.input);
     Json(json!({"data": report})).into_response()
 }
@@ -108,9 +111,7 @@ async fn check_transfer(
     Query(query): Query<NowQuery>,
     Json(body): Json<TransferRequest>,
 ) -> Response {
-    let now = query.now.unwrap_or_else(|| {
-        chrono::Utc::now().timestamp()
-    });
+    let now = query.now.unwrap_or_else(|| chrono::Utc::now().timestamp());
     let report = check_isolation(&body.cases, &body.held_out, now);
     Json(json!({"data": report.to_json()})).into_response()
 }
@@ -151,5 +152,3 @@ async fn run_parallel(
     }))
     .into_response()
 }
-
-

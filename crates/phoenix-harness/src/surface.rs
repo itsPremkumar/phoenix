@@ -21,8 +21,8 @@ pub fn phoenix_surface() -> SurfaceSpec {
             "tool_descriptions/tool_guidance.md".to_string(),
         ],
         always_on_max: 24_000,
-        always_on_cap_reason:
-            "every token here competes with the agent's own output budget".to_string(),
+        always_on_cap_reason: "every token here competes with the agent's own output budget"
+            .to_string(),
         skill_dir: "skills".to_string(),
         skill_name_rule: SkillNameRule::MustMatch,
         trigger_hint: "Fix it by adding a trigger line naming `{name}` to systemprompt.md or \

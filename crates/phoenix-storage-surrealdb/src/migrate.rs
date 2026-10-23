@@ -86,10 +86,19 @@ const MAPPING: &[(&str, &str)] = &[
 /// The tables that are derived and are rebuilt rather than copied.
 const DERIVED: &[(&str, &'static str)] = &[
     ("messages_fts", "rebuilt as the SurrealDB full-text index"),
-    ("messages_fts_config", "rebuilt as the SurrealDB full-text index"),
-    ("messages_fts_idx", "rebuilt as the SurrealDB full-text index"),
+    (
+        "messages_fts_config",
+        "rebuilt as the SurrealDB full-text index",
+    ),
+    (
+        "messages_fts_idx",
+        "rebuilt as the SurrealDB full-text index",
+    ),
     ("memory_fts", "rebuilt as the SurrealDB full-text index"),
-    ("memory_fts_config", "rebuilt as the SurrealDB full-text index"),
+    (
+        "memory_fts_config",
+        "rebuilt as the SurrealDB full-text index",
+    ),
     ("memory_fts_idx", "rebuilt as the SurrealDB full-text index"),
     ("memory_episodic", "merged into the memory record's type"),
     ("memory_semantic", "merged into the memory record's type"),
@@ -110,7 +119,9 @@ pub async fn migrate_sqlite(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(|error| {
-        SurrealError::Backup(format!("cannot open the SQLite database read-only: {error}"))
+        SurrealError::Backup(format!(
+            "cannot open the SQLite database read-only: {error}"
+        ))
     })?;
 
     let mut report = MigrationReport::default();
@@ -186,8 +197,7 @@ async fn copy_table(
             }
         }
 
-        let identifier = identifier
-            .unwrap_or_else(|| format!("{sqlite_table}-{moved}"));
+        let identifier = identifier.unwrap_or_else(|| format!("{sqlite_table}-{moved}"));
 
         let id = surrealdb::types::RecordId::new(surreal_table, identifier);
         let mut object = surrealdb::types::Object::new();
@@ -216,14 +226,11 @@ fn sql_value(row: &rusqlite::Row<'_>, index: usize) -> Option<surrealdb::types::
         ValueRef::Null => None,
         ValueRef::Integer(value) => Some(crate::engine::value(value as i64)),
         ValueRef::Real(value) => Some(crate::engine::value(value)),
-        ValueRef::Text(value) => {
-            Some(crate::engine::value(String::from_utf8_lossy(value).into_owned()))
-        }
+        ValueRef::Text(value) => Some(crate::engine::value(
+            String::from_utf8_lossy(value).into_owned(),
+        )),
         ValueRef::Blob(value) => Some(crate::engine::value(
-            value
-                .iter()
-                .map(|byte| *byte as i64)
-                .collect::<Vec<i64>>(),
+            value.iter().map(|byte| *byte as i64).collect::<Vec<i64>>(),
         )),
     }
 }

@@ -140,11 +140,7 @@ pub fn assign_ids(
 ) -> BTreeMap<String, String> {
     let mut hasher = Sha256::new();
     hasher.update(format!("{task_id}|{k}|{mode}").as_bytes());
-    let seed = u64::from_le_bytes(
-        hasher.finalize()[..8]
-            .try_into()
-            .unwrap_or([0u8; 8]),
-    );
+    let seed = u64::from_le_bytes(hasher.finalize()[..8].try_into().unwrap_or([0u8; 8]));
     let mut ordered: Vec<String> = labels.to_vec();
     ordered.sort();
     Rng::new(seed).shuffle(&mut ordered);
@@ -252,7 +248,9 @@ fn write_candidates(
     std::fs::create_dir_all(candidate_dir)?;
     let mut asset_names: std::collections::BTreeSet<String> = Default::default();
     for (anon, label) in &selection.id_map {
-        let Some(text) = artifacts.get(label) else { continue };
+        let Some(text) = artifacts.get(label) else {
+            continue;
+        };
         let mut note = String::new();
         if let Some(view) = pool.get(label) {
             let assets: Vec<PathBuf> = adapter
@@ -285,7 +283,10 @@ fn write_candidates(
             text.chars().count(),
             text.lines().count()
         );
-        std::fs::write(candidate_dir.join(format!("{anon}.md")), format!("{header}{text}"))?;
+        std::fs::write(
+            candidate_dir.join(format!("{anon}.md")),
+            format!("{header}{text}"),
+        )?;
     }
     Ok(asset_names)
 }
@@ -296,7 +297,10 @@ pub fn parse_choice(text: &str) -> Option<String> {
     let rest = &text[start + "```choice".len()..];
     let end = rest.find("```")?;
     let body = rest[..end].trim();
-    if body.is_empty() || !body.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    if body.is_empty()
+        || !body
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
         return None;
     }
@@ -423,12 +427,7 @@ pub async fn run_selection(
         return Ok(selection);
     }
 
-    selection.id_map = assign_ids(
-        &pool.keys().cloned().collect::<Vec<_>>(),
-        task_id,
-        k,
-        mode,
-    );
+    selection.id_map = assign_ids(&pool.keys().cloned().collect::<Vec<_>>(), task_id, k, mode);
 
     let root = work_dir.join("selection").join(format!("{mode}{k}"));
     let _ = std::fs::remove_dir_all(&root);
@@ -437,7 +436,13 @@ pub async fn run_selection(
     context::copy_source(adapter.as_ref(), task_id, &root)?;
 
     let candidate_dir = root.join("candidates");
-    let asset_names = write_candidates(&selection, &artifacts, &pool, &candidate_dir, adapter.as_ref())?;
+    let asset_names = write_candidates(
+        &selection,
+        &artifacts,
+        &pool,
+        &candidate_dir,
+        adapter.as_ref(),
+    )?;
 
     let ids: Vec<String> = selection.id_map.keys().cloned().collect();
     let ids_list = ids.join(", ");
@@ -445,7 +450,14 @@ pub async fn run_selection(
         String::new()
     } else {
         let shown: Vec<&String> = asset_names.iter().take(4).collect();
-        DEFAULT_ASSETS_LINE.replace("{shown}", &shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))
+        DEFAULT_ASSETS_LINE.replace(
+            "{shown}",
+            &shown
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
     };
     let assets_evidence = if asset_names.is_empty() {
         String::new()
@@ -453,7 +465,11 @@ pub async fn run_selection(
         let shown: Vec<&String> = asset_names.iter().take(4).collect();
         format!(
             "context/candidates/<id>/        rendered evidence per candidate: {}\n",
-            shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            shown
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     };
     let mission = format!(
@@ -545,7 +561,8 @@ pub fn trivial_selection(
     selection.n_candidates = pool.len();
     if pool.is_empty() {
         selection.error =
-            "no candidate produced an artifact (a finals-only pool has no base fallback)".to_string();
+            "no candidate produced an artifact (a finals-only pool has no base fallback)"
+                .to_string();
         return Ok(selection);
     }
     let label = pool.keys().next().cloned().unwrap_or_default();
@@ -562,11 +579,7 @@ pub fn trivial_selection(
     let root = work_dir.join("selection").join(format!("{mode}{k}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root)?;
-    persist(
-        &selection,
-        &root,
-        &view.run_dir.to_string_lossy(),
-    );
+    persist(&selection, &root, &view.run_dir.to_string_lossy());
     Ok(selection)
 }
 
@@ -586,18 +599,14 @@ pub async fn reflect_adoption(
     if !selection.ok {
         return Ok(Experience::default());
     }
-    let root = work_dir.join("reflection").join(format!("{}{}", selection.mode, selection.k));
+    let root = work_dir
+        .join("reflection")
+        .join(format!("{}{}", selection.mode, selection.k));
     let harnesses = work_dir.join("harnesses");
     let pool: Vec<(String, PathBuf, Option<RunView>)> = candidates
         .iter()
         .filter(|(label, _)| !is_base(label))
-        .map(|(label, view)| {
-            (
-                label.clone(),
-                harnesses.join(label),
-                Some(view.clone()),
-            )
-        })
+        .map(|(label, view)| (label.clone(), harnesses.join(label), Some(view.clone())))
         .collect();
     let evidence = context::build(
         &root,
@@ -666,7 +675,10 @@ pub async fn reflect_adoption(
         return Ok(Experience::default());
     };
     let mut checked = HarnessTree::new();
-    checked.insert("EXPERIENCE.md".to_string(), serde_json::to_string(&experience).unwrap_or_default());
+    checked.insert(
+        "EXPERIENCE.md".to_string(),
+        serde_json::to_string(&experience).unwrap_or_default(),
+    );
     context::assert_tree_has_no_grader_verdicts(&checked)?;
     let _ = chosen_tree;
     Ok(experience)
@@ -680,7 +692,9 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(src) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(src) else {
+            continue;
+        };
         let target = dst.join(rel);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
@@ -720,16 +734,14 @@ mod tests {
             parse_choice("reasoning\n```choice\nB\n```").as_deref(),
             Some("B")
         );
-        assert_eq!(
-            parse_choice("```choice\nZ\n```").as_deref(),
-            Some("Z")
-        );
+        assert_eq!(parse_choice("```choice\nZ\n```").as_deref(), Some("Z"));
         assert!(parse_choice("no block").is_none());
     }
 
     #[test]
     fn the_experience_block_needs_all_three_fields() {
-        let complete = "<experience>\ncue: c\nlesson: l\nevidence: e\nconfidence: high\n</experience>";
+        let complete =
+            "<experience>\ncue: c\nlesson: l\nevidence: e\nconfidence: high\n</experience>";
         let parsed = parse_experience(complete).unwrap();
         assert_eq!(parsed.cue, "c");
         assert_eq!(parsed.lesson, "l");

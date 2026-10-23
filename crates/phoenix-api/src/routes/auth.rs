@@ -484,7 +484,8 @@ pub async fn set_roles(
     }
 }
 
-fn providers() -> Vec<Value> {    vec![json!({
+fn providers() -> Vec<Value> {
+    vec![json!({
         "id": "local",
         "name": "Email and password",
         "enabled": true,

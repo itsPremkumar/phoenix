@@ -15,7 +15,7 @@ use phoenix_core::{
     GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId, MAX_MESSAGE_CHARS,
 };
 
-use crate::store::{append_task_event_in_conn, Store};
+use crate::store::{append_task_event_in_conn, task_from_row, Store, TaskRow};
 
 const MAX_SOUL_BYTES: usize = 32 * 1024;
 const MAX_PROFILE_NOTE_BYTES: usize = 8 * 1024;
@@ -150,6 +150,13 @@ pub struct SwarmRow {
     pub updated_at: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+}
+
+/// A task scoped to a swarm's explicit assignment relation.
+#[derive(Debug, Clone)]
+pub struct SwarmTaskRow {
+    pub task: TaskRow,
+    pub assigned_bot: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -473,8 +480,41 @@ fn swarm_result_in_conn(connection: &Connection, goal_id: &str, swarm_id: &str) 
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
     let truncated = rows.len() > MAX_SWARM_RESULT_TASKS;
+    let state_counts = {
+        let mut statement = connection
+            .prepare("SELECT t.state, COUNT(*), SUM(CASE WHEN t.result IS NOT NULL AND trim(t.result) != '' THEN 1 ELSE 0 END), SUM(CASE WHEN t.error IS NOT NULL AND trim(t.error) != '' THEN 1 ELSE 0 END) FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE t.goal_id = ?1 AND a.swarm_id = ?2 GROUP BY t.state ORDER BY t.state")
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        let rows = statement
+            .query_map(params![goal_id, swarm_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    };
+    let mut by_state = serde_json::Map::new();
+    let (mut total, mut with_result, mut with_error) = (0i64, 0i64, 0i64);
+    for (state, count, results, errors) in state_counts {
+        total += count;
+        with_result += results;
+        with_error += errors;
+        by_state.insert(state, serde_json::Value::from(count));
+    }
     let mut result = serde_json::json!({
         "version": 1,
+        "summary": {
+            "total_tasks": total,
+            "reported_tasks": rows.len().min(MAX_SWARM_RESULT_TASKS),
+            "by_state": by_state,
+            "tasks_with_result": with_result,
+            "tasks_with_error": with_error,
+            "truncated": truncated,
+        },
         "tasks": rows.into_iter().take(MAX_SWARM_RESULT_TASKS).collect::<Vec<_>>(),
         "truncated": truncated,
     });
@@ -484,9 +524,11 @@ fn swarm_result_in_conn(connection: &Connection, goal_id: &str, swarm_id: &str) 
         return Ok(encoded);
     }
     // Keep the persisted record strictly bounded even if outputs contain many escaped control
-    // characters. Retain the summary metadata and omit per-task detail in this rare case.
+    // characters. Retain the aggregate synthesis metadata and omit per-task detail in this rare case.
     result["tasks"] = serde_json::json!([]);
     result["truncated"] = serde_json::json!(true);
+    result["summary"]["truncated"] = serde_json::json!(true);
+    result["summary"]["reported_tasks"] = serde_json::json!(0);
     serde_json::to_string(&result).map_err(|e| PhoenixError::Storage(e.to_string()))
 }
 
@@ -743,6 +785,31 @@ pub(crate) fn task_dispatch_blockers_in_conn(
 
 impl Store {
     // ------------------------------------------------------------------ bots
+
+    /// List only tasks explicitly assigned to this swarm, together with their selected bot.
+    pub async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>> {
+        let swarm_id = swarm_id.to_string();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare("SELECT t.id, t.goal_id, t.parent_id, t.title, t.description, t.role, t.state, t.priority, t.acceptance, t.result, t.error, t.attempts, t.max_attempts, t.model, t.created_at, t.updated_at, t.started_at, t.ended_at, t.tokens_in, t.tokens_out, t.cost_micros, t.owner_agent, t.assigned_bot FROM tasks t JOIN task_swarm_assignments a ON a.task_id = t.id WHERE a.swarm_id = ?1 ORDER BY t.created_at ASC, t.id ASC LIMIT 500")
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![swarm_id], |row| {
+                        Ok(SwarmTaskRow {
+                            task: task_from_row(row)?,
+                            assigned_bot: row.get(22)?,
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Storage(error.to_string()))?
+    }
 
     pub async fn list_bot_profile_revisions(
         &self,
@@ -3981,6 +4048,10 @@ mod tests {
         let result: Value =
             serde_json::from_str(completed_swarm.result.as_deref().unwrap()).unwrap();
         assert_eq!(result["version"], 1);
+        assert_eq!(result["summary"]["total_tasks"], 2);
+        assert_eq!(result["summary"]["reported_tasks"], 2);
+        assert_eq!(result["summary"]["by_state"]["completed"], 2);
+        assert_eq!(result["summary"]["tasks_with_result"], 2);
         assert_eq!(result["tasks"].as_array().unwrap().len(), 2);
         assert!(result["tasks"]
             .as_array()

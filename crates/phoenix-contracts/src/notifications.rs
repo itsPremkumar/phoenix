@@ -26,9 +26,8 @@ use serde_json::Value;
 pub const PRIORITY_ORDER: [&str; 4] = ["low", "normal", "high", "urgent"];
 
 /// The notification kinds this build knows about.
-pub const NOTIFICATION_TYPES: [&str; 6] = [
-    "message", "mention", "activity", "claim", "run", "system",
-];
+pub const NOTIFICATION_TYPES: [&str; 6] =
+    ["message", "mention", "activity", "claim", "run", "system"];
 
 /// The verdict a priority carries when the operator said nothing about it.
 ///
@@ -152,7 +151,12 @@ pub fn priority_rank(priority: Option<&str>) -> usize {
     PRIORITY_ORDER
         .iter()
         .position(|candidate| *candidate == name)
-        .unwrap_or_else(|| PRIORITY_ORDER.iter().position(|c| *c == "normal").unwrap_or(1))
+        .unwrap_or_else(|| {
+            PRIORITY_ORDER
+                .iter()
+                .position(|c| *c == "normal")
+                .unwrap_or(1)
+        })
 }
 
 /// Does this preference admit this notification?
@@ -320,7 +324,12 @@ pub fn record_from_row(
 mod tests {
     use super::*;
 
-    fn record(id: &str, kind: &str, priority: Option<&str>, read: Option<bool>) -> NotificationRecord {
+    fn record(
+        id: &str,
+        kind: &str,
+        priority: Option<&str>,
+        read: Option<bool>,
+    ) -> NotificationRecord {
         NotificationRecord {
             notification_id: id.to_string(),
             kind: kind.to_string(),
@@ -344,7 +353,10 @@ mod tests {
 
     #[test]
     fn an_unknown_priority_is_normal_not_the_quietest_thing_on_the_ladder() {
-        assert_eq!(priority_rank(Some("cataclysmic")), priority_rank(Some("normal")));
+        assert_eq!(
+            priority_rank(Some("cataclysmic")),
+            priority_rank(Some("normal"))
+        );
         assert_eq!(priority_rank(None), priority_rank(Some("normal")));
     }
 
@@ -361,7 +373,10 @@ mod tests {
             enabled: false,
             ..NotificationPreferences::default()
         };
-        assert!(!allows(Some(&preferences), &record("n1", "message", None, None)));
+        assert!(!allows(
+            Some(&preferences),
+            &record("n1", "message", None, None)
+        ));
     }
 
     #[test]
@@ -373,9 +388,15 @@ mod tests {
             ..NotificationPreferences::default()
         };
         // The kind that was muted stays muted.
-        assert!(!allows(Some(&preferences), &record("n1", "message", None, None)));
+        assert!(!allows(
+            Some(&preferences),
+            &record("n1", "message", None, None)
+        ));
         // A kind that was never mentioned is still allowed.
-        assert!(allows(Some(&preferences), &record("n2", "activity", None, None)));
+        assert!(allows(
+            Some(&preferences),
+            &record("n2", "activity", None, None)
+        ));
         // `low` is off by default even though it was never mentioned.
         assert!(!allows(
             Some(&preferences),
@@ -454,10 +475,7 @@ mod tests {
             at("undated-2", "not-a-time"),
         ];
         let sorted = sort_newest_first(list);
-        let ids: Vec<&str> = sorted
-            .iter()
-            .map(|n| n.notification_id.as_str())
-            .collect();
+        let ids: Vec<&str> = sorted.iter().map(|n| n.notification_id.as_str()).collect();
         assert_eq!(ids, ["new", "old", "undated", "undated-2"]);
     }
 
@@ -471,7 +489,10 @@ mod tests {
 
     #[test]
     fn equal_timestamps_fall_back_to_incoming_order() {
-        let list = vec![at("a", "2026-01-01T00:00:00Z"), at("b", "2026-01-01T00:00:00Z")];
+        let list = vec![
+            at("a", "2026-01-01T00:00:00Z"),
+            at("b", "2026-01-01T00:00:00Z"),
+        ];
         let sorted = sort_newest_first(list);
         let ids: Vec<&str> = sorted.iter().map(|n| n.notification_id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
@@ -581,7 +602,9 @@ mod tests {
 
     #[test]
     fn a_subject_that_is_not_a_document_leaves_the_fields_absent() {
-        let record = record_from_row("ntf_3", "system", "t", None, "not json", "unread", None, "t");
+        let record = record_from_row(
+            "ntf_3", "system", "t", None, "not json", "unread", None, "t",
+        );
         assert_eq!(record.room_id, None);
         assert_eq!(record.priority, None);
     }

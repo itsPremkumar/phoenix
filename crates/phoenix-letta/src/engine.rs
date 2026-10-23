@@ -73,9 +73,7 @@ impl SurrealEngine {
         db.use_ns(config.namespace.clone())
             .use_db(config.database.clone())
             .await
-            .map_err(|error| {
-                LettaError::Storage(format!("cannot select the database: {error}"))
-            })?;
+            .map_err(|error| LettaError::Storage(format!("cannot select the database: {error}")))?;
 
         let engine = Self { db: Arc::new(db) };
         engine.apply_schema().await?;
@@ -145,7 +143,9 @@ impl SurrealEngine {
             LettaError::Storage(format!("the query failed: {error}\n{statement}"))
         })?;
         let value: Option<Value> = response.take(0).map_err(|error| {
-            LettaError::Storage(format!("the query returned nothing usable: {error}\n{statement}"))
+            LettaError::Storage(format!(
+                "the query returned nothing usable: {error}\n{statement}"
+            ))
         })?;
         into_rows(value.unwrap_or(Value::Null))
     }
@@ -155,7 +155,11 @@ impl SurrealEngine {
     where
         T: DeserializeOwned,
     {
-        Ok(self.query_with::<T>(statement, params).await?.into_iter().next())
+        Ok(self
+            .query_with::<T>(statement, params)
+            .await?
+            .into_iter()
+            .next())
     }
 
     /// Write one record.
@@ -176,13 +180,13 @@ impl SurrealEngine {
 
     /// Read one record.
     pub async fn select_one(&self, table: &str, key: &str) -> LettaResult<Option<Value>> {
-        let value: Option<Value> = self
-            .db
-            .select((table, key.to_string()))
-            .await
-            .map_err(|error| {
-                LettaError::Storage(format!("cannot read a `{table}` record: {error}"))
-            })?;
+        let value: Option<Value> =
+            self.db
+                .select((table, key.to_string()))
+                .await
+                .map_err(|error| {
+                    LettaError::Storage(format!("cannot read a `{table}` record: {error}"))
+                })?;
         Ok(value)
     }
 

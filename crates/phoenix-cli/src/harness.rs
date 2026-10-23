@@ -17,7 +17,7 @@ use phoenix_harness::benchmark::{FileTaskAdapter, FileTaskSet, FragmentRubric};
 use phoenix_harness::proposer::{ClaudeCliProposer, OpenCodeProposer, PhoenixProposer, Proposer};
 use phoenix_harness::spec::BenchPrompts;
 use phoenix_harness::substrate::{CodexSubstrate, OpenCodeSubstrate, PhoenixSubstrate};
-use phoenix_harness::{HarnessRunSettings, HarnessService, SurfaceSpec, Substrate};
+use phoenix_harness::{HarnessRunSettings, HarnessService, Substrate, SurfaceSpec};
 
 /// The configuration the CLI uses.
 ///
@@ -46,10 +46,7 @@ fn resolve_settings(config: &Config, overrides: &Overrides) -> HarnessRunSetting
             .clone()
             .unwrap_or_else(|| harness.modes.clone()),
         seed: overrides.seed.or(harness.seed),
-        tag: overrides
-            .tag
-            .clone()
-            .unwrap_or_else(|| harness.tag.clone()),
+        tag: overrides.tag.clone().unwrap_or_else(|| harness.tag.clone()),
         split: harness.split.clone(),
         only_domains: harness.only_domains.clone(),
         only_tasks: overrides
@@ -176,8 +173,9 @@ async fn service(
                     paths.tasks.display()
                 );
             }
-            FileTaskSet::load(&paths.tasks)
-                .with_context(|| format!("could not read the task file {}", paths.tasks.display()))?
+            FileTaskSet::load(&paths.tasks).with_context(|| {
+                format!("could not read the task file {}", paths.tasks.display())
+            })?
         }
     };
     if tasks.tasks.is_empty() {
@@ -233,9 +231,9 @@ async fn service(
             }
             Arc::new(substrate)
         }
-        other => bail!(
-            "unknown substrate {other:?}; expected phoenix | oc (OpenCode) | cx (Codex)"
-        ),
+        other => {
+            bail!("unknown substrate {other:?}; expected phoenix | oc (OpenCode) | cx (Codex)")
+        }
     };
     substrate
         .preflight()
@@ -285,10 +283,8 @@ async fn service(
             Arc::new(proposer)
         }
         "claude_cli" => {
-            let mut proposer = ClaudeCliProposer::new(
-                PathBuf::from(&config.harness.claude_path),
-                Some(audit_dir),
-            );
+            let mut proposer =
+                ClaudeCliProposer::new(PathBuf::from(&config.harness.claude_path), Some(audit_dir));
             if let Some(model) = &overrides.model {
                 proposer = proposer.with_model(model.clone());
             }
@@ -310,9 +306,7 @@ async fn service(
                 Some(audit_dir),
             ))
         }
-        other => bail!(
-            "unknown channel {other:?}; expected phoenix | claude_cli | opencode"
-        ),
+        other => bail!("unknown channel {other:?}; expected phoenix | claude_cli | opencode"),
     };
 
     Ok((
@@ -366,10 +360,7 @@ pub async fn check(overrides: Overrides) -> Result<()> {
         "base_harness_dir".to_string(),
         serde_json::Value::String(paths.base.display().to_string()),
     );
-    report.insert(
-        "k".to_string(),
-        serde_json::Value::from(settings.k),
-    );
+    report.insert("k".to_string(), serde_json::Value::from(settings.k));
     report.insert(
         "modes".to_string(),
         serde_json::Value::from(settings.modes.clone()),
@@ -427,12 +418,15 @@ pub async fn check(overrides: Overrides) -> Result<()> {
         Ok(router) => {
             if router.default_model().is_none() {
                 errors.push(
-                    "no default model is configured; set `default_model` in phoenix.toml".to_string(),
+                    "no default model is configured; set `default_model` in phoenix.toml"
+                        .to_string(),
                 );
             } else {
                 report.insert(
                     "default_model".to_string(),
-                    serde_json::Value::String(router.default_model().unwrap_or_default().to_string()),
+                    serde_json::Value::String(
+                        router.default_model().unwrap_or_default().to_string(),
+                    ),
                 );
             }
         }
@@ -484,7 +478,9 @@ pub async fn check(overrides: Overrides) -> Result<()> {
         }
     };
     if let Err(error) = substrate.preflight().await {
-        errors.push(format!("the {substrate_name} substrate is not ready: {error}"));
+        errors.push(format!(
+            "the {substrate_name} substrate is not ready: {error}"
+        ));
     }
 
     // The improving channel is reported, and its runtime is checked when it is not Phoenix.
@@ -554,10 +550,7 @@ pub async fn check(overrides: Overrides) -> Result<()> {
 }
 
 /// Run one task.
-pub async fn run(
-    task: Option<String>,
-    overrides: Overrides,
-) -> Result<()> {
+pub async fn run(task: Option<String>, overrides: Overrides) -> Result<()> {
     let config = load_config()?;
     let (service, _base) = service(&config, &overrides).await?;
     let task_id = match task {
@@ -825,9 +818,7 @@ pub async fn demo(task: Option<String>, overrides: Overrides) -> Result<()> {
         .unwrap_or_default();
     improved.insert(
         "systemprompt.md".to_string(),
-        format!(
-            "{system}\n\nWhen reviewing a document, load the `doc_review` skill."
-        ),
+        format!("{system}\n\nWhen reviewing a document, load the `doc_review` skill."),
     );
     improved.insert(
         "skills/doc_review/SKILL.md".to_string(),

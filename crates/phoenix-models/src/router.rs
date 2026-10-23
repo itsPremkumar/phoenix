@@ -10,9 +10,9 @@ use std::time::Duration;
 use async_stream::stream;
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use serde::Serialize;
 use phoenix_core::{ErrorClass, PhoenixError, ProviderKind, Result as PResult, Usage};
 use phoenix_observability::Metrics;
+use serde::Serialize;
 
 use crate::adapters::{AdapterConfig, ProviderAdapter};
 use crate::auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
@@ -556,11 +556,8 @@ impl ModelRouter {
                     let retryable = error.is_retryable();
                     let can_retry =
                         allow_retry && retryable && entry.retry.allows_attempt(attempts_made);
-                    let delay = can_retry.then(|| {
-                        entry
-                            .retry
-                            .delay_for(attempts_made, error.retry_after())
-                    });
+                    let delay = can_retry
+                        .then(|| entry.retry.delay_for(attempts_made, error.retry_after()));
                     trace.attempts.push(RouterAttempt {
                         model_id: model_id.to_string(),
                         provider: desc.provider.clone(),
@@ -748,13 +745,9 @@ impl ModelRouter {
                 }
                 Err(error) => {
                     let retryable = error.is_retryable();
-                    let can_retry =
-                        retryable && entry.retry.allows_attempt(attempts_made);
-                    let delay = can_retry.then(|| {
-                        entry
-                            .retry
-                            .delay_for(attempts_made, error.retry_after())
-                    });
+                    let can_retry = retryable && entry.retry.allows_attempt(attempts_made);
+                    let delay = can_retry
+                        .then(|| entry.retry.delay_for(attempts_made, error.retry_after()));
                     trace.attempts.push(RouterAttempt {
                         model_id: model_id.to_string(),
                         provider: desc.provider.clone(),
@@ -1049,7 +1042,10 @@ mod tests {
             trace.attempts.iter().filter(|attempt| !attempt.ok).count(),
             2
         );
-        assert!(trace.attempts.iter().any(|attempt| attempt.retry_after_ms.is_some()));
+        assert!(trace
+            .attempts
+            .iter()
+            .any(|attempt| attempt.retry_after_ms.is_some()));
     }
 
     #[tokio::test]
@@ -1134,19 +1130,22 @@ mod tests {
             ProviderKind::OpenAiCompatible
         }
         async fn complete(&self, _req: &ChatRequest) -> PResult<ChatResponse> {
-            Err(PhoenixError::Internal("the stream path must not be used".into()))
+            Err(PhoenixError::Internal(
+                "the stream path must not be used".into(),
+            ))
         }
         async fn stream(&self, _req: ChatRequest) -> PResult<ChatStream> {
             self.stream_calls.fetch_add(1, Ordering::SeqCst);
             if self.fail_stream.load(Ordering::SeqCst) {
-                return Err(PhoenixError::provider(&self.id, "the stream could not be opened"));
+                return Err(PhoenixError::provider(
+                    &self.id,
+                    "the stream could not be opened",
+                ));
             }
-            Ok(Box::pin(futures_util::stream::iter(vec![
-                Ok(ChatChunk {
-                    delta_text: format!("streamed by {}", self.id),
-                    ..Default::default()
-                }),
-            ])))
+            Ok(Box::pin(futures_util::stream::iter(vec![Ok(ChatChunk {
+                delta_text: format!("streamed by {}", self.id),
+                ..Default::default()
+            })])))
         }
         async fn list_models(&self) -> PResult<Vec<UpstreamModel>> {
             Ok(vec![])

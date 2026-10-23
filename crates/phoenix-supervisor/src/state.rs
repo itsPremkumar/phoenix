@@ -97,7 +97,10 @@ pub fn state_home() -> PathBuf {
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local").join("state").join("phoenix");
+        return PathBuf::from(home)
+            .join(".local")
+            .join("state")
+            .join("phoenix");
     }
     PathBuf::from(".phoenix")
 }

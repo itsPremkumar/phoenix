@@ -272,6 +272,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0060_assistants_compat",
         include_str!("../../../migrations/0060_assistants_compat.sql"),
     ),
+    (
+        "0016_tool_invocation_ledger",
+        include_str!("../../../migrations/0016_tool_invocation_ledger.sql"),
+    ),
+    (
+        "0017_routing_decisions",
+        include_str!("../../../migrations/0017_routing_decisions.sql"),
+    ),
 ];
 
 /// A bounded, declarative condition evaluated against a completed task result.
@@ -285,12 +293,48 @@ pub enum TaskRouteCondition {
     Equals { value: String },
 }
 
+impl TaskRouteCondition {
+    /// Short, bounded, human-readable rendering used by plan inspection.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Always => "always".to_string(),
+            Self::Contains { value } => format!("contains:{value}"),
+            Self::NotContains { value } => format!("not_contains:{value}"),
+            Self::Equals { value } => format!("equals:{value}"),
+        }
+    }
+}
+
 /// Conditional edge between two task IDs in one goal task plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRoute {
     pub source: TaskId,
     pub target: TaskId,
     pub condition: TaskRouteCondition,
+}
+
+/// One persisted conditional edge with its branch decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRouteRow {
+    pub source: String,
+    pub target: String,
+    pub condition: TaskRouteCondition,
+    /// Whether the branch has been evaluated.
+    pub resolved: bool,
+    /// Whether the condition selected the branch. `None` while the branch is undecided.
+    pub taken: Option<bool>,
+    pub evaluated_at: Option<String>,
+}
+
+/// Narrow read model of one task used by workflow graph inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphRow {
+    pub id: String,
+    pub title: String,
+    pub role: Option<String>,
+    pub state: String,
+    pub assigned_bot: Option<String>,
+    pub attempts: i64,
 }
 
 pub struct Pool {
@@ -495,8 +539,11 @@ impl Store {
         let target = target.to_path_buf();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|c| {
-                c.execute("VACUUM INTO ?1", rusqlite::params![target.to_string_lossy()])
-                    .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                c.execute(
+                    "VACUUM INTO ?1",
+                    rusqlite::params![target.to_string_lossy()],
+                )
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 Ok(())
             })
         })
@@ -1341,11 +1388,11 @@ impl Store {
 
     /// Reconcile runs that were in flight when a previous process stopped.
     ///
-    /// Runs only make progress inside the process that created them: a run left in a non-terminal
-    /// state by a crash can never complete. Every such run is finalized in one write transaction:
-    /// runs with a journaled cancellation request become `cancelled`, all others become `failed`
-    /// with a `run.recovered` event that records the interruption reason. Terminal runs are never
-    /// touched. The caller should invoke this once at startup before serving traffic.
+    /// Reconcile runs left behind by a stopped process. Simple root chat runs with a persisted
+    /// user message and no task, child-run, agent, or approval ownership are paused for explicit
+    /// operator resumption. Other runs fail closed (or become cancelled when cancellation was
+    /// requested), since their scheduler/parent/approval context cannot safely be reconstructed.
+    /// The caller should invoke this once at startup before serving traffic.
     pub async fn recover_in_flight_runs(&self) -> Result<RunRecoverySummary> {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
@@ -1355,7 +1402,35 @@ impl Store {
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let candidates = {
                     let mut statement = tx
-                        .prepare("SELECT id, state, cancel_requested FROM runs WHERE state NOT IN ('completed','failed','cancelled')")
+                        .prepare("SELECT r.id, r.state, r.cancel_requested,
+                            r.parent_run_id IS NOT NULL,
+                            (
+                                r.state = 'running' AND r.cancel_requested = 0
+                                AND r.parent_run_id IS NULL AND r.goal_id IS NULL AND r.agent_id IS NULL
+                                AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id = r.id AND m.role = 'user')
+                                AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = r.id)
+                                AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = r.id AND a.state IN ('pending','approved'))
+                            ) OR (
+                                r.state = 'running' AND r.cancel_requested = 0
+                                AND r.parent_run_id IS NOT NULL AND r.goal_id IS NULL AND r.agent_id IS NOT NULL
+                                AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = r.id)
+                                AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = r.id AND a.state IN ('pending','approved'))
+                                AND EXISTS (SELECT 1 FROM bots b WHERE b.id = r.agent_id AND b.state IN ('active','sleeping') AND b.paused_at IS NULL)
+                                AND EXISTS (
+                                    WITH RECURSIVE ancestors(id, parent_run_id, goal_id, agent_id, state, cancel_requested) AS (
+                                        SELECT p.id, p.parent_run_id, p.goal_id, p.agent_id, p.state, p.cancel_requested FROM runs p WHERE p.id = r.parent_run_id
+                                        UNION
+                                        SELECT p.id, p.parent_run_id, p.goal_id, p.agent_id, p.state, p.cancel_requested FROM runs p JOIN ancestors a ON p.id = a.parent_run_id
+                                    )
+                                    SELECT 1 FROM ancestors root
+                                    WHERE root.parent_run_id IS NULL AND root.goal_id IS NULL AND root.agent_id IS NULL AND root.state = 'running' AND root.cancel_requested = 0
+                                      AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id = root.id AND m.role = 'user')
+                                      AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = root.id)
+                                      AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = root.id AND a.state IN ('pending','approved'))
+                                      AND NOT EXISTS (SELECT 1 FROM ancestors a WHERE a.state != 'running' OR a.cancel_requested != 0 OR a.goal_id IS NOT NULL OR (a.parent_run_id IS NULL AND a.agent_id IS NOT NULL) OR (a.parent_run_id IS NOT NULL AND a.agent_id IS NULL) OR EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = a.id) OR EXISTS (SELECT 1 FROM approvals ap WHERE ap.run_id = a.id AND ap.state IN ('pending','approved')) OR (a.agent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = a.agent_id AND b.state IN ('active','sleeping') AND b.paused_at IS NULL)))
+                                )
+                            )
+                            FROM runs r WHERE r.state NOT IN ('completed','failed','cancelled','paused')")
                         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                     let rows = statement
                         .query_map([], |row| {
@@ -1363,6 +1438,8 @@ impl Store {
                                 row.get::<_, String>(0)?,
                                 row.get::<_, String>(1)?,
                                 row.get::<_, bool>(2)?,
+                                row.get::<_, bool>(3)?,
+                                row.get::<_, bool>(4)?,
                             ))
                         })
                         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
@@ -1371,13 +1448,17 @@ impl Store {
                 };
                 let now = chrono::Utc::now().to_rfc3339();
                 let mut summary = RunRecoverySummary::default();
-                for (run_id, raw_state, cancel_requested) in candidates {
+                for (run_id, raw_state, cancel_requested, has_parent, resumable_chat) in candidates {
                     let current = RunState::parse(&raw_state).ok_or_else(|| {
                         PhoenixError::Storage(format!(
                             "invalid persisted run state: {raw_state}"
                         ))
                     })?;
-                    let (target, reason) = if cancel_requested {
+                    let (target, reason) = if resumable_chat && has_parent {
+                        (RunState::Paused, "process stopped during a resumable subagent run")
+                    } else if resumable_chat {
+                        (RunState::Paused, "process stopped during a resumable root chat run")
+                    } else if cancel_requested {
                         (
                             RunState::Cancelled,
                             "cancellation was requested before the process stopped",
@@ -1391,11 +1472,16 @@ impl Store {
                     // The transition table allows every non-terminal state to reach a terminal one.
                     current.transition_to(target)?;
                     tx.execute(
-                        "UPDATE runs SET state = ?1, updated_at = datetime('now'), ended_at = datetime('now'), error = COALESCE(error, ?2) WHERE id = ?3",
+                        "UPDATE runs SET state = ?1, updated_at = datetime('now'), ended_at = CASE WHEN ?1 = 'paused' THEN NULL ELSE datetime('now') END, error = CASE WHEN ?1 = 'paused' THEN error ELSE COALESCE(error, ?2) END WHERE id = ?3",
                         params![target.as_str(), reason, run_id],
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
-                    tx.execute("UPDATE approvals SET state = 'expired', args_json = NULL WHERE run_id = ?1 AND state IN ('pending','approved')", params![run_id]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    // A run paused for approval keeps its parked approvals: resuming it is
+                    // the whole point of the paused state. A terminal run has nothing left
+                    // to resume, so its approvals are expired and their arguments erased.
+                    if target != RunState::Paused {
+                        tx.execute("UPDATE approvals SET state = 'expired', args_json = NULL WHERE run_id = ?1 AND state IN ('pending','approved')", params![run_id]).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+                    }
                     // A tool call that was in flight when the process stopped may already
                     // have taken effect. Its side effect is marked unknown so a human
                     // reconciles it instead of the runtime retrying it blindly.
@@ -1412,21 +1498,20 @@ impl Store {
                             seq: 0,
                             kind: "run.recovered".into(),
                             severity: Severity::Warn.as_str().into(),
-                            message: format!(
-                                "Recovered interrupted run: {} -> {}",
-                                current.as_str(),
-                                target.as_str()
-                            ),
+                            message: format!("Recovered interrupted run: {} -> {}", current.as_str(), target.as_str()),
                             payload: serde_json::json!({
                                 "from": current.as_str(),
                                 "to": target.as_str(),
                                 "reason": reason,
+                                "resumable": target == RunState::Paused,
                             })
                             .to_string(),
                             created_at: now.clone(),
                         },
                     )?;
-                    if target == RunState::Cancelled {
+                    if target == RunState::Paused {
+                        summary.resumable += 1;
+                    } else if target == RunState::Cancelled {
                         summary.cancelled += 1;
                     } else {
                         summary.failed += 1;
@@ -1497,6 +1582,105 @@ impl Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Count tool dispatches for a run and all descendants, used to reconstruct ancestor limits.
+    pub async fn subtree_tool_call_count(&self, id: RunId) -> Result<u64> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let count: i64 = connection
+                    .query_row(
+                        "WITH RECURSIVE run_tree(id) AS (
+                            SELECT id FROM runs WHERE id = ?1
+                            UNION
+                            SELECT child.id FROM runs child JOIN run_tree parent ON child.parent_run_id = parent.id
+                        )
+                        SELECT COUNT(*) FROM run_events e JOIN run_tree r ON r.id = e.run_id WHERE e.kind = 'tool.requested'",
+                        params![id.to_string()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(count.max(0) as u64)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Confirm that a paused run still satisfies startup recovery's safe-resume rules.
+    pub async fn is_resumable_root_chat(&self, id: RunId) -> Result<bool> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .query_row(
+                        "SELECT EXISTS (
+                            SELECT 1 FROM runs r
+                            WHERE r.id = ?1 AND r.state = 'paused' AND r.cancel_requested = 0
+                              AND r.parent_run_id IS NULL AND r.goal_id IS NULL AND r.agent_id IS NULL
+                              AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id = r.id AND m.role = 'user')
+                              AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = r.id)
+                              AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.run_id = r.id AND a.state IN ('pending','approved'))
+                        )",
+                        params![id.to_string()],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// Check that a paused child run and every persisted ancestor can safely resume together.
+    pub async fn is_resumable_subagent(&self, id: RunId) -> Result<bool> {
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                connection
+                    .query_row(
+                        "WITH RECURSIVE ancestors(id, parent_run_id, goal_id, agent_id, state, cancel_requested) AS (
+                            SELECT p.id, p.parent_run_id, p.goal_id, p.agent_id, p.state, p.cancel_requested
+                            FROM runs child JOIN runs p ON p.id = child.parent_run_id
+                            WHERE child.id = ?1
+                            UNION
+                            SELECT p.id, p.parent_run_id, p.goal_id, p.agent_id, p.state, p.cancel_requested
+                            FROM runs p JOIN ancestors a ON p.id = a.parent_run_id
+                        )
+                        SELECT EXISTS (
+                            SELECT 1 FROM runs child
+                            WHERE child.id = ?1 AND child.state = 'paused' AND child.cancel_requested = 0
+                              AND child.parent_run_id IS NOT NULL AND child.goal_id IS NULL AND child.agent_id IS NOT NULL
+                              AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = child.id)
+                              AND NOT EXISTS (SELECT 1 FROM approvals ap WHERE ap.run_id = child.id AND ap.state IN ('pending','approved'))
+                              AND EXISTS (SELECT 1 FROM bots b WHERE b.id = child.agent_id AND b.state IN ('active','sleeping') AND b.paused_at IS NULL)
+                              AND EXISTS (
+                                  SELECT 1 FROM ancestors root
+                                  WHERE root.parent_run_id IS NULL AND root.goal_id IS NULL AND root.agent_id IS NULL
+                                    AND root.state = 'paused' AND root.cancel_requested = 0
+                                    AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id = root.id AND m.role = 'user')
+                                    AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = root.id)
+                                    AND NOT EXISTS (SELECT 1 FROM approvals ap WHERE ap.run_id = root.id AND ap.state IN ('pending','approved'))
+                              )
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM ancestors a
+                                  WHERE a.state != 'paused' OR a.cancel_requested != 0 OR a.goal_id IS NOT NULL
+                                    OR (a.parent_run_id IS NULL AND a.agent_id IS NOT NULL)
+                                    OR (a.parent_run_id IS NOT NULL AND a.agent_id IS NULL)
+                                    OR EXISTS (SELECT 1 FROM task_runs tr WHERE tr.run_id = a.id)
+                                    OR EXISTS (SELECT 1 FROM approvals ap WHERE ap.run_id = a.id AND ap.state IN ('pending','approved'))
+                                    OR (a.agent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = a.agent_id AND b.state IN ('active','sleeping') AND b.paused_at IS NULL))
+                              )
+                        )",
+                        params![id.to_string()],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
             })
         })
         .await
@@ -3449,6 +3633,97 @@ impl Store {
 
     /// Tasks currently parked in one lifecycle state, newest first. Used by operator-facing
     /// queues such as the review list for `verifying` tasks.
+    /// List dependency edges for a goal in one query. Each pair is `(task_id, depends_on_id)`.
+    pub async fn list_goal_task_dependency_edges(
+        &self,
+        goal_id: GoalId,
+    ) -> Result<Vec<(String, String)>> {
+        let pool = self.pool.clone();
+        let gid = goal_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT dependency.task_id, dependency.depends_on FROM task_deps dependency JOIN tasks task ON task.id = dependency.task_id JOIN tasks parent ON parent.id = dependency.depends_on WHERE task.goal_id = ?1 AND parent.goal_id = ?1 ORDER BY dependency.task_id, dependency.depends_on",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![gid], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<(String, String)>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// List the conditional branch edges of one goal together with their persisted decision.
+    ///
+    /// `resolved` is false while the source task has not finished, so the branch has not been
+    /// evaluated yet. `taken` is set only for a resolved edge and records whether the condition
+    /// selected the branch.
+    pub async fn list_goal_task_routes(&self, goal_id: GoalId) -> Result<Vec<TaskRouteRow>> {
+        let pool = self.pool.clone();
+        let gid = goal_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT route.source_task_id, route.target_task_id, route.condition_json, route.resolved, route.taken, route.evaluated_at FROM task_routes route JOIN tasks source ON source.id = route.source_task_id JOIN tasks target ON target.id = route.target_task_id WHERE source.goal_id = ?1 AND target.goal_id = ?1 ORDER BY route.source_task_id, route.target_task_id",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![gid], |row| {
+                        let condition_json: String = row.get(2)?;
+                        let condition = serde_json::from_str::<TaskRouteCondition>(&condition_json)
+                            .unwrap_or(TaskRouteCondition::Always);
+                        Ok(TaskRouteRow {
+                            source: row.get(0)?,
+                            target: row.get(1)?,
+                            condition,
+                            resolved: row.get::<_, i64>(3)? != 0,
+                            taken: row.get::<_, Option<i64>>(4)?.map(|value| value != 0),
+                            evaluated_at: row.get(5)?,
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// List the plan-inspection projection of one goal's tasks.
+    ///
+    /// This is a narrow read model for workflow graph inspection: it carries the assignment
+    /// relation and the attempt counter that the full task row does not expose.
+    pub async fn list_goal_task_graph_rows(&self, goal_id: GoalId) -> Result<Vec<TaskGraphRow>> {
+        let pool = self.pool.clone();
+        let gid = goal_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT t.id, t.title, t.role, t.state, t.assigned_bot, t.attempts FROM tasks t WHERE t.goal_id = ?1 ORDER BY t.created_at ASC, t.id ASC LIMIT 512",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![gid], |row| {
+                        Ok(TaskGraphRow {
+                            id: row.get(0)?,
+                            title: row.get(1)?,
+                            role: row.get(2)?,
+                            state: row.get(3)?,
+                            assigned_bot: row.get(4)?,
+                            attempts: row.get(5)?,
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     pub async fn list_tasks_by_state(
         &self,
         state: TaskState,
@@ -3992,7 +4267,9 @@ impl Store {
                     .prepare(&sql)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(params_from_iter(values.iter()), |row| MemoryRow::from_row(row))
+                    .query_map(params_from_iter(values.iter()), |row| {
+                        MemoryRow::from_row(row)
+                    })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -4489,7 +4766,7 @@ fn resolve_task_routes_in_conn(
     Ok(())
 }
 
-fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
+pub(crate) fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
     Ok(TaskRow {
         id: row.get(0)?,
         goal_id: row.get(1)?,
@@ -4696,11 +4973,12 @@ pub struct TaskDependencyResult {
 pub struct RunRecoverySummary {
     pub failed: usize,
     pub cancelled: usize,
+    pub resumable: usize,
 }
 
 impl RunRecoverySummary {
     pub fn total(&self) -> usize {
-        self.failed + self.cancelled
+        self.failed + self.cancelled + self.resumable
     }
 }
 
@@ -5684,8 +5962,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_recovery_finalizes_in_flight_runs_and_preserves_terminal_runs() {
-        let store = memory_store().await;
+    async fn startup_recovery_pauses_simple_chats_and_finalizes_other_runs() {
+        let directory = tempdir().unwrap();
+        let database = directory.path().join("startup-recovery.db");
+        let store = Store::new(&database).unwrap();
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
 
@@ -5710,6 +5990,147 @@ mod tests {
             .await
             .unwrap();
         store.request_run_cancellation(cancelled).await.unwrap();
+        let resumable = RunId::new();
+        store
+            .create_run(resumable, thread, "please continue")
+            .await
+            .unwrap();
+        store
+            .transition_run_state(resumable, RunState::Ready)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(resumable, RunState::Running)
+            .await
+            .unwrap();
+        store
+            .insert_message(&MessageRow {
+                id: phoenix_core::MessageId::new().to_string(),
+                thread_id: thread.to_string(),
+                role: "user".into(),
+                parts: serde_json::to_string(&vec![phoenix_core::ContentPart::text(
+                    "please continue",
+                )])
+                .unwrap(),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                run_id: Some(resumable.to_string()),
+            })
+            .await
+            .unwrap();
+        let first_bot = store
+            .create_bot(
+                "recover-bot-one",
+                None,
+                "general",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .unwrap();
+        let child_thread = ThreadId::new();
+        store.create_thread(child_thread, None, None).await.unwrap();
+        let child_run = RunId::new();
+        store
+            .create_run_with_parent(child_run, child_thread, "child work", Some(resumable))
+            .await
+            .unwrap();
+        store.set_run_agent(child_run, &first_bot.id).await.unwrap();
+        store
+            .transition_run_state(child_run, RunState::Ready)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(child_run, RunState::Running)
+            .await
+            .unwrap();
+        store
+            .insert_message(&MessageRow {
+                id: phoenix_core::MessageId::new().to_string(),
+                thread_id: child_thread.to_string(),
+                role: "user".into(),
+                parts: serde_json::to_string(&vec![phoenix_core::ContentPart::text("child work")])
+                    .unwrap(),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                run_id: Some(child_run.to_string()),
+            })
+            .await
+            .unwrap();
+        let second_bot = store
+            .create_bot(
+                "recover-bot-two",
+                None,
+                "general",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .unwrap();
+        let grandchild_thread = ThreadId::new();
+        store
+            .create_thread(grandchild_thread, None, None)
+            .await
+            .unwrap();
+        let grandchild_run = RunId::new();
+        store
+            .create_run_with_parent(
+                grandchild_run,
+                grandchild_thread,
+                "nested child work",
+                Some(child_run),
+            )
+            .await
+            .unwrap();
+        store
+            .set_run_agent(grandchild_run, &second_bot.id)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(grandchild_run, RunState::Ready)
+            .await
+            .unwrap();
+        store
+            .transition_run_state(grandchild_run, RunState::Running)
+            .await
+            .unwrap();
+        store
+            .insert_message(&MessageRow {
+                id: phoenix_core::MessageId::new().to_string(),
+                thread_id: grandchild_thread.to_string(),
+                role: "user".into(),
+                parts: serde_json::to_string(&vec![phoenix_core::ContentPart::text(
+                    "nested child work",
+                )])
+                .unwrap(),
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                run_id: Some(grandchild_run.to_string()),
+            })
+            .await
+            .unwrap();
         // Terminal runs must not be touched by recovery.
         let completed = RunId::new();
         store.create_run(completed, thread, "done").await.unwrap();
@@ -5726,10 +6147,15 @@ mod tests {
             .await
             .unwrap();
 
+        // Closing and reopening the database models a fresh process: recovery must use only
+        // durable run/event state, not an in-memory registry from the previous Store.
+        drop(store);
+        let store = Store::new(&database).unwrap();
         let summary = store.recover_in_flight_runs().await.unwrap();
-        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.failed, 1, "{summary:?}");
         assert_eq!(summary.cancelled, 1);
-        assert_eq!(summary.total(), 2);
+        assert_eq!(summary.resumable, 3);
+        assert_eq!(summary.total(), 5);
 
         let failed_row = store.get_run(created).await.unwrap().unwrap();
         assert_eq!(failed_row.state, "failed");
@@ -5740,6 +6166,19 @@ mod tests {
             .contains("process stopped"));
         let cancelled_row = store.get_run(cancelled).await.unwrap().unwrap();
         assert_eq!(cancelled_row.state, "cancelled");
+        let resumable_row = store.get_run(resumable).await.unwrap().unwrap();
+        assert_eq!(resumable_row.state, "paused");
+        assert!(resumable_row.ended_at.is_none());
+        assert_eq!(
+            store.get_run(child_run).await.unwrap().unwrap().state,
+            "paused"
+        );
+        assert_eq!(
+            store.get_run(grandchild_run).await.unwrap().unwrap().state,
+            "paused"
+        );
+        assert!(store.is_resumable_subagent(child_run).await.unwrap());
+        assert!(store.is_resumable_subagent(grandchild_run).await.unwrap());
         assert_eq!(
             store.get_run(completed).await.unwrap().unwrap().state,
             "completed"
@@ -5762,6 +6201,18 @@ mod tests {
             .unwrap()
             .iter()
             .any(|event| event.kind == "run.recovered" && event.payload.contains("cancellation")));
+        assert!(store
+            .list_events(resumable, 10)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "run.recovered" && event.payload.contains("resumable")));
+        assert!(store
+            .list_events(child_run, 10)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "run.recovered" && event.payload.contains("subagent")));
         assert!(!store
             .list_events(completed, 10)
             .await
@@ -6182,6 +6633,13 @@ mod tests {
         );
         assert_eq!(
             store
+                .list_goal_task_dependency_edges(goal_id)
+                .await
+                .unwrap(),
+            vec![(second.to_string(), first.to_string())]
+        );
+        assert_eq!(
+            store
                 .get_goal(goal_id)
                 .await
                 .unwrap()
@@ -6330,6 +6788,92 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event.kind == "task.route_skipped"));
+    }
+
+    #[tokio::test]
+    async fn persisted_plan_routes_are_listed_with_their_decision() {
+        let store = memory_store().await;
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Route inspection".into(),
+                description: None,
+                state: GoalState::Draft.as_str().into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let source = TaskId::new();
+        let selected = TaskId::new();
+        let rows = vec![
+            test_task(source, goal_id, "Classify"),
+            test_task(selected, goal_id, "Selected branch"),
+        ];
+        store
+            .apply_goal_task_plan_with_routes(
+                goal_id,
+                r#"{"version":3}"#.into(),
+                rows,
+                vec![(source, vec![]), (selected, vec![source])],
+                vec![TaskRoute {
+                    source,
+                    target: selected,
+                    condition: TaskRouteCondition::Contains {
+                        value: "continue".into(),
+                    },
+                }],
+            )
+            .await
+            .unwrap();
+
+        let undecided = store.list_goal_task_routes(goal_id).await.unwrap();
+        assert_eq!(undecided.len(), 1);
+        assert_eq!(undecided[0].source, source.to_string());
+        assert_eq!(undecided[0].target, selected.to_string());
+        assert_eq!(
+            undecided[0].condition,
+            TaskRouteCondition::Contains {
+                value: "continue".into()
+            }
+        );
+        assert!(!undecided[0].resolved);
+        assert_eq!(undecided[0].taken, None);
+        assert_eq!(
+            undecided[0].condition.describe(),
+            "contains:continue".to_string()
+        );
+
+        store
+            .update_goal_state(goal_id, GoalState::Active)
+            .await
+            .unwrap();
+        let claim = store
+            .claim_next_task("inspect-worker", 1, 60)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.task.id, source.to_string());
+        store
+            .complete_task_claim(
+                source,
+                "inspect-worker",
+                "continue with the implementation",
+                serde_json::json!({"verified": true}),
+            )
+            .await
+            .unwrap();
+
+        let decided = store.list_goal_task_routes(goal_id).await.unwrap();
+        assert_eq!(decided.len(), 1);
+        assert!(decided[0].resolved);
+        assert_eq!(decided[0].taken, Some(true));
+        assert!(decided[0].evaluated_at.is_some());
     }
 
     #[tokio::test]
@@ -6878,7 +7422,10 @@ mod tests {
     #[tokio::test]
     async fn memory_search_by_keyword() {
         let store = memory_store().await;
-        let mut item = memory_row(&MemoryId::new().to_string(), "Important details about the project architecture");
+        let mut item = memory_row(
+            &MemoryId::new().to_string(),
+            "Important details about the project architecture",
+        );
         item.summary = Some("architecture notes".into());
         item.source_kind = Some("conversation".into());
         item.confidence = 0.9;

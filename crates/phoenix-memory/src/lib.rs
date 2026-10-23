@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod backup;
 pub mod benchmark;
-pub mod consequence;
 pub mod consensus;
+pub mod consequence;
 pub mod consolidation;
 pub mod context;
 pub mod decay;
@@ -45,20 +45,20 @@ mod tests;
 
 pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
 pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
-pub use consequence::{Consequence, ConsequenceSimulator, Consequences};
-pub use grounding::{ClaimGrounder, Evidence, EvidenceRef, GroundReport, Grounding};
 pub use consensus::{ConsensusService, DivergentStatement, SubjectConsensus};
+pub use consequence::{Consequence, ConsequenceSimulator, Consequences};
 pub use consolidation::{
     ApplyReport, Conflict, ConflictVerdict, ConsolidationPlan, ConsolidationPolicy,
-    ConsolidationProposal, ConsolidationReport, ConsolidationService, DreamReport, ModelConflictDetector,
-    PlannedFact, Promotion, Supersede,
+    ConsolidationProposal, ConsolidationReport, ConsolidationService, DreamReport,
+    ModelConflictDetector, PlannedFact, Promotion, Supersede,
 };
 pub use context::{compress, items_of, ContextAssembler, PARAMETRIC_PREFIX, UNTRUSTED_PREFIX};
+pub use decay::{daily_decay_rate, decay_factor, decayed_importance, decayed_salience};
 pub use epistemic::{
     Belief, BeliefClaim, BeliefRevision, BeliefStatus, EpistemicService, Experience,
     ExperienceRecord,
 };
-pub use decay::{daily_decay_rate, decay_factor, decayed_importance, decayed_salience};
+pub use grounding::{ClaimGrounder, Evidence, EvidenceRef, GroundReport, Grounding};
 pub use health::{report, CaptureProfile, DecayProfile, MemoryHealth, TypeCount};
 pub use policy::{
     Affect, Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, RetentionPolicy,
@@ -75,9 +75,7 @@ pub use service::{
     MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryTreeNode,
     MemoryWrite, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
 };
-pub use summarize::{
-    ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn,
-};
+pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;
 
 /// Errors raised by the memory subsystem.
@@ -155,7 +153,6 @@ impl AgentMemory {
     pub fn assembler(&self) -> ContextAssembler {
         ContextAssembler::new(self.service.clone())
     }
-
 
     /// The consolidation pipeline.
     pub fn consolidation(&self) -> ConsolidationService {

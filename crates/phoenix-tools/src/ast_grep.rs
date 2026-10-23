@@ -69,13 +69,17 @@ impl Pattern {
     /// The pattern's text, for the report.
     pub fn describe(&self) -> String {
         match self {
-            Pattern::Call { function: Some(name) } => format!("{name}($$$ARGS)"),
+            Pattern::Call {
+                function: Some(name),
+            } => format!("{name}($$$ARGS)"),
             Pattern::Call { .. } => "call $FUNC($$$ARGS)".to_string(),
             Pattern::MethodCall { method: Some(name) } => format!("$OBJ.{name}($$$ARGS)"),
             Pattern::MethodCall { .. } => "$OBJ.$METHOD($$$ARGS)".to_string(),
             Pattern::FunctionDef { name: Some(name) } => format!("def {name}($$$ARGS)"),
             Pattern::FunctionDef { .. } => "def $NAME($$$ARGS)".to_string(),
-            Pattern::Import { module: Some(module) } => format!("import {module}"),
+            Pattern::Import {
+                module: Some(module),
+            } => format!("import {module}"),
             Pattern::Import { .. } => "import $NAME".to_string(),
             Pattern::If { .. } => "if $COND".to_string(),
             Pattern::Assignment { name: Some(name) } => format!("{name} = $VALUE"),
@@ -125,7 +129,12 @@ pub fn parse_pattern(text: &str) -> Result<Pattern, String> {
         });
     }
     if text.contains('=') && !text.contains("==") {
-        let name = text.split('=').next().unwrap_or_default().trim().to_string();
+        let name = text
+            .split('=')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         return Ok(Pattern::Assignment { name: Some(name) });
     }
     // A bare `name(...)` is a call to that name.
@@ -134,7 +143,9 @@ pub fn parse_pattern(text: &str) -> Result<Pattern, String> {
             function: Some(text.trim().to_string()),
         });
     }
-    Err(format!("the pattern `{text}` is not one this matcher knows"))
+    Err(format!(
+        "the pattern `{text}` is not one this matcher knows"
+    ))
 }
 
 /// One match.
@@ -474,11 +485,7 @@ fn identifiers(source: &str, mask: &[bool]) -> Vec<(String, usize)> {
 }
 
 /// The keywords of the source, with the name that follows them.
-fn keywords(
-    source: &str,
-    mask: &[bool],
-    wanted: &[&str],
-) -> Vec<(String, (String, usize))> {
+fn keywords(source: &str, mask: &[bool], wanted: &[&str]) -> Vec<(String, (String, usize))> {
     let mut found = Vec::new();
     for keyword in wanted {
         let bytes = keyword.as_bytes();
@@ -637,7 +644,6 @@ fn make_match(
     }
 }
 
-
 /// Whether a byte starts an identifier.
 fn is_identifier_start(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$'
@@ -666,7 +672,9 @@ fn main() {
         let pattern = parse_pattern("call $FUNC($$$ARGS)").unwrap();
         let matches = search(SOURCE, &pattern);
         assert_eq!(matches.len(), 3, "{matches:?}");
-        assert!(matches.iter().all(|found| !found.text.contains("not a call")));
+        assert!(matches
+            .iter()
+            .all(|found| !found.text.contains("not a call")));
     }
 
     #[test]
@@ -675,7 +683,13 @@ fn main() {
         let matches = search(SOURCE, &pattern);
         let compute = matches
             .iter()
-            .find(|found| found.captures.get("FUNC").map(|name| name == "compute").unwrap_or(false))
+            .find(|found| {
+                found
+                    .captures
+                    .get("FUNC")
+                    .map(|name| name == "compute")
+                    .unwrap_or(false)
+            })
             .unwrap();
         assert_eq!(compute.captures.get("ARGS").unwrap(), "1, nested(2)");
     }

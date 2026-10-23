@@ -1356,8 +1356,8 @@ async fn get_mode(State(state): State<AppState>, Path(raw_id): Path<String>) -> 
         .thread_mode(&id.to_string())
         .await
         .unwrap_or_else(|_| "default".to_string());
-    let mode = phoenix_trust::SessionMode::parse(&raw)
-        .unwrap_or(phoenix_trust::SessionMode::Default);
+    let mode =
+        phoenix_trust::SessionMode::parse(&raw).unwrap_or(phoenix_trust::SessionMode::Default);
     Json(json!({
         "thread_id": id.to_string(),
         "mode": mode.as_str(),
@@ -1439,7 +1439,10 @@ async fn set_name(
         return api_error(StatusCode::BAD_REQUEST, "`name` is required");
     };
     if name.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the session name must not be empty");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "the session name must not be empty",
+        );
     }
     match state
         .store
@@ -1477,12 +1480,7 @@ async fn fork_thread(
     let at_message_id = body.get("at_message_id").and_then(Value::as_str);
     match state
         .store
-        .fork_thread(
-            &id.to_string(),
-            &new_id.to_string(),
-            name,
-            at_message_id,
-        )
+        .fork_thread(&id.to_string(), &new_id.to_string(), name, at_message_id)
         .await
     {
         Ok(true) => Json(json!({

@@ -424,9 +424,7 @@ impl HybridRetriever {
                         continue;
                     }
                 }
-                if !options.types.is_empty()
-                    && !options.types.contains(&item.memory_type)
-                {
+                if !options.types.is_empty() && !options.types.contains(&item.memory_type) {
                     continue;
                 }
                 items.insert(id.clone(), item);
@@ -444,7 +442,11 @@ impl HybridRetriever {
         let mut hits: Vec<HybridHit> = Vec::with_capacity(items.len());
         for (id, item) in items {
             let raw = fusion.get(&id).copied().unwrap_or(0.0);
-            let normalized = if max_fusion > 0.0 { raw / max_fusion } else { 0.0 };
+            let normalized = if max_fusion > 0.0 {
+                raw / max_fusion
+            } else {
+                0.0
+            };
             let signal = signal_score(&item, self.service.decay_enabled());
             let score = normalized * (1.0 - options.signal_weight.min(1.0))
                 + signal * options.signal_weight.min(1.0);
@@ -486,7 +488,11 @@ impl HybridRetriever {
         // Retrieval is reinforcement: a record the agent keeps reaching for stays
         // sharp, and one it never touches is allowed to fade.
         for hit in &hits {
-            let _ = self.service.store().reinforce_memory_record(&hit.item.id).await;
+            let _ = self
+                .service
+                .store()
+                .reinforce_memory_record(&hit.item.id)
+                .await;
         }
 
         Ok(hits)

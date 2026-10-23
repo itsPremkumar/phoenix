@@ -46,11 +46,11 @@ pub mod engine;
 pub mod error;
 pub mod evaluator;
 pub mod fitness;
-pub mod metacompiler;
 pub mod generator;
+pub mod metacompiler;
 pub mod promotion;
-pub mod reflection;
 pub mod recursion;
+pub mod reflection;
 pub mod registry;
 pub mod scheduler;
 pub mod self_tuning;
@@ -68,14 +68,22 @@ pub use engine::{build_dataset, EvolutionEngine, EvolutionOutcome, EvolutionStag
 pub use error::{EvolutionError, Result};
 pub use evaluator::{EvaluationEngine, EvaluationReport, Metrics};
 pub use fitness::{FitnessScore, HeuristicJudge, Judge, LlmJudge};
-pub use metacompiler::{apply as apply_plan, compile as compile_task, verify as verify_plan, MetaEdit, MetaPlan, MetaTask};
 pub use generator::{CandidateGenerator, CandidateSource, Proposal};
+pub use metacompiler::{
+    apply as apply_plan, compile as compile_task, verify as verify_plan, MetaEdit, MetaPlan,
+    MetaTask,
+};
 pub use promotion::{PromotionDecision, PromotionGate, RollbackManager};
+pub use recursion::{
+    decide as decide_recursion, estimate_complexity, marginal_improvement, RecursionAction,
+    RecursionDecision, RecursionState,
+};
 pub use reflection::{Reflection, ReflectionEngine};
-pub use recursion::{decide as decide_recursion, estimate_complexity, marginal_improvement, RecursionAction, RecursionDecision, RecursionState};
 pub use registry::{CandidateRegistry, DecisionRecord, ExperimentRecord, StoredVersion};
 pub use scheduler::EvolutionScheduler;
+pub use self_tuning::{
+    decide as decide_tuning, Observation, TuningAction, TuningDecision, TuningInputs, TuningPolicy,
+};
 pub use service::{ApprovalResult, EvolutionService, PromotionResult, RollbackResult};
-pub use self_tuning::{decide as decide_tuning, Observation, TuningAction, TuningDecision, TuningInputs, TuningPolicy};
 pub use skill::{SkillDocument, SkillParseError};
 pub use trace::{ExecutionTrace, TraceCollector, TraceEvent};

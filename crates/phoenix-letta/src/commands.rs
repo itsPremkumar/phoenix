@@ -506,10 +506,9 @@ impl CommandCatalogue {
         for command in self.commands.values() {
             let description = command.description.clone().unwrap_or_default();
             match &command.argument_hint {
-                Some(hint) => out.push_str(&format!(
-                    "- /{} {} — {}\n",
-                    command.name, hint, description
-                )),
+                Some(hint) => {
+                    out.push_str(&format!("- /{} {} — {}\n", command.name, hint, description))
+                }
                 None => out.push_str(&format!("/{} — {}\n", command.name, description)),
             }
         }
@@ -522,7 +521,11 @@ pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> CommandCata
     let mut catalogue = CommandCatalogue::default();
 
     if let Some(home) = home {
-        read_directory(&home.join(GLOBAL_COMMAND_DIR), CommandScope::User, &mut catalogue);
+        read_directory(
+            &home.join(GLOBAL_COMMAND_DIR),
+            CommandScope::User,
+            &mut catalogue,
+        );
     }
     if let Some(root) = project_root {
         read_directory(
@@ -536,11 +539,7 @@ pub fn discover(project_root: Option<&Path>, home: Option<&Path>) -> CommandCata
 }
 
 /// Read every command file in a directory.
-fn read_directory(
-    directory: &Path,
-    scope: CommandScope,
-    catalogue: &mut CommandCatalogue,
-) {
+fn read_directory(directory: &Path, scope: CommandScope, catalogue: &mut CommandCatalogue) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
@@ -624,16 +623,14 @@ impl CommandStore {
         };
         match serde_json::from_value(value) {
             Ok(command) => Ok(Some(command)),
-            Err(error) => Err(LettaError::Storage(format!("cannot read the command: {error}"))),
+            Err(error) => Err(LettaError::Storage(format!(
+                "cannot read the command: {error}"
+            ))),
         }
     }
 
     /// List the commands in a scope.
-    pub async fn list(
-        &self,
-        owner_id: &str,
-        scope: &str,
-    ) -> LettaResult<Vec<CommandDefinition>> {
+    pub async fn list(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<CommandDefinition>> {
         self.store
             .engine()
             .query_with(
@@ -668,9 +665,12 @@ mod tests {
 
     #[test]
     fn a_command_is_named_after_its_file() {
-        let definition =
-            parse_definition(".commands/review.md", "Do the thing.", CommandScope::Project)
-                .expect("the command parses");
+        let definition = parse_definition(
+            ".commands/review.md",
+            "Do the thing.",
+            CommandScope::Project,
+        )
+        .expect("the command parses");
         assert_eq!(definition.name, "review");
         assert_eq!(definition.body, "Do the thing.");
     }
@@ -730,7 +730,10 @@ mod tests {
             &RefusingFileReader,
         )
         .expect("the expansion succeeds");
-        assert_eq!(expansion.prompt, "The branch is <git branch --show-current>.");
+        assert_eq!(
+            expansion.prompt,
+            "The branch is <git branch --show-current>."
+        );
         assert_eq!(expansion.substitutions.len(), 1);
         assert_eq!(expansion.substitutions[0].kind, SubstitutionKind::Shell);
     }

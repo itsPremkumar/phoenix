@@ -1,13 +1,13 @@
 pub mod affective;
-pub mod assistants;
 pub mod artifacts;
+pub mod assistants;
 pub mod audit;
 pub mod audit_recorder;
 pub mod automations;
 pub mod backup;
-pub mod bot_led;
 pub mod batches;
 pub mod board;
+pub mod bot_led;
 pub mod capability;
 pub mod cognitive;
 pub mod companies;
@@ -36,16 +36,18 @@ pub mod queue;
 pub mod recipes;
 pub mod repair;
 pub mod restore;
+pub mod routing;
 pub mod rsi;
 pub mod scheduled;
 pub mod search;
 pub mod skills;
 pub mod store;
 pub mod threads;
+pub mod tool_ledger;
 pub mod tool_permissions;
+pub mod war_rooms;
 pub mod workflow;
 pub mod workforce;
-pub mod war_rooms;
 pub mod workforce_surface;
 
 pub use audit::AuditRow;
@@ -53,16 +55,16 @@ pub use audit_recorder::AuditRecorder;
 pub use automations::{AutomationRow, AutomationRunRow};
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
-pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
+pub use context_windows::{
+    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
+};
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
+pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
     build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
     ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
-};
-pub use context_windows::{
-    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
 };
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
 pub use groups::{
@@ -87,6 +89,7 @@ pub use projects::{
 };
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
+pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
 pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{
@@ -97,14 +100,15 @@ pub use store::{
     ApprovalRow, ChildRunActivity, EventRow, GoalRow, MemoryRow, MessageRow,
     PendingMemoryProposalRow, Pool, RunRecoverySummary, RunRow, Store, TaskAttachmentRow,
     TaskCancellationStatus, TaskClaim, TaskCommentRow, TaskDependencyResult, TaskEventRow,
-    TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRow, ThreadRow, UsageRecord,
-    UsageTotals,
+    TaskGraphRow, TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRouteRow, TaskRow,
+    ThreadRow, UsageRecord, UsageTotals,
 };
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
     ThreadSuggestionRow, ThreadUploadRow,
 };
+pub use tool_ledger::{ToolInvocationRow, ToolInvocationStatus};
 pub use tool_permissions::ToolPermissionRow;
 pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
@@ -113,7 +117,7 @@ pub use workflow::{
 pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, SwarmRow,
-    SwarmStrategy, WorkforceEventRow,
+    SwarmStrategy, SwarmTaskRow, WorkforceEventRow,
 };
 pub use workforce_surface::{
     BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow,

@@ -194,12 +194,7 @@ async fn search_ast(State(state): State<AppState>, Json(body): Json<SearchReques
     let target = match &body.path {
         Some(path) => {
             let candidate = std::path::Path::new(path.trim());
-            if candidate.is_absolute()
-                || path
-                    .trim()
-                    .split(['/', '\\'])
-                    .any(|part| part == "..")
-            {
+            if candidate.is_absolute() || path.trim().split(['/', '\\']).any(|part| part == "..") {
                 return crate::api_error(
                     StatusCode::BAD_REQUEST,
                     "the path must be relative to the workspace root",

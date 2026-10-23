@@ -328,10 +328,54 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    async fn group(store: &crate::Store, id: &str) {
+        store
+            .insert_group(&crate::GroupRow {
+                id: id.into(),
+                name: id.into(),
+                parent_id: None,
+                project_id: None,
+                description: None,
+                state: "active".into(),
+                policy: "{}".into(),
+                owner_id: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: None,
+                archived_at: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn message(store: &crate::Store, id: &str) {
+        store
+            .insert_group_message(&crate::GroupMessageRow {
+                id: id.into(),
+                group_id: "a".into(),
+                from_bot: "bot".into(),
+                to_bot: None,
+                kind: "note".into(),
+                content: "hello".into(),
+                payload: "{}".into(),
+                correlation_id: None,
+                reply_to: None,
+                status: "unread".into(),
+                pinned: false,
+                read_at: None,
+                acked_at: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+            })
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn a_group_may_be_visible_in_many_places_but_have_one_authority() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("nested.db")).unwrap();
+        for id in ["child", "p1", "p2"] {
+            group(&store, id).await;
+        }
         assert!(store
             .add_group_parent("child", "p1", KIND_VISIBILITY)
             .await
@@ -371,17 +415,15 @@ mod tests {
     async fn a_relay_records_its_provenance_and_the_guard_stops_the_loop() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("nested.db")).unwrap();
-        let first = store
-            .relay_group_message("m1", "a", "b", 2)
-            .await
-            .unwrap();
+        for id in ["a", "b", "c"] {
+            group(&store, id).await;
+        }
+        message(&store, "m1").await;
+        let first = store.relay_group_message("m1", "a", "b", 2).await.unwrap();
         assert_eq!(first.hops, 1);
         assert!(first.forwarded_from.is_none());
 
-        let second = store
-            .relay_group_message("m1", "b", "c", 2)
-            .await
-            .unwrap();
+        let second = store.relay_group_message("m1", "b", "c", 2).await.unwrap();
         assert_eq!(second.hops, 2);
         assert_eq!(second.forwarded_from.as_deref(), Some("a"));
 

@@ -56,7 +56,9 @@ pub struct AttachRequest {
 }
 
 /// The JSON shape of one instruction.
-fn instruction_json(instruction: &phoenix_storage::project_instructions::ProjectInstructionRow) -> serde_json::Value {
+fn instruction_json(
+    instruction: &phoenix_storage::project_instructions::ProjectInstructionRow,
+) -> serde_json::Value {
     json!({
         "id": instruction.id,
         "project_id": instruction.project_id,
@@ -101,17 +103,14 @@ async fn save_instruction(
         .unwrap_or_else(|| format!("instr_{}", uuid::Uuid::new_v4()));
     match state
         .store
-        .upsert_project_instruction(
-            &id,
-            &project_id,
-            body.owner_id.as_deref(),
-            &body.body,
-        )
+        .upsert_project_instruction(&id, &project_id, body.owner_id.as_deref(), &body.body)
         .await
     {
-        Ok(instruction) => {
-            (StatusCode::CREATED, Json(json!({"data": instruction_json(&instruction)}))).into_response()
-        }
+        Ok(instruction) => (
+            StatusCode::CREATED,
+            Json(json!({"data": instruction_json(&instruction)})),
+        )
+            .into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     }
 }
@@ -166,9 +165,15 @@ async fn detach_thread(
     State(state): State<AppState>,
     Path((project_id, thread_id)): Path<(String, String)>,
 ) -> Response {
-    match state.store.detach_project_thread(&project_id, &thread_id).await {
-        Ok(true) => Json(json!({"data": {"project_id": project_id, "thread_id": thread_id, "detached": true}}))
-            .into_response(),
+    match state
+        .store
+        .detach_project_thread(&project_id, &thread_id)
+        .await
+    {
+        Ok(true) => Json(
+            json!({"data": {"project_id": project_id, "thread_id": thread_id, "detached": true}}),
+        )
+        .into_response(),
         Ok(false) => crate::api_error(
             StatusCode::NOT_FOUND,
             "the thread is not attached to the project",

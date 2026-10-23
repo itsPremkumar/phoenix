@@ -273,10 +273,7 @@ pub fn project(blocks: &[MemoryBlock], layout: Layout) -> Vec<MemoryFile> {
         }
     }
 
-    files.push(MemoryFile::new(
-        INDEX_FILE,
-        build_index(&files, layout),
-    ));
+    files.push(MemoryFile::new(INDEX_FILE, build_index(&files, layout)));
     files.sort_by(|left, right| left.path.cmp(&right.path));
     files
 }
@@ -463,11 +460,16 @@ pub fn validate_tree(
     let v2 = layout == Layout::RootMarker && (require_root_marker || paths.contains(INDEX_FILE));
 
     if v2 && !paths.contains(INDEX_FILE) {
-        errors.push(format!("{INDEX_FILE}: root memory index is required for MemFS v2"));
+        errors.push(format!(
+            "{INDEX_FILE}: root memory index is required for MemFS v2"
+        ));
     }
 
     if v2 {
-        for file in files.iter().filter(|file| is_memory_file(&file.path, layout)) {
+        for file in files
+            .iter()
+            .filter(|file| is_memory_file(&file.path, layout))
+        {
             let Some((directory, _)) = file.path.rsplit_once('/') else {
                 continue;
             };
@@ -521,9 +523,15 @@ pub fn validate_tree(
     }
 
     let mut core_characters = 0usize;
-    for file in files.iter().filter(|file| is_memory_file(&file.path, layout)) {
+    for file in files
+        .iter()
+        .filter(|file| is_memory_file(&file.path, layout))
+    {
         if !file.is_regular() {
-            errors.push(format!("{}: memory Markdown must be a regular file", file.path));
+            errors.push(format!(
+                "{}: memory Markdown must be a regular file",
+                file.path
+            ));
             continue;
         }
         let depth = file.path.matches('/').count();
@@ -638,11 +646,7 @@ impl MemFsStore {
     }
 
     /// Read the tree.
-    pub async fn read_tree(
-        &self,
-        owner_id: &str,
-        scope: &str,
-    ) -> LettaResult<Vec<MemoryFile>> {
+    pub async fn read_tree(&self, owner_id: &str, scope: &str) -> LettaResult<Vec<MemoryFile>> {
         #[derive(Deserialize)]
         struct Row {
             path: String,
@@ -676,17 +680,9 @@ impl MemFsStore {
     }
 
     /// Remove a file.
-    pub async fn remove_file(
-        &self,
-        owner_id: &str,
-        scope: &str,
-        path: &str,
-    ) -> LettaResult<()> {
+    pub async fn remove_file(&self, owner_id: &str, scope: &str, path: &str) -> LettaResult<()> {
         let key = crate::blocks::block_key(owner_id, scope, path);
-        self.store
-            .engine()
-            .delete(MEMFS_FILE_TABLE, &key)
-            .await
+        self.store.engine().delete(MEMFS_FILE_TABLE, &key).await
     }
 
     /// Record a commit.
@@ -782,7 +778,10 @@ mod tests {
 
     #[test]
     fn a_block_projects_to_a_file_with_a_header() {
-        let files = project(&[block("persona", "Who I am.", "I am Phoenix.")], Layout::RootMarker);
+        let files = project(
+            &[block("persona", "Who I am.", "I am Phoenix.")],
+            Layout::RootMarker,
+        );
         let persona = files
             .iter()
             .find(|file| file.path == "persona.md")
@@ -793,7 +792,10 @@ mod tests {
 
     #[test]
     fn the_index_is_always_present_and_never_has_a_header() {
-        let files = project(&[block("persona", "Who I am.", "I am Phoenix.")], Layout::RootMarker);
+        let files = project(
+            &[block("persona", "Who I am.", "I am Phoenix.")],
+            Layout::RootMarker,
+        );
         let index = files
             .iter()
             .find(|file| file.path == INDEX_FILE)
@@ -808,12 +810,8 @@ mod tests {
             &[block("reference/notes", "Project notes.", "Some notes.")],
             Layout::RootMarker,
         );
-        assert!(files
-            .iter()
-            .any(|file| file.path == "reference/MEMORY.md"));
-        assert!(files
-            .iter()
-            .any(|file| file.path == "reference/notes.md"));
+        assert!(files.iter().any(|file| file.path == "reference/MEMORY.md"));
+        assert!(files.iter().any(|file| file.path == "reference/notes.md"));
     }
 
     #[test]
@@ -850,7 +848,10 @@ mod tests {
 
     #[test]
     fn a_tree_without_an_index_is_refused() {
-        let files = vec![MemoryFile::new("persona.md", "---\nname: persona\ndescription: d\n---\nbody")];
+        let files = vec![MemoryFile::new(
+            "persona.md",
+            "---\nname: persona\ndescription: d\n---\nbody",
+        )];
         let report = validate_tree(
             &files,
             &MemoryConstraints::default(),
@@ -887,7 +888,13 @@ mod tests {
             MemoryFile::new(INDEX_FILE, "# Memory\n"),
             MemoryFile::new("persona.md", "changed"),
         ];
-        let report = validate_tree(&proposed, &constraints, Layout::RootMarker, true, Some(&accepted));
+        let report = validate_tree(
+            &proposed,
+            &constraints,
+            Layout::RootMarker,
+            true,
+            Some(&accepted),
+        );
         assert!(!report.is_ok());
         assert!(report.errors[0].contains("read-only file cannot be created"));
     }
@@ -901,7 +908,13 @@ mod tests {
             MemoryFile::new("persona.md", "original"),
         ];
         let proposed = vec![MemoryFile::new(INDEX_FILE, "# Memory\n")];
-        let report = validate_tree(&proposed, &constraints, Layout::RootMarker, true, Some(&accepted));
+        let report = validate_tree(
+            &proposed,
+            &constraints,
+            Layout::RootMarker,
+            true,
+            Some(&accepted),
+        );
         assert!(!report.is_ok());
         assert!(report.errors[0].contains("cannot be created, changed or removed"));
     }

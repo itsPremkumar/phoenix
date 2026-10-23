@@ -100,7 +100,8 @@ pub struct RunQuery {
 
 /// Query for the notification listing.
 #[derive(Debug, Deserialize)]
-pub struct NotificationQuery {    #[serde(default)]
+pub struct NotificationQuery {
+    #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
@@ -607,10 +608,7 @@ async fn console_insights(State(state): State<AppState>) -> Response {
 ///
 /// The supervisor reads the run's own event stream: it names the loops, the thrashing and
 /// the drift, with the rule that produced each finding. It never stops the run.
-async fn run_supervision(
-    State(state): State<AppState>,
-    Path(raw_id): Path<String>,
-) -> Response {
+async fn run_supervision(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let run_id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
@@ -658,11 +656,7 @@ async fn execution_modes() -> Response {
 /// that finished, and the calibration is measured over the forecasts that were checked.
 async fn rsi_forecast(State(state): State<AppState>) -> Response {
     // The wins and losses come from the persisted runs of every thread.
-    let (wins, losses) = state
-        .store
-        .count_run_outcomes()
-        .await
-        .unwrap_or((0, 0));
+    let (wins, losses) = state.store.count_run_outcomes().await.unwrap_or((0, 0));
     let forecast = phoenix_orchestrator::rsi::Forecast::from_outcomes(wins, losses);
     match serde_json::to_value(&forecast) {
         Ok(value) => Json(value).into_response(),
@@ -675,7 +669,11 @@ async fn rsi_forecast(State(state): State<AppState>) -> Response {
 
 /// How well the forecasts were.
 async fn rsi_calibration(State(state): State<AppState>) -> Response {
-    let recorded = state.store.list_rsi_predictions(1_000).await.unwrap_or_default();
+    let recorded = state
+        .store
+        .list_rsi_predictions(1_000)
+        .await
+        .unwrap_or_default();
     let predictions: Vec<phoenix_orchestrator::rsi::Prediction> = recorded
         .iter()
         .map(|prediction| phoenix_orchestrator::rsi::Prediction {
@@ -865,7 +863,11 @@ async fn create_notification(
     if let Err(error) = state.store.insert_notification(&notification).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    (StatusCode::CREATED, Json(notification_contract(&notification))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(notification_contract(&notification)),
+    )
+        .into_response()
 }
 
 async fn list_preferences(State(state): State<AppState>) -> Response {
@@ -951,7 +953,11 @@ async fn test_notification(State(state): State<AppState>) -> Response {
     if let Err(error) = state.store.insert_notification(&notification).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    (StatusCode::CREATED, Json(notification_contract(&notification))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(notification_contract(&notification)),
+    )
+        .into_response()
 }
 
 async fn benchmark_suites(State(state): State<AppState>) -> Response {
@@ -1144,9 +1150,7 @@ async fn features(State(state): State<AppState>) -> Response {
     // The capabilities the operator's surfaces ask about, measured here rather
     // than in the browser. Each one is on, off, or absent — and "off" means
     // it was measured off, not that nobody looked.
-    let mcp = tools
-        .iter()
-        .any(|spec| spec.name.starts_with("mcp."));
+    let mcp = tools.iter().any(|spec| spec.name.starts_with("mcp."));
     // The batch worker is the subagent worker, and it runs when the
     // orchestrator's worker is enabled.
     let subagents = state.config.orchestrator.enable_subagents;
@@ -1188,9 +1192,7 @@ async fn features(State(state): State<AppState>) -> Response {
 ///
 /// The record is the same wherever it is published: in the list, and when one
 /// is created.
-fn notification_contract(
-    notification: &NotificationRow,
-) -> phoenix_contracts::NotificationRecord {
+fn notification_contract(notification: &NotificationRow) -> phoenix_contracts::NotificationRecord {
     phoenix_contracts::notifications::record_from_row(
         &notification.id,
         &notification.kind,

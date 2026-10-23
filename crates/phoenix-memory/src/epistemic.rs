@@ -229,9 +229,9 @@ impl EpistemicService {
             revised_at: None,
         };
         self.service.store().insert_belief(&row).await?;
-        self.belief(&id).await?.ok_or_else(|| PhoenixError::Storage(
-            "the belief could not be read back".into(),
-        ))
+        self.belief(&id)
+            .await?
+            .ok_or_else(|| PhoenixError::Storage("the belief could not be read back".into()))
     }
 
     /// Revise a belief: its confidence, its evidence and the reason.
@@ -428,9 +428,9 @@ impl EpistemicService {
             last_used_at: None,
         };
         self.service.store().insert_experience(&row).await?;
-        self.experience(&id).await?.ok_or_else(|| {
-            PhoenixError::Storage("the experience could not be read back".into())
-        })
+        self.experience(&id)
+            .await?
+            .ok_or_else(|| PhoenixError::Storage("the experience could not be read back".into()))
     }
 
     /// Read one experience.
@@ -609,8 +609,7 @@ fn contradicts_belief(belief: &Belief, observation: &str) -> bool {
             union > 0 && (shared as f64 / union as f64) >= 0.3
         }
     };
-    same_topic
-        && crate::consolidation::statements_conflict(&belief.proposition, observation)
+    same_topic && crate::consolidation::statements_conflict(&belief.proposition, observation)
 }
 
 /// Whether an observation confirms a belief.

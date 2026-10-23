@@ -37,13 +37,22 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
     }
-    // Runs only progress inside the process that created them. Any run left in flight by a
-    // previous process is finalized here so `GET /api/runs` never reports ghost work.
+    // Reconcile work owned by a previous process before accepting new requests.
+    // A tool invocation that was still pending when the process stopped may already have taken
+    // effect outside the process, so it is marked indeterminate instead of being replayed.
+    let interrupted_tools = store.mark_pending_tool_invocations_indeterminate().await?;
+    if interrupted_tools > 0 {
+        tracing::warn!(
+            count = interrupted_tools,
+            "tool invocations interrupted by an earlier process stop are indeterminate"
+        );
+    }
     let recovery = store.recover_in_flight_runs().await?;
     if recovery.total() > 0 {
         tracing::warn!(
             failed = recovery.failed,
             cancelled = recovery.cancelled,
+            resumable = recovery.resumable,
             "reconciled runs interrupted by an earlier process stop"
         );
     }
@@ -86,7 +95,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     spawn_memory_sentinel(&config, &store, cancellation.clone());
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
-    let automations = build_automation_service(&config, store.clone(), models.clone(), tools.clone());
+    let automations =
+        build_automation_service(&config, store.clone(), models.clone(), tools.clone());
     let automation_worker = spawn_automation_scheduler(
         automations.clone(),
         config.automations.tick_seconds,
@@ -271,9 +281,17 @@ where
             if result.is_ok() {
                 // The worker returned on its own. A worker that is supposed to run
                 // until the service stops should not return, so this is a failure too.
-                tracing::error!(worker = name, attempt, "a background worker stopped and is being restarted");
+                tracing::error!(
+                    worker = name,
+                    attempt,
+                    "a background worker stopped and is being restarted"
+                );
             } else {
-                tracing::error!(worker = name, attempt, "a background worker panicked and is being restarted");
+                tracing::error!(
+                    worker = name,
+                    attempt,
+                    "a background worker panicked and is being restarted"
+                );
             }
             let delay = Duration::from_millis((250u64.saturating_mul(attempt as u64)).min(30_000));
             tokio::select! {
@@ -339,50 +357,50 @@ fn spawn_memory_maintenance(
         return;
     }
     let interval = Duration::from_secs(
-        config.memory.consolidation_interval_hours.clamp(1, 24 * 365) * 3600,
+        config
+            .memory
+            .consolidation_interval_hours
+            .clamp(1, 24 * 365)
+            * 3600,
     );
     let scope = config.memory.scope_name();
     let max_items_per_type = config.memory.max_items_per_type;
     let store = store.clone();
-    spawn_supervised(
-        "memory-maintenance",
-        shutdown.clone(),
-        move || {
-            let store = store.clone();
-            let scope = scope.clone();
-            let shutdown = shutdown.clone();
-            Box::pin(async move {
-                let mut ticker = tokio::time::interval(interval);
-                ticker.tick().await;
-                loop {
-                    tokio::select! {
-                        _ = shutdown.cancelled() => break,
-                        _ = ticker.tick() => {
-                            let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
-                                .with_retention_days(0);
-                            let consolidation = phoenix_memory::ConsolidationService::new(memory)
-                                .with_policy(phoenix_memory::ConsolidationPolicy {
-                                    max_items_per_type,
-                                    ..phoenix_memory::ConsolidationPolicy::default()
-                                });
-                            match consolidation.consolidate(&scope).await {
-                                Ok(report) => tracing::info!(
-                                    scope=%scope,
-                                    expired=report.expired,
-                                    deduplicated=report.deduplicated,
-                                    promoted=report.promoted.len(),
-                                    conflicts=report.conflicts.len(),
-                                    trimmed=report.trimmed,
-                                    "memory maintenance pass finished"
-                                ),
-                                Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
-                            }
+    spawn_supervised("memory-maintenance", shutdown.clone(), move || {
+        let store = store.clone();
+        let scope = scope.clone();
+        let shutdown = shutdown.clone();
+        Box::pin(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        let memory = phoenix_memory::MemoryService::new(std::sync::Arc::new(store.clone()))
+                            .with_retention_days(0);
+                        let consolidation = phoenix_memory::ConsolidationService::new(memory)
+                            .with_policy(phoenix_memory::ConsolidationPolicy {
+                                max_items_per_type,
+                                ..phoenix_memory::ConsolidationPolicy::default()
+                            });
+                        match consolidation.consolidate(&scope).await {
+                            Ok(report) => tracing::info!(
+                                scope=%scope,
+                                expired=report.expired,
+                                deduplicated=report.deduplicated,
+                                promoted=report.promoted.len(),
+                                conflicts=report.conflicts.len(),
+                                trimmed=report.trimmed,
+                                "memory maintenance pass finished"
+                            ),
+                            Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
                         }
                     }
                 }
-            })
-        },
-    );
+            }
+        })
+    });
 }
 
 /// Spawn the memory sentinel.
@@ -405,7 +423,11 @@ fn spawn_memory_sentinel(
         return;
     }
     let interval = Duration::from_secs(
-        config.memory.consolidation_interval_hours.clamp(1, 24 * 365) * 3600,
+        config
+            .memory
+            .consolidation_interval_hours
+            .clamp(1, 24 * 365)
+            * 3600,
     );
     let scope = config.memory.scope_name();
     // The embedder is built here, before the task is spawned, because the task
@@ -457,25 +479,21 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
     );
     roots.sort();
     roots.dedup();
-    spawn_supervised(
-        "skill-curator",
-        shutdown.clone(),
-        move || {
-            let roots = roots.clone();
-            let shutdown = shutdown.clone();
-            Box::pin(async move {
-                let mut ticker = tokio::time::interval(interval);
-                ticker.tick().await;
-                loop {
-                    tokio::select! {_ = shutdown.cancelled()=>break,_ = ticker.tick()=>{
-                        for root in &roots {
-                            let library=phoenix_skills::SkillLibrary::new(root.clone(),None);
-                            let result=tokio::task::spawn_blocking(move||library.archive_stale(chrono::Duration::days(stale_days as i64),chrono::Utc::now())).await;
-                            match result {Ok(Ok(items)) if !items.is_empty()=>tracing::info!(root=%root.display(),count=items.len(),"curated stale agent-managed skills"),Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(%error,root=%root.display(),"skill curator pass failed"),Err(error)=>tracing::warn!(%error,"skill curator worker failed")}
-                        }
-                    }}
-                }
-            })
-        },
-    );
+    spawn_supervised("skill-curator", shutdown.clone(), move || {
+        let roots = roots.clone();
+        let shutdown = shutdown.clone();
+        Box::pin(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.tick().await;
+            loop {
+                tokio::select! {_ = shutdown.cancelled()=>break,_ = ticker.tick()=>{
+                    for root in &roots {
+                        let library=phoenix_skills::SkillLibrary::new(root.clone(),None);
+                        let result=tokio::task::spawn_blocking(move||library.archive_stale(chrono::Duration::days(stale_days as i64),chrono::Utc::now())).await;
+                        match result {Ok(Ok(items)) if !items.is_empty()=>tracing::info!(root=%root.display(),count=items.len(),"curated stale agent-managed skills"),Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(%error,root=%root.display(),"skill curator pass failed"),Err(error)=>tracing::warn!(%error,"skill curator worker failed")}
+                    }
+                }}
+            }
+        })
+    });
 }

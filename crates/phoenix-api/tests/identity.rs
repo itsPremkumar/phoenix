@@ -645,12 +645,7 @@ async fn an_owner_can_grant_and_revoke_roles() {
         .await
         .unwrap();
     assert_eq!(promoted.status(), StatusCode::OK);
-    let roles = store
-        .get_user(stranger_id)
-        .await
-        .unwrap()
-        .unwrap()
-        .roles;
+    let roles = store.get_user(stranger_id).await.unwrap().unwrap().roles;
     assert_eq!(roles, vec!["operator".to_string()]);
 }
 

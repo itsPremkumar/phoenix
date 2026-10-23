@@ -108,7 +108,11 @@ impl OpenCodeSubstrate {
             self.bun.to_string_lossy().into_owned(),
             "run".to_string(),
             "--cwd".to_string(),
-            self.opencode_dir.join("packages").join("opencode").to_string_lossy().into_owned(),
+            self.opencode_dir
+                .join("packages")
+                .join("opencode")
+                .to_string_lossy()
+                .into_owned(),
             "--conditions=browser".to_string(),
             "src/index.ts".to_string(),
             "run".to_string(),
@@ -266,7 +270,9 @@ fn glob_files(root: &Path, pattern: &str) -> Vec<PathBuf> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(root) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if crate::context::glob_matches(&rel, pattern) {
             found.push(entry.path().to_path_buf());
@@ -489,7 +495,12 @@ impl Substrate for OpenCodeSubstrate {
     }
 
     async fn preflight(&self) -> Result<()> {
-        let entry = self.opencode_dir.join("packages").join("opencode").join("src").join("index.ts");
+        let entry = self
+            .opencode_dir
+            .join("packages")
+            .join("opencode")
+            .join("src")
+            .join("index.ts");
         if !entry.is_file() {
             return Err(HarnessError::Substrate(format!(
                 "the OpenCode checkout is missing at {} (no packages/opencode/src/index.ts)",
@@ -518,18 +529,16 @@ fn clip(text: &str, limit: usize) -> String {
     }
     let total = text.chars().count();
     let kept: String = text.chars().take(limit).collect();
-    format!("{kept}{}", TRUNC_FMT.replace("{n}", &total.saturating_sub(limit).to_string()))
+    format!(
+        "{kept}{}",
+        TRUNC_FMT.replace("{n}", &total.saturating_sub(limit).to_string())
+    )
 }
 
 /// Render OpenCode's `--format json` JSONL event stream into the shared grammar.
 ///
 /// The parsing is defensive because the event schema varies by OpenCode version.
-pub fn render_events(
-    path: &Path,
-    obs_trunc: usize,
-    max_chars: usize,
-    args_trunc: usize,
-) -> String {
+pub fn render_events(path: &Path, obs_trunc: usize, max_chars: usize, args_trunc: usize) -> String {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return "(failed to read trajectory)".to_string();
     };
@@ -716,7 +725,13 @@ fn short_id(root: &Path) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_nanos())
         .unwrap_or(0);
-    format!("{}-{:x}", root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), count ^ nanos as u64)
+    format!(
+        "{}-{:x}",
+        root.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        count ^ nanos as u64
+    )
 }
 
 /// Copy a tree.
@@ -727,7 +742,9 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(src) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(src) else {
+            continue;
+        };
         let target = dst.join(rel);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;

@@ -9,9 +9,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use phoenix_core::{
-    Budget, Capabilities, FallbackMode, Pricing, ProcessSandboxMode, ProviderKind,
-};
+use phoenix_core::{Budget, Capabilities, FallbackMode, Pricing, ProcessSandboxMode, ProviderKind};
 use phoenix_hooks::HookConfig;
 use phoenix_mcp::McpServerConfig;
 use phoenix_plugins::PluginActivation;
@@ -377,7 +375,8 @@ pub enum RestartPolicy {
 
 impl RestartPolicy {
     /// The stable label used in reports and in the generated service unit.
-    pub fn as_str(&self) -> &'static str {        match self {
+    pub fn as_str(&self) -> &'static str {
+        match self {
             RestartPolicy::Never => "never",
             RestartPolicy::OnFailure => "on-failure",
             RestartPolicy::Always => "always",
@@ -1075,7 +1074,7 @@ impl HarnessSettings {
         for mode in &self.modes {
             if !matches!(mode.as_str(), "agg" | "seq" | "parallel" | "sequential") {
                 errors.push(ValidationError {
-                path: "harness.modes".to_string(),
+                    path: "harness.modes".to_string(),
                     message: format!("unknown recursion mode {mode:?}; expected agg | seq"),
                 });
             }
@@ -1104,10 +1103,7 @@ impl HarnessSettings {
                 ),
             });
         }
-        if !matches!(
-            self.channel.as_str(),
-            "phoenix" | "claude_cli" | "opencode"
-        ) {
+        if !matches!(self.channel.as_str(), "phoenix" | "claude_cli" | "opencode") {
             errors.push(ValidationError {
                 path: "harness.channel".to_string(),
                 message: format!(
@@ -1817,11 +1813,13 @@ impl Config {
             }
         }
         for model in &self.models {
-            let mode = model.fallback_mode.unwrap_or(if model.fallbacks.is_empty() {
-                FallbackMode::Disabled
-            } else {
-                FallbackMode::Configured
-            });
+            let mode = model
+                .fallback_mode
+                .unwrap_or(if model.fallbacks.is_empty() {
+                    FallbackMode::Disabled
+                } else {
+                    FallbackMode::Configured
+                });
             if mode == FallbackMode::Configured && model.fallbacks.is_empty() {
                 errs.push(ValidationError {
                     path: format!("models.{}.fallbacks", model.id),
@@ -3375,7 +3373,9 @@ impl MemoryConfig {
     /// The scope is the isolation axis: a record in one scope is not visible from
     /// another, and the runtime only ever reads the workspace scope.
     pub fn scope_name(&self) -> String {
-        self.scope.clone().unwrap_or_else(|| "workspace".to_string())
+        self.scope
+            .clone()
+            .unwrap_or_else(|| "workspace".to_string())
     }
 }
 

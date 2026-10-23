@@ -112,11 +112,7 @@ mod tests {
             "properties": {"answer": {"type": "string"}},
             "required": ["answer"]
         });
-        let request = with_json_schema(
-            ChatRequest::new("m", Vec::new()),
-            "answer",
-            schema.clone(),
-        );
+        let request = with_json_schema(ChatRequest::new("m", Vec::new()), "answer", schema.clone());
         assert_eq!(
             request.response_format,
             Some(ResponseFormat::JsonSchema {

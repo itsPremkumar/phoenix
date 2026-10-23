@@ -57,8 +57,7 @@ pub use core::{
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
 pub use memory::{
-    MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace,
-    SurrealMemoryStore,
+    MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
 pub use migrate::{migrate_sqlite, MigrationReport};
 

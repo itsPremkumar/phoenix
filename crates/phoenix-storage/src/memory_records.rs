@@ -7,8 +7,8 @@
 
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::params;
-use rusqlite::types::Value as SqlValue;
 use rusqlite::params_from_iter;
+use rusqlite::types::Value as SqlValue;
 use rusqlite::OptionalExtension;
 
 use crate::store::{MemoryRow, Store};
@@ -179,8 +179,16 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
         .zip(b)
         .map(|(x, y)| f64::from(*x) * f64::from(*y))
         .sum();
-    let na: f64 = a.iter().map(|value| f64::from(*value).powi(2)).sum::<f64>().sqrt();
-    let nb: f64 = b.iter().map(|value| f64::from(*value).powi(2)).sum::<f64>().sqrt();
+    let na: f64 = a
+        .iter()
+        .map(|value| f64::from(*value).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let nb: f64 = b
+        .iter()
+        .map(|value| f64::from(*value).powi(2))
+        .sum::<f64>()
+        .sqrt();
     if na == 0.0 || nb == 0.0 {
         0.0
     } else {
@@ -252,20 +260,16 @@ impl Default for MemoryAffect {
 /// | `procedural` | the skill is the key, the title is the summary, the steps are the content split on its lines |
 /// | `working` | the task is the part of the key before `:`, the key is the whole key, the value is the content |
 /// | `prospective` | the intent is the content, the trigger is the provenance chain |
-fn write_tier_projection_in_conn(
-    tx: &rusqlite::Transaction<'_>,
-    row: &MemoryRow,
-) -> Result<()> {
-    let sources: Vec<serde_json::Value> = serde_json::from_str::<serde_json::Value>(
-        row.provenance.as_deref().unwrap_or("{}"),
-    )
-    .ok()
-    .and_then(|value| {
-        value
-            .get("sources")
-            .and_then(|sources| serde_json::from_value(sources.clone()).ok())
-    })
-    .unwrap_or_default();
+fn write_tier_projection_in_conn(tx: &rusqlite::Transaction<'_>, row: &MemoryRow) -> Result<()> {
+    let sources: Vec<serde_json::Value> =
+        serde_json::from_str::<serde_json::Value>(row.provenance.as_deref().unwrap_or("{}"))
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("sources")
+                    .and_then(|sources| serde_json::from_value(sources.clone()).ok())
+            })
+            .unwrap_or_default();
     let source_refs: Vec<String> = sources
         .iter()
         .filter_map(|source| {
@@ -275,8 +279,7 @@ fn write_tier_projection_in_conn(
                 .map(str::to_string)
         })
         .collect();
-    let sources_json = serde_json::to_string(&source_refs)
-        .unwrap_or_else(|_| "[]".into());
+    let sources_json = serde_json::to_string(&source_refs).unwrap_or_else(|_| "[]".into());
     let provenance_json = row.provenance.clone().unwrap_or_else(|| "{}".into());
 
     match row.kind.as_str() {
@@ -322,10 +325,9 @@ fn write_tier_projection_in_conn(
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
         }
         "procedural" => {
-            let skill_id = row
-                .memory_key
-                .clone()
-                .unwrap_or_else(|| leading_words(&row.summary.as_deref().unwrap_or(&row.content), 4).replace(' ', "-"));
+            let skill_id = row.memory_key.clone().unwrap_or_else(|| {
+                leading_words(&row.summary.as_deref().unwrap_or(&row.content), 4).replace(' ', "-")
+            });
             let title = row
                 .summary
                 .clone()
@@ -586,11 +588,7 @@ impl Store {
     }
 
     /// Update the mutable fields of a record.
-    pub async fn update_memory_record(
-        &self,
-        id: &str,
-        patch: &MemoryRecordPatch,
-    ) -> Result<bool> {
+    pub async fn update_memory_record(&self, id: &str, patch: &MemoryRecordPatch) -> Result<bool> {
         let pool = self.pool.clone();
         let id = id.to_string();
         let patch = patch.clone();
@@ -1030,10 +1028,8 @@ impl Store {
         let kinds = kinds.to_vec();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
-                let mut clauses: Vec<String> = vec![
-                    "embedding IS NOT NULL".into(),
-                    "state = 'active'".into(),
-                ];
+                let mut clauses: Vec<String> =
+                    vec!["embedding IS NOT NULL".into(), "state = 'active'".into()];
                 let mut values: Vec<rusqlite::types::Value> = Vec::new();
                 let mut index = 1usize;
                 if let Some(scope) = &scope {
@@ -1421,10 +1417,7 @@ impl Store {
                 };
                 let rows = match &thread_id {
                     Some(thread_id) => statement
-                        .query_map(
-                            params![scope, thread_id, limit.clamp(1, 500) as i64],
-                            map,
-                        )
+                        .query_map(params![scope, thread_id, limit.clamp(1, 500) as i64], map)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?,
                     None => statement
                         .query_map(params![scope, limit.clamp(1, 500) as i64], map)
@@ -1520,10 +1513,7 @@ impl Store {
                 };
                 let rows = match &status {
                     Some(status) => statement
-                        .query_map(
-                            params![scope, status, limit.clamp(1, 500) as i64],
-                            map,
-                        )
+                        .query_map(params![scope, status, limit.clamp(1, 500) as i64], map)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?,
                     None => statement
                         .query_map(params![scope, limit.clamp(1, 500) as i64], map)
@@ -1671,10 +1661,9 @@ impl Store {
                     .prepare(&sql)
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(
-                        params![kind, scope, limit.clamp(1, 1_000) as i64],
-                        |row| MemoryRow::from_row(row),
-                    )
+                    .query_map(params![kind, scope, limit.clamp(1, 1_000) as i64], |row| {
+                        MemoryRow::from_row(row)
+                    })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -2019,10 +2008,7 @@ impl Store {
                 };
                 let rows = match &status {
                     Some(status) => statement
-                        .query_map(
-                            params![scope, status, limit.clamp(1, 500) as i64],
-                            map,
-                        )
+                        .query_map(params![scope, status, limit.clamp(1, 500) as i64], map)
                         .map_err(|error| PhoenixError::Storage(error.to_string()))?,
                     None => statement
                         .query_map(params![scope, limit.clamp(1, 500) as i64], map)

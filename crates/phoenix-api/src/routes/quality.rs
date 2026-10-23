@@ -73,18 +73,17 @@ async fn judge_rubric(Json(body): Json<RubricRequest>) -> Response {
 /// taken, and the answer that was refused is still recorded.
 async fn make_decision(Json(body): Json<DecisionRequest>) -> Response {
     let decision = match (body.confidence, body.threshold) {
-        (None, _) => decisions::decide(&body.model, &body.answer)
-            .map(|record| json!({"data": record})),
-        (Some(confidence), threshold) => {
-            decisions::decide_gated(
-                &body.model,
-                &body.answer,
-                confidence,
-                threshold.unwrap_or(0.6),
-                body.fallback.as_ref(),
-            )
-            .map(|gated| json!({"data": gated}))
+        (None, _) => {
+            decisions::decide(&body.model, &body.answer).map(|record| json!({"data": record}))
         }
+        (Some(confidence), threshold) => decisions::decide_gated(
+            &body.model,
+            &body.answer,
+            confidence,
+            threshold.unwrap_or(0.6),
+            body.fallback.as_ref(),
+        )
+        .map(|gated| json!({"data": gated})),
     };
     match decision {
         Ok(value) => Json(value).into_response(),

@@ -109,9 +109,7 @@ impl ConsensusService {
                     if other.agent_id == member.agent_id {
                         continue;
                     }
-                    if similarity(&member.content, &other.content)
-                        >= self.agreement_threshold
-                    {
+                    if similarity(&member.content, &other.content) >= self.agreement_threshold {
                         agrees_with.push(other_index);
                     } else {
                         disagrees_with.push(other.id.clone());
@@ -195,10 +193,7 @@ impl ConsensusService {
     }
 
     /// The live records of a scope, grouped by subject.
-    async fn subject_records(
-        &self,
-        scope: &str,
-    ) -> Result<Vec<(String, Vec<MemoryItem>)>> {
+    async fn subject_records(&self, scope: &str) -> Result<Vec<(String, Vec<MemoryItem>)>> {
         let mut grouped: std::collections::BTreeMap<String, Vec<MemoryItem>> =
             std::collections::BTreeMap::new();
         for memory_type in [
@@ -213,12 +208,14 @@ impl ConsensusService {
                 state: Some(crate::policy::MemoryState::Active.as_str().to_string()),
                 ..phoenix_storage::MemoryRecordFilter::default()
             };
-            for row in self.service.store().list_memory_records(&filter, 500).await? {
+            for row in self
+                .service
+                .store()
+                .list_memory_records(&filter, 500)
+                .await?
+            {
                 let item = crate::service::row_to_item(row);
-                grouped
-                    .entry(subject_of(&item))
-                    .or_default()
-                    .push(item);
+                grouped.entry(subject_of(&item)).or_default().push(item);
             }
         }
         Ok(grouped.into_iter().collect())

@@ -111,8 +111,9 @@ pub fn restore_database(backup: &Path, target: &Path) -> Result<BackupManifest> 
             manifest_file.display()
         )))
     })?;
-    let manifest: BackupManifest = serde_json::from_str(&raw)
-        .map_err(|error| PhoenixError::Invalid(format!("the backup manifest is unreadable: {error}")))?;
+    let manifest: BackupManifest = serde_json::from_str(&raw).map_err(|error| {
+        PhoenixError::Invalid(format!("the backup manifest is unreadable: {error}"))
+    })?;
     if manifest.version > MANIFEST_VERSION {
         return Err(PhoenixError::Invalid(format!(
             "the backup was written by a newer version of Phoenix (manifest {}, this build reads {})",

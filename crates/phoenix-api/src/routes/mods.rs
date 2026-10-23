@@ -188,9 +188,7 @@ async fn create_hold(
         .await
     {
         Ok(hold) => hold,
-        Err(error) => {
-            return crate::api_error(StatusCode::BAD_REQUEST, &error.public_message())
-        }
+        Err(error) => return crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     };
     let _ = state
         .store
@@ -241,7 +239,10 @@ async fn resolve_hold(
                 .await;
             Json(json!({"data": hold_json(&hold)})).into_response()
         }
-        Ok(None) => crate::api_error(StatusCode::NOT_FOUND, "no held command with that identifier"),
+        Ok(None) => crate::api_error(
+            StatusCode::NOT_FOUND,
+            "no held command with that identifier",
+        ),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     }
 }

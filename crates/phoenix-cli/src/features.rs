@@ -144,8 +144,7 @@ pub fn report(config: &Config) -> Vec<Feature> {
             FeatureState::Available
         },
         control: "memory.hybrid_search",
-        note: "the keyword index and the vector index are fused with reciprocal rank fusion"
-            .into(),
+        note: "the keyword index and the vector index are fused with reciprocal rank fusion".into(),
     });
 
     // The semantic half of memory retrieval.

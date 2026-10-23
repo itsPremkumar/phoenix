@@ -581,7 +581,11 @@ builtin_handler!(MemoryForget, ["memory_forget"], memory_forget);
 builtin_handler!(MemoryOutcome, ["memory_outcome"], memory_outcome);
 builtin_handler!(MemoryBelief, ["memory_belief"], memory_belief);
 builtin_handler!(MemoryExperience, ["memory_experience"], memory_experience);
-builtin_handler!(MemoryConsequence, ["memory_consequence"], memory_consequence);
+builtin_handler!(
+    MemoryConsequence,
+    ["memory_consequence"],
+    memory_consequence
+);
 builtin_handler!(MemoryPreference, ["memory_preference"], memory_preference);
 builtin_handler!(SessionSearch, ["session_search"], session_search);
 builtin_handler!(ListAgents, ["list_agents"], list_agents);

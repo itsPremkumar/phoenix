@@ -45,7 +45,9 @@ pub async fn list_agents(
     };
     let peers = match store.list_session_peers(true).await {
         Ok(peers) => peers,
-        Err(error) => return ToolOutput::error(format!("the peer registry is unreadable: {error}")),
+        Err(error) => {
+            return ToolOutput::error(format!("the peer registry is unreadable: {error}"))
+        }
     };
     let mut entries: Vec<Value> = Vec::new();
     if let Some(name) = &own_name {
@@ -142,7 +144,9 @@ pub async fn send_message(
                 names.join(", ")
             ));
         }
-        Err(error) => return ToolOutput::error(format!("the peer registry is unreadable: {error}")),
+        Err(error) => {
+            return ToolOutput::error(format!("the peer registry is unreadable: {error}"))
+        }
     };
     if peer.session_id == from_session_id {
         return ToolOutput::error("a session cannot send a message to itself");
@@ -177,9 +181,9 @@ pub async fn send_message(
         }
     };
     let expires_at = match &disposition {
-        phoenix_trust::MessageDisposition::Hold { expires_in_secs, .. } => {
-            Some((now() + chrono::Duration::seconds(*expires_in_secs as i64)).to_rfc3339())
-        }
+        phoenix_trust::MessageDisposition::Hold {
+            expires_in_secs, ..
+        } => Some((now() + chrono::Duration::seconds(*expires_in_secs as i64)).to_rfc3339()),
         _ => None,
     };
     let message = SessionMessageRow {
@@ -200,19 +204,19 @@ pub async fn send_message(
         return ToolOutput::error(format!("the message could not be recorded: {error}"));
     }
     match disposition {
-        phoenix_trust::MessageDisposition::Deliver => ToolOutput::ok(format!(
-            "the message was delivered to `{}`",
-            peer.name
-        ))
-        .with_structured(json!({"to": peer.name, "status": "delivered"})),
+        phoenix_trust::MessageDisposition::Deliver => {
+            ToolOutput::ok(format!("the message was delivered to `{}`", peer.name))
+                .with_structured(json!({"to": peer.name, "status": "delivered"}))
+        }
         phoenix_trust::MessageDisposition::Hold { reason, .. } => ToolOutput::ok(format!(
             "the message to `{}` is held for an explicit approval: {reason}",
             peer.name
         ))
         .with_structured(json!({"to": peer.name, "status": "held", "reason": reason})),
-        phoenix_trust::MessageDisposition::Refuse { reason } => {
-            ToolOutput::error(format!("the message to `{}` was refused: {reason}", peer.name))
-        }
+        phoenix_trust::MessageDisposition::Refuse { reason } => ToolOutput::error(format!(
+            "the message to `{}` was refused: {reason}",
+            peer.name
+        )),
     }
 }
 

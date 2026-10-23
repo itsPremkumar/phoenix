@@ -227,12 +227,10 @@ pub fn parse(path: &str, content: &str, format: Format) -> Parsed {
             "read_only" => {
                 frontmatter.read_only = Some(value == "true");
             }
-            "limit" => {
-                match value.parse::<usize>() {
-                    Ok(limit) => frontmatter.limit = Some(limit),
-                    Err(_) => errors.push(format!("{path}: 'limit' must be a positive integer")),
-                }
-            }
+            "limit" => match value.parse::<usize>() {
+                Ok(limit) => frontmatter.limit = Some(limit),
+                Err(_) => errors.push(format!("{path}: 'limit' must be a positive integer")),
+            },
             _ => {}
         }
     }
@@ -355,10 +353,7 @@ mod tests {
         let parsed = parse("persona.md", content, Format::V2);
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
         assert_eq!(parsed.frontmatter.name.as_deref(), Some("persona"));
-        assert_eq!(
-            parsed.frontmatter.description.as_deref(),
-            Some("Who I am.")
-        );
+        assert_eq!(parsed.frontmatter.description.as_deref(), Some("Who I am."));
         assert_eq!(parsed.body.trim(), "I am Phoenix.");
     }
 

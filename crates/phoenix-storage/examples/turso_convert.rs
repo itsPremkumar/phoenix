@@ -59,13 +59,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let fts = fts_tables(&source)?;
-    println!("\ndropping {} FTS5 table(s) (derived, and rebuilt rather than patched):", fts.len());
+    println!(
+        "\ndropping {} FTS5 table(s) (derived, and rebuilt rather than patched):",
+        fts.len()
+    );
     for name in &fts {
         println!("  - {name}");
     }
 
     let triggers = fts_triggers(&source)?;
-    println!("\ndropping {} FTS5 trigger(s) (must go before the table):", triggers.len());
+    println!(
+        "\ndropping {} FTS5 trigger(s) (must go before the table):",
+        triggers.len()
+    );
     for name in &triggers {
         println!("  - {name}");
     }
@@ -94,7 +100,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\nconverted : {}", converted.display());
     println!("size      : {} bytes", std::fs::metadata(&converted)?.len());
     println!("\nOpen it with Turso:");
-    println!("  tursodb \"{}\" \"SELECT count(*) FROM sqlite_master;\"", converted.display());
+    println!(
+        "  tursodb \"{}\" \"SELECT count(*) FROM sqlite_master;\"",
+        converted.display()
+    );
     Ok(())
 }
 
@@ -263,11 +272,17 @@ fn index_statements(conn: &Connection, table: &str) -> Result<Vec<String>, rusql
 }
 
 /// The row count of each named table.
-fn row_counts(path: &Path, tables: &[String]) -> Result<std::collections::BTreeMap<String, i64>, rusqlite::Error> {
+fn row_counts(
+    path: &Path,
+    tables: &[String],
+) -> Result<std::collections::BTreeMap<String, i64>, rusqlite::Error> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut out = std::collections::BTreeMap::new();
     for name in tables {
-        let count: i64 = conn.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |row| row.get(0))?;
+        let count: i64 =
+            conn.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |row| {
+                row.get(0)
+            })?;
         out.insert(name.clone(), count);
     }
     Ok(out)

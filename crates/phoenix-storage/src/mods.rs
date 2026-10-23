@@ -498,15 +498,42 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("mods.db")).unwrap();
         store
-            .upsert_mod_rule("r2", "second", "mod-a", 2, "fs_*", None, ACTION_HOLD, "hold writes")
+            .upsert_mod_rule(
+                "r2",
+                "second",
+                "mod-a",
+                2,
+                "fs_*",
+                None,
+                ACTION_HOLD,
+                "hold writes",
+            )
             .await
             .unwrap();
         store
-            .upsert_mod_rule("r1", "first", "mod-b", 1, "*", None, ACTION_NOTE, "note everything")
+            .upsert_mod_rule(
+                "r1",
+                "first",
+                "mod-b",
+                1,
+                "*",
+                None,
+                ACTION_NOTE,
+                "note everything",
+            )
             .await
             .unwrap();
         store
-            .upsert_mod_rule("r1", "first again", "mod-b", 1, "*", None, ACTION_NOTE, "note everything")
+            .upsert_mod_rule(
+                "r1",
+                "first again",
+                "mod-b",
+                1,
+                "*",
+                None,
+                ACTION_NOTE,
+                "note everything",
+            )
             .await
             .unwrap();
         let rules = store.list_mod_rules(true).await.unwrap();
@@ -525,7 +552,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(hold.state, HOLD_HELD);
-        assert_eq!(store.list_mod_holds(Some(HOLD_HELD), 10).await.unwrap().len(), 1);
+        assert_eq!(
+            store
+                .list_mod_holds(Some(HOLD_HELD), 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
         let resolved = store
             .resolve_mod_hold(&hold.id, "operator", HOLD_APPROVED, Some("looked at it"))
             .await
@@ -544,7 +578,13 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("mods.db")).unwrap();
         store
-            .record_mod_audit("fs_write", "held", Some("r1"), "writes need review", "kernel")
+            .record_mod_audit(
+                "fs_write",
+                "held",
+                Some("r1"),
+                "writes need review",
+                "kernel",
+            )
             .await
             .unwrap();
         store

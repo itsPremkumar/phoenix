@@ -213,7 +213,10 @@ impl SupervisorJournal {
     /// stopped for an hour does not count the exits from before the stop.
     pub fn exits_in_window(&self, now: DateTime<Utc>, window_seconds: u64) -> u32 {
         let cutoff = now - chrono::Duration::seconds(window_seconds as i64);
-        self.restarts.iter().filter(|record| record.at >= cutoff).count() as u32
+        self.restarts
+            .iter()
+            .filter(|record| record.at >= cutoff)
+            .count() as u32
     }
 
     /// Detect a crash loop and record it.

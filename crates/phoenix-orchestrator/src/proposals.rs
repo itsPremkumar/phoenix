@@ -85,10 +85,7 @@ impl Proposal {
             return Err("a proposal needs an identifier".into());
         }
         if self.hypothesis.trim().is_empty() {
-            return Err(format!(
-                "the proposal `{}` states no hypothesis",
-                self.id
-            ));
+            return Err(format!("the proposal `{}` states no hypothesis", self.id));
         }
         if self.falsification.trim().is_empty() {
             return Err(format!(
@@ -96,7 +93,14 @@ impl Proposal {
                 self.id
             ));
         }
-        if self.scope.is_scoped() && self.target.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if self.scope.is_scoped()
+            && self
+                .target
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        {
             return Err(format!(
                 "the proposal `{}` is scoped but names no task and no domain",
                 self.id
@@ -184,7 +188,10 @@ pub fn judge(proposal: &Proposal, observation: &str) -> ProposalVerdict {
 
 /// Judge both proposals of a pair against one observation.
 pub fn judge_pair(pair: &ProposalPair, observation: &str) -> (ProposalVerdict, ProposalVerdict) {
-    (judge(&pair.general, observation), judge(&pair.scoped, observation))
+    (
+        judge(&pair.general, observation),
+        judge(&pair.scoped, observation),
+    )
 }
 
 #[cfg(test)]

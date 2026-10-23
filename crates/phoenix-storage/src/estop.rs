@@ -75,12 +75,7 @@ impl crate::Store {
     /// Raising the sentinel twice for the same scope is a refusal, not a second row:
     /// two active global sentinels would make the question "why is the work paused"
     /// have two answers. The existing sentinel is returned so the caller can show it.
-    pub async fn raise_estop(
-        &self,
-        scope: &str,
-        reason: &str,
-        raised_by: &str,
-    ) -> Result<Estop> {
+    pub async fn raise_estop(&self, scope: &str, reason: &str, raised_by: &str) -> Result<Estop> {
         let scope = scope.trim();
         if scope != SCOPE_GLOBAL && scope != SCOPE_OWNER {
             return Err(PhoenixError::Invalid(format!(
@@ -271,7 +266,11 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("estop.db")).unwrap();
         assert!(!store.is_estopped().await.unwrap());
         let raised = store
-            .raise_estop(SCOPE_GLOBAL, "a dependency is writing to the disk", "operator")
+            .raise_estop(
+                SCOPE_GLOBAL,
+                "a dependency is writing to the disk",
+                "operator",
+            )
             .await
             .unwrap();
         assert!(raised.is_active());
@@ -306,6 +305,9 @@ mod tests {
     async fn a_sentinel_without_a_reason_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("estop.db")).unwrap();
-        assert!(store.raise_estop(SCOPE_GLOBAL, "  ", "operator").await.is_err());
+        assert!(store
+            .raise_estop(SCOPE_GLOBAL, "  ", "operator")
+            .await
+            .is_err());
     }
 }

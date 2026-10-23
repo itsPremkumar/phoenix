@@ -350,7 +350,10 @@ fn private_address(host: &str) -> Option<String> {
         }
     }
     // The IPv6 loopback and the link-local range.
-    if host == "::1" || host.starts_with("fe80:") || host.starts_with("fc") || host.starts_with("fd")
+    if host == "::1"
+        || host.starts_with("fe80:")
+        || host.starts_with("fc")
+        || host.starts_with("fd")
     {
         return Some(host.to_string());
     }
@@ -374,14 +377,22 @@ mod tests {
 
     #[test]
     fn the_catalogue_is_large() {
-        assert!(CATALOG.len() >= 39, "the catalogue holds {} sources", CATALOG.len());
+        assert!(
+            CATALOG.len() >= 39,
+            "the catalogue holds {} sources",
+            CATALOG.len()
+        );
     }
 
     #[test]
     fn the_catalogue_has_no_duplicate_identifiers() {
         let mut seen = BTreeSet::new();
         for source in CATALOG {
-            assert!(seen.insert(source.id), "{} is twice in the catalogue", source.id);
+            assert!(
+                seen.insert(source.id),
+                "{} is twice in the catalogue",
+                source.id
+            );
         }
     }
 

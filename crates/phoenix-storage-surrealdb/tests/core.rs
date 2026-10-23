@@ -11,7 +11,7 @@ use phoenix_storage_surrealdb::{
 
 fn thread(record_id: &str, owner: &str) -> ThreadRecord {
     ThreadRecord {
-        id: surrealdb::types::RecordId::from(("thread", record_id)),
+        id: surrealdb::types::RecordId::new("thread", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         title: Some("a conversation".to_string()),
@@ -21,9 +21,15 @@ fn thread(record_id: &str, owner: &str) -> ThreadRecord {
     }
 }
 
-fn message(record_id: &str, owner: &str, thread_id: &str, role: &str, parts: &str) -> MessageRecord {
+fn message(
+    record_id: &str,
+    owner: &str,
+    thread_id: &str,
+    role: &str,
+    parts: &str,
+) -> MessageRecord {
     MessageRecord {
-        id: surrealdb::types::RecordId::from(("message", record_id)),
+        id: surrealdb::types::RecordId::new("message", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         thread_id: thread_id.to_string(),
@@ -39,7 +45,7 @@ fn message(record_id: &str, owner: &str, thread_id: &str, role: &str, parts: &st
 
 fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
     TaskRecord {
-        id: surrealdb::types::RecordId::from(("task", record_id)),
+        id: surrealdb::types::RecordId::new("task", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         goal_id: None,
@@ -57,7 +63,7 @@ fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
 
 fn bot(record_id: &str, owner: &str) -> BotRecord {
     BotRecord {
-        id: surrealdb::types::RecordId::from(("bot", record_id)),
+        id: surrealdb::types::RecordId::new("bot", record_id),
         record_id: record_id.to_string(),
         owner_id: owner.to_string(),
         name: record_id.to_string(),
@@ -70,7 +76,9 @@ fn bot(record_id: &str, owner: &str) -> BotRecord {
 }
 
 async fn core() -> SurrealCoreStore {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     SurrealCoreStore::new(engine)
 }
 
@@ -91,7 +99,10 @@ async fn a_thread_and_its_messages_round_trip() {
         .await
         .expect("the second message is written");
 
-    let read = store.get_thread("thread-1").await.expect("the thread reads");
+    let read = store
+        .get_thread("thread-1")
+        .await
+        .expect("the thread reads");
     let read = read.expect("the thread is there");
     assert_eq!(read.record_id, "thread-1");
     assert_eq!(read.title.as_deref(), Some("a conversation"));
@@ -119,7 +130,10 @@ async fn deleting_a_thread_removes_its_messages_by_the_engines_cascade() {
         .expect("the message is written");
     assert_eq!(store.list_messages("thread-1", 10).await.unwrap().len(), 1);
 
-    store.delete_thread("thread-1").await.expect("the thread is deleted");
+    store
+        .delete_thread("thread-1")
+        .await
+        .expect("the thread is deleted");
 
     assert_eq!(
         store.list_messages("thread-1", 10).await.unwrap().len(),
@@ -149,7 +163,11 @@ async fn a_claim_is_fenced_by_the_database() {
     assert!(first, "the first worker won the claim");
     assert!(!second, "the second worker was fenced out");
 
-    let task = store.get_task("task-1").await.unwrap().expect("the task is there");
+    let task = store
+        .get_task("task-1")
+        .await
+        .unwrap()
+        .expect("the task is there");
     assert_eq!(task.state, "running");
     assert_eq!(task.lease_owner.as_deref(), Some("worker-a"));
     assert_eq!(task.attempt, 1, "the attempt was counted once");
@@ -197,7 +215,11 @@ async fn only_the_lease_holder_can_renew_or_complete() {
         "a stranger may not complete"
     );
 
-    let task = store.get_task("task-1").await.unwrap().expect("the task is there");
+    let task = store
+        .get_task("task-1")
+        .await
+        .unwrap()
+        .expect("the task is there");
     assert_eq!(task.state, "completed");
     assert_eq!(task.result.as_deref(), Some("done"));
 }
@@ -219,11 +241,17 @@ async fn the_task_graph_is_walkable_in_both_directions() {
         .await
         .expect("the dependency is created");
 
-    let dependencies = store.task_dependencies("task-b").await.expect("the walk runs");
+    let dependencies = store
+        .task_dependencies("task-b")
+        .await
+        .expect("the walk runs");
     assert_eq!(dependencies.len(), 1);
     assert_eq!(dependencies[0].record_id, "task-a");
 
-    let dependents = store.task_dependents("task-a").await.expect("the walk runs");
+    let dependents = store
+        .task_dependents("task-a")
+        .await
+        .expect("the walk runs");
     assert_eq!(dependents.len(), 1);
     assert_eq!(dependents[0].record_id, "task-b");
 }
@@ -231,10 +259,13 @@ async fn the_task_graph_is_walkable_in_both_directions() {
 #[tokio::test]
 async fn a_swarm_membership_is_a_graph() {
     let store = core().await;
-    store.upsert_bot(&bot("bot-1", "owner-1")).await.expect("the bot is written");
+    store
+        .upsert_bot(&bot("bot-1", "owner-1"))
+        .await
+        .expect("the bot is written");
     store
         .upsert_swarm(&SwarmRecord {
-            id: surrealdb::types::RecordId::from(("swarm", "swarm-1")),
+            id: surrealdb::types::RecordId::new("swarm", "swarm-1"),
             record_id: "swarm-1".to_string(),
             owner_id: "owner-1".to_string(),
             goal_id: None,
@@ -262,7 +293,7 @@ async fn an_approval_is_decided_once() {
     let store = core().await;
     store
         .create_approval(&ApprovalRecord {
-            id: surrealdb::types::RecordId::from(("approval", "ap-1")),
+            id: surrealdb::types::RecordId::new("approval", "ap-1"),
             record_id: "ap-1".to_string(),
             owner_id: "owner-1".to_string(),
             run_id: None,
@@ -278,7 +309,10 @@ async fn an_approval_is_decided_once() {
         .await
         .expect("the approval is written");
 
-    let pending = store.pending_approvals("owner-1", 10).await.expect("the list reads");
+    let pending = store
+        .pending_approvals("owner-1", 10)
+        .await
+        .expect("the list reads");
     assert_eq!(pending.len(), 1);
 
     assert!(
@@ -302,7 +336,7 @@ async fn a_run_journal_is_append_only_and_replayable() {
     let store = core().await;
     store
         .start_run(&RunRecord {
-            id: surrealdb::types::RecordId::from(("run", "run-1")),
+            id: surrealdb::types::RecordId::new("run", "run-1"),
             record_id: "run-1".to_string(),
             owner_id: "owner-1".to_string(),
             thread_id: Some("thread-1".to_string()),
@@ -317,7 +351,7 @@ async fn a_run_journal_is_append_only_and_replayable() {
     for seq in 0..5 {
         store
             .append_run_event(&RunEventRecord {
-                id: surrealdb::types::RecordId::from(("run_event", format!("re-{seq}"))),
+                id: surrealdb::types::RecordId::new("run_event", format!("re-{seq}")),
                 record_id: format!("re-{seq}"),
                 owner_id: "owner-1".to_string(),
                 run_id: "run-1".to_string(),
@@ -350,7 +384,7 @@ async fn a_goal_owns_its_tasks_by_the_engines_cascade() {
     let store = core().await;
     store
         .create_goal(&GoalRecord {
-            id: surrealdb::types::RecordId::from(("goal", "goal-1")),
+            id: surrealdb::types::RecordId::new("goal", "goal-1"),
             record_id: "goal-1".to_string(),
             owner_id: "owner-1".to_string(),
             title: "ship the agent".to_string(),
@@ -363,20 +397,37 @@ async fn a_goal_owns_its_tasks_by_the_engines_cascade() {
 
     let mut child = task("task-1", "owner-1", "pending");
     child.goal_id = Some("goal-1".to_string());
-    store.create_task(&child).await.expect("the task is written");
+    store
+        .create_task(&child)
+        .await
+        .expect("the task is written");
 
-    let read = store.get_goal("goal-1").await.unwrap().expect("the goal reads");
+    let read = store
+        .get_goal("goal-1")
+        .await
+        .unwrap()
+        .expect("the goal reads");
     assert_eq!(read.title, "ship the agent");
 }
 
 #[tokio::test]
 async fn a_key_is_written_and_read_back() {
     let store = core().await;
-    store.set_kv("greeting", "hello").await.expect("the key is written");
+    store
+        .set_kv("greeting", "hello")
+        .await
+        .expect("the key is written");
     let value = store.get_kv("greeting").await.expect("the key reads");
     assert_eq!(value.as_deref(), Some("hello"));
 
-    store.set_kv("greeting", "goodbye").await.expect("the key is rewritten");
+    store
+        .set_kv("greeting", "goodbye")
+        .await
+        .expect("the key is rewritten");
     let value = store.get_kv("greeting").await.expect("the key reads");
-    assert_eq!(value.as_deref(), Some("goodbye"), "the key was replaced, not duplicated");
+    assert_eq!(
+        value.as_deref(),
+        Some("goodbye"),
+        "the key was replaced, not duplicated"
+    );
 }

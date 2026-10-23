@@ -233,11 +233,8 @@ mod tests {
 
     #[test]
     fn a_denial_also_covers_a_private_destination() {
-        let hosts = NetworkHosts::new(
-            &["127.0.0.1".to_string()],
-            &["127.0.0.1".to_string()],
-        )
-        .unwrap();
+        let hosts =
+            NetworkHosts::new(&["127.0.0.1".to_string()], &["127.0.0.1".to_string()]).unwrap();
         assert!(!hosts.allows("127.0.0.1"));
     }
 }

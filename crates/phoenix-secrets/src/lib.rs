@@ -40,7 +40,7 @@
 pub mod apply;
 pub mod plan;
 
-pub use apply::{ApplyReport, ApplyOutcome, SecretPlanError};
+pub use apply::{ApplyOutcome, ApplyReport, SecretPlanError};
 pub use plan::{Plan, PlanError, PlanTarget, RefSource, SecretRef, TargetType};
 
 /// The largest a plan file may be, in bytes.

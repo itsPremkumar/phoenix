@@ -244,7 +244,11 @@ pub fn contrast(input: &ContrastInput) -> ContrastReport {
         .iter()
         .map(|answer| (answer.question.as_str(), answer))
         .collect();
-    let confounders: BTreeSet<&str> = input.confounders.iter().map(|value| value.as_str()).collect();
+    let confounders: BTreeSet<&str> = input
+        .confounders
+        .iter()
+        .map(|value| value.as_str())
+        .collect();
 
     let mut results = Vec::with_capacity(CONTRAST_QUESTIONS.len());
     let mut left_wins = 0usize;
@@ -297,17 +301,22 @@ pub fn contrast(input: &ContrastInput) -> ContrastReport {
                 (Answer::Yes, Answer::No) => {
                     decided += 1;
                     left_wins += 1;
-                    (Some(ContrastVerdict::Left), "only the left candidate satisfies it".into())
+                    (
+                        Some(ContrastVerdict::Left),
+                        "only the left candidate satisfies it".into(),
+                    )
                 }
                 (Answer::No, Answer::Yes) => {
                     decided += 1;
                     right_wins += 1;
-                    (Some(ContrastVerdict::Right), "only the right candidate satisfies it".into())
+                    (
+                        Some(ContrastVerdict::Right),
+                        "only the right candidate satisfies it".into(),
+                    )
                 }
-                (Answer::Unknown, _) | (_, Answer::Unknown) => (
-                    None,
-                    "nobody decided this question".to_string(),
-                ),
+                (Answer::Unknown, _) | (_, Answer::Unknown) => {
+                    (None, "nobody decided this question".to_string())
+                }
                 _ => (None, "both candidates answer it the same way".to_string()),
             }
         };

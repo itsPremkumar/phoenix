@@ -300,10 +300,7 @@ impl SurrealCoreStore {
             .query_with(
                 "SELECT * FROM thread WHERE owner_id = $owner \
                  ORDER BY created_at DESC LIMIT $limit;",
-                vec![
-                    ("owner", value(owner_id)),
-                    ("limit", value(limit as i64)),
-                ],
+                vec![("owner", value(owner_id)), ("limit", value(limit as i64))],
             )
             .await
     }
@@ -341,10 +338,7 @@ impl SurrealCoreStore {
             .query_with(
                 "SELECT * FROM message WHERE thread_id = $thread \
                  ORDER BY created_at ASC LIMIT $limit;",
-                vec![
-                    ("thread", value(thread_id)),
-                    ("limit", value(limit as i64)),
-                ],
+                vec![("thread", value(thread_id)), ("limit", value(limit as i64))],
             )
             .await
     }
@@ -404,10 +398,7 @@ impl SurrealCoreStore {
         self.engine
             .query_with(
                 "SHOW CHANGES FOR TABLE run_event SINCE $since LIMIT $limit;",
-                vec![
-                    ("since", value(since)),
-                    ("limit", value(limit as i64)),
-                ],
+                vec![("since", value(since)), ("limit", value(limit as i64))],
             )
             .await
     }
@@ -460,10 +451,7 @@ impl SurrealCoreStore {
             .query_with(
                 "SELECT * FROM task WHERE owner_id = $owner AND state = 'ready' \
                  ORDER BY created_at ASC LIMIT $limit;",
-                vec![
-                    ("owner", value(owner_id)),
-                    ("limit", value(limit as i64)),
-                ],
+                vec![("owner", value(owner_id)), ("limit", value(limit as i64))],
             )
             .await
     }
@@ -662,10 +650,7 @@ impl SurrealCoreStore {
             .query_with(
                 "SELECT * FROM approval WHERE owner_id = $owner AND state = 'pending' \
                  ORDER BY created_at ASC LIMIT $limit;",
-                vec![
-                    ("owner", value(owner_id)),
-                    ("limit", value(limit as i64)),
-                ],
+                vec![("owner", value(owner_id)), ("limit", value(limit as i64))],
             )
             .await
     }
@@ -740,7 +725,10 @@ impl SurrealCoreStore {
     pub async fn get_kv(&self, key: &str) -> SurrealResult<Option<String>> {
         let rows: Vec<KeyValue> = self
             .engine
-            .query_with("SELECT value FROM kv WHERE key = $key;", vec![("key", value(key))])
+            .query_with(
+                "SELECT value FROM kv WHERE key = $key;",
+                vec![("key", value(key))],
+            )
             .await?;
         Ok(rows.into_iter().next().map(|row| row.value))
     }

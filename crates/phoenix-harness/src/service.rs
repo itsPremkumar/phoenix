@@ -80,7 +80,10 @@ impl HarnessRunSettings {
 
     /// The modes as the on-disk tokens.
     pub fn mode_tokens(&self) -> Result<Vec<&'static str>> {
-        self.modes.iter().map(|mode| report::mode_token(mode)).collect()
+        self.modes
+            .iter()
+            .map(|mode| report::mode_token(mode))
+            .collect()
     }
 }
 
@@ -154,7 +157,11 @@ impl HarnessService {
 
     /// The base harness tree this benchmark starts from.
     pub fn base_harness(&self) -> HarnessTree {
-        crate::tree::read_tree(self.adapter.substrate().surface(), self.adapter.base_harness(), None)
+        crate::tree::read_tree(
+            self.adapter.substrate().surface(),
+            self.adapter.base_harness(),
+            None,
+        )
     }
 
     /// Run one task.
@@ -198,7 +205,12 @@ impl HarnessService {
         let created_at = chrono::Utc::now().to_rfc3339();
 
         for (mode, record) in &result.modes {
-            let run_id = format!("{}_{}_{}", result.task_id.replace('/', "__"), mode, self.settings.k);
+            let run_id = format!(
+                "{}_{}_{}",
+                result.task_id.replace('/', "__"),
+                mode,
+                self.settings.k
+            );
             let ledger = record.get("ledger").cloned();
             let status = if result.status == "ok" || result.status == "skipped" {
                 "ok"
@@ -277,11 +289,8 @@ impl HarnessService {
                 .task_dir(&self.settings.runs_root, &result.task_id)
                 .join("harnesses")
                 .join(chosen_label);
-            let tree = crate::tree::read_tree(
-                self.adapter.substrate().surface(),
-                &chosen_tree,
-                None,
-            );
+            let tree =
+                crate::tree::read_tree(self.adapter.substrate().surface(), &chosen_tree, None);
             store
                 .insert_harness_lesson(&phoenix_storage::HarnessLessonRow {
                     id: format!("{run_id}_lesson"),
@@ -360,7 +369,9 @@ impl HarnessService {
             let Ok(summary) = serde_json::from_str::<serde_json::Value>(&body) else {
                 continue;
             };
-            let Some(selections) = summary.get("selections").and_then(serde_json::Value::as_object)
+            let Some(selections) = summary
+                .get("selections")
+                .and_then(serde_json::Value::as_object)
             else {
                 continue;
             };

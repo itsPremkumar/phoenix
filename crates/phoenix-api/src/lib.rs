@@ -253,7 +253,8 @@ pub fn router_with_extras(
     let auth = AuthService::new(store.clone(), &config)
         .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
-    let app = Router::new()        .route("/", get(index))
+    let app = Router::new()
+        .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
         .route("/api/live", get(live))
@@ -282,6 +283,10 @@ pub fn router_with_extras(
         .route("/api/runs/{run_id}", get(get_run))
         .route("/api/runs/{run_id}/children", get(list_child_runs))
         .route("/api/runs/{run_id}/cancel", axum::routing::post(cancel_run))
+        .route(
+            "/api/runs/{run_id}/resume",
+            axum::routing::post(resume_interrupted_run),
+        )
         .route("/api/runs/{run_id}/events", get(list_run_events))
         .route("/api/runs/{run_id}/events/stream", get(stream_run_events))
         .route("/api/approvals", get(list_pending_approvals))
@@ -294,6 +299,8 @@ pub fn router_with_extras(
             axum::routing::post(resume_approval),
         )
         .route("/api/usage", get(list_usage))
+        .route("/api/routing/decisions", get(list_routing_decisions))
+        .route("/api/runs/{run_id}/tools", get(list_run_tool_invocations))
         .route("/api/goals", get(list_goals).post(create_goal))
         .route(
             "/api/goals/{goal_id}",
@@ -310,6 +317,10 @@ pub fn router_with_extras(
         .route(
             "/api/goals/{goal_id}/plan/flow",
             axum::routing::post(apply_goal_flow),
+        )
+        .route(
+            "/api/goals/{goal_id}/plan/analysis",
+            get(analyze_persisted_goal_plan),
         )
         .route(
             "/api/goals/{goal_id}/plan/generate",
@@ -352,33 +363,33 @@ pub fn router_with_extras(
         .merge(routes::capability_mesh::router())
         .merge(routes::checkpoints::router())
         .merge(routes::inventory::router())
-    .merge(routes::invariants::router())
+        .merge(routes::invariants::router())
         .merge(routes::effects::router())
-    .merge(routes::experts::router())
-    .merge(routes::groups_nested::router())
-    .merge(routes::apex::router())
-    .merge(routes::assistants::router())
-    .merge(routes::company::router())
-    .merge(routes::peers::router())
-    .merge(routes::operator::router())
+        .merge(routes::experts::router())
+        .merge(routes::groups_nested::router())
+        .merge(routes::apex::router())
+        .merge(routes::assistants::router())
+        .merge(routes::company::router())
+        .merge(routes::peers::router())
+        .merge(routes::operator::router())
         .merge(routes::contracts::router())
         .merge(routes::batches::router())
         .merge(routes::war_rooms::router())
         .merge(routes::arena::router())
-    .merge(routes::adaptive::router())
+        .merge(routes::adaptive::router())
         .merge(routes::quality::router())
-    .merge(routes::estop::router())
-    .merge(routes::repair::router())
-    .merge(routes::lifecycle::router())
-    .merge(routes::mods::router())
-    .merge(routes::hashline::router())
-    .merge(routes::repo_map::router())
-    .merge(routes::repo_twin::router())
+        .merge(routes::estop::router())
+        .merge(routes::repair::router())
+        .merge(routes::lifecycle::router())
+        .merge(routes::mods::router())
+        .merge(routes::hashline::router())
+        .merge(routes::repo_map::router())
+        .merge(routes::repo_twin::router())
         .merge(routes::engines::router())
         .merge(routes::webhooks::router())
         .merge(routes::workflows::router())
         .merge(routes::projects::router())
-    .merge(routes::project_instructions::router())
+        .merge(routes::project_instructions::router())
         .merge(routes::memory::router())
         .merge(routes::agent_memory::router())
         .merge(routes::audit::router())
@@ -393,7 +404,7 @@ pub fn router_with_extras(
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
-    .merge(routes::evolution_adaptive::router())
+        .merge(routes::evolution_adaptive::router())
         .merge(routes::harness::router())
         .merge(routes::letta::router())
         .merge(workforce::router())
@@ -418,7 +429,9 @@ pub fn router_with_extras(
             },
         ))
         .layer(cors)
-        .layer(tower_http::catch_panic::CatchPanicLayer::custom(handle_panic))
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(
+            handle_panic,
+        ))
         .with_state(AppState {
             store: store.clone(),
             config: config.clone(),
@@ -677,7 +690,9 @@ async fn live() -> Response {
 /// a server that is starting up or is broken, and both are worth knowing about.
 async fn ready(State(state): State<AppState>) -> Response {
     match state.store.health_check().await {
-        Ok(()) => Json(json!({"status": "ready", "version": phoenix_core::VERSION})).into_response(),
+        Ok(()) => {
+            Json(json!({"status": "ready", "version": phoenix_core::VERSION})).into_response()
+        }
         Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     }
 }
@@ -697,10 +712,7 @@ async fn vitals(State(state): State<AppState>) -> Response {
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let disk = phoenix_vitals::disk_space(&watched);
     let sampled = tokio::task::spawn_blocking(|| {
-        (
-            phoenix_vitals::memory_usage(),
-            phoenix_vitals::cpu_usage(),
-        )
+        (phoenix_vitals::memory_usage(), phoenix_vitals::cpu_usage())
     })
     .await;
     let (memory, cpu) = match sampled {
@@ -1253,6 +1265,78 @@ async fn list_usage(
     .into_response()
 }
 
+#[derive(Deserialize)]
+struct RoutingQuery {
+    limit: Option<usize>,
+}
+
+/// Routing decisions taken by the capability-aware router, newest first.
+///
+/// Each record names the candidates that were considered and how the choice was made, so an
+/// operator can review whether the router sent work to the right specialist. The task itself is
+/// stored as a digest only.
+async fn list_routing_decisions(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<RoutingQuery>,
+) -> Response {
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    match state.store.list_routing_decisions(limit).await {
+        Ok(decisions) => Json(json!({
+            "data": decisions.into_iter().map(|decision| json!({
+                "id": decision.id,
+                "run_id": decision.run_id,
+                "parent_run_id": decision.parent_run_id,
+                "task_digest": decision.task_digest,
+                "required_capabilities": decision.required_capabilities,
+                "candidates": decision.candidates,
+                "selected_bot_id": decision.selected_bot_id,
+                "selected_bot_name": decision.selected_bot_name,
+                "method": decision.method,
+                "reason": decision.reason,
+                "created_at": decision.created_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+/// The write-ahead tool invocation ledger of one run.
+///
+/// A `pending` row that survived a restart is reported as `indeterminate`: the call may already
+/// have taken effect outside the process, so it is never replayed automatically.
+async fn list_run_tool_invocations(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let run_id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    match state.store.get_run(run_id).await {
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        Ok(Some(_)) => {}
+    }
+    match state.store.list_tool_invocations(run_id).await {
+        Ok(invocations) => Json(json!({
+            "run_id": run_id.to_string(),
+            "data": invocations.into_iter().map(|invocation| json!({
+                "id": invocation.id,
+                "call_id": invocation.call_id,
+                "tool": invocation.tool,
+                "args_digest": invocation.args_digest,
+                "retry_safe": invocation.retry_safe,
+                "status": invocation.status.as_str(),
+                "started_at": invocation.started_at,
+                "finished_at": invocation.finished_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
 /// Execution history for one thread, newest first.
 async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     let thread_id = match ThreadId::from_str(&raw_id) {
@@ -1277,10 +1361,7 @@ async fn list_thread_runs(State(state): State<AppState>, Path(raw_id): Path<Stri
     }
 }
 
-async fn list_active_runs(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn list_active_runs(State(state): State<AppState>, principal: Principal) -> Response {
     // A principal only sees the runs it owns.
     let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Runs).await;
     match state.store.list_active_runs().await {
@@ -1311,6 +1392,20 @@ async fn cancel_run(State(state): State<AppState>, Path(raw_id): Path<String>) -
     }
 }
 
+async fn resume_interrupted_run(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    match state.agent.resume_interrupted_run(id).await {
+        Ok(row) => (StatusCode::OK, Json(message_json(row))).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
 fn approval_json(row: ApprovalRow) -> Value {
     json!({"id":row.id,"run_id":row.run_id,"thread_id":row.thread_id,"tool":row.tool,
         "call_id":row.call_id,"argument_digest":row.argument_digest,"risk":row.risk,
@@ -1319,10 +1414,7 @@ fn approval_json(row: ApprovalRow) -> Value {
         "expires_at":row.expires_at,"decided_at":row.decided_at,"actor":row.actor})
 }
 
-async fn list_pending_approvals(
-    State(state): State<AppState>,
-    principal: Principal,
-) -> Response {
+async fn list_pending_approvals(State(state): State<AppState>, principal: Principal) -> Response {
     // A principal only sees the approvals raised against its own runs.
     let owned = owned_ids(
         &state,
@@ -1334,7 +1426,7 @@ async fn list_pending_approvals(
         Ok(rows) => Json(json!({"data":rows.into_iter()
             .filter(|row| owned.as_ref().is_none_or(|ids| ids.contains(&row.id)))
             .map(approval_json).collect::<Vec<_>>()}))
-            .into_response(),
+        .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }
@@ -1757,6 +1849,52 @@ async fn list_goal_tasks(State(state): State<AppState>, Path(raw_id): Path<Strin
         Ok(tasks) => Json(json!({"data":tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+/// Analyze the currently persisted task DAG for a goal.
+///
+/// The report includes the conditional branch edges with their persisted decision, the critical
+/// path, the tasks that can run right now and the tasks that can no longer run because every
+/// incoming branch was rejected. Route predicates remain an execution concern: they select a
+/// branch and never grant capabilities.
+async fn analyze_persisted_goal_plan(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let goal_id = match GoalId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
+    };
+    match state.store.get_goal(goal_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+    let tasks = match state.store.list_goal_task_graph_rows(goal_id).await {
+        Ok(tasks) => tasks,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    if tasks.is_empty() {
+        return api_error(StatusCode::CONFLICT, "goal has no persisted task plan");
+    }
+    if tasks.len() > phoenix_orchestrator::graph::MAX_GRAPH_NODES {
+        return api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "plan exceeds graph analysis node limit",
+        );
+    }
+    let edges = match state.store.list_goal_task_dependency_edges(goal_id).await {
+        Ok(edges) => edges,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    let routes = match state.store.list_goal_task_routes(goal_id).await {
+        Ok(routes) => routes,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    };
+    match phoenix_orchestrator::inspect_goal_plan(&tasks, &edges, &routes) {
+        Ok(graph) => Json(json!({"workflow": graph.analysis})).into_response(),
+        Err(error) => api_error(StatusCode::UNPROCESSABLE_ENTITY, error.public_message()),
     }
 }
 
@@ -3109,6 +3247,39 @@ mod tests {
             .contains("fact_check"));
         assert_eq!(store.list_tasks_by_goal(goal_id).await.unwrap().len(), 3);
 
+        let persisted_analysis = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/goals/{goal_id}/plan/analysis"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(persisted_analysis.status(), StatusCode::OK);
+        let persisted_analysis: Value = serde_json::from_slice(
+            &to_bytes(persisted_analysis.into_body(), 32 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted_analysis["workflow"]["node_count"], 3);
+        assert_eq!(persisted_analysis["workflow"]["edge_count"], 2);
+        assert_eq!(
+            persisted_analysis["workflow"]["roots"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            persisted_analysis["workflow"]["terminals"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
         let invalid = app
             .oneshot(
                 Request::post(format!("/api/goals/{goal_id}/plan/flow"))
@@ -4289,6 +4460,255 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workflow_graph_and_orchestration_telemetry_endpoints_report_persisted_state() {
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store.clone(), config, models, tools);
+
+        // A plan with a conditional branch: the source task selects one of two targets.
+        let goal_id = GoalId::new();
+        store
+            .insert_goal(&GoalRow {
+                id: goal_id.to_string(),
+                title: "Graph inspection".into(),
+                description: None,
+                state: "draft".into(),
+                plan: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                completed_at: None,
+                budget: None,
+                result: None,
+            })
+            .await
+            .unwrap();
+        let source = TaskId::new();
+        let selected = TaskId::new();
+        let rejected = TaskId::new();
+        let make_task = |id: TaskId, title: &str| TaskRow {
+            id: id.to_string(),
+            goal_id: goal_id.to_string(),
+            parent_id: None,
+            title: title.into(),
+            description: None,
+            role: Some("coder".into()),
+            state: "pending".into(),
+            priority: 0,
+            acceptance: None,
+            result: None,
+            error: None,
+            attempts: 0,
+            max_attempts: 1,
+            model: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            owner_agent: None,
+        };
+        store
+            .apply_goal_task_plan_with_routes(
+                goal_id,
+                r#"{"version":1}"#.into(),
+                vec![
+                    make_task(source, "Classify"),
+                    make_task(selected, "Continue branch"),
+                    make_task(rejected, "Stop branch"),
+                ],
+                vec![
+                    (source, vec![]),
+                    (selected, vec![source]),
+                    (rejected, vec![source]),
+                ],
+                vec![
+                    phoenix_storage::TaskRoute {
+                        source,
+                        target: selected,
+                        condition: phoenix_storage::TaskRouteCondition::Contains {
+                            value: "continue".into(),
+                        },
+                    },
+                    phoenix_storage::TaskRoute {
+                        source,
+                        target: rejected,
+                        condition: phoenix_storage::TaskRouteCondition::NotContains {
+                            value: "continue".into(),
+                        },
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        // A swarm may only start once the goal is active.
+        store
+            .update_goal_state(goal_id, phoenix_core::GoalState::Active)
+            .await
+            .unwrap();
+
+        let analysis = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/goals/{goal_id}/plan/analysis"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(analysis.status(), StatusCode::OK);
+        let analysis = wf_json(analysis).await;
+        assert_eq!(analysis["workflow"]["node_count"], 3);
+        assert_eq!(analysis["workflow"]["edge_count"], 2);
+        assert_eq!(analysis["workflow"]["roots"].as_array().unwrap().len(), 1);
+        assert_eq!(analysis["workflow"]["critical_path_length"], 1);
+        assert_eq!(analysis["workflow"]["progress"]["undecided_edges"], 2);
+        assert_eq!(
+            analysis["workflow"]["ready_nodes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(analysis["workflow"]["dot"]
+            .as_str()
+            .unwrap()
+            .contains("contains:continue"));
+
+        // The swarm graph is scoped to the swarm's own task assignment.
+        let bot = store
+            .create_bot(
+                "graph-worker",
+                None,
+                "general",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "test",
+            )
+            .await
+            .unwrap();
+        let created = app
+            .clone()
+            .oneshot(wf_request(
+                "POST",
+                "/api/swarms",
+                json!({
+                    "goal_id": goal_id.to_string(),
+                    "name": "graph-swarm",
+                    "strategy": "goal_dag",
+                    "max_concurrency": 2,
+                    "members": [{"bot_id": bot.id}]
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created = wf_json(created).await;
+        let swarm_id = created["data"]["id"].as_str().unwrap().to_string();
+        let started = app
+            .clone()
+            .oneshot(wf_request(
+                "POST",
+                format!("/api/swarms/{swarm_id}/start"),
+                json!({}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(started.status(), StatusCode::OK);
+
+        let graph = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/swarms/{swarm_id}/graph"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(graph.status(), StatusCode::OK);
+        let graph = wf_json(graph).await;
+        assert_eq!(graph["swarm_id"], swarm_id);
+        assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
+        assert_eq!(graph["workflow"]["node_count"], 3);
+        assert!(graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["condition"] == "contains:continue"));
+
+        // Routing decisions are reviewable without exposing the task text.
+        let thread_id = ThreadId::new();
+        store.create_thread(thread_id, None, None).await.unwrap();
+        let run_id = RunId::new();
+        store.create_run(run_id, thread_id, "run").await.unwrap();
+        store
+            .record_routing_decision(phoenix_storage::RoutingDecision {
+                run_id: Some(run_id),
+                parent_run_id: None,
+                task_digest: "digest".into(),
+                required_capabilities: vec!["domain".into()],
+                candidates: vec![phoenix_storage::RoutingCandidate {
+                    bot_id: bot.id.clone(),
+                    bot_name: bot.name.clone(),
+                    role: "general".into(),
+                    score: 7,
+                }],
+                selected_bot_id: Some(bot.id.clone()),
+                selected_bot_name: Some(bot.name.clone()),
+                method: phoenix_storage::RoutingMethod::Model,
+                reason: Some("closest role".into()),
+            })
+            .await
+            .unwrap();
+        let decisions = app
+            .clone()
+            .oneshot(
+                Request::get("/api/routing/decisions")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(decisions.status(), StatusCode::OK);
+        let decisions = wf_json(decisions).await;
+        assert_eq!(decisions["data"].as_array().unwrap().len(), 1);
+        assert_eq!(decisions["data"][0]["method"], "model");
+        assert_eq!(decisions["data"][0]["task_digest"], "digest");
+
+        // The write-ahead tool ledger of a run is inspectable.
+        store
+            .begin_tool_invocation(run_id, "call-1", "fs_write", "digest-of-arguments", false)
+            .await
+            .unwrap();
+        let ledger = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/runs/{run_id}/tools"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ledger.status(), StatusCode::OK);
+        let ledger = wf_json(ledger).await;
+        assert_eq!(ledger["data"].as_array().unwrap().len(), 1);
+        assert_eq!(ledger["data"][0]["status"], "pending");
+        assert_eq!(ledger["data"][0]["tool"], "fs_write");
+    }
+
+    #[tokio::test]
     async fn bot_routes_lifecycle_state_and_kill_switch() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
@@ -4766,6 +5186,36 @@ mod tests {
         assert_eq!(started["data"]["state"], "running");
         assert_eq!(started["assigned_tasks"], 2);
 
+        // A goal can gain tasks after this swarm's assignment snapshot. Swarm views must remain
+        // scoped to the assignment relation instead of leaking the whole goal's work list.
+        store
+            .insert_task(&TaskRow {
+                id: TaskId::new().to_string(),
+                goal_id: goal_id.to_string(),
+                parent_id: None,
+                title: "unassigned later task".into(),
+                description: None,
+                role: None,
+                state: "pending".into(),
+                priority: 0,
+                acceptance: None,
+                result: None,
+                error: None,
+                attempts: 0,
+                max_attempts: 1,
+                model: None,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: None,
+                started_at: None,
+                ended_at: None,
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_micros: 0,
+                owner_agent: None,
+            })
+            .await
+            .unwrap();
+
         let detail = app
             .clone()
             .oneshot(
@@ -5082,10 +5532,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         let batch_id = body["data"]["id"].as_str().unwrap();
         assert_eq!(body["data"]["state"], "planning");
 
@@ -5099,10 +5548,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         let tasks = body["data"].as_array().expect("tasks are listed");
         assert_eq!(tasks.len(), 2);
         let task_id = tasks[0]["id"].as_str().unwrap();
@@ -5132,10 +5580,9 @@ mod tests {
             )
             .await
             .unwrap();
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         let batches = body["data"].as_array().expect("batches are listed");
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0]["state"], "completed");
@@ -5164,10 +5611,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         let room_id = body["data"]["id"].as_str().unwrap();
         assert_eq!(body["data"]["state"], "open");
 
@@ -5185,10 +5631,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["agreed"], true);
         assert_eq!(body["room"]["state"], "closed");
 
@@ -5201,10 +5646,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-        )
-        .unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
         assert_eq!(body["tally"]["supports"], 1);
         assert_eq!(body["contributions"].as_array().unwrap().len(), 1);
     }

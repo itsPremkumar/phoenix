@@ -209,11 +209,8 @@ fn verify_widget(body: &str) -> Verification {
             } else {
                 None
             }
-        }
-        {
-            let host_allowed = ALLOWED_SCRIPT_HOSTS
-                .iter()
-                .any(|host| src.contains(host));
+        } {
+            let host_allowed = ALLOWED_SCRIPT_HOSTS.iter().any(|host| src.contains(host));
             if !host_allowed {
                 return Verification::Failed(VerificationFailure::Script {
                     reason: format!("`{src}` is not on the script allowlist"),
@@ -276,7 +273,10 @@ fn verify_math(body: &str) -> Verification {
 fn verify_table(body: &str, columns: usize, limits: &ArtifactLimits) -> Verification {
     if columns == 0 || columns > limits.max_table_columns {
         return Verification::Failed(VerificationFailure::Table {
-            reason: format!("a table carries between 1 and {} columns", limits.max_table_columns),
+            reason: format!(
+                "a table carries between 1 and {} columns",
+                limits.max_table_columns
+            ),
         });
     }
     let rows: Vec<&str> = body
@@ -286,9 +286,11 @@ fn verify_table(body: &str, columns: usize, limits: &ArtifactLimits) -> Verifica
     // A line with only separators is a header divider, not a row.
     let rows: Vec<&str> = rows
         .into_iter()
-        .filter(|line| !line.trim().chars().all(|character| {
-            character == '|' || character == '-' || character == ':' || character == ' '
-        }))
+        .filter(|line| {
+            !line.trim().chars().all(|character| {
+                character == '|' || character == '-' || character == ':' || character == ' '
+            })
+        })
         .collect();
     if rows.is_empty() {
         return Verification::Failed(VerificationFailure::Table {
@@ -371,9 +373,7 @@ mod tests {
 
     #[test]
     fn an_empty_artifact_is_refused() {
-        let kind = ArtifactKind::Widget {
-            title: "w".into(),
-        };
+        let kind = ArtifactKind::Widget { title: "w".into() };
         assert_eq!(
             verify(&kind, "", &ArtifactLimits::default()),
             Verification::Failed(VerificationFailure::Empty)
@@ -382,9 +382,7 @@ mod tests {
 
     #[test]
     fn a_too_large_artifact_is_refused_by_size() {
-        let kind = ArtifactKind::Widget {
-            title: "w".into(),
-        };
+        let kind = ArtifactKind::Widget { title: "w".into() };
         let body = "x".repeat(300 * 1024);
         assert_eq!(
             verify(&kind, &body, &ArtifactLimits::default()),
@@ -402,7 +400,10 @@ mod tests {
             title: "count".into(),
         };
         let good = "<div><div>hi</div></div>";
-        assert!(matches!(verify(&kind, good, &limits), Verification::Passed { .. }));
+        assert!(matches!(
+            verify(&kind, good, &limits),
+            Verification::Passed { .. }
+        ));
         let bad = "<div><div>hi</div>";
         assert_eq!(
             verify(&kind, bad, &limits),
@@ -419,7 +420,10 @@ mod tests {
             title: "chart".into(),
         };
         let good = "<div><script src=\"https://cdn.jsdelivr.net/npm/react\"></script></div>";
-        assert!(matches!(verify(&kind, good, &limits), Verification::Passed { .. }));
+        assert!(matches!(
+            verify(&kind, good, &limits),
+            Verification::Passed { .. }
+        ));
         let bad = "<div><script src=\"http://evil.example/x.js\"></script></div>";
         assert!(matches!(
             verify(&kind, bad, &limits),
@@ -434,7 +438,10 @@ mod tests {
             title: "diagram".into(),
         };
         let good = "<svg viewBox=\"0 0 2 2\"><circle r=\"1\"/></svg>";
-        assert!(matches!(verify(&svg, good, &limits), Verification::Passed { .. }));
+        assert!(matches!(
+            verify(&svg, good, &limits),
+            Verification::Passed { .. }
+        ));
         let not_svg = "<div>x</div>";
         assert!(matches!(
             verify(&svg, not_svg, &limits),
@@ -461,7 +468,10 @@ mod tests {
         let limits = ArtifactLimits::default();
         let good = ArtifactKind::Table { columns: 2 };
         let body = "| one | two |\n| --- | --- |\n| a | b |";
-        assert!(matches!(verify(&good, body, &limits), Verification::Passed { .. }));
+        assert!(matches!(
+            verify(&good, body, &limits),
+            Verification::Passed { .. }
+        ));
         let body = "| one | two | three |\n| --- | --- |\n| a | b | c |";
         assert!(matches!(
             verify(&good, body, &limits),
@@ -476,7 +486,10 @@ mod tests {
             name: "Sparkline".into(),
         };
         let good = "function Sparkline({data}) { return <svg>{data}</svg>; }";
-        assert!(matches!(verify(&kind, good, &limits), Verification::Passed { .. }));
+        assert!(matches!(
+            verify(&kind, good, &limits),
+            Verification::Passed { .. }
+        ));
         let bad_name = ArtifactKind::ReactComponent {
             name: "sparkline".into(),
         };

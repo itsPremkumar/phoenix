@@ -24,48 +24,184 @@ pub struct Command {
 /// Every command Phoenix answers in the terminal.
 pub const COMMANDS: &[Command] = &[
     // Core.
-    Command { name: "help", category: "core", summary: "list the commands" },
-    Command { name: "commands", category: "core", summary: "list the commands by category" },
-    Command { name: "model", category: "core", summary: "the model the turn uses" },
-    Command { name: "approvals", category: "core", summary: "the pending approval" },
-    Command { name: "diff", category: "core", summary: "the last turn's diff" },
-    Command { name: "clear", category: "core", summary: "clear the transcript" },
-    Command { name: "quit", category: "core", summary: "leave the terminal" },
+    Command {
+        name: "help",
+        category: "core",
+        summary: "list the commands",
+    },
+    Command {
+        name: "commands",
+        category: "core",
+        summary: "list the commands by category",
+    },
+    Command {
+        name: "model",
+        category: "core",
+        summary: "the model the turn uses",
+    },
+    Command {
+        name: "approvals",
+        category: "core",
+        summary: "the pending approval",
+    },
+    Command {
+        name: "diff",
+        category: "core",
+        summary: "the last turn's diff",
+    },
+    Command {
+        name: "clear",
+        category: "core",
+        summary: "clear the transcript",
+    },
+    Command {
+        name: "quit",
+        category: "core",
+        summary: "leave the terminal",
+    },
     // Runtime.
-    Command { name: "runtime", category: "runtime", summary: "the runtime's state" },
-    Command { name: "doctor", category: "runtime", summary: "the local diagnostics" },
-    Command { name: "features", category: "runtime", summary: "the configured capabilities" },
-    Command { name: "failures", category: "runtime", summary: "the failure taxonomy" },
+    Command {
+        name: "runtime",
+        category: "runtime",
+        summary: "the runtime's state",
+    },
+    Command {
+        name: "doctor",
+        category: "runtime",
+        summary: "the local diagnostics",
+    },
+    Command {
+        name: "features",
+        category: "runtime",
+        summary: "the configured capabilities",
+    },
+    Command {
+        name: "failures",
+        category: "runtime",
+        summary: "the failure taxonomy",
+    },
     // Work.
-    Command { name: "goal", category: "goal", summary: "the goals and their plans" },
-    Command { name: "plan", category: "goal", summary: "the plan of a goal" },
-    Command { name: "projection", category: "goal", summary: "the measured shape of a plan" },
-    Command { name: "contract", category: "goal", summary: "a goal's contract and its integrity" },
-    Command { name: "jobs", category: "goal", summary: "the tracked jobs" },
-    Command { name: "verify", category: "goal", summary: "what a goal's evidence supports" },
+    Command {
+        name: "goal",
+        category: "goal",
+        summary: "the goals and their plans",
+    },
+    Command {
+        name: "plan",
+        category: "goal",
+        summary: "the plan of a goal",
+    },
+    Command {
+        name: "projection",
+        category: "goal",
+        summary: "the measured shape of a plan",
+    },
+    Command {
+        name: "contract",
+        category: "goal",
+        summary: "a goal's contract and its integrity",
+    },
+    Command {
+        name: "jobs",
+        category: "goal",
+        summary: "the tracked jobs",
+    },
+    Command {
+        name: "verify",
+        category: "goal",
+        summary: "what a goal's evidence supports",
+    },
     // Memory.
-    Command { name: "memory", category: "memory", summary: "the stored memories" },
-    Command { name: "reminders", category: "memory", summary: "the reminders that are waiting" },
-    Command { name: "procedures", category: "memory", summary: "the procedures and their verdicts" },
-    Command { name: "utility", category: "memory", summary: "how useful the memories have been" },
+    Command {
+        name: "memory",
+        category: "memory",
+        summary: "the stored memories",
+    },
+    Command {
+        name: "reminders",
+        category: "memory",
+        summary: "the reminders that are waiting",
+    },
+    Command {
+        name: "procedures",
+        category: "memory",
+        summary: "the procedures and their verdicts",
+    },
+    Command {
+        name: "utility",
+        category: "memory",
+        summary: "how useful the memories have been",
+    },
     // Skills.
-    Command { name: "skills", category: "skills", summary: "the installed skills" },
+    Command {
+        name: "skills",
+        category: "skills",
+        summary: "the installed skills",
+    },
     // Workforce.
-    Command { name: "bots", category: "workforce", summary: "the bot roster" },
-    Command { name: "swarm", category: "workforce", summary: "the swarms" },
-    Command { name: "board", category: "workforce", summary: "the inter-agent board" },
+    Command {
+        name: "bots",
+        category: "workforce",
+        summary: "the bot roster",
+    },
+    Command {
+        name: "swarm",
+        category: "workforce",
+        summary: "the swarms",
+    },
+    Command {
+        name: "board",
+        category: "workforce",
+        summary: "the inter-agent board",
+    },
     // Provenance.
-    Command { name: "artifacts", category: "provenance", summary: "the lineage of a file" },
-    Command { name: "effects", category: "provenance", summary: "the side-effect journal" },
-    Command { name: "checkpoints", category: "provenance", summary: "the git shadow checkpoints" },
+    Command {
+        name: "artifacts",
+        category: "provenance",
+        summary: "the lineage of a file",
+    },
+    Command {
+        name: "effects",
+        category: "provenance",
+        summary: "the side-effect journal",
+    },
+    Command {
+        name: "checkpoints",
+        category: "provenance",
+        summary: "the git shadow checkpoints",
+    },
     // Extensions.
-    Command { name: "mcp", category: "extensions", summary: "the configured MCP servers" },
-    Command { name: "tools", category: "extensions", summary: "the tools the model may call" },
+    Command {
+        name: "mcp",
+        category: "extensions",
+        summary: "the configured MCP servers",
+    },
+    Command {
+        name: "tools",
+        category: "extensions",
+        summary: "the tools the model may call",
+    },
     // Session.
-    Command { name: "threads", category: "session", summary: "the persisted threads" },
-    Command { name: "sessions", category: "session", summary: "the reachable sessions and the notes between them" },
-    Command { name: "runs", category: "session", summary: "the runs of this thread" },
-    Command { name: "context", category: "session", summary: "what this turn may read" },
+    Command {
+        name: "threads",
+        category: "session",
+        summary: "the persisted threads",
+    },
+    Command {
+        name: "sessions",
+        category: "session",
+        summary: "the reachable sessions and the notes between them",
+    },
+    Command {
+        name: "runs",
+        category: "session",
+        summary: "the runs of this thread",
+    },
+    Command {
+        name: "context",
+        category: "session",
+        summary: "what this turn may read",
+    },
 ];
 
 /// The commands of one category.
@@ -133,7 +269,11 @@ mod tests {
     fn every_command_is_in_exactly_one_category() {
         let mut seen = std::collections::BTreeSet::new();
         for command in COMMANDS {
-            assert!(seen.insert(command.name), "{} is listed twice", command.name);
+            assert!(
+                seen.insert(command.name),
+                "{} is listed twice",
+                command.name
+            );
         }
         assert_eq!(seen.len(), COMMANDS.len());
     }

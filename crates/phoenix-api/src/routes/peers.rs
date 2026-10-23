@@ -25,10 +25,7 @@ pub fn router() -> Router<AppState> {
             "/api/peers/{peer_id}/pairing",
             get(get_pairing).post(pair).delete(revoke),
         )
-        .route(
-            "/api/peers/receipts",
-            get(get_receipt).post(record_receipt),
-        )
+        .route("/api/peers/receipts", get(get_receipt).post(record_receipt))
 }
 
 /// The query for the peer list.
@@ -47,7 +44,11 @@ async fn list_peers(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
-    match state.store.list_peer_identities(query.limit.unwrap_or(100)).await {
+    match state
+        .store
+        .list_peer_identities(query.limit.unwrap_or(100))
+        .await
+    {
         Ok(rows) => Json(json!({
             "data": {
                 "transport_state": TRANSPORT_STATE,
@@ -115,15 +116,18 @@ async fn create_invite(
         .await
     {
         Ok(invite) => {
-            (StatusCode::CREATED, Json(json!({
-                "data": {
-                    "invite": invite,
-                    // The code *is* the QR payload: what the operator projects has to
-                    // be exactly what the peer needs, so it is carried verbatim.
-                    "qr_payload": invite.code,
-                }
-            })))
-            .into_response()
+            (
+                StatusCode::CREATED,
+                Json(json!({
+                    "data": {
+                        "invite": invite,
+                        // The code *is* the QR payload: what the operator projects has to
+                        // be exactly what the peer needs, so it is carried verbatim.
+                        "qr_payload": invite.code,
+                    }
+                })),
+            )
+                .into_response()
         }
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
@@ -150,8 +154,9 @@ async fn accept_invite(
         .accept_peer_invite(&body.code, &body.peer_id, &body.peer_name)
         .await
     {
-        Ok((invite, pairing)) => Json(json!({ "data": { "invite": invite, "pairing": pairing } }))
-            .into_response(),
+        Ok((invite, pairing)) => {
+            Json(json!({ "data": { "invite": invite, "pairing": pairing } })).into_response()
+        }
         Err(error) => {
             let detail = error.to_string();
             if detail.contains("expired") {

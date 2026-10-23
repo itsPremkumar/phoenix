@@ -199,7 +199,11 @@ pub fn run(
             let participants = vec![left.strategy.clone(), right.strategy.clone()];
             let (winner, reason) = if left.judged != right.judged {
                 // A card that was not judged cannot win against one that was.
-                let winner = if left.judged { left.clone() } else { right.clone() };
+                let winner = if left.judged {
+                    left.clone()
+                } else {
+                    right.clone()
+                };
                 let reason = "one answer was never judged".to_string();
                 (winner, reason)
             } else if left.score > right.score {
@@ -214,7 +218,10 @@ pub fn run(
                 } else {
                     right.clone()
                 };
-                (winner, "the scores were equal; the name broke the tie".to_string())
+                (
+                    winner,
+                    "the scores were equal; the name broke the tie".to_string(),
+                )
             };
             matches.push(Match {
                 round,
@@ -267,11 +274,7 @@ mod tests {
         ]);
         let tournament = run(
             "fix the parser",
-            &[
-                card("a", "first"),
-                card("b", "second"),
-                card("c", "third"),
-            ],
+            &[card("a", "first"), card("b", "second"), card("c", "third")],
             &judgements,
             &ArenaRules::default(),
         )
@@ -297,10 +300,7 @@ mod tests {
 
     #[test]
     fn a_tie_is_broken_deterministically() {
-        let judgements = Judgements::from([
-            ("a".to_string(), 0.5),
-            ("b".to_string(), 0.5),
-        ]);
+        let judgements = Judgements::from([("a".to_string(), 0.5), ("b".to_string(), 0.5)]);
         let first = run(
             "task",
             &[card("a", "one"), card("b", "two")],

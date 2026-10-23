@@ -22,7 +22,7 @@ use phoenix_security::EgressPolicy;
 use serde_json::Value;
 
 use crate::registry::{DeclarativeTool, PackageManifest, ToolKind};
-use crate::{PluginContext, PhoenixPlugin, PhoenixTool};
+use crate::{PhoenixPlugin, PhoenixTool, PluginContext};
 
 /// The largest a declarative response may be, in bytes.
 pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
@@ -114,15 +114,13 @@ impl DeclarativeToolRunner {
         spec.timeout_ms = MAX_REQUEST_SECONDS * 1000;
         spec.max_output_bytes = MAX_RESPONSE_BYTES;
         spec.categories = vec!["plugin".into(), "declarative".into()];
-        spec.idempotent = matches!(
-            self.tool.kind,
-            ToolKind::Http { .. }
-        ) && self
-            .tool
-            .kind
-            .http_method()
-            .map(|method| method == "GET" || method == "HEAD")
-            .unwrap_or(false);
+        spec.idempotent = matches!(self.tool.kind, ToolKind::Http { .. })
+            && self
+                .tool
+                .kind
+                .http_method()
+                .map(|method| method == "GET" || method == "HEAD")
+                .unwrap_or(false);
         spec
     }
 
@@ -148,10 +146,7 @@ impl DeclarativeToolRunner {
         if let Err(error) = self.egress.check_url(&parsed) {
             return ToolOutput::error(format!("the egress policy refused the request: {error}"));
         }
-        let method = method
-            .as_deref()
-            .unwrap_or("GET")
-            .to_ascii_uppercase();
+        let method = method.as_deref().unwrap_or("GET").to_ascii_uppercase();
         if !ALLOWED_METHODS.contains(&method.as_str()) {
             return ToolOutput::error(format!("the method `{method}` is not allowed"));
         }
@@ -176,8 +171,7 @@ impl DeclarativeToolRunner {
             Err(error) => return ToolOutput::error(error.to_string()),
         };
         let mut request = client.request(
-            reqwest::Method::from_bytes(method.as_bytes())
-                .unwrap_or(reqwest::Method::GET),
+            reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET),
             parsed.clone(),
         );
         for (name, value) in headers {

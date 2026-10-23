@@ -55,13 +55,7 @@ pub struct TurnDirective {
 
 /// The words that ask for a check.
 const VERIFICATION_VERBS: &[&str] = &[
-    "verify",
-    "check",
-    "confirm",
-    "prove",
-    "validate",
-    "ensure",
-    "recheck",
+    "verify", "check", "confirm", "prove", "validate", "ensure", "recheck",
 ];
 
 /// The words that ask for a check without naming it as a verb.
@@ -246,10 +240,10 @@ pub fn evaluate(content: &str) -> TurnDirective {
     for sentence in &sentences {
         if let Some(evidence) = is_verification_demand(sentence) {
             let head = first_word(strip_polite(sentence));
-            let asked_for = VERIFICATION_VERBS
-                .iter()
-                .any(|verb| head == *verb)
-                || VERIFICATION_PHRASES.iter().any(|phrase| sentence.to_lowercase().contains(phrase));
+            let asked_for = VERIFICATION_VERBS.iter().any(|verb| head == *verb)
+                || VERIFICATION_PHRASES
+                    .iter()
+                    .any(|phrase| sentence.to_lowercase().contains(phrase));
             if asked_for {
                 return TurnDirective {
                     intent: TurnIntent::Verification,

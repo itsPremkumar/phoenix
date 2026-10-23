@@ -51,7 +51,9 @@ pub async fn status(json: bool) -> Result<()> {
     for estop in history.iter().filter(|estop| !estop.is_active()) {
         println!(
             "  released {}  {}  {}",
-            estop.id, estop.cleared_at.clone().unwrap_or_default(), estop.reason
+            estop.id,
+            estop.cleared_at.clone().unwrap_or_default(),
+            estop.reason
         );
     }
     Ok(())
@@ -60,7 +62,9 @@ pub async fn status(json: bool) -> Result<()> {
 /// Raise the sentinel.
 pub async fn raise(reason: &str, scope: &str) -> Result<()> {
     if reason.trim().is_empty() {
-        bail!("the sentinel needs a reason: without one nobody can tell whether it is still needed");
+        bail!(
+            "the sentinel needs a reason: without one nobody can tell whether it is still needed"
+        );
     }
     let config = Config::load().unwrap_or_default();
     let (store, _) = crate::exec::open_store(&config, false)?;
@@ -68,7 +72,10 @@ pub async fn raise(reason: &str, scope: &str) -> Result<()> {
     if estop.scope == SCOPE_GLOBAL {
         println!("the emergency stop is holding: {}", estop.reason);
     } else {
-        println!("the emergency stop is holding for {}: {}", estop.scope, estop.reason);
+        println!(
+            "the emergency stop is holding for {}: {}",
+            estop.scope, estop.reason
+        );
     }
     Ok(())
 }

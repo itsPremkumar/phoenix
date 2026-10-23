@@ -395,10 +395,7 @@ fn network_hosts(
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let dirs = phoenix_execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
     if dirs.is_empty() {
-        return Ok((
-            config.security.sandbox_allowed_hosts.clone(),
-            Vec::new(),
-        ));
+        return Ok((config.security.sandbox_allowed_hosts.clone(), Vec::new()));
     }
     let loaded = phoenix_execpolicy::load_policy_from_dirs(&dirs)
         .map_err(|error| format!("cannot load execpolicy rules: {error}"))?;

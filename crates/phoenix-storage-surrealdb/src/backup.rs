@@ -43,12 +43,10 @@ pub const MANIFEST_NAME: &str = "phoenix.surreal.manifest";
 ///
 /// The engine must be a local or remote datastore, not an in-memory one: there is
 /// nothing to export from memory.
-pub async fn write_backup(
-    engine: &SurrealEngine,
-    directory: &Path,
-) -> SurrealResult<Backup> {
-    std::fs::create_dir_all(directory)
-        .map_err(|error| SurrealError::Backup(format!("cannot create the backup directory: {error}")))?;
+pub async fn write_backup(engine: &SurrealEngine, directory: &Path) -> SurrealResult<Backup> {
+    std::fs::create_dir_all(directory).map_err(|error| {
+        SurrealError::Backup(format!("cannot create the backup directory: {error}"))
+    })?;
 
     let snapshot = directory.join(SNAPSHOT_NAME);
     let manifest = directory.join(MANIFEST_NAME);
@@ -103,9 +101,8 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         }
     }
 
-    let expected = digest.ok_or_else(|| {
-        SurrealError::Backup("the manifest does not name a digest".to_string())
-    })?;
+    let expected = digest
+        .ok_or_else(|| SurrealError::Backup("the manifest does not name a digest".to_string()))?;
 
     let data = std::fs::read(&snapshot)
         .map_err(|error| SurrealError::Backup(format!("cannot read the snapshot: {error}")))?;

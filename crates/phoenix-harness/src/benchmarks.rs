@@ -24,7 +24,11 @@ pub const WB_SUBSETS: &[&str] = &["office", "web", "code"];
 /// The task ids of one benchmark, mapped to their domain.
 ///
 /// The order is the sorted order, so the library state is reproducible.
-pub fn discover(bench: &str, subset: Option<&str>, roots: &DatasetRoots) -> Result<BTreeMap<String, String>> {
+pub fn discover(
+    bench: &str,
+    subset: Option<&str>,
+    roots: &DatasetRoots,
+) -> Result<BTreeMap<String, String>> {
     match bench {
         "jb" => discover_jobbench(roots.jobbench.clone()),
         "lab" => discover_lab(roots.lab.clone()),
@@ -71,7 +75,9 @@ pub fn discover_jobbench(root: std::path::PathBuf) -> Result<BTreeMap<String, St
         )));
     }
     for entry in glob_files(&root, "*/*/task_folder/TASK_INSTRUCTIONS.txt") {
-        let Ok(rel) = entry.strip_prefix(&root) else { continue };
+        let Ok(rel) = entry.strip_prefix(&root) else {
+            continue;
+        };
         let parts: Vec<String> = rel
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
@@ -106,7 +112,9 @@ pub fn discover_lab(root: std::path::PathBuf) -> Result<BTreeMap<String, String>
         )));
     }
     for entry in glob_files(&root, "*/*/task.json") {
-        let Ok(rel) = entry.strip_prefix(&root) else { continue };
+        let Ok(rel) = entry.strip_prefix(&root) else {
+            continue;
+        };
         let parts: Vec<String> = rel
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
@@ -201,7 +209,11 @@ fn toml_metadata_field(body: &str, field: &str) -> Option<String> {
         if key.trim() != field {
             continue;
         }
-        let value = value.trim().trim_matches('"').trim_matches('\'').to_string();
+        let value = value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_string();
         if value.is_empty() {
             return None;
         }
@@ -243,10 +255,7 @@ fn read_task(
 ) -> Result<(String, Option<std::path::PathBuf>)> {
     match bench {
         "jb" => {
-            let dir = roots
-                .jobbench
-                .join(task_id)
-                .join("task_folder");
+            let dir = roots.jobbench.join(task_id).join("task_folder");
             let instructions = dir.join("TASK_INSTRUCTIONS.txt");
             let prompt = std::fs::read_to_string(&instructions).map_err(|error| {
                 HarnessError::Config(format!(
@@ -329,12 +338,18 @@ pub fn select(
         return Ok(tasks.keys().cloned().collect());
     };
     let body = std::fs::read_to_string(path).map_err(|error| {
-        HarnessError::Config(format!("could not read the split file {}: {error}", path.display()))
+        HarnessError::Config(format!(
+            "could not read the split file {}: {error}",
+            path.display()
+        ))
     })?;
-    let document: serde_json::Value = serde_json::from_str(&body).map_err(|error| {
-        HarnessError::Config(format!("{}: {error}", path.display()))
-    })?;
-    if document.get("benchmark").and_then(serde_json::Value::as_str) != Some(benchmark) {
+    let document: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|error| HarnessError::Config(format!("{}: {error}", path.display())))?;
+    if document
+        .get("benchmark")
+        .and_then(serde_json::Value::as_str)
+        != Some(benchmark)
+    {
         return Err(HarnessError::Config(format!(
             "{}: expected a split for {benchmark}",
             path.display()
@@ -388,7 +403,10 @@ pub fn select(
         all.sort();
         Ok(all)
     } else {
-        let mut chosen: Vec<String> = halves[if split == "train" { 0 } else { 1 }].iter().cloned().collect();
+        let mut chosen: Vec<String> = halves[if split == "train" { 0 } else { 1 }]
+            .iter()
+            .cloned()
+            .collect();
         chosen.sort();
         Ok(chosen)
     }
@@ -402,7 +420,9 @@ fn glob_files(root: &Path, pattern: &str) -> Vec<std::path::PathBuf> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(root) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if crate::context::glob_matches(&rel, pattern) {
             found.push(entry.path().to_path_buf());
@@ -423,7 +443,10 @@ mod tests {
         std::fs::create_dir_all(&task).unwrap();
         std::fs::write(task.join("TASK_INSTRUCTIONS.txt"), "do the thing").unwrap();
         let tasks = discover_jobbench(root).unwrap();
-        assert_eq!(tasks.get("office/writer").map(String::as_str), Some("office"));
+        assert_eq!(
+            tasks.get("office/writer").map(String::as_str),
+            Some("office")
+        );
     }
 
     #[test]
@@ -434,7 +457,10 @@ mod tests {
         std::fs::create_dir_all(&task).unwrap();
         std::fs::write(task.join("task.json"), "{}").unwrap();
         let tasks = discover_lab(root).unwrap();
-        assert_eq!(tasks.get("practice/case-1").map(String::as_str), Some("practice"));
+        assert_eq!(
+            tasks.get("practice/case-1").map(String::as_str),
+            Some("practice")
+        );
     }
 
     #[test]

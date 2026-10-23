@@ -56,7 +56,10 @@ pub async fn show(id: &str) -> Result<()> {
             .map(|mode| mode.label())
             .unwrap_or("an unknown posture")
     );
-    let name = store.thread_session_name(&thread_row.id).await.unwrap_or(None);
+    let name = store
+        .thread_session_name(&thread_row.id)
+        .await
+        .unwrap_or(None);
     println!("name:   {}", name.unwrap_or_else(|| "-".to_string()));
     let runs = store.list_runs_for_thread(thread, 100).await?;
     println!("runs:   {}", runs.len());

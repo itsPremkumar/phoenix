@@ -19,10 +19,7 @@ use crate::AppState;
 /// The company routes.
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route(
-            "/api/companies",
-            get(list_companies).post(create_company),
-        )
+        .route("/api/companies", get(list_companies).post(create_company))
         .route("/api/companies/{slug}", get(get_company))
         .route(
             "/api/companies/{slug}/employees",
@@ -68,7 +65,11 @@ async fn create_company(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<CreateCompany>,
 ) -> Response {
-    match state.store.create_company(&body.name, &body.charter, None).await {
+    match state
+        .store
+        .create_company(&body.name, &body.charter, None)
+        .await
+    {
         Ok(company) => (StatusCode::CREATED, Json(json!({ "data": company }))).into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
@@ -240,10 +241,7 @@ async fn list_figures(
         .await
     {
         Ok(rows) => {
-            let every_row_is_actual = !mixed
-                || rows
-                    .iter()
-                    .all(|row| row.basis == "actual");
+            let every_row_is_actual = !mixed || rows.iter().all(|row| row.basis == "actual");
             Json(json!({
                 "data": {
                     "figures": rows,
@@ -261,9 +259,6 @@ async fn list_figures(
 }
 
 /// The company with a slug, or none.
-async fn resolve(
-    state: &AppState,
-    slug: &str,
-) -> Option<phoenix_storage::companies::CompanyRow> {
+async fn resolve(state: &AppState, slug: &str) -> Option<phoenix_storage::companies::CompanyRow> {
     state.store.company_by_slug(slug).await.ok().flatten()
 }

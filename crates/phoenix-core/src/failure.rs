@@ -241,9 +241,8 @@ pub fn classify(error: &PhoenixError) -> NodeFailureClass {
             } else {
                 NodeFailureClass::Unknown
             }
-        }
-        // Every variant is classified. A new error variant is a compile error here, so
-        // the taxonomy cannot fall behind the error space without anyone noticing.
+        } // Every variant is classified. A new error variant is a compile error here, so
+          // the taxonomy cannot fall behind the error space without anyone noticing.
     }
 }
 

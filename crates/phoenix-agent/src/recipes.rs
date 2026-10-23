@@ -76,10 +76,7 @@ pub struct RecipeRunner {
 impl RecipeRunner {
     /// Build a runner over an agent.
     pub fn new(agent: AgentRunner) -> Self {
-        Self {
-            agent,
-            depth: 0,
-        }
+        Self { agent, depth: 0 }
     }
 
     /// The agent this runner uses.
@@ -116,7 +113,9 @@ impl RecipeRunner {
                 max_attempts,
             )
             .await?;
-        let outcome = self.run_with_progress(thread_id, plan, Some(&run_id)).await?;
+        let outcome = self
+            .run_with_progress(thread_id, plan, Some(&run_id))
+            .await?;
         Ok(outcome)
     }
 
@@ -125,20 +124,15 @@ impl RecipeRunner {
     /// The steps that already succeeded are not repeated, and the attempt counter of a
     /// step that failed continues from where it left off — a resume cannot turn a bounded
     /// retry policy into an unbounded one.
-    pub async fn resume(
-        &self,
-        run_id: &str,
-    ) -> Result<RecipeRunOutcome> {
+    pub async fn resume(&self, run_id: &str) -> Result<RecipeRunOutcome> {
         let record = self
             .agent
             .store()
             .get_recipe_run(run_id)
             .await?
-            .ok_or_else(|| {
-                phoenix_core::PhoenixError::NotFound {
-                    entity: "recipe run",
-                    id: run_id.to_string(),
-                }
+            .ok_or_else(|| phoenix_core::PhoenixError::NotFound {
+                entity: "recipe run",
+                id: run_id.to_string(),
             })?;
         let plan: RecipePlan = serde_json::from_str(&record.plan).map_err(|error| {
             phoenix_core::PhoenixError::Invalid(format!(
@@ -152,22 +146,18 @@ impl RecipeRunner {
             ))
         })?;
         let prior = record.step_states();
-        self.run_with_progress(
-            thread_id,
-            &plan,
-            Some(run_id),
-        )
-        .await
-        .map(|mut outcome| {
-            // The prior attempts are carried into the outcome, so a caller sees the whole
-            // history rather than only the resumed part.
-            for step in outcome.steps.iter_mut() {
-                if let Some(previous) = prior.iter().find(|previous| previous.id == step.id) {
-                    step.attempts = step.attempts.max(previous.attempts);
+        self.run_with_progress(thread_id, &plan, Some(run_id))
+            .await
+            .map(|mut outcome| {
+                // The prior attempts are carried into the outcome, so a caller sees the whole
+                // history rather than only the resumed part.
+                for step in outcome.steps.iter_mut() {
+                    if let Some(previous) = prior.iter().find(|previous| previous.id == step.id) {
+                        step.attempts = step.attempts.max(previous.attempts);
+                    }
                 }
-            }
-            outcome
-        })
+                outcome
+            })
     }
 
     /// Run a plan, optionally recording the progress.
@@ -264,7 +254,14 @@ impl RecipeRunner {
 
     /// Write one step's progress into the durable record.
     async fn persist_step(&self, run_id: &str, outcome: &RecipeStepOutcome) {
-        let Some(record) = self.agent.store().get_recipe_run(run_id).await.ok().flatten() else {
+        let Some(record) = self
+            .agent
+            .store()
+            .get_recipe_run(run_id)
+            .await
+            .ok()
+            .flatten()
+        else {
             return;
         };
         let mut states: serde_json::Map<String, Value> = record
@@ -299,7 +296,9 @@ impl RecipeRunner {
     ) -> Result<RecipeStepOutcome> {
         // A step that names a child recipe runs *that recipe*, in its own session.
         if let Some(child_name) = &step.sub_recipe {
-            return self.run_sub_recipe_step(thread_id, plan, step, child_name).await;
+            return self
+                .run_sub_recipe_step(thread_id, plan, step, child_name)
+                .await;
         }
         let max_attempts = plan
             .retry
@@ -424,24 +423,21 @@ impl RecipeRunner {
                     .collect()
             })
             .unwrap_or_default();
-        let child_plan = match phoenix_recipes::loader::load_sub_recipe(
-            base_dir,
-            &child.path,
-            &values,
-        ) {
-            Ok(plan) => plan,
-            Err(error) => {
-                return Ok(RecipeStepOutcome {
-                    id: step.id.clone(),
-                    attempts: 0,
-                    output: String::new(),
-                    succeeded: false,
-                    error: Some(format!(
-                        "the sub-recipe `{child_name}` could not be loaded: {error}"
-                    )),
-                })
-            }
-        };
+        let child_plan =
+            match phoenix_recipes::loader::load_sub_recipe(base_dir, &child.path, &values) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    return Ok(RecipeStepOutcome {
+                        id: step.id.clone(),
+                        attempts: 0,
+                        output: String::new(),
+                        succeeded: false,
+                        error: Some(format!(
+                            "the sub-recipe `{child_name}` could not be loaded: {error}"
+                        )),
+                    })
+                }
+            };
 
         // The child gets its own thread, so its work is a separate session with its own
         // transcript. The link back to the parent is recorded on the child.
@@ -475,11 +471,7 @@ impl RecipeRunner {
         let _ = self
             .agent
             .store()
-            .set_thread_state(
-                &child_thread.to_string(),
-                "recipe.parent_step",
-                &step.id,
-            )
+            .set_thread_state(&child_thread.to_string(), "recipe.parent_step", &step.id)
             .await;
 
         let child_runner = RecipeRunner {
@@ -494,9 +486,9 @@ impl RecipeRunner {
             attempts: 1,
             output: outcome.output.unwrap_or_default(),
             succeeded: outcome.succeeded,
-            error: outcome.error.map(|error| {
-                format!("the sub-recipe `{child_name}` failed: {error}")
-            }),
+            error: outcome
+                .error
+                .map(|error| format!("the sub-recipe `{child_name}` failed: {error}")),
         })
     }
 
@@ -531,12 +523,7 @@ impl RecipeRunner {
                     self.run_check_command(command).await?;
                 }
                 SuccessCheck::FileExists { path } => {
-                    if !self
-                        .agent
-                        .tool_registry()
-                        .workspace_file_exists(path)
-                        .await
-                    {
+                    if !self.agent.tool_registry().workspace_file_exists(path).await {
                         return Err(format!("the file `{path}` does not exist"));
                     }
                 }
@@ -728,8 +715,7 @@ mod tests {
         }
 
         async fn complete(&self, _req: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
-            self.calls
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(ChatResponse {
                 content: "the agent did the thing".to_string(),
                 tool_calls: Vec::new(),

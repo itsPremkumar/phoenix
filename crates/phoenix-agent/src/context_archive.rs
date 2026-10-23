@@ -183,7 +183,11 @@ pub fn bound(mut window: CapturedWindow, max_bytes: usize) -> CapturedWindow {
     // the tail is the work a continuing task is still doing.
     let protected = |index: usize| index < head || index >= total - tail;
     let mut kept: Vec<usize> = (0..total).collect();
-    let mut bytes: usize = window.messages.iter().map(|m| m.bytes.max(0) as usize).sum();
+    let mut bytes: usize = window
+        .messages
+        .iter()
+        .map(|m| m.bytes.max(0) as usize)
+        .sum();
 
     // 1. Drop the bulkiest unprotected messages first.
     let mut middle: Vec<usize> = (0..total).filter(|index| !protected(*index)).collect();
@@ -298,12 +302,7 @@ pub fn digest_from_row(row: &ContextWindowRow) -> WindowDigest {
 }
 
 /// Build the digest of a window that is being archived.
-pub fn digest(
-    window: &CapturedWindow,
-    seq: i64,
-    summary: &str,
-    created_at: &str,
-) -> WindowDigest {
+pub fn digest(window: &CapturedWindow, seq: i64, summary: &str, created_at: &str) -> WindowDigest {
     WindowDigest {
         seq,
         reason: window.reason.as_str().to_string(),
@@ -432,7 +431,11 @@ mod tests {
 
     #[test]
     fn the_capture_records_the_opening_prompt() {
-        let history = vec![user("the original request"), assistant("ok"), user("and then")];
+        let history = vec![
+            user("the original request"),
+            assistant("ok"),
+            user("and then"),
+        ];
         let captured = capture(&history, WindowReason::Compaction);
         assert_eq!(captured.prompt, "the original request");
     }
@@ -535,7 +538,9 @@ mod tests {
 
     #[test]
     fn a_window_within_the_budget_is_untouched() {
-        let history: Vec<Message> = (0..20).map(|i| Message::user(format!("message {i}"))).collect();
+        let history: Vec<Message> = (0..20)
+            .map(|i| Message::user(format!("message {i}")))
+            .collect();
         let captured = capture(&history, WindowReason::Compaction);
         let bytes = captured.bytes;
         let bounded = bound(captured, 1024 * 1024);
@@ -546,7 +551,9 @@ mod tests {
 
     #[test]
     fn a_zero_budget_means_no_bound() {
-        let history: Vec<Message> = (0..20).map(|i| Message::user(format!("message {i}"))).collect();
+        let history: Vec<Message> = (0..20)
+            .map(|i| Message::user(format!("message {i}")))
+            .collect();
         let captured = capture(&history, WindowReason::Compaction);
         let bounded = bound(captured, 0);
         assert!(!bounded.truncated);
@@ -603,7 +610,11 @@ mod tests {
         assert!(bounded.truncated);
         // The messages survive; only their content is cut, and the cut is marked.
         assert_eq!(bounded.messages.len(), 2);
-        assert!(bounded.messages[0].content.contains(CUT_MARKER), "{:?}", bounded.messages[0]);
+        assert!(
+            bounded.messages[0].content.contains(CUT_MARKER),
+            "{:?}",
+            bounded.messages[0]
+        );
         assert!(bounded.bytes <= 1024, "the window is over its budget");
     }
 

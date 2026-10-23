@@ -256,7 +256,11 @@ pub fn decide(policy: &TuningPolicy, inputs: &TuningInputs) -> TuningDecision {
 /// A protected path covers itself and everything under it. The comparison is on the
 /// path's separators, so `/etc` does not cover `/etcetera`.
 fn path_matches(protected: &str, path: &str) -> bool {
-    let protected = protected.trim().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let protected = protected
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
     let path = path.trim().replace('\\', "/").to_lowercase();
     if protected.is_empty() {
         return false;

@@ -187,7 +187,11 @@ impl Store {
     }
 
     /// List the recipe runs of a thread, newest first.
-    pub async fn list_recipe_runs_for_thread(&self, thread_id: &str, limit: usize) -> Result<Vec<RecipeRunRow>> {
+    pub async fn list_recipe_runs_for_thread(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<RecipeRunRow>> {
         let pool = self.pool.clone();
         let thread_id = thread_id.to_string();
         tokio::task::spawn_blocking(move || {
@@ -251,18 +255,42 @@ impl Store {
 /// Decode a recipe run row.
 fn recipe_run_from_row(row: &Row) -> Result<RecipeRunRow> {
     Ok(RecipeRunRow {
-        id: row.get(0).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        recipe_name: row.get(1).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        thread_id: row.get(2).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        plan: row.get(3).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        steps: row.get(4).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        state: row.get(5).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        output: row.get(6).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        error: row.get(7).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        max_attempts: row.get(8).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        created_at: row.get(9).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        updated_at: row.get(10).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-        ended_at: row.get(11).map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        id: row
+            .get(0)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        recipe_name: row
+            .get(1)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        thread_id: row
+            .get(2)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        plan: row
+            .get(3)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        steps: row
+            .get(4)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        state: row
+            .get(5)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        output: row
+            .get(6)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        error: row
+            .get(7)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        max_attempts: row
+            .get(8)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        created_at: row
+            .get(9)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        updated_at: row
+            .get(10)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
+        ended_at: row
+            .get(11)
+            .map_err(|error| PhoenixError::Storage(error.to_string()))?,
     })
 }
 
@@ -315,7 +343,11 @@ mod tests {
             )
             .await
             .expect("updates");
-        let run = store.get_recipe_run("rr_1").await.expect("reads").expect("exists");
+        let run = store
+            .get_recipe_run("rr_1")
+            .await
+            .expect("reads")
+            .expect("exists");
         assert_eq!(run.state, "running");
         let states = run.step_states();
         assert_eq!(states.len(), 1);
@@ -335,12 +367,23 @@ mod tests {
             .update_recipe_run("rr_1", Some("running"), None, None, None, false)
             .await
             .expect("updates");
-        assert_eq!(store.list_resumable_recipe_runs(10).await.expect("lists").len(), 1);
+        assert_eq!(
+            store
+                .list_resumable_recipe_runs(10)
+                .await
+                .expect("lists")
+                .len(),
+            1
+        );
         store
             .update_recipe_run("rr_1", Some("completed"), None, Some("out"), None, true)
             .await
             .expect("updates");
-        assert!(store.list_resumable_recipe_runs(10).await.expect("lists").is_empty());
+        assert!(store
+            .list_resumable_recipe_runs(10)
+            .await
+            .expect("lists")
+            .is_empty());
     }
 
     #[tokio::test]

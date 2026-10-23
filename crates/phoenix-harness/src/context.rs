@@ -53,14 +53,15 @@ pub struct ContextTree {
 impl ContextTree {
     /// The evidence-layout listing that goes in the mission. It mentions only what exists.
     pub fn layout(&self) -> String {
-        let mut lines = vec!["context/task.md                  the task as the agent received it"
-            .to_string()];
+        let mut lines =
+            vec!["context/task.md                  the task as the agent received it".to_string()];
         if self.source_files > 0 {
             lines.push("context/source/                 task source materials".to_string());
         }
         if self.decisions > 0 {
             lines.push(
-                "context/decisions/              earlier edits and composition decisions".to_string(),
+                "context/decisions/              earlier edits and composition decisions"
+                    .to_string(),
             );
         }
         if !self.rollouts.is_empty() {
@@ -250,10 +251,16 @@ pub fn copy_source(adapter: &dyn BenchmarkAdapter, task_id: &str, root: &Path) -
         if !entry.file_type().is_file() {
             continue;
         }
-        if entry.path().components().any(|c| c.as_os_str() == "__pycache__") {
+        if entry
+            .path()
+            .components()
+            .any(|c| c.as_os_str() == "__pycache__")
+        {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(&src) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(&src) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if adapter
             .spec()
@@ -285,7 +292,10 @@ fn write_rollout(
 ) -> Result<String> {
     let mut failure = String::new();
     let trajectory_path = dest.join("rollouts").join(format!("{}.md", rollout.label));
-    match std::fs::write(&trajectory_path, adapter.trajectory(&rollout.run_dir, trunc)) {
+    match std::fs::write(
+        &trajectory_path,
+        adapter.trajectory(&rollout.run_dir, trunc),
+    ) {
         Ok(()) => {}
         Err(error) => {
             let _ = std::fs::write(
@@ -328,7 +338,10 @@ fn write_rollout(
                 format!("{safe}.txt")
             };
             let _ = std::fs::write(dir.join(&file_name), body);
-            index.push(format!("- `{name}` ({} chars extracted)", body.chars().count()));
+            index.push(format!(
+                "- `{name}` ({} chars extracted)",
+                body.chars().count()
+            ));
         }
         for image in adapter.deliverable_images(&rollout.run_dir).iter().take(8) {
             let target = dir.join("images").join(
@@ -359,11 +372,16 @@ fn write_rollout(
     } else {
         text
     };
-    let _ = std::fs::write(dest.join("deliverables").join(format!("{}.md", rollout.label)), body);
+    let _ = std::fs::write(
+        dest.join("deliverables")
+            .join(format!("{}.md", rollout.label)),
+        body,
+    );
     Ok(failure)
 }
 
-const WITHHELD_NOTE: &str = "CONTENTS ARE WITHHELD ON THIS PATH, DELIBERATELY. You are shown WHICH \
+const WITHHELD_NOTE: &str =
+    "CONTENTS ARE WITHHELD ON THIS PATH, DELIBERATELY. You are shown WHICH \
 files the rollout\nproduced and not what is inside them. This is not an oversight and not a size \
 budget:\non this benchmark the extracted-deliverable tree lives inside the same trial directory \
 as\nthe grader's own output, so serving file bodies here once served the grader's pass rate\nand \
@@ -403,7 +421,10 @@ fn write_pool(
             copy_tree(candidate_dir, &dir.join("harness"))?;
             let reference = crate::tree::read_tree(surface, dest.join("harness"), None);
             let candidate = crate::tree::read_tree(surface, candidate_dir, None);
-            std::fs::write(dir.join("harness.diff"), unified_diff(&reference, &candidate, label))?;
+            std::fs::write(
+                dir.join("harness.diff"),
+                unified_diff(&reference, &candidate, label),
+            )?;
         }
         if let Some(rollout) = rollout {
             let _ = std::fs::write(
@@ -466,11 +487,17 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<usize> {
             .path()
             .components()
             .any(|c| c.as_os_str() == "__pycache__")
-            || entry.path().extension().map(|ext| ext == "pyc").unwrap_or(false)
+            || entry
+                .path()
+                .extension()
+                .map(|ext| ext == "pyc")
+                .unwrap_or(false)
         {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(src) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(src) else {
+            continue;
+        };
         let target = dst.join(rel);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
@@ -493,7 +520,9 @@ pub fn assert_no_leak_paths(root: impl AsRef<Path>, patterns: &[String]) -> Resu
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(root) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if patterns.iter().any(|pattern| glob_matches(&rel, pattern)) {
             hits.push(rel);
@@ -501,12 +530,7 @@ pub fn assert_no_leak_paths(root: impl AsRef<Path>, patterns: &[String]) -> Resu
     }
     if !hits.is_empty() {
         hits.sort();
-        let shown = hits
-            .iter()
-            .take(8)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+        let shown = hits.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
         return Err(HarnessError::Context(format!(
             "answer-key path(s) would enter model context: {shown}"
         )));
@@ -544,7 +568,9 @@ pub fn assert_no_grader_verdicts(root: impl AsRef<Path>) -> Result<()> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let Ok(rel) = entry.path().strip_prefix(root) else { continue };
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         for marker in GRADER_VERDICT_MARKERS {
             if rel.contains(marker) {
@@ -758,11 +784,7 @@ mod tests {
     #[test]
     fn a_grader_verdict_is_refused_by_name() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("deterministic_eval_result.json"),
-            "{}",
-        )
-        .unwrap();
+        std::fs::write(dir.path().join("deterministic_eval_result.json"), "{}").unwrap();
         let error = assert_no_grader_verdicts(dir.path()).unwrap_err();
         assert!(error.to_string().contains("its NAME"));
     }

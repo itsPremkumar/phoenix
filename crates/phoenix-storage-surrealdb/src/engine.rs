@@ -98,7 +98,9 @@ impl SurrealEngine {
         db.use_ns(&config.namespace)
             .use_db(&config.database)
             .await
-            .map_err(|error| SurrealError::Connect(format!("cannot select the database: {error}")))?;
+            .map_err(|error| {
+                SurrealError::Connect(format!("cannot select the database: {error}"))
+            })?;
 
         let engine = Self { db: Arc::new(db) };
         engine.apply_schema().await?;
@@ -152,7 +154,9 @@ impl SurrealEngine {
                  updated_at = time::now() RETURN NONE;",
             )
             .await
-            .map_err(|error| SurrealError::Query(format!("cannot write the engine marker: {error}")))?
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot write the engine marker: {error}"))
+            })?
             .check()
             .map_err(|error| {
                 SurrealError::Query(format!("cannot write the engine marker: {error}"))
@@ -166,13 +170,15 @@ impl SurrealEngine {
             .db
             .query("SELECT value FROM phoenix_meta:engine;")
             .await
-            .map_err(|error| SurrealError::Query(format!("cannot read the engine marker: {error}")))?;
-        response = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("cannot read the engine marker: {error}")))?;
-        let value: Option<String> = response
-            .take(0)
-            .map_err(|error| SurrealError::Query(format!("cannot read the engine marker: {error}")))?;
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot read the engine marker: {error}"))
+            })?;
+        response = response.check().map_err(|error| {
+            SurrealError::Query(format!("cannot read the engine marker: {error}"))
+        })?;
+        let value: Option<String> = response.take(0).map_err(|error| {
+            SurrealError::Query(format!("cannot read the engine marker: {error}"))
+        })?;
         Ok(value)
     }
 
@@ -199,11 +205,7 @@ impl SurrealEngine {
     }
 
     /// Run a statement with bound parameters and return the records it produced.
-    pub async fn query_with<T>(
-        &self,
-        statement: &str,
-        params: Vec<Param>,
-    ) -> SurrealResult<Vec<T>>
+    pub async fn query_with<T>(&self, statement: &str, params: Vec<Param>) -> SurrealResult<Vec<T>>
     where
         T: surrealdb::types::SurrealValue,
     {

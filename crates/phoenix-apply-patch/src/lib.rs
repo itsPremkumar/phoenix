@@ -509,18 +509,19 @@ fn prepare_hunk(hunk: &Hunk, fs: &dyn PatchFs) -> Result<PreparedChange, ApplyPa
 /// Write one prepared change.
 fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatchError> {
     match change {
-        Prepared::Add { path, content, .. } => fs.write(path, content).map_err(|message| {
-            ApplyPatchError::Write {
+        Prepared::Add { path, content, .. } => {
+            fs.write(path, content)
+                .map_err(|message| ApplyPatchError::Write {
+                    path: path.clone(),
+                    message,
+                })
+        }
+        Prepared::Delete { path, .. } => {
+            fs.remove(path).map_err(|message| ApplyPatchError::Delete {
                 path: path.clone(),
                 message,
-            }
-        }),
-        Prepared::Delete { path, .. } => fs.remove(path).map_err(|message| {
-            ApplyPatchError::Delete {
-                path: path.clone(),
-                message,
-            }
-        }),
+            })
+        }
         Prepared::Update {
             path,
             move_to,
@@ -529,12 +530,11 @@ fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatch
             ..
         } => match move_to {
             Some(destination) => {
-                fs.write(destination, new_content).map_err(|message| {
-                    ApplyPatchError::Write {
+                fs.write(destination, new_content)
+                    .map_err(|message| ApplyPatchError::Write {
                         path: destination.clone(),
                         message,
-                    }
-                })?;
+                    })?;
                 if let Err(message) = fs.remove(path) {
                     // The destination write landed but the source removal did not, so
                     // the move is half-applied. Put the destination back: a move that
@@ -547,12 +547,12 @@ fn commit_prepared(change: &Prepared, fs: &dyn PatchFs) -> Result<(), ApplyPatch
                 }
                 Ok(())
             }
-            None => fs.write(path, new_content).map_err(|message| {
-                ApplyPatchError::Write {
+            None => fs
+                .write(path, new_content)
+                .map_err(|message| ApplyPatchError::Write {
                     path: path.clone(),
                     message,
-                }
-            }),
+                }),
         },
     }
 }
@@ -596,7 +596,9 @@ fn rollback(fs: &dyn PatchFs, committed: &[PreparedChange]) -> Result<(), String
 /// Undo one committed change.
 fn undo(fs: &dyn PatchFs, change: &Prepared) -> Result<(), String> {
     match change {
-        Prepared::Add { path, overwritten, .. } => match overwritten {
+        Prepared::Add {
+            path, overwritten, ..
+        } => match overwritten {
             Some(previous) => fs.write(path, previous),
             None => {
                 // The file did not exist before, so it must not exist now.
@@ -636,12 +638,12 @@ fn record_prepared(change: &Prepared) -> Option<AppliedChange> {
             content: content.clone(),
             overwritten: overwritten.clone(),
         }),
-        Prepared::Delete { path, content } => content.as_ref().map(|content| {
-            AppliedChange::Delete {
+        Prepared::Delete { path, content } => {
+            content.as_ref().map(|content| AppliedChange::Delete {
                 path: path.clone(),
                 content: content.clone(),
-            }
-        }),
+            })
+        }
         Prepared::Update {
             path,
             move_to,

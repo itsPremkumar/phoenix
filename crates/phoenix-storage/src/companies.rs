@@ -59,13 +59,12 @@ pub fn is_actual(basis: MeasurementBasis) -> bool {
     basis == MeasurementBasis::Actual
 }
 
-const COMPANY_COLUMNS: &str = "id, name, slug, charter, state, owner_id, created_at, updated_at, archived_at";
+const COMPANY_COLUMNS: &str =
+    "id, name, slug, charter, state, owner_id, created_at, updated_at, archived_at";
 
-const EMPLOYEE_COLUMNS: &str =
-    "id, company_id, bot_id, department_id, role, state, hired_at";
+const EMPLOYEE_COLUMNS: &str = "id, company_id, bot_id, department_id, role, state, hired_at";
 
-const FIGURE_COLUMNS: &str =
-    "id, company_id, metric, basis, value, unit, recorded_by, recorded_at";
+const FIGURE_COLUMNS: &str = "id, company_id, metric, basis, value, unit, recorded_by, recorded_at";
 
 /// One company.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -168,7 +167,12 @@ pub fn slugify(name: &str) -> String {
 
 impl crate::Store {
     /// Create a company.
-    pub async fn create_company(&self, name: &str, charter: &str, owner_id: Option<&str>) -> Result<CompanyRow> {
+    pub async fn create_company(
+        &self,
+        name: &str,
+        charter: &str,
+        owner_id: Option<&str>,
+    ) -> Result<CompanyRow> {
         let name = name.trim();
         if name.is_empty() {
             return Err(PhoenixError::Invalid("a company needs a name".into()));
@@ -353,7 +357,9 @@ impl crate::Store {
             return Err(PhoenixError::Invalid("a figure needs a metric".into()));
         }
         if recorded_by.trim().is_empty() {
-            return Err(PhoenixError::Invalid("a figure carries who recorded it".into()));
+            return Err(PhoenixError::Invalid(
+                "a figure carries who recorded it".into(),
+            ));
         }
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
@@ -471,14 +477,28 @@ mod tests {
         let store = store().await;
         let company = store.create_company("Beta", "", None).await.unwrap();
         let budgeted = store
-            .record_figure(&company.id, "sprint_velocity", MeasurementBasis::Budgeted, 40, "count", "planner")
+            .record_figure(
+                &company.id,
+                "sprint_velocity",
+                MeasurementBasis::Budgeted,
+                40,
+                "count",
+                "planner",
+            )
             .await
             .unwrap();
         assert_eq!(budgeted.basis, "budgeted");
         assert!(!is_actual(MeasurementBasis::Budgeted));
 
         store
-            .record_figure(&company.id, "sprint_velocity", MeasurementBasis::Actual, 37, "count", "system")
+            .record_figure(
+                &company.id,
+                "sprint_velocity",
+                MeasurementBasis::Actual,
+                37,
+                "count",
+                "system",
+            )
             .await
             .unwrap();
 

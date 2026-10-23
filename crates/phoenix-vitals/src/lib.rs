@@ -201,7 +201,9 @@ impl Sampler {
             let available = disk.available_space();
             let better = match &best {
                 None => true,
-                Some((best_mount, _, _)) => mount.components().count() > best_mount.components().count(),
+                Some((best_mount, _, _)) => {
+                    mount.components().count() > best_mount.components().count()
+                }
             };
             if better {
                 best = Some((mount.to_path_buf(), total, available));
@@ -252,11 +254,7 @@ impl Sampler {
     /// What one process is doing, when the process is still running.
     pub fn process(&self, pid: u32) -> Option<ProcessUsage> {
         let process = self.system.process(Pid::from_u32(pid))?;
-        let name = process
-            .name()
-            .to_string_lossy()
-            .trim()
-            .to_string();
+        let name = process.name().to_string_lossy().trim().to_string();
         let start = process.start_time();
         let now = System::boot_time();
         let uptime_seconds = now.saturating_sub(start);
@@ -324,9 +322,8 @@ pub fn memory_usage() -> MemoryUsage {
 /// This reads the counter twice, a moment apart, so the number it returns means
 /// something even on the very first call.
 pub fn cpu_usage() -> CpuUsage {
-    let mut system = System::new_with_specifics(
-        RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()),
-    );
+    let mut system =
+        System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()));
     system.refresh_cpu_usage();
     std::thread::sleep(Duration::from_millis(120));
     system.refresh_cpu_usage();

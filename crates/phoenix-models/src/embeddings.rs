@@ -78,7 +78,11 @@ pub struct EmbedderConfig {
 
 impl EmbedderConfig {
     /// Build a configuration for one provider.
-    pub fn new(provider: impl Into<String>, base_url: impl Into<String>, model: impl Into<String>) -> Self {
+    pub fn new(
+        provider: impl Into<String>,
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+    ) -> Self {
         EmbedderConfig {
             provider: provider.into(),
             base_url: base_url.into(),
@@ -132,9 +136,7 @@ pub fn build_embedder(config: &EmbedderConfig) -> Result<Box<dyn Embedder>> {
 ///
 /// `Ok(None)` means the operator did not configure an embedding provider, and the
 /// caller should fall back to the local embedder.
-pub fn embedder_from_config(
-    config: &phoenix_config::Config,
-) -> Result<Option<Box<dyn Embedder>>> {
+pub fn embedder_from_config(config: &phoenix_config::Config) -> Result<Option<Box<dyn Embedder>>> {
     let Some(name) = config
         .memory
         .embedding_provider
@@ -147,17 +149,13 @@ pub fn embedder_from_config(
         .providers
         .iter()
         .find(|provider| provider.id == name)
-        .ok_or_else(|| {
-            PhoenixError::Invalid(format!("`{name}` is not a configured provider"))
-        })?;
+        .ok_or_else(|| PhoenixError::Invalid(format!("`{name}` is not a configured provider")))?;
     let model = config
         .memory
         .embedding_model
         .clone()
         .filter(|model| !model.is_empty())
-        .ok_or_else(|| {
-            PhoenixError::Invalid("an embedding provider needs a model".into())
-        })?;
+        .ok_or_else(|| PhoenixError::Invalid("an embedding provider needs a model".into()))?;
     let base_url = config
         .memory
         .embedding_base_url
@@ -196,14 +194,12 @@ fn build_client(timeout_ms: u64) -> Result<reqwest::Client> {
 
 /// Read one vector out of a JSON array, rejecting anything malformed.
 fn parse_vector(value: &Value) -> Result<Vec<f32>> {
-    let array = value
-        .as_array()
-        .ok_or_else(|| PhoenixError::Provider {
-            provider: "embeddings".into(),
-            message: "the embedding response did not contain an array".into(),
-            status: None,
-            retryable: false,
-        })?;
+    let array = value.as_array().ok_or_else(|| PhoenixError::Provider {
+        provider: "embeddings".into(),
+        message: "the embedding response did not contain an array".into(),
+        status: None,
+        retryable: false,
+    })?;
     if array.is_empty() || array.len() > MAX_DIMENSIONS {
         return Err(PhoenixError::Provider {
             provider: "embeddings".into(),
@@ -214,14 +210,12 @@ fn parse_vector(value: &Value) -> Result<Vec<f32>> {
     }
     let mut vector = Vec::with_capacity(array.len());
     for component in array {
-        let number = component
-            .as_f64()
-            .ok_or_else(|| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: "the embedding contained a non-numeric component".into(),
-                status: None,
-                retryable: false,
-            })?;
+        let number = component.as_f64().ok_or_else(|| PhoenixError::Provider {
+            provider: "embeddings".into(),
+            message: "the embedding contained a non-numeric component".into(),
+            status: None,
+            retryable: false,
+        })?;
         if !number.is_finite() {
             return Err(PhoenixError::Provider {
                 provider: "embeddings".into(),
@@ -295,12 +289,15 @@ impl Embedder for OpenAiCompatibleEmbedder {
         if let Some(api_key) = &self.api_key {
             request = request.bearer_auth(api_key.expose());
         }
-        let response = request.send().await.map_err(|error| PhoenixError::Provider {
-            provider: "embeddings".into(),
-            message: error.to_string(),
-            status: None,
-            retryable: true,
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| PhoenixError::Provider {
+                provider: "embeddings".into(),
+                message: error.to_string(),
+                status: None,
+                retryable: true,
+            })?;
         let status = response.status();
         if !status.is_success() {
             return Err(PhoenixError::Provider {
@@ -492,20 +489,23 @@ impl Embedder for GeminiEmbedder {
             .iter()
             .map(|text| json!({"content": {"parts": [{"text": text}]}}))
             .collect();
-        let url = format!("{}/v1/models/{}:batchEmbedContents", self.base_url, self.model);
-        let mut request = self
-            .client
-            .post(url)
-            .json(&json!({"requests": requests}));
+        let url = format!(
+            "{}/v1/models/{}:batchEmbedContents",
+            self.base_url, self.model
+        );
+        let mut request = self.client.post(url).json(&json!({"requests": requests}));
         if let Some(api_key) = &self.api_key {
             request = request.query(&[("key", api_key.expose())]);
         }
-        let response = request.send().await.map_err(|error| PhoenixError::Provider {
-            provider: "embeddings".into(),
-            message: error.to_string(),
-            status: None,
-            retryable: true,
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| PhoenixError::Provider {
+                provider: "embeddings".into(),
+                message: error.to_string(),
+                status: None,
+                retryable: true,
+            })?;
         let status = response.status();
         if !status.is_success() {
             return Err(PhoenixError::Provider {

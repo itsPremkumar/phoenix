@@ -42,10 +42,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/projects/{project_id}/lead", get(get_lead))
         .route("/api/artifacts/verify", post(verify_artifact))
-        .route(
-            "/api/computer/policy",
-            get(get_policy).put(set_policy),
-        )
+        .route("/api/computer/policy", get(get_policy).put(set_policy))
         .route("/api/computer/dispatch", post(dispatch))
 }
 
@@ -67,15 +64,16 @@ pub struct RestoreRequest {
 /// The restore never writes into a live thread: the restored conversation appears
 /// beside the original, prefixed. An export from a version this build does not restore
 /// is refused, and the answer says which versions are restorable.
-async fn restore_thread(State(state): State<AppState>, Json(body): Json<RestoreRequest>) -> Response {
+async fn restore_thread(
+    State(state): State<AppState>,
+    Json(body): Json<RestoreRequest>,
+) -> Response {
     let options = RestoreOptions {
         dry_run: body.dry_run,
         title_prefix: body.title_prefix.or_else(|| Some("Restored".to_string())),
     };
     match state.store.restore_export(&body.export, &options).await {
-        Ok(report) => {
-            (StatusCode::CREATED, Json(json!({ "data": report }))).into_response()
-        }
+        Ok(report) => (StatusCode::CREATED, Json(json!({ "data": report }))).into_response(),
         Err(error) => {
             let detail = error.to_string();
             if detail.contains("not one this build restores") {
@@ -91,10 +89,7 @@ async fn restore_thread(State(state): State<AppState>, Json(body): Json<RestoreR
 }
 
 /// The bot a thread is scoped to, if any.
-async fn get_thread_bot(
-    State(state): State<AppState>,
-    Path(thread_id): Path<String>,
-) -> Response {
+async fn get_thread_bot(State(state): State<AppState>, Path(thread_id): Path<String>) -> Response {
     match state.store.thread_bot(&thread_id).await {
         Ok(bot) => Json(json!({ "data": { "bot_id": bot } })).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
@@ -129,10 +124,7 @@ async fn set_thread_bot(
 }
 
 /// The crew of a bot-led project.
-async fn list_members(
-    State(state): State<AppState>,
-    Path(project_id): Path<String>,
-) -> Response {
+async fn list_members(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
     let lead = state.store.project_lead(&project_id).await;
     let members = state.store.list_project_members(&project_id).await;
     match (lead, members) {
@@ -236,7 +228,10 @@ async fn verify_artifact(Json(body): Json<VerifyRequest>) -> Response {
     let limits = body.limits.unwrap_or_default();
     let verification = artifact::verify(&body.kind, &body.body, &limits);
     let passed = matches!(verification, artifact::Verification::Passed { .. });
-    (StatusCode::OK, Json(json!({ "data": { "accepted": passed, "verification": verification } })))
+    (
+        StatusCode::OK,
+        Json(json!({ "data": { "accepted": passed, "verification": verification } })),
+    )
         .into_response()
 }
 
@@ -278,12 +273,8 @@ pub struct DispatchRequest {
 /// the policy does not allow. A refusal is reported as a refusal.
 async fn dispatch(Json(body): Json<DispatchRequest>) -> Response {
     let policy = CONTROL_POLICY.lock().unwrap().clone();
-    let decision = computer::resolve_dispatch(
-        &policy,
-        &body.fresh,
-        &body.carried_sentinel,
-        &body.action,
-    );
+    let decision =
+        computer::resolve_dispatch(&policy, &body.fresh, &body.carried_sentinel, &body.action);
     let step = computer::to_step(&body.fresh, &decision);
     Json(json!({ "data": { "decision": decision, "step": step } })).into_response()
 }

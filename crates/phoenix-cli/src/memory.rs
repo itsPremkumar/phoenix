@@ -14,10 +14,9 @@ use serde_json::json;
 
 use crate::cli::{
     MemoryArgs, MemoryBackupArgs, MemoryBeliefSubcommand, MemoryBenchmarkArgs, MemoryDecideArgs,
-    MemoryExperienceSubcommand, MemoryIdArgs,
-    MemoryImportArgs, MemoryListArgs, MemoryOutcomeArgs, MemoryPreferenceSubcommand,
-    MemoryRecallArgs, MemoryRestoreArgs, MemoryResolveArgs, MemoryScopeArgs, MemorySummarizeArgs,
-    MemorySubcommand,
+    MemoryExperienceSubcommand, MemoryIdArgs, MemoryImportArgs, MemoryListArgs, MemoryOutcomeArgs,
+    MemoryPreferenceSubcommand, MemoryRecallArgs, MemoryResolveArgs, MemoryRestoreArgs,
+    MemoryScopeArgs, MemorySubcommand, MemorySummarizeArgs,
 };
 
 /// Run one repair pass over the memory store.
@@ -103,7 +102,11 @@ async fn experience(
                 println!(
                     "{} {}{} ({} success, {} failure, needs {})",
                     experience.id,
-                    if experience.is_usable() { "" } else { "[not usable] " },
+                    if experience.is_usable() {
+                        ""
+                    } else {
+                        "[not usable] "
+                    },
                     experience.situation,
                     experience.success_count,
                     experience.failure_count,
@@ -166,7 +169,10 @@ async fn consensus(memory: &MemoryService, config: &Config, args: MemoryScopeArg
             );
         }
     }
-    let divergences = reports.iter().filter(|report| report.has_divergence()).count();
+    let divergences = reports
+        .iter()
+        .filter(|report| report.has_divergence())
+        .count();
     if divergences > 0 {
         println!(
             "{divergences} subject(s) the agents disagree about; record them as conflicts with `phoenix memory conflicts`"
@@ -219,9 +225,12 @@ fn cli_summary_service(
     };
     let router = phoenix_models::build_router(config, None, None)
         .map_err(|error| anyhow::anyhow!("cannot build the model router: {error}"))?;
-    Ok(service.with_summarizer(std::sync::Arc::new(
-        phoenix_memory::ModelSummarizer::new(std::sync::Arc::new(router), model),
-    )))
+    Ok(
+        service.with_summarizer(std::sync::Arc::new(phoenix_memory::ModelSummarizer::new(
+            std::sync::Arc::new(router),
+            model,
+        ))),
+    )
 }
 
 /// Open the memory service over the configured database.
@@ -236,9 +245,7 @@ fn open_memory(config: &Config) -> Result<MemoryService> {
 }
 
 fn scope_of(config: &Config, scope: &Option<String>) -> String {
-    scope
-        .clone()
-        .unwrap_or_else(|| config.memory.scope_name())
+    scope.clone().unwrap_or_else(|| config.memory.scope_name())
 }
 
 pub async fn run(args: MemoryArgs) -> Result<()> {
@@ -265,9 +272,7 @@ pub async fn run(args: MemoryArgs) -> Result<()> {
         MemorySubcommand::Recall(args) => recall(&memory, &config, args).await?,
         MemorySubcommand::Types => types(),
         MemorySubcommand::Overview(args) => overview(&memory, &config, args).await?,
-        MemorySubcommand::Preferences(command) => {
-            preferences(&memory, &config, command).await?
-        }
+        MemorySubcommand::Preferences(command) => preferences(&memory, &config, command).await?,
         MemorySubcommand::Graph(args) => graph(&memory, args).await?,
         MemorySubcommand::Conflicts(args) => conflicts(&memory, &config, args).await?,
         MemorySubcommand::ResolveConflict(args) => resolve_conflict(&memory, args).await?,
@@ -299,22 +304,26 @@ async fn plan(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) ->
     let scope = scope_of(config, &args.scope);
     let consolidation = phoenix_memory::ConsolidationService::new(memory.clone());
     let proposal = consolidation.plan(&scope).await?;
-    println!(
-        "consolidation proposal {} for scope {scope}:",
-        proposal.id
-    );
+    println!("consolidation proposal {} for scope {scope}:", proposal.id);
     println!(
         "  {} fact(s) would be distilled from the episodes",
         proposal.plan.facts.len()
     );
     for fact in &proposal.plan.facts {
-        println!("    - {} (from {} episodes)", fact.subject, fact.episodes.len());
+        println!(
+            "    - {} (from {} episodes)",
+            fact.subject,
+            fact.episodes.len()
+        );
     }
     println!(
         "  {} record(s) would be promoted to long-term memory",
         proposal.plan.promote.len()
     );
-    println!("  {} record(s) would be expired", proposal.plan.expire.len());
+    println!(
+        "  {} record(s) would be expired",
+        proposal.plan.expire.len()
+    );
     println!(
         "  {} record(s) would be trimmed by the type cap",
         proposal.plan.trim.len()
@@ -374,7 +383,10 @@ async fn decide(memory: &MemoryService, args: MemoryDecideArgs) -> Result<()> {
         }
         "reject" => {
             if !consolidation.reject(&args.id, args.note.as_deref()).await? {
-                bail!("consolidation proposal `{}` was not found or is not pending", args.id);
+                bail!(
+                    "consolidation proposal `{}` was not found or is not pending",
+                    args.id
+                );
             }
             println!("rejected consolidation proposal {}", args.id);
         }
@@ -447,11 +459,7 @@ async fn health(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) 
 }
 
 /// Write a checksummed backup of a scope.
-async fn backup(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryBackupArgs,
-) -> Result<()> {
+async fn backup(memory: &MemoryService, config: &Config, args: MemoryBackupArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let document = phoenix_memory::backup::export(memory, &scope).await?;
     let payload = serde_json::to_string_pretty(&document)?;
@@ -459,8 +467,7 @@ async fn backup(
         println!("{payload}");
         return Ok(());
     }
-    std::fs::write(&args.path, payload)
-        .with_context(|| format!("cannot write `{}`", args.path))?;
+    std::fs::write(&args.path, payload).with_context(|| format!("cannot write `{}`", args.path))?;
     println!(
         "backed up {} records, {} preferences, {} summaries and {} edges from scope {scope} to {}",
         document.records.len(),
@@ -473,11 +480,7 @@ async fn backup(
 }
 
 /// Restore a scope from a checksummed backup.
-async fn restore(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryRestoreArgs,
-) -> Result<()> {
+async fn restore(memory: &MemoryService, config: &Config, args: MemoryRestoreArgs) -> Result<()> {
     let raw = if args.path == "-" {
         let mut buffer = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)?;
@@ -523,14 +526,12 @@ async fn benchmark(memory: &MemoryService, args: MemoryBenchmarkArgs) -> Result<
         "  storage     {} bytes, {:.0} bytes per record, {} embedded",
         report.corpus_bytes, report.bytes_per_record, report.embedded
     );
-    println!("  empty       {} recalls found nothing", report.empty_recalls);
+    println!(
+        "  empty       {} recalls found nothing",
+        report.empty_recalls
+    );
     if args.verbose {
-        for case in report
-            .cases
-            .iter()
-            .filter(|case| !case.hit)
-            .take(20)
-        {
+        for case in report.cases.iter().filter(|case| !case.hit).take(20) {
             println!("  miss: {} ({} ms)", case.query, case.latency_ms);
         }
     }
@@ -548,7 +549,10 @@ async fn reinforce(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
 
 /// Record the outcome of following a procedure.
 async fn outcome(memory: &MemoryService, args: MemoryOutcomeArgs) -> Result<()> {
-    if !memory.record_procedure_outcome(&args.id, args.success).await? {
+    if !memory
+        .record_procedure_outcome(&args.id, args.success)
+        .await?
+    {
         bail!("memory `{}` was not found", args.id);
     }
     println!(
@@ -608,10 +612,8 @@ async fn decay(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -
     }
     for row in rows {
         let item = phoenix_memory::row_to_item(row);
-        let factor = phoenix_memory::decay_factor(
-            &item,
-            phoenix_memory::daily_decay_rate(item.memory_type),
-        );
+        let factor =
+            phoenix_memory::decay_factor(&item, phoenix_memory::daily_decay_rate(item.memory_type));
         println!(
             "{} [{}] salience {:.2} -> {:.2} ({:.0}% kept)",
             item.id,
@@ -625,11 +627,7 @@ async fn decay(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -
 }
 
 /// List the live records of a scope.
-async fn list(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryListArgs,
-) -> Result<()> {
+async fn list(memory: &MemoryService, config: &Config, args: MemoryListArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let limit = args.limit.clamp(1, 500);
     let types = match &args.memory_type {
@@ -689,7 +687,9 @@ async fn recall(memory: &MemoryService, config: &Config, args: MemoryRecallArgs)
         options.vector_weight = 0.0;
     }
     let retriever = HybridRetriever::new(memory.clone());
-    let hits = retriever.retrieve(&args.query, Some(&scope), &options).await?;
+    let hits = retriever
+        .retrieve(&args.query, Some(&scope), &options)
+        .await?;
     if hits.is_empty() {
         println!("no matching memories");
         return Ok(());
@@ -710,7 +710,10 @@ async fn recall(memory: &MemoryService, config: &Config, args: MemoryRecallArgs)
 
 /// Print the memory taxonomy.
 fn types() {
-    println!("{:<16} {:>8} {:>10} {:>10} {:>8}  {}", "TYPE", "RETENTION", "CONFIDENCE", "SALIENCE", "TIER", "NOTES");
+    println!(
+        "{:<16} {:>8} {:>10} {:>10} {:>8}  {}",
+        "TYPE", "RETENTION", "CONFIDENCE", "SALIENCE", "TIER", "NOTES"
+    );
     for memory_type in MemoryType::ALL {
         let mut notes = Vec::new();
         if memory_type.is_transient() {
@@ -741,11 +744,7 @@ fn types() {
 }
 
 /// Print the live record count of every memory type.
-async fn overview(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryScopeArgs,
-) -> Result<()> {
+async fn overview(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let counts = memory.overview(&scope).await?;
     if counts.is_empty() {
@@ -835,13 +834,12 @@ async fn graph(memory: &MemoryService, args: MemoryIdArgs) -> Result<()> {
 }
 
 /// Print the detected contradictions.
-async fn conflicts(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryScopeArgs,
-) -> Result<()> {
+async fn conflicts(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
-    let conflicts = memory.store().list_memory_conflicts(&scope, Some("open"), 100).await?;
+    let conflicts = memory
+        .store()
+        .list_memory_conflicts(&scope, Some("open"), 100)
+        .await?;
     if conflicts.is_empty() {
         println!("no open conflicts in scope {scope}");
         return Ok(());
@@ -873,11 +871,7 @@ async fn resolve_conflict(memory: &MemoryService, args: MemoryResolveArgs) -> Re
 }
 
 /// Run one consolidation pass.
-async fn consolidate(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryScopeArgs,
-) -> Result<()> {
+async fn consolidate(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let consolidation = cli_consolidation_service(memory, config)?;
     let report = consolidation.consolidate(&scope).await?;
@@ -896,11 +890,7 @@ async fn consolidate(
 ///
 /// The export is the backup path: the whole record store, the knowledge graph, the
 /// preferences and the summaries, in a form that can be imported again.
-async fn export(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryScopeArgs,
-) -> Result<()> {
+async fn export(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let filter = phoenix_storage::MemoryRecordFilter {
         scope: Some(scope.clone()),
@@ -940,11 +930,7 @@ async fn export(
 }
 
 /// Import memory records from a JSON export.
-async fn import(
-    memory: &MemoryService,
-    config: &Config,
-    args: MemoryImportArgs,
-) -> Result<()> {
+async fn import(memory: &MemoryService, config: &Config, args: MemoryImportArgs) -> Result<()> {
     let raw = if args.path == "-" {
         let mut buffer = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)?;

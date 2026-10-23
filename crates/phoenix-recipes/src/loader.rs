@@ -372,7 +372,8 @@ pub fn load_recipe_plan(
 ) -> Result<crate::plan::RecipePlan, RecipeError> {
     let path = find_recipe_file(name)?;
     let file = read_recipe_file(&path)?;
-    let recipe = crate::params::build_recipe(&file.content, Some(&file.parent_dir), supplied, None)?;
+    let recipe =
+        crate::params::build_recipe(&file.content, Some(&file.parent_dir), supplied, None)?;
     crate::plan::RecipePlan::from_recipe_in(&recipe, Some(file.parent_dir))
 }
 
@@ -392,8 +393,7 @@ pub fn load_sub_recipe(
         parent_dir.join(candidate)
     };
     let file = read_recipe_file(&resolved)?;
-    let recipe =
-        crate::params::build_recipe(&file.content, Some(&file.parent_dir), values, None)?;
+    let recipe = crate::params::build_recipe(&file.content, Some(&file.parent_dir), values, None)?;
     crate::plan::RecipePlan::from_recipe_in(&recipe, Some(file.parent_dir))
 }
 

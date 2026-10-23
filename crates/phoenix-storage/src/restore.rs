@@ -193,8 +193,8 @@ fn text_part(text: &str, degraded: &mut Vec<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
     use crate::export::{ExportedMessage, ThreadExport};
+    use std::str::FromStr;
     use tempfile::tempdir;
 
     fn an_export() -> ThreadExport {

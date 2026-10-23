@@ -102,6 +102,8 @@ Phoenix's orchestration integration adapts source behavior from [The-Swarm-Corpo
 
 Copyright (c) The Swarm Corporation. The upstream repository contains an Apache License 2.0 text and the `swarms-rs` package manifest declares `Apache-2.0`; the README's License section also says MIT. Because those statements conflict, Phoenix retains the upstream Apache-2.0 license text at [`licenses/Apache-2.0-Swarms-RS.txt`](licenses/Apache-2.0-Swarms-RS.txt) and preserves attribution pending clarification from upstream. Adaptations are marked in source comments. Phoenix adds no Swarms-RS Cargo dependency and does not copy the upstream provider, tool/MCP, memory, persistence, or alternate agent-loop stack; Phoenix's corresponding crates remain authoritative.
 
+The route-aware workflow graph analysis in `crates/phoenix-orchestrator/src/graph.rs`, the write-ahead tool invocation ledger in `crates/phoenix-storage/src/tool_ledger.rs`, and the routing decision telemetry in `crates/phoenix-storage/src/routing.rs` are Phoenix-authored. They implement the same problems the upstream graph and router modules address, using Phoenix's own persisted task, run and route tables; no upstream file was copied into them.
+
 ## Prime Agent
 
 Prime Agent (`PrimeIntellect-ai/prime-agent`) was inspected at `main`, commit `7cbffa77b38facd7c87277fa3c82bcadbe816880` (2026-10-19). Its root `LICENSE` and workspace metadata declare MIT, copyright Prime Intellect Ltd. 2025–2026; the license is preserved at [`licenses/Prime-Agent-MIT.txt`](licenses/Prime-Agent-MIT.txt).

@@ -566,7 +566,10 @@ pub async fn archive_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
                     text.push_str(&format!("- {} {}\n", snapshot.timestamp, snapshot.url));
                 }
                 sections.push(text);
-                if let Some(snapshots) = structured.get_mut("snapshots").and_then(Value::as_array_mut) {
+                if let Some(snapshots) = structured
+                    .get_mut("snapshots")
+                    .and_then(Value::as_array_mut)
+                {
                     for snapshot in &index.snapshots {
                         snapshots.push(json!({
                             "archive": "wayback",
@@ -586,16 +589,15 @@ pub async fn archive_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
             Ok(collection) => {
                 match archive::common_crawl_index(client, &collection, url, limit).await {
                     Ok(records) => {
-                        let mut text = format!(
-                            "Common Crawl ({collection}): {} records.\n",
-                            records.len()
-                        );
+                        let mut text =
+                            format!("Common Crawl ({collection}): {} records.\n", records.len());
                         for record in &records {
                             text.push_str(&format!("- {}\n", record.url));
                         }
                         sections.push(text);
-                        if let Some(snapshots) =
-                            structured.get_mut("snapshots").and_then(Value::as_array_mut)
+                        if let Some(snapshots) = structured
+                            .get_mut("snapshots")
+                            .and_then(Value::as_array_mut)
                         {
                             for record in &records {
                                 snapshots.push(json!({

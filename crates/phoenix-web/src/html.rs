@@ -82,7 +82,10 @@ impl Node {
             out.push_str(&self.text);
             return;
         }
-        if matches!(self.tag.as_str(), "script" | "style" | "noscript" | "template" | "svg") {
+        if matches!(
+            self.tag.as_str(),
+            "script" | "style" | "noscript" | "template" | "svg"
+        ) {
             return;
         }
         for child in &self.children {
@@ -172,9 +175,13 @@ pub fn parse(html: &str) -> Node {
         // A comment or a doctype.
         if bytes.get(index + 1) == Some(&'!') {
             if bytes.get(index + 2) == Some(&'-') && bytes.get(index + 3) == Some(&'-') {
-                index = skip_to(&bytes, index, "-->").map(|i| i + 3).unwrap_or(bytes.len());
+                index = skip_to(&bytes, index, "-->")
+                    .map(|i| i + 3)
+                    .unwrap_or(bytes.len());
             } else {
-                index = skip_to(&bytes, index, ">").map(|i| i + 1).unwrap_or(bytes.len());
+                index = skip_to(&bytes, index, ">")
+                    .map(|i| i + 1)
+                    .unwrap_or(bytes.len());
             }
             continue;
         }
@@ -209,8 +216,7 @@ pub fn parse(html: &str) -> Node {
         // A raw-text element swallows its content.
         if RAW_TEXT_ELEMENTS.contains(&name.as_str()) {
             let closing = format!("</{name}");
-            let content_end = find_case_insensitive(&bytes, index, &closing)
-                .unwrap_or(bytes.len());
+            let content_end = find_case_insensitive(&bytes, index, &closing).unwrap_or(bytes.len());
             let content: String = bytes[index..content_end].iter().collect();
             index = match find_case_insensitive(&bytes, index, &closing) {
                 Some(position) => {
@@ -265,7 +271,11 @@ pub fn parse(html: &str) -> Node {
             children: Vec::new(),
         };
         if VOID_ELEMENTS.contains(&name.as_str()) || self_closing {
-            stack.last_mut().expect("the root is never popped").children.push(node);
+            stack
+                .last_mut()
+                .expect("the root is never popped")
+                .children
+                .push(node);
         } else {
             stack.push(node);
         }
@@ -498,7 +508,10 @@ fn decode_entity(entity: &str) -> Option<String> {
         _ => {}
     }
     if let Some(digits) = entity.strip_prefix('#') {
-        let code = if let Some(hex) = digits.strip_prefix('x').or_else(|| digits.strip_prefix('X')) {
+        let code = if let Some(hex) = digits
+            .strip_prefix('x')
+            .or_else(|| digits.strip_prefix('X'))
+        {
             u32::from_str_radix(hex, 16).ok()?
         } else {
             digits.parse::<u32>().ok()?
@@ -539,7 +552,10 @@ mod tests {
     #[test]
     fn void_elements_do_not_swallow_their_siblings() {
         let root = parse("<div><img src='a.png'><span>after</span></div>");
-        assert_eq!(root.find("span").map(|n| n.text_content()), Some("after".into()));
+        assert_eq!(
+            root.find("span").map(|n| n.text_content()),
+            Some("after".into())
+        );
     }
 
     #[test]
@@ -550,7 +566,10 @@ mod tests {
 
     #[test]
     fn entities_are_decoded() {
-        assert_eq!(decode_entities("a &amp; b &lt;c&gt; &#65; &#x42;"), "a & b <c> A B");
+        assert_eq!(
+            decode_entities("a &amp; b &lt;c&gt; &#65; &#x42;"),
+            "a & b <c> A B"
+        );
         assert_eq!(decode_entities("no entities"), "no entities");
         assert_eq!(decode_entities("&unknown;"), "&unknown;");
     }

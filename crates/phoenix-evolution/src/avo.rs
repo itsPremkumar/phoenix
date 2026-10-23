@@ -149,21 +149,23 @@ pub fn mutate(body: &str, feedback: &CompilerFeedback) -> Mutation {
 }
 
 /// Apply an operator to a body.
-pub fn apply(
-    body: &str,
-    operator: Operator,
-    feedback: &CompilerFeedback,
-) -> (String, String) {
+pub fn apply(body: &str, operator: Operator, feedback: &CompilerFeedback) -> (String, String) {
     let lines: Vec<&str> = body.lines().collect();
     match operator {
         Operator::Paraphrase => {
             let out: Vec<String> = lines.iter().map(|line| paraphrase(line)).collect();
-            (out.join("\n"), "the wording was changed and the meaning was not".into())
+            (
+                out.join("\n"),
+                "the wording was changed and the meaning was not".into(),
+            )
         }
         Operator::Expand => {
             let mut out: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
             for error in &feedback.errors {
-                out.push(format!("Ensure that {}.", error.message.trim_end_matches('.')));
+                out.push(format!(
+                    "Ensure that {}.",
+                    error.message.trim_end_matches('.')
+                ));
             }
             (
                 out.join("\n"),
@@ -199,9 +201,11 @@ pub fn apply(
             let mut rest = Vec::new();
             for line in &lines {
                 let lower = line.to_lowercase();
-                if ["must ", "must not", "never ", "always ", "do not ", "don't "]
-                    .iter()
-                    .any(|marker| lower.contains(marker))
+                if [
+                    "must ", "must not", "never ", "always ", "do not ", "don't ",
+                ]
+                .iter()
+                .any(|marker| lower.contains(marker))
                 {
                     constraints.push(line.to_string());
                 } else {
@@ -210,10 +214,7 @@ pub fn apply(
             }
             let mut out = constraints;
             out.extend(rest);
-            (
-                out.join("\n"),
-                "the constraints come first now".into(),
-            )
+            (out.join("\n"), "the constraints come first now".into())
         }
         Operator::Specialize => {
             let subject = feedback
@@ -225,9 +226,7 @@ pub fn apply(
                 Some(subject) => {
                     let kept: Vec<String> = lines
                         .iter()
-                        .filter(|line| {
-                            line.to_lowercase().contains(&subject.to_lowercase())
-                        })
+                        .filter(|line| line.to_lowercase().contains(&subject.to_lowercase()))
                         .map(|line| line.to_string())
                         .collect();
                     (
@@ -251,9 +250,7 @@ pub fn apply(
                 Some(subject) => {
                     let kept: Vec<String> = lines
                         .iter()
-                        .filter(|line| {
-                            !line.to_lowercase().contains(&subject.to_lowercase())
-                        })
+                        .filter(|line| !line.to_lowercase().contains(&subject.to_lowercase()))
                         .map(|line| line.to_string())
                         .collect();
                     (
@@ -282,7 +279,10 @@ fn subject_of(message: &str) -> String {
     }
     message
         .split_whitespace()
-        .find(|word| word.chars().all(|character| character.is_alphanumeric() || character == '_'))
+        .find(|word| {
+            word.chars()
+                .all(|character| character.is_alphanumeric() || character == '_')
+        })
         .unwrap_or("")
         .to_string()
 }
@@ -351,7 +351,11 @@ mod tests {
 
     #[test]
     fn the_paraphrase_keeps_the_meaning() {
-        let (out, _) = apply("You must not write to /etc", Operator::Paraphrase, &CompilerFeedback::clean());
+        let (out, _) = apply(
+            "You must not write to /etc",
+            Operator::Paraphrase,
+            &CompilerFeedback::clean(),
+        );
         assert!(out.contains("forbidden"));
         assert!(!out.contains("must"));
     }

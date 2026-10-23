@@ -259,8 +259,10 @@ impl Shadow {
                 _ => ChangeKind::Modified,
             };
             let mut truncated = false;
-            let before = before.map(|content| cap(content, limits.max_reported_bytes, &mut truncated));
-            let after = after.map(|content| cap(content, limits.max_reported_bytes, &mut truncated));
+            let before =
+                before.map(|content| cap(content, limits.max_reported_bytes, &mut truncated));
+            let after =
+                after.map(|content| cap(content, limits.max_reported_bytes, &mut truncated));
             changes.push(TwinChange {
                 path,
                 kind,
@@ -330,9 +332,8 @@ fn copy_tree(
                 continue;
             }
             let destination = target.join(&name);
-            std::fs::create_dir_all(&destination).map_err(|error| {
-                format!("cannot create the shadow directory: {error}")
-            })?;
+            std::fs::create_dir_all(&destination)
+                .map_err(|error| format!("cannot create the shadow directory: {error}"))?;
             copy_tree(
                 &path,
                 &destination,
@@ -458,7 +459,10 @@ mod tests {
         tree(root);
         let report = preview(
             root,
-            &[ProposedWrite::new("src/main.rs", "fn main() { println!(); }\n")],
+            &[ProposedWrite::new(
+                "src/main.rs",
+                "fn main() { println!(); }\n",
+            )],
             &[],
             &TwinLimits::default(),
         )

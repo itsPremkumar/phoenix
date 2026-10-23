@@ -59,7 +59,9 @@ impl Glob {
             return Err("a glob may not be empty".to_string());
         }
         if pattern.starts_with('/') {
-            return Err(format!("`{pattern}` must be repo-relative, without a leading `/`"));
+            return Err(format!(
+                "`{pattern}` must be repo-relative, without a leading `/`"
+            ));
         }
         if pattern.contains('\\') {
             return Err(format!("`{pattern}` must not contain a backslash"));
@@ -81,11 +83,9 @@ impl Glob {
                         let segment_is_whole = {
                             // `**` must be a whole segment: either it is followed by
                             // `/` and preceded by a segment boundary.
-                            let preceded_by_boundary = index == 0
-                                || characters[index - 1] == '/';
+                            let preceded_by_boundary = index == 0 || characters[index - 1] == '/';
                             preceded_by_boundary
-                                && (followed_by_separator
-                                    || index + 2 == characters.len())
+                                && (followed_by_separator || index + 2 == characters.len())
                         };
                         if !segment_is_whole {
                             return Err(format!(

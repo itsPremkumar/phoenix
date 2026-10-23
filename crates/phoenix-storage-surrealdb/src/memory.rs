@@ -206,13 +206,7 @@ impl RecallQuery {
     }
 
     /// A hybrid recall, with an embedding for the semantic half.
-    pub fn hybrid(
-        text: &str,
-        owner_id: &str,
-        scope: &str,
-        vector: Vec<f32>,
-        limit: usize,
-    ) -> Self {
+    pub fn hybrid(text: &str, owner_id: &str, scope: &str, vector: Vec<f32>, limit: usize) -> Self {
         Self {
             text: text.to_string(),
             owner_id: owner_id.to_string(),
@@ -273,7 +267,9 @@ impl SurrealMemoryStore {
             .upsert::<Option<MemoryRecord>>(id)
             .content(body)
             .await
-            .map_err(|error| SurrealError::Record(format!("cannot write a memory record: {error}")))?;
+            .map_err(|error| {
+                SurrealError::Record(format!("cannot write a memory record: {error}"))
+            })?;
         Ok(())
     }
 
@@ -421,7 +417,12 @@ impl SurrealMemoryStore {
             strategy: strategy.to_string(),
             tiers: vec![
                 "lexical".to_string(),
-                if query.vector.is_some() { "vector" } else { "none" }.to_string(),
+                if query.vector.is_some() {
+                    "vector"
+                } else {
+                    "none"
+                }
+                .to_string(),
             ],
             hits: hits.iter().map(|hit| hit.record_id.clone()).collect(),
             candidates: hits.iter().map(|hit| hit.record_id.clone()).collect(),
@@ -584,10 +585,7 @@ impl SurrealMemoryStore {
             .query_with(
                 "SELECT memory_type, count() AS total FROM memory_item \
                  WHERE owner_id = $owner AND scope = $scope GROUP BY memory_type;",
-                vec![
-                    ("owner", value(owner_id)),
-                    ("scope", value(scope)),
-                ],
+                vec![("owner", value(owner_id)), ("scope", value(scope))],
             )
             .await?;
         Ok(rows
@@ -614,17 +612,13 @@ impl SurrealMemoryStore {
             .bind(("owner", value(owner_id)))
             .bind(("scope", value(scope)))
             .await
-            .map_err(|error| {
-                SurrealError::Query(format!("cannot open the live query: {error}"))
-            })?;
+            .map_err(|error| SurrealError::Query(format!("cannot open the live query: {error}")))?;
         response = response
             .check()
-            .map_err(|error| {
-                SurrealError::Query(format!("cannot open the live query: {error}"))
-            })?;
-        let stream = response.stream(0).map_err(|error| {
-            SurrealError::Query(format!("cannot open the live query: {error}"))
-        })?;
+            .map_err(|error| SurrealError::Query(format!("cannot open the live query: {error}")))?;
+        let stream = response
+            .stream(0)
+            .map_err(|error| SurrealError::Query(format!("cannot open the live query: {error}")))?;
         Ok(stream)
     }
 }

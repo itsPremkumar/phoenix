@@ -65,7 +65,11 @@ impl RuntimeExecutor {
         let id = id.unwrap_or_else(|| deterministic_thread_id(&job.id));
         if self.store.get_thread(id).await.ok().flatten().is_none() {
             self.store
-                .create_thread(id, Some(&format!("automation: {}", job.name)), self.workspace.as_deref())
+                .create_thread(
+                    id,
+                    Some(&format!("automation: {}", job.name)),
+                    self.workspace.as_deref(),
+                )
                 .await
                 .map_err(|error| error.to_string())?;
         }
@@ -73,11 +77,7 @@ impl RuntimeExecutor {
     }
 
     /// Enqueue a system event into a thread.
-    async fn enqueue_system_event(
-        &self,
-        thread_id: ThreadId,
-        text: &str,
-    ) -> Result<(), String> {
+    async fn enqueue_system_event(&self, thread_id: ThreadId, text: &str) -> Result<(), String> {
         let row = MessageRow {
             id: MessageId::new().to_string(),
             thread_id: thread_id.to_string(),
@@ -170,9 +170,7 @@ impl AutomationExecutor for RuntimeExecutor {
                     Err(_) => ExecutionOutcome::error("the automation turn timed out"),
                 }
             }
-            Payload::Command { argv, cwd, .. } => {
-                self.run_command(argv, cwd.as_deref()).await
-            }
+            Payload::Command { argv, cwd, .. } => self.run_command(argv, cwd.as_deref()).await,
         }
     }
 }

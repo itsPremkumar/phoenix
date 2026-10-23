@@ -21,11 +21,7 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
                 .map_err(|error| anyhow::anyhow!("the plan is invalid: {error}"))?;
             println!("The plan at `{}` is valid.", path.display());
             for target in &plan.targets {
-                println!(
-                    "  {} <- {}",
-                    target.path,
-                    target.reference.describe()
-                );
+                println!("  {} <- {}", target.path, target.reference.describe());
             }
             Ok(())
         }

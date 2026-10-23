@@ -66,7 +66,11 @@ async fn list_context_windows(
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let mut windows = match state.store.list_context_windows(&id.to_string(), limit).await {
+    let mut windows = match state
+        .store
+        .list_context_windows(&id.to_string(), limit)
+        .await
+    {
         Ok(windows) => windows,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
@@ -91,7 +95,11 @@ async fn get_context_window(
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let window = match state.store.get_context_window_at(&id.to_string(), seq).await {
+    let window = match state
+        .store
+        .get_context_window_at(&id.to_string(), seq)
+        .await
+    {
         Ok(Some(window)) => window,
         Ok(None) => {
             return crate::api_error(

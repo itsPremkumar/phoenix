@@ -22,6 +22,7 @@ pub mod structured;
 pub mod types;
 
 pub use adapters::{AdapterConfig, ProviderAdapter};
+pub use auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 pub use capabilities::{
     enforce as enforce_capabilities, inspect as inspect_capabilities, CapabilityIssue,
     CapabilityIssueKind, CapabilityNeed, CapabilityReport,
@@ -31,14 +32,13 @@ pub use capture::{
     CoverageStatus, CoverageSummary, FileCaptureSink, MemoryCaptureSink, NoopCaptureSink,
     TeeCaptureSink,
 };
-pub use auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
 pub use circuit::CircuitBreaker;
 pub use credentials::{Credential, CredentialPool};
-pub use images::{GeneratedImage, ImageRequest, ImageResponse, ImageSource};
 pub use embeddings::{
     build_embedder, Embedder, EmbedderConfig, GeminiEmbedder, OllamaEmbedder,
     OpenAiCompatibleEmbedder,
 };
+pub use images::{GeneratedImage, ImageRequest, ImageResponse, ImageSource};
 pub use metadata::{estimate_chars, estimate_tokens, Lookup, ModelMetadata};
 pub use mixture::{Mixture, MixtureEngine, Perspective};
 pub use phoenix_config::{

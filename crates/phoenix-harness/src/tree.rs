@@ -125,7 +125,8 @@ struct Patterns {
 }
 
 fn pattern_cache() -> &'static Mutex<HashMap<(String, String, String), Arc<Patterns>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String, String), Arc<Patterns>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<(String, String, String), Arc<Patterns>>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -135,7 +136,11 @@ fn patterns(surface: &SurfaceSpec) -> Arc<Patterns> {
         surface.skill_dir.clone(),
         surface.plugin_dir.clone().unwrap_or_default(),
     );
-    if let Some(found) = pattern_cache().lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+    if let Some(found) = pattern_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&key).cloned())
+    {
         return found;
     }
     let sd = regex::escape(&surface.skill_dir);
@@ -150,11 +155,10 @@ fn patterns(surface: &SurfaceSpec) -> Arc<Patterns> {
             r"(?:python3?\s+)((?:{sd}/[\w\-]+/)?scripts/[\w.\-]+\.py)"
         ))
         .expect("valid script reference pattern"),
-        plugin: surface
-            .plugin_dir
-            .as_ref()
-            .map(|dir| Regex::new(&format!(r"{}/({NAME})\.ts", regex::escape(dir)))
-                .expect("valid plugin pattern")),
+        plugin: surface.plugin_dir.as_ref().map(|dir| {
+            Regex::new(&format!(r"{}/({NAME})\.ts", regex::escape(dir)))
+                .expect("valid plugin pattern")
+        }),
     });
     if let Ok(mut cache) = pattern_cache().lock() {
         cache.insert(key, compiled.clone());
@@ -264,7 +268,9 @@ pub fn read_tree(
         {
             continue;
         }
-        let Ok(rel) = path.strip_prefix(dir) else { continue };
+        let Ok(rel) = path.strip_prefix(dir) else {
+            continue;
+        };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if stubs.contains(&rel) {
             continue;
@@ -394,7 +400,10 @@ pub fn autotrigger(surface: &SurfaceSpec, tree: &mut HarnessTree) -> Vec<String>
         if always_on_text(surface, tree).len() + line.len() + 2 > cap {
             continue;
         }
-        let current = tree.get(&surface.autotrigger_file).cloned().unwrap_or_default();
+        let current = tree
+            .get(&surface.autotrigger_file)
+            .cloned()
+            .unwrap_or_default();
         let updated = if current.trim().is_empty() {
             line.clone()
         } else {
@@ -454,20 +463,27 @@ fn check_claude_code_hooks(
             continue;
         }
         let Some(entries) = entries.as_array() else {
-            errs.push(format!("{hooks_file}: {event} must map to a LIST of matcher entries"));
+            errs.push(format!(
+                "{hooks_file}: {event} must map to a LIST of matcher entries"
+            ));
             continue;
         };
         for (index, entry) in entries.iter().enumerate() {
             let Some(entry) = entry.as_object() else {
-                errs.push(format!("{hooks_file}: {event}[{index}] needs a `hooks` list"));
+                errs.push(format!(
+                    "{hooks_file}: {event}[{index}] needs a `hooks` list"
+                ));
                 continue;
             };
             let Some(hooks) = entry.get("hooks").and_then(serde_json::Value::as_array) else {
-                errs.push(format!("{hooks_file}: {event}[{index}] needs a `hooks` list"));
+                errs.push(format!(
+                    "{hooks_file}: {event}[{index}] needs a `hooks` list"
+                ));
                 continue;
             };
             for hook in hooks {
-                let is_command = hook.get("type").and_then(serde_json::Value::as_str) == Some("command");
+                let is_command =
+                    hook.get("type").and_then(serde_json::Value::as_str) == Some("command");
                 if !is_command {
                     errs.push(format!(
                         "{hooks_file}: {event}[{index}] hook type must be \"command\" - async/prompt/agent hooks are skipped as 'not supported yet'"
@@ -479,7 +495,9 @@ fn check_claude_code_hooks(
                     .filter(|value| !value.is_empty())
                     .is_none()
                 {
-                    errs.push(format!("{hooks_file}: {event}[{index}] has an empty `command`"));
+                    errs.push(format!(
+                        "{hooks_file}: {event}[{index}] has an empty `command`"
+                    ));
                 }
             }
         }
@@ -517,7 +535,9 @@ fn check_phoenix_hooks(
                 }
             }
             Err(error) => {
-                errs.push(format!("{hooks_file}: {index} is not a Phoenix hook: {error}"));
+                errs.push(format!(
+                    "{hooks_file}: {index} is not a Phoenix hook: {error}"
+                ));
             }
         }
     }
@@ -548,11 +568,7 @@ pub fn check_python_syntax(rel: &str, src: &str) -> Option<String> {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .ok()?;
-    child
-        .stdin
-        .as_mut()?
-        .write_all(src.as_bytes())
-        .ok()?;
+    child.stdin.as_mut()?.write_all(src.as_bytes()).ok()?;
     let output = child.wait_with_output().ok()?;
     if output.status.success() {
         return None;
@@ -678,7 +694,10 @@ pub fn validate(
         n_files: tree.len(),
         skills: skills.len(),
         sub_agents: sub_agents.len(),
-        scripts: tree.keys().filter(|rel| patterns.script.is_match(rel)).count(),
+        scripts: tree
+            .keys()
+            .filter(|rel| patterns.script.is_match(rel))
+            .count(),
         plugins: tree
             .keys()
             .filter(|rel| {
@@ -716,9 +735,10 @@ fn check_skills(
                 "{rel} needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load"
             ));
         }
-        let declared = head
-            .lines()
-            .find_map(|line| line.strip_prefix("name:").map(|value| value.trim().to_string()));
+        let declared = head.lines().find_map(|line| {
+            line.strip_prefix("name:")
+                .map(|value| value.trim().to_string())
+        });
         match surface.skill_name_rule {
             SkillNameRule::MustMatch => {
                 if declared.as_deref() != Some(name.as_str()) {
@@ -765,9 +785,7 @@ fn check_subagents(
         let front = tree.get(&rel).map(String::as_str).unwrap_or("");
         let head: String = front.chars().take(600).collect();
         if surface.subagent_requires_mode
-            && !head
-                .lines()
-                .any(|line| line.trim() == "mode: subagent")
+            && !head.lines().any(|line| line.trim() == "mode: subagent")
         {
             errs.push(format!("{rel} needs frontmatter `mode: subagent`"));
         }
@@ -790,19 +808,19 @@ fn check_script_references(
 ) {
     let have: std::collections::BTreeSet<&str> = tree
         .keys()
-        .filter(|rel| {
-            patterns.script.is_match(rel) || patterns.skill_script.is_match(rel)
-        })
+        .filter(|rel| patterns.script.is_match(rel) || patterns.skill_script.is_match(rel))
         .map(String::as_str)
         .collect();
     for (rel, src) in tree {
-        let mentions_script = patterns.skill.is_match(rel)
-            || surface.always_on.iter().any(|a| a == rel);
+        let mentions_script =
+            patterns.skill.is_match(rel) || surface.always_on.iter().any(|a| a == rel);
         if !mentions_script {
             continue;
         }
         for captures in patterns.script_ref.captures_iter(src) {
-            let Some(reference) = captures.get(1) else { continue };
+            let Some(reference) = captures.get(1) else {
+                continue;
+            };
             let reference = reference.as_str();
             let basename = reference.rsplit('/').next().unwrap_or(reference);
             if reserved_scripts.iter().any(|reserved| reserved == basename) {
@@ -863,8 +881,10 @@ pub fn diversity(trees: &BTreeMap<String, HarnessTree>) -> Diversity {
             })
             .collect()
     };
-    let sets: BTreeMap<&String, std::collections::BTreeSet<String>> =
-        names.iter().map(|name| (*name, lines(&trees[*name]))).collect();
+    let sets: BTreeMap<&String, std::collections::BTreeSet<String>> = names
+        .iter()
+        .map(|name| (*name, lines(&trees[*name])))
+        .collect();
     let mut similarities = Vec::new();
     for (index, left) in names.iter().enumerate() {
         for right in names.iter().skip(index + 1) {
@@ -917,7 +937,10 @@ mod tests {
         assert!(normalize_rel("skills/a/SKILL.md").is_ok());
         assert!(normalize_rel("../etc/passwd").is_err());
         assert!(normalize_rel("/etc/passwd").is_err());
-        assert_eq!(normalize_rel("./skills/a/SKILL.md").unwrap(), "skills/a/SKILL.md");
+        assert_eq!(
+            normalize_rel("./skills/a/SKILL.md").unwrap(),
+            "skills/a/SKILL.md"
+        );
     }
 
     #[test]
@@ -937,10 +960,15 @@ mod tests {
         let surface = phoenix_surface();
         let tree = tree_of(&[
             ("systemprompt.md", "You are Phoenix."),
-            ("skills/doc_review/SKILL.md", "---\nname: doc_review\ndescription: Review a doc\n---\nBody"),
+            (
+                "skills/doc_review/SKILL.md",
+                "---\nname: doc_review\ndescription: Review a doc\n---\nBody",
+            ),
         ]);
         let error = validate(&surface, &tree, true, None, &[]).unwrap_err();
-        assert!(error.to_string().contains("never named in the always-on text"));
+        assert!(error
+            .to_string()
+            .contains("never named in the always-on text"));
     }
 
     #[test]
@@ -964,9 +992,7 @@ mod tests {
     #[test]
     fn a_missing_script_is_rejected() {
         let surface = phoenix_surface();
-        let tree = tree_of(&[
-            ("systemprompt.md", "Run `python3 scripts/check_totals.py`."),
-        ]);
+        let tree = tree_of(&[("systemprompt.md", "Run `python3 scripts/check_totals.py`.")]);
         let error = validate(&surface, &tree, true, None, &[]).unwrap_err();
         assert!(error.to_string().contains("is not in the harness"));
     }

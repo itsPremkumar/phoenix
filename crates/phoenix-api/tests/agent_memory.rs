@@ -142,7 +142,10 @@ async fn the_taxonomy_lists_every_memory_type() {
         "parametric",
         "reflective",
     ] {
-        assert!(names.contains(&expected), "{expected} is missing from the taxonomy");
+        assert!(
+            names.contains(&expected),
+            "{expected} is missing from the taxonomy"
+        );
     }
 }
 
@@ -231,10 +234,7 @@ async fn hybrid_recall_finds_a_record_and_returns_a_bounded_context() {
     let body = body_json(response).await;
     let hits = body["data"].as_array().unwrap();
     assert!(!hits.is_empty());
-    assert!(hits[0]["content"]
-        .as_str()
-        .unwrap()
-        .contains("cargo test"));
+    assert!(hits[0]["content"].as_str().unwrap().contains("cargo test"));
     assert!(body["context"].as_str().unwrap().contains("untrusted"));
 }
 

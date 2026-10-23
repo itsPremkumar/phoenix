@@ -8,8 +8,8 @@
 //! it comes from a catalog. The `host` module starts those processes and proxies their tool
 //! calls; the `catalog` module holds the pinned list.
 
-pub mod catalog;
 pub mod capability_registry;
+pub mod catalog;
 pub mod host;
 pub mod manifest;
 

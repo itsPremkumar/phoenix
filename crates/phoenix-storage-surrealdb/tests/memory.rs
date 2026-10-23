@@ -4,12 +4,15 @@
 //! schema is applied, the records are written, the HNSW index and the full-text
 //! index are queried, and the graph is walked.
 
-use phoenix_storage_surrealdb::{
-    MemoryRecord, RecallQuery, SurrealEngine, SurrealMemoryStore,
-};
+use phoenix_storage_surrealdb::{MemoryRecord, RecallQuery, SurrealEngine, SurrealMemoryStore};
 
 /// A record, with only the fields the tests care about filled in.
-fn record(record_id: &str, memory_type: &str, content: &str, summary: Option<&str>) -> MemoryRecord {
+fn record(
+    record_id: &str,
+    memory_type: &str,
+    content: &str,
+    summary: Option<&str>,
+) -> MemoryRecord {
     let mut affect = surrealdb::types::Object::new();
     affect.insert("valence", 0.0f64);
     affect.insert("arousal", 0.0f64);
@@ -65,7 +68,9 @@ fn vector(length: usize) -> Vec<f32> {
 
 #[tokio::test]
 async fn the_schema_applies_and_the_engine_answers() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     engine.health_check().await.expect("the engine is healthy");
     let marker = engine.read_marker().await.expect("the marker reads");
     assert_eq!(marker.as_deref(), Some("surrealdb"));
@@ -73,10 +78,17 @@ async fn the_schema_applies_and_the_engine_answers() {
 
 #[tokio::test]
 async fn a_record_round_trips() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
-    let written = record("mem-1", "semantic", "the phoenix runtime is written in rust", Some("architecture"));
+    let written = record(
+        "mem-1",
+        "semantic",
+        "the phoenix runtime is written in rust",
+        Some("architecture"),
+    );
     store.write(&written).await.expect("the record is written");
 
     let read = store.get("mem-1").await.expect("the record reads");
@@ -89,7 +101,9 @@ async fn a_record_round_trips() {
 
 #[tokio::test]
 async fn a_record_is_listed_by_scope() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
     store
@@ -117,7 +131,9 @@ async fn a_record_is_listed_by_scope() {
 
 #[tokio::test]
 async fn a_lexical_recall_finds_the_record() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
     store
@@ -130,12 +146,22 @@ async fn a_lexical_recall_finds_the_record() {
         .await
         .expect("the record is written");
     store
-        .write(&record("mem-2", "episodic", "sqlite is an embedded relational database", None))
+        .write(&record(
+            "mem-2",
+            "episodic",
+            "sqlite is an embedded relational database",
+            None,
+        ))
         .await
         .expect("the second record is written");
 
     let result = store
-        .recall(&RecallQuery::lexical("phoenix rust", "owner-1", "workspace", 10))
+        .recall(&RecallQuery::lexical(
+            "phoenix rust",
+            "owner-1",
+            "workspace",
+            10,
+        ))
         .await
         .expect("the recall runs");
 
@@ -145,20 +171,35 @@ async fn a_lexical_recall_finds_the_record() {
         result.hits
     );
     assert_eq!(result.trace.strategy, "lexical");
-    assert!(!result.trace.hits.is_empty(), "the trace records what it returned");
+    assert!(
+        !result.trace.hits.is_empty(),
+        "the trace records what it returned"
+    );
 }
 
 #[tokio::test]
 async fn a_hybrid_recall_fuses_both_halves() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
     store
-        .write(&record("mem-1", "semantic", "the phoenix agent runtime", Some("architecture")))
+        .write(&record(
+            "mem-1",
+            "semantic",
+            "the phoenix agent runtime",
+            Some("architecture"),
+        ))
         .await
         .expect("the record is written");
     store
-        .write(&record("mem-2", "episodic", "an unrelated note about weather", None))
+        .write(&record(
+            "mem-2",
+            "episodic",
+            "an unrelated note about weather",
+            None,
+        ))
         .await
         .expect("the second record is written");
 
@@ -204,7 +245,9 @@ async fn a_hybrid_recall_fuses_both_halves() {
 
 #[tokio::test]
 async fn the_knowledge_graph_is_walkable() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
     store
@@ -233,7 +276,9 @@ async fn the_knowledge_graph_is_walkable() {
 
 #[tokio::test]
 async fn a_superseded_record_is_marked_and_keeps_its_history() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
     store
@@ -245,9 +290,16 @@ async fn a_superseded_record_is_marked_and_keeps_its_history() {
         .await
         .expect("the new record is written");
 
-    store.supersede("mem-1", "mem-2").await.expect("the record is superseded");
+    store
+        .supersede("mem-1", "mem-2")
+        .await
+        .expect("the record is superseded");
 
-    let old = store.get("mem-1").await.expect("the record reads").expect("it is there");
+    let old = store
+        .get("mem-1")
+        .await
+        .expect("the record reads")
+        .expect("it is there");
     assert_eq!(old.state, "superseded");
     assert_eq!(old.superseded_by.as_deref(), Some("mem-2"));
     assert_eq!(old.content, "the old belief", "the history survives");
@@ -255,7 +307,9 @@ async fn a_superseded_record_is_marked_and_keeps_its_history() {
 
 #[tokio::test]
 async fn a_retrieval_trace_is_persisted() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
     store
@@ -276,19 +330,34 @@ async fn a_retrieval_trace_is_persisted() {
     let trace = &traces[0];
     assert_eq!(trace.query, "phoenix");
     assert_eq!(trace.strategy, "lexical");
-    assert!(trace.duration_us > 0.0, "the trace records how long it took");
+    assert!(
+        trace.duration_us > 0.0,
+        "the trace records how long it took"
+    );
 }
 
 #[tokio::test]
 async fn one_owner_never_sees_another_owners_records() {
-    let engine = SurrealEngine::open_in_memory().await.expect("the engine opens");
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
     let store = SurrealMemoryStore::new(engine);
 
-    let mut mine = record("mem-1", "semantic", "my private note about the phoenix", None);
+    let mut mine = record(
+        "mem-1",
+        "semantic",
+        "my private note about the phoenix",
+        None,
+    );
     mine.owner_id = "owner-1".to_string();
     store.write(&mine).await.expect("the record is written");
 
-    let mut theirs = record("mem-2", "semantic", "their private note about the phoenix", None);
+    let mut theirs = record(
+        "mem-2",
+        "semantic",
+        "their private note about the phoenix",
+        None,
+    );
     theirs.owner_id = "owner-2".to_string();
     store.write(&theirs).await.expect("the record is written");
 

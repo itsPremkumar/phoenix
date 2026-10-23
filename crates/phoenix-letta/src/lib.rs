@@ -65,36 +65,38 @@ pub mod time;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::time::now;
 pub use blocks::{Actor, BlockEdit, BlockRevision, BlockStore, MemoryBlock};
-pub use config::{SurrealConfig, SurrealEndpoint};
-pub use engine::SurrealEngine;
 pub use commands::{
     CommandCatalogue, CommandDefinition, CommandScope, CommandStore, Expansion, FileReader,
     RefusingFileReader, RefusingShellRunner, RootedFileReader, ShellRunner, Substitution,
     SubstitutionKind,
 };
+pub use config::{SurrealConfig, SurrealEndpoint};
 pub use dreaming::{
     DreamCounter, DreamProposal, DreamRun, DreamSettings, DreamState, DreamStore, DreamTrigger,
     ProposalState,
 };
+pub use engine::SurrealEngine;
 pub use error::{LettaError, LettaResult};
 pub use frontmatter::{Format, Frontmatter};
 pub use glob::Glob;
 pub use memfs::{
     build_index, context_files, is_memory_file, parse, project, validate_tree, FileCharacterLimit,
-    Layout, MemoryCommit, MemoryConstraints, MemoryFile, MemFsStore, ValidationReport,
+    Layout, MemFsStore, MemoryCommit, MemoryConstraints, MemoryFile, ValidationReport,
 };
 pub use mods::{
     Capability, InstalledMod, ModCommand, ModManifest, ModPanel, ModRegistry, ModSource, ModStore,
     ModTool,
 };
-pub use search::{MessageEntry, MessageHit, MessageSearchStore, SearchMode, SearchOutcome, SearchQuery};
+pub use search::{
+    MessageEntry, MessageHit, MessageSearchStore, SearchMode, SearchOutcome, SearchQuery,
+};
 pub use store::LettaStore;
 pub use subagents::{
     built_in, built_in_definitions, discover as discover_subagents, BuiltIn, SubagentDefinition,
     SubagentSource, SubagentStore,
 };
-pub use crate::time::now;
 
 /// The version of the Letta layer.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -268,7 +270,9 @@ pub fn surreal_config(config: &phoenix_config::Config) -> SurrealConfig {
 ///
 /// The layer is only built when it is enabled. An installation that did not turn
 /// it on gets `None` rather than a service that opens a store nobody asked for.
-pub async fn service_from_config(config: &phoenix_config::Config) -> Result<Option<LettaService>, LettaError> {
+pub async fn service_from_config(
+    config: &phoenix_config::Config,
+) -> Result<Option<LettaService>, LettaError> {
     if !config.letta.enabled {
         return Ok(None);
     }

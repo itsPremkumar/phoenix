@@ -106,10 +106,7 @@ impl SessionMode {
     /// A mode that widens what the operator's rules would allow needs an explicit flag,
     /// because a settings file is a file somebody can drop into a repository.
     pub fn settable_from_settings(self) -> bool {
-        !matches!(
-            self,
-            SessionMode::Auto | SessionMode::BypassPermissions
-        )
+        !matches!(self, SessionMode::Auto | SessionMode::BypassPermissions)
     }
 
     /// Whether the mode suppresses permission prompts entirely.
@@ -341,8 +338,17 @@ pub fn classify_capability(name: &str) -> CapabilityClass {
     }
     if matches!(
         bare,
-        "skill" | "code_index" | "repo_map" | "session_search" | "view_image" | "time_now"
-            | "uuid_generate" | "mixture" | "capability" | "deep_research" | "checkpoint"
+        "skill"
+            | "code_index"
+            | "repo_map"
+            | "session_search"
+            | "view_image"
+            | "time_now"
+            | "uuid_generate"
+            | "mixture"
+            | "capability"
+            | "deep_research"
+            | "checkpoint"
             | "web_sources"
     ) {
         return CapabilityClass::Read;
@@ -435,8 +441,14 @@ mod tests {
         assert_eq!(SessionMode::AcceptEdits.as_str(), "acceptEdits");
         assert_eq!(SessionMode::BypassPermissions.as_str(), "bypassPermissions");
         assert_eq!(SessionMode::DontAsk.as_str(), "dontAsk");
-        assert_eq!(SessionMode::parse("acceptEdits"), Some(SessionMode::AcceptEdits));
-        assert_eq!(SessionMode::parse("ACCEPT_EDITS"), Some(SessionMode::AcceptEdits));
+        assert_eq!(
+            SessionMode::parse("acceptEdits"),
+            Some(SessionMode::AcceptEdits)
+        );
+        assert_eq!(
+            SessionMode::parse("ACCEPT_EDITS"),
+            Some(SessionMode::AcceptEdits)
+        );
         assert_eq!(SessionMode::parse("nonsense"), None);
     }
 
@@ -641,18 +653,33 @@ mod tests {
         assert_eq!(classify_capability("fs_write"), CapabilityClass::Edit);
         assert_eq!(classify_capability("apply_patch"), CapabilityClass::Edit);
         assert_eq!(classify_capability("shell_exec"), CapabilityClass::Execute);
-        assert_eq!(classify_capability("exec_command"), CapabilityClass::Execute);
+        assert_eq!(
+            classify_capability("exec_command"),
+            CapabilityClass::Execute
+        );
         assert_eq!(classify_capability("web_search"), CapabilityClass::External);
         assert_eq!(classify_capability("update_plan"), CapabilityClass::Plan);
-        assert_eq!(classify_capability("send_message"), CapabilityClass::Message);
-        assert_eq!(classify_capability("list_agents"), CapabilityClass::Discover);
+        assert_eq!(
+            classify_capability("send_message"),
+            CapabilityClass::Message
+        );
+        assert_eq!(
+            classify_capability("list_agents"),
+            CapabilityClass::Discover
+        );
         // An unknown capability is not read-only.
-        assert_eq!(classify_capability("something_else"), CapabilityClass::Other);
+        assert_eq!(
+            classify_capability("something_else"),
+            CapabilityClass::Other
+        );
     }
 
     #[test]
     fn a_namespaced_capability_is_classified_by_its_own_name() {
-        assert_eq!(classify_capability("mcp__github__fs_write"), CapabilityClass::Edit);
+        assert_eq!(
+            classify_capability("mcp__github__fs_write"),
+            CapabilityClass::Edit
+        );
     }
 
     #[test]

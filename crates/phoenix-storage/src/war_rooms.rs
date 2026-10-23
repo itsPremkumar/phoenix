@@ -54,10 +54,8 @@ pub struct WarContribution {
     pub created_at: String,
 }
 
-const ROOM_COLUMNS: &str =
-    "id, question, policy, state, rounds, created_at, closed_at";
-const CONTRIBUTION_COLUMNS: &str =
-    "id, room_id, round, author, stance, body, created_at";
+const ROOM_COLUMNS: &str = "id, question, policy, state, rounds, created_at, closed_at";
+const CONTRIBUTION_COLUMNS: &str = "id, room_id, round, author, stance, body, created_at";
 
 fn room_row(row: &Row<'_>) -> rusqlite::Result<WarRoom> {
     Ok(WarRoom {
@@ -85,16 +83,10 @@ fn contribution_row(row: &Row<'_>) -> rusqlite::Result<WarContribution> {
 
 impl crate::Store {
     /// Open a war room.
-    pub async fn create_war_room(
-        &self,
-        question: &str,
-        policy: &str,
-    ) -> Result<WarRoom> {
+    pub async fn create_war_room(&self, question: &str, policy: &str) -> Result<WarRoom> {
         let question = question.trim();
         if question.is_empty() {
-            return Err(PhoenixError::Invalid(
-                "a war room needs a question".into(),
-            ));
+            return Err(PhoenixError::Invalid("a war room needs a question".into()));
         }
         if question.len() > 4_096 {
             return Err(PhoenixError::Invalid(
@@ -156,9 +148,11 @@ impl crate::Store {
                     .next()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?
                 {
-                    Some(row) => Ok(Some(
-                        room_row(row).map_err(|error| PhoenixError::Storage(error.to_string()))?,
-                    )),
+                    Some(row) => {
+                        Ok(Some(room_row(row).map_err(|error| {
+                            PhoenixError::Storage(error.to_string())
+                        })?))
+                    }
                     None => Ok(None),
                 }
             })
@@ -241,9 +235,7 @@ impl crate::Store {
         }
         let body = body.trim();
         if body.is_empty() {
-            return Err(PhoenixError::Invalid(
-                "a contribution needs a body".into(),
-            ));
+            return Err(PhoenixError::Invalid("a contribution needs a body".into()));
         }
         if body.len() > 32 * 1024 {
             return Err(PhoenixError::Invalid(
@@ -258,9 +250,7 @@ impl crate::Store {
                 id: room_id.to_string(),
             })?;
         if room.state == "closed" {
-            return Err(PhoenixError::Invalid(
-                "the war room is closed".into(),
-            ));
+            return Err(PhoenixError::Invalid("the war room is closed".into()));
         }
         let contributions = self.list_war_contributions(room_id, 1_000).await?;
         let last_round = contributions.last().map(|c| c.round).unwrap_or(0);
@@ -340,10 +330,12 @@ impl crate::Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))??;
-        self.get_war_room(&id).await?.ok_or_else(|| PhoenixError::NotFound {
-            entity: "war room",
-            id: id.clone(),
-        })
+        self.get_war_room(&id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "war room",
+                id: id.clone(),
+            })
     }
 }
 
@@ -415,10 +407,7 @@ mod tests {
     async fn a_contribution_with_an_unknown_stance_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("war.db")).unwrap();
-        let room = store
-            .create_war_room("question", "any")
-            .await
-            .unwrap();
+        let room = store.create_war_room("question", "any").await.unwrap();
         assert!(store
             .add_war_contribution(&room.id, "a", "abstain", "body")
             .await

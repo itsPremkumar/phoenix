@@ -272,7 +272,9 @@ impl crate::spec::BenchmarkAdapter for FileTaskAdapter {
         if let Ok(listing) = std::fs::read_to_string(run_dir.join("files.json")) {
             if let Ok(paths) = serde_json::from_str::<Vec<String>>(&listing) {
                 for path in paths {
-                    let Ok(body) = std::fs::read_to_string(&path) else { continue };
+                    let Ok(body) = std::fs::read_to_string(&path) else {
+                        continue;
+                    };
                     let name = Path::new(&path)
                         .file_name()
                         .map(|value| value.to_string_lossy().into_owned())
@@ -402,7 +404,10 @@ impl Substrate for DemoSubstrate {
                 request.task_ref
             )
         } else {
-            format!("# Review\n\n## Coverage\n\n(simulated rollout for {})\n", request.task_ref)
+            format!(
+                "# Review\n\n## Coverage\n\n(simulated rollout for {})\n",
+                request.task_ref
+            )
         };
         std::fs::write(run_dir.join("deliverable.md"), &deliverable)?;
         let trajectory = format!(
@@ -483,7 +488,9 @@ mod tests {
                 vec!["Coverage".to_string(), "Findings".to_string()],
             )]),
         };
-        let score = rubric.score("a/1", "# Review\n\n## Coverage\n\n## Findings\n").unwrap();
+        let score = rubric
+            .score("a/1", "# Review\n\n## Coverage\n\n## Findings\n")
+            .unwrap();
         assert_eq!(score.n_passed, Some(2));
         assert_eq!(score.n_criteria, Some(2));
         assert!(score.all_pass);

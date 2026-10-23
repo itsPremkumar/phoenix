@@ -167,12 +167,15 @@ impl ExpertPanel {
                 if score == 0 {
                     return None;
                 }
-                Some((expert.priority, Routing {
-                    expert_id: expert.id.clone(),
-                    name: expert.name.clone(),
-                    score,
-                    matched,
-                }))
+                Some((
+                    expert.priority,
+                    Routing {
+                        expert_id: expert.id.clone(),
+                        name: expert.name.clone(),
+                        score,
+                        matched,
+                    },
+                ))
             })
             .collect();
         scored.sort_by(|(left_priority, left), (right_priority, right)| {
@@ -193,7 +196,12 @@ pub fn default_panel() -> ExpertPanel {
             "compilers",
             "Compiler Engineer",
             "compilers",
-            vec!["rust".into(), "llvm".into(), "codegen".into(), "assembly".into()],
+            vec![
+                "rust".into(),
+                "llvm".into(),
+                "codegen".into(),
+                "assembly".into(),
+            ],
         ),
         Expert::new(
             "security",
@@ -210,7 +218,12 @@ pub fn default_panel() -> ExpertPanel {
             "data",
             "Data Engineer",
             "data",
-            vec!["pipeline".into(), "sql".into(), "warehouse".into(), "analytics".into()],
+            vec![
+                "pipeline".into(),
+                "sql".into(),
+                "warehouse".into(),
+                "analytics".into(),
+            ],
         ),
         Expert::new(
             "frontend",
@@ -263,15 +276,15 @@ mod tests {
         let mut panel = default_panel();
         assert!(panel.set_enabled("security", false));
         let routings = panel.route("audit the security of the compiler");
-        assert!(routings.iter().all(|routing| routing.expert_id != "security"));
+        assert!(routings
+            .iter()
+            .all(|routing| routing.expert_id != "security"));
     }
 
     #[test]
     fn an_expert_that_is_added_twice_replaces_the_first() {
         let mut panel = ExpertPanel::new();
-        panel
-            .add(Expert::new("a", "A", "one", vec![]))
-            .unwrap();
+        panel.add(Expert::new("a", "A", "one", vec![])).unwrap();
         panel
             .add(Expert::new("a", "A again", "two", vec![]))
             .unwrap();

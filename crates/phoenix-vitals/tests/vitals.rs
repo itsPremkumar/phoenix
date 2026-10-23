@@ -46,7 +46,10 @@ fn the_current_process_is_reported() {
             assert_eq!(process.pid, pid);
             assert!(process.memory_bytes > 0);
         }
-        None => assert!(false, "the running process should be visible to the sampler"),
+        None => assert!(
+            false,
+            "the running process should be visible to the sampler"
+        ),
     }
 }
 

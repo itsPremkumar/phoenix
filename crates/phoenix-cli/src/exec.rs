@@ -297,11 +297,7 @@ fn security_overrides(args: &ExecArgs) -> Vec<String> {
 /// The mode is written to the session rather than held in the process, so it survives
 /// the turn and applies to the next one too. A resumed session keeps the posture it
 /// already had; a flag overrides it.
-async fn apply_session_posture(
-    args: &ExecArgs,
-    store: &Store,
-    thread_id: ThreadId,
-) -> Result<()> {
+async fn apply_session_posture(args: &ExecArgs, store: &Store, thread_id: ThreadId) -> Result<()> {
     if let Some(mode) = args.permission_mode {
         store
             .set_thread_mode(&thread_id.to_string(), mode.as_str())
@@ -321,7 +317,11 @@ async fn apply_session_posture(
 /// A configuration file that names a mode the session may not start in is reported
 /// rather than ignored: an operator who wrote `bypassPermissions` in a settings file
 /// and got `default` would have no way to tell.
-async fn apply_configured_posture(config: &Config, store: &Store, thread_id: ThreadId) -> Result<()> {
+async fn apply_configured_posture(
+    config: &Config,
+    store: &Store,
+    thread_id: ThreadId,
+) -> Result<()> {
     if let Some(requested) = config.permissions_default_mode_request() {
         if let Some(mode) = config.permissions_default_mode() {
             store
@@ -2217,6 +2217,8 @@ mod tests {
             sandbox,
             bypass_approvals_and_sandbox: bypass,
             approve_for_me: false,
+            permission_mode: None,
+            session_name: None,
             images: Vec::new(),
             config_overrides: Vec::new(),
             worktree: None,

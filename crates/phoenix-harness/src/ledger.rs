@@ -69,13 +69,7 @@ impl Ledger {
     }
 
     /// Record an improvement session.
-    pub fn session(
-        &mut self,
-        label: impl Into<String>,
-        usd: f64,
-        cached: bool,
-        attempts: usize,
-    ) {
+    pub fn session(&mut self, label: impl Into<String>, usd: f64, cached: bool, attempts: usize) {
         self.entries.push(Entry {
             kind: "session".to_string(),
             label: label.into(),

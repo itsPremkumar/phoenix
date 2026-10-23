@@ -192,8 +192,7 @@ pub fn evaluate_delivery(
             reason: "the receiving session refuses inbound messages".into(),
         },
         InboundPolicy::Ask => MessageDisposition::Hold {
-            reason: "the receiving session holds inbound messages for an explicit approval"
-                .into(),
+            reason: "the receiving session holds inbound messages for an explicit approval".into(),
             expires_in_secs: policy.expiry_seconds(),
         },
         InboundPolicy::Accept => MessageDisposition::Deliver,
@@ -315,13 +314,8 @@ mod tests {
             isolate_peer_machines: true,
             ..MessagingPolicy::default()
         };
-        let disposition = evaluate_delivery(
-            &policy,
-            SessionMode::Default,
-            "",
-            SessionMode::Default,
-            "",
-        );
+        let disposition =
+            evaluate_delivery(&policy, SessionMode::Default, "", SessionMode::Default, "");
         assert!(disposition.is_delivered());
     }
 

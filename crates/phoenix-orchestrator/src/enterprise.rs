@@ -234,10 +234,8 @@ pub struct BlackboardNote {
 /// Blackboard consensus: the notes that agree outnumber the notes that do not, and a
 /// lone voice is not a consensus regardless of how loud it is.
 pub fn blackboard_consensus(notes: &[BlackboardNote], min_distinct_authors: usize) -> bool {
-    let authors: std::collections::BTreeSet<&str> = notes
-        .iter()
-        .map(|note| note.author.as_str())
-        .collect();
+    let authors: std::collections::BTreeSet<&str> =
+        notes.iter().map(|note| note.author.as_str()).collect();
     authors.len() >= min_distinct_authors.max(1) && !notes.is_empty()
 }
 
@@ -337,7 +335,8 @@ impl Treasury {
         if amount > self.policy.max_draw {
             return DrawOutcome::TooLarge;
         }
-        self.window.retain(|(at, _)| *at > now - self.policy.window_secs as i64);
+        self.window
+            .retain(|(at, _)| *at > now - self.policy.window_secs as i64);
         let drawn: u64 = self.window.iter().map(|(_, amount)| *amount).sum();
         let limit = (self.policy.window_draw as f64 * self.policy.breaker_fraction) as u64;
         if drawn >= limit {
@@ -459,17 +458,35 @@ mod tests {
     fn a_acyclic_dag_is_fine_and_a_cycle_is_a_deadlock() {
         let tasks: Vec<String> = ["a", "b", "c"].into_iter().map(str::to_string).collect();
         let edges = vec![
-            Depends { from: "a".into(), to: "b".into() },
-            Depends { from: "b".into(), to: "c".into() },
+            Depends {
+                from: "a".into(),
+                to: "b".into(),
+            },
+            Depends {
+                from: "b".into(),
+                to: "c".into(),
+            },
         ];
         assert!(!dag_has_cycle(&tasks, &edges));
         let edges = vec![
-            Depends { from: "a".into(), to: "b".into() },
-            Depends { from: "b".into(), to: "c".into() },
-            Depends { from: "c".into(), to: "a".into() },
+            Depends {
+                from: "a".into(),
+                to: "b".into(),
+            },
+            Depends {
+                from: "b".into(),
+                to: "c".into(),
+            },
+            Depends {
+                from: "c".into(),
+                to: "a".into(),
+            },
         ];
         assert!(dag_has_cycle(&tasks, &edges));
-        let edges = vec![Depends { from: "a".into(), to: "a".into() }];
+        let edges = vec![Depends {
+            from: "a".into(),
+            to: "a".into(),
+        }];
         assert!(dag_has_cycle(&tasks, &edges));
     }
 
@@ -482,12 +499,18 @@ mod tests {
             votes: Default::default(),
             quorum: 2,
         };
-        assert!(matches!(rfc_decision(&rfc), RfcVerdict::Open { yes: 0, no: 0 }));
+        assert!(matches!(
+            rfc_decision(&rfc),
+            RfcVerdict::Open { yes: 0, no: 0 }
+        ));
         rfc.votes.insert("ceo".into(), RfcVote::Yes);
         rfc.votes.insert("cto".into(), RfcVote::No("later".into()));
         assert!(matches!(rfc_decision(&rfc), RfcVerdict::Rejected { .. }));
         rfc.votes.insert("cfo".into(), RfcVote::Yes);
-        assert!(matches!(rfc_decision(&rfc), RfcVerdict::Accepted { yes: 2, no: 1 }));
+        assert!(matches!(
+            rfc_decision(&rfc),
+            RfcVerdict::Accepted { yes: 2, no: 1 }
+        ));
     }
 
     #[test]
@@ -500,8 +523,18 @@ mod tests {
         }];
         assert!(!blackboard_consensus(&notes, 2));
         let notes = vec![
-            BlackboardNote { id: "n1".into(), author: "a".into(), note: "go".into(), at: 0 },
-            BlackboardNote { id: "n2".into(), author: "b".into(), note: "go".into(), at: 1 },
+            BlackboardNote {
+                id: "n1".into(),
+                author: "a".into(),
+                note: "go".into(),
+                at: 0,
+            },
+            BlackboardNote {
+                id: "n2".into(),
+                author: "b".into(),
+                note: "go".into(),
+                at: 1,
+            },
         ];
         assert!(blackboard_consensus(&notes, 2));
     }
@@ -520,7 +553,7 @@ mod tests {
         }
         assert!(thought, "the breaker never tripped");
         // Nothing may be drawn while the breaker is tripped.
-        assert_eq!(treasury.draw(1, 10_000), DrawOutcome::BreakerTripped);
+        assert_eq!(treasury.draw(1, 3_000), DrawOutcome::BreakerTripped);
         // After the window, the breaker resets.
         assert!(treasury.draw(10_000, 10_000_000).granted());
     }
@@ -534,8 +567,7 @@ mod tests {
 
     #[test]
     fn an_attestation_needs_the_signatures_to_match() {
-        let mut attestation =
-            ReleaseAttestation::begin("phoenix", "1.2.0");
+        let mut attestation = ReleaseAttestation::begin("phoenix", "1.2.0");
         assert!(matches!(
             attestation.is_attested(2, "abc"),
             ReleaseCheck::NotEnough { have: 0, need: 2 }

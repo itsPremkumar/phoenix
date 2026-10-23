@@ -157,10 +157,7 @@ impl HookEvent {
     /// The comparison is case-insensitive and ignores the separators, so a name written
     /// `PreToolUse`, `pre_tool_use` and `pre-tool-use` are the same event.
     pub fn parse(value: &str) -> Option<Self> {
-        let normalized = value
-            .trim()
-            .to_ascii_lowercase()
-            .replace(['-', ' '], "_");
+        let normalized = value.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         Some(match normalized.as_str() {
             "session_start" | "sessionstart" => HookEvent::SessionStart,
             "session_end" | "sessionend" => HookEvent::SessionEnd,
@@ -482,7 +479,10 @@ mod tests {
         assert_eq!(HookEvent::UserPromptSubmit.as_str(), "user_prompt_submit");
         assert_eq!(HookEvent::SessionStart.as_str(), "session_start");
         assert_eq!(HookEvent::parse("PreToolUse"), Some(HookEvent::PreToolUse));
-        assert_eq!(HookEvent::parse("pre-tool-use"), Some(HookEvent::PreToolUse));
+        assert_eq!(
+            HookEvent::parse("pre-tool-use"),
+            Some(HookEvent::PreToolUse)
+        );
         assert_eq!(HookEvent::parse("nonsense"), None);
     }
 
@@ -510,10 +510,7 @@ mod tests {
         let decision = interpret(json!({
             "hookSpecificOutput": {"additionalContext": "the migration is done"}
         }));
-        assert_eq!(
-            decision.additional_context(),
-            Some("the migration is done")
-        );
+        assert_eq!(decision.additional_context(), Some("the migration is done"));
         assert!(decision.denial().is_none());
     }
 

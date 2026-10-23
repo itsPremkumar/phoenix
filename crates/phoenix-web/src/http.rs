@@ -102,8 +102,7 @@ impl HttpResponse {
 
     /// The body parsed as JSON.
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, WebError> {
-        serde_json::from_slice(&self.body)
-            .map_err(|error| WebError::Decode(error.to_string()))
+        serde_json::from_slice(&self.body).map_err(|error| WebError::Decode(error.to_string()))
     }
 }
 
@@ -286,11 +285,7 @@ impl WebClient {
     }
 
     /// Run one request with retries and the host's politeness rules.
-    async fn send(
-        &self,
-        url: &str,
-        headers: &[(&str, &str)],
-    ) -> Result<HttpResponse, WebError> {
+    async fn send(&self, url: &str, headers: &[(&str, &str)]) -> Result<HttpResponse, WebError> {
         guard::check_url(url)?;
         let host = host_of(url)?;
         if self.is_open(&host) {
@@ -537,7 +532,11 @@ fn host_of(url: &str) -> Result<String, WebError> {
 
 /// Whether a status is worth retrying.
 fn is_retryable(status: u16) -> bool {
-    status == 408 || status == 429 || status == 503 || status == 504 || (500..=599).contains(&status)
+    status == 408
+        || status == 429
+        || status == 503
+        || status == 504
+        || (500..=599).contains(&status)
 }
 
 /// Whether a transport error is worth retrying.
@@ -595,7 +594,10 @@ pub mod guard {
         if lower.starts_with("127.") || lower == "0.0.0.0" {
             return Err("the URL points at a loopback address".into());
         }
-        if lower.starts_with("10.") || lower.starts_with("192.168.") || lower.starts_with("169.254.") {
+        if lower.starts_with("10.")
+            || lower.starts_with("192.168.")
+            || lower.starts_with("169.254.")
+        {
             return Err("the URL points at a private address".into());
         }
         if let Some(rest) = lower.strip_prefix("172.") {

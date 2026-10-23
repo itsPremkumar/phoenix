@@ -50,8 +50,7 @@ pub struct ScenarioRow {
     pub updated_at: Option<String>,
 }
 
-const AFFECTIVE_COLUMNS: &str =
-    "id, scope, mood, intensity, reason, source_kind, created_at";
+const AFFECTIVE_COLUMNS: &str = "id, scope, mood, intensity, reason, source_kind, created_at";
 const SCENARIO_COLUMNS: &str =
     "id, scope, situation, response, outcome, hits, created_at, updated_at";
 
@@ -196,10 +195,7 @@ impl crate::Store {
                 _ => 0.0,
             })
             .sum();
-        Ok((
-            total / observations.len() as f64,
-            observations.len(),
-        ))
+        Ok((total / observations.len() as f64, observations.len()))
     }
 
     /// Remember a situation and the response that worked.
@@ -289,7 +285,8 @@ impl crate::Store {
         let mut scored: Vec<(usize, ScenarioRow)> = scenarios
             .into_iter()
             .map(|scenario| {
-                let lowered = format!("{} {}", scenario.situation, scenario.response).to_lowercase();
+                let lowered =
+                    format!("{} {}", scenario.situation, scenario.response).to_lowercase();
                 let mentions = words
                     .iter()
                     .filter(|word| lowered.contains(word.as_str()))
@@ -337,7 +334,10 @@ impl crate::Store {
 
     /// Count a recall against the scenarios that were recalled.
     async fn touch_scenarios(&self, scenarios: &[ScenarioRow]) -> Result<()> {
-        let ids: Vec<String> = scenarios.iter().map(|scenario| scenario.id.clone()).collect();
+        let ids: Vec<String> = scenarios
+            .iter()
+            .map(|scenario| scenario.id.clone())
+            .collect();
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
@@ -393,7 +393,12 @@ mod tests {
             .await
             .unwrap();
         store
-            .insert_scenario("workspace", "the build is slow", "use the release profile", None)
+            .insert_scenario(
+                "workspace",
+                "the build is slow",
+                "use the release profile",
+                None,
+            )
             .await
             .unwrap();
         let recalled = store
