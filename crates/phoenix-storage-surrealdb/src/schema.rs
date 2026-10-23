@@ -574,6 +574,52 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS automation_receipt_occurrence_unique
         ON TABLE automation_receipt FIELDS job_id, occurrence_at UNIQUE;
     "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS scheduled_job SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE scheduled_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE scheduled_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS prompt ON TABLE scheduled_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS schedule ON TABLE scheduled_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS schedule_kind ON TABLE scheduled_job TYPE string
+        ASSERT $value IN ['every', 'cron', 'once'];
+    DEFINE FIELD IF NOT EXISTS schedule_interval_seconds ON TABLE scheduled_job TYPE option<number>;
+    DEFINE FIELD IF NOT EXISTS schedule_instant ON TABLE scheduled_job TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS schedule_cron ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS next_run_at ON TABLE scheduled_job TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS last_run_at ON TABLE scheduled_job TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS last_status ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE scheduled_job TYPE string DEFAULT 'active'
+        ASSERT $value IN ['active', 'paused', 'completed', 'failed'];
+    DEFINE FIELD IF NOT EXISTS model ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS workdir ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS context_from ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE scheduled_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE scheduled_job TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE scheduled_job TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS scheduled_job_due ON TABLE scheduled_job FIELDS state, next_run_at;
+    DEFINE INDEX IF NOT EXISTS scheduled_job_owner ON TABLE scheduled_job FIELDS owner_id;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS scheduled_run SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE scheduled_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS job_id ON TABLE scheduled_run TYPE record<scheduled_job>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS scheduled_instant ON TABLE scheduled_run TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE scheduled_run TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS finished_at ON TABLE scheduled_run TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE scheduled_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE scheduled_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE scheduled_run TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS scheduled_run_occurrence_unique
+        ON TABLE scheduled_run FIELDS job_id, scheduled_instant UNIQUE;
+    DEFINE INDEX IF NOT EXISTS scheduled_run_job_started
+        ON TABLE scheduled_run FIELDS job_id, started_at;
+    "#,
     // Authentication records are native SurrealDB records too. Credential material
     // is limited to the Argon2id password hash and keyed token hashes already used
     // by Phoenix; raw session and PAT secrets are never persisted.
@@ -993,9 +1039,29 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS subject ON TABLE audit_event TYPE string;
     DEFINE FIELD IF NOT EXISTS detail ON TABLE audit_event TYPE option<object>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE audit_event TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE audit_event TYPE int;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE audit_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS action ON TABLE audit_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE audit_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS actor_id ON TABLE audit_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS agent_id ON TABLE audit_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS session_id ON TABLE audit_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE audit_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS tool_name ON TABLE audit_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS tool_call_id ON TABLE audit_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE audit_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_id ON TABLE audit_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS source_sequence ON TABLE audit_event TYPE int;
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS audit_event_created ON TABLE audit_event FIELDS created_at;
+    DEFINE INDEX IF NOT EXISTS audit_event_seq ON TABLE audit_event FIELDS seq UNIQUE;
+    DEFINE INDEX IF NOT EXISTS audit_event_source ON TABLE audit_event FIELDS source_id, source_sequence UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS audit_cursor SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS key ON TABLE audit_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE audit_cursor TYPE int;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS kv SCHEMAFULL

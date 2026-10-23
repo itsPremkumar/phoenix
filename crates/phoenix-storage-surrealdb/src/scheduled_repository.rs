@@ -1,0 +1,488 @@
+//! Scheduled-job persistence backed by SurrealDB.
+
+use async_trait::async_trait;
+use phoenix_core::{PhoenixError, Result};
+use phoenix_storage::{
+    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
+    ScheduledRun,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use surrealdb::types::{Datetime, RecordId, SurrealValue};
+
+use crate::engine::{SurrealEngine, value};
+
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct ScheduledJobRecord {
+    id: RecordId,
+    record_id: String,
+    name: String,
+    prompt: String,
+    schedule: String,
+    schedule_kind: String,
+    schedule_interval_seconds: Option<i64>,
+    schedule_instant: Option<Datetime>,
+    schedule_cron: Option<String>,
+    next_run_at: Datetime,
+    last_run_at: Option<Datetime>,
+    last_status: Option<String>,
+    state: String,
+    model: Option<String>,
+    provider: Option<String>,
+    workdir: Option<String>,
+    context_from: Option<String>,
+    owner_id: Option<String>,
+    created_at: Datetime,
+    updated_at: Datetime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct ScheduledRunRecord {
+    id: RecordId,
+    record_id: String,
+    job_id: RecordId,
+    scheduled_instant: Datetime,
+    started_at: Datetime,
+    finished_at: Option<Datetime>,
+    status: String,
+    run_id: Option<String>,
+    detail: Option<String>,
+}
+
+/// SurrealDB implementation for Phoenix's local scheduled-job queue.
+#[derive(Clone)]
+pub struct SurrealScheduledJobRepository {
+    engine: SurrealEngine,
+}
+
+impl SurrealScheduledJobRepository {
+    pub fn new(engine: SurrealEngine) -> Self {
+        Self { engine }
+    }
+
+    fn error(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+
+    fn id(table: &str, key: &str) -> RecordId {
+        RecordId::new(table, key)
+    }
+
+    fn timestamp(raw: &str, field: &str) -> Result<Datetime> {
+        raw.parse::<Datetime>().map_err(|error| {
+            PhoenixError::Invalid(format!("invalid scheduled-job {field} timestamp: {error}"))
+        })
+    }
+
+    fn job_record(job: &NewScheduledJob, now: Datetime) -> Result<ScheduledJobRecord> {
+        Ok(ScheduledJobRecord {
+            id: Self::id("scheduled_job", &job.id),
+            record_id: job.id.clone(),
+            name: job.name.clone(),
+            prompt: job.prompt.clone(),
+            schedule: job.schedule.clone(),
+            schedule_kind: job.schedule_kind.clone(),
+            schedule_interval_seconds: job.schedule_interval_seconds,
+            schedule_instant: job
+                .schedule_instant
+                .as_deref()
+                .map(|raw| Self::timestamp(raw, "schedule instant"))
+                .transpose()?,
+            schedule_cron: job.schedule_cron.clone(),
+            next_run_at: Self::timestamp(&job.next_run_at, "next run")?,
+            last_run_at: None,
+            last_status: None,
+            state: JobState::Active.as_str().to_string(),
+            model: job.model.clone(),
+            provider: job.provider.clone(),
+            workdir: job.workdir.clone(),
+            context_from: job.context_from.clone(),
+            owner_id: job.owner_id.clone(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    fn job_row(record: ScheduledJobRecord) -> ScheduledJob {
+        ScheduledJob {
+            id: record.record_id,
+            name: record.name,
+            prompt: record.prompt,
+            schedule: record.schedule,
+            schedule_kind: record.schedule_kind,
+            schedule_interval_seconds: record.schedule_interval_seconds,
+            schedule_instant: record.schedule_instant.map(|time| time.to_string()),
+            schedule_cron: record.schedule_cron,
+            next_run_at: record.next_run_at.to_string(),
+            last_run_at: record.last_run_at.map(|time| time.to_string()),
+            last_status: record.last_status,
+            state: JobState::parse(&record.state),
+            model: record.model,
+            provider: record.provider,
+            workdir: record.workdir,
+            context_from: record.context_from,
+            owner_id: record.owner_id,
+            created_at: record.created_at.to_string(),
+            updated_at: record.updated_at.to_string(),
+        }
+    }
+
+    fn run_id(job_id: &str, instant: &str) -> String {
+        let mut digest = Sha256::new();
+        digest.update(job_id.as_bytes());
+        digest.update([0]);
+        digest.update(instant.as_bytes());
+        format!("scheduled_{:x}", digest.finalize())
+    }
+}
+
+#[async_trait]
+impl ScheduledJobRepository for SurrealScheduledJobRepository {
+    async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()> {
+        let record = Self::job_record(job, Datetime::now())?;
+        self.engine
+            .db()
+            .create::<Option<ScheduledJobRecord>>(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::error)?;
+        Ok(())
+    }
+
+    async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>> {
+        self.engine
+            .query::<ScheduledJobRecord>(
+                "SELECT * FROM scheduled_job ORDER BY created_at DESC, record_id DESC;",
+            )
+            .await
+            .map_err(Self::error)
+            .map(|rows| rows.into_iter().map(Self::job_row).collect())
+    }
+
+    async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
+        self.engine
+            .db()
+            .select(Self::id("scheduled_job", id))
+            .await
+            .map_err(Self::error)
+            .map(|row: Option<ScheduledJobRecord>| row.map(Self::job_row))
+    }
+
+    async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()> {
+        self.engine
+            .query_with::<ScheduledJobRecord>(
+                "UPDATE $id SET state = $state, updated_at = time::now() RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id("scheduled_job", id))),
+                    ("state", value(state.as_str())),
+                ],
+            )
+            .await
+            .map_err(Self::error)?;
+        Ok(())
+    }
+
+    async fn remove_scheduled_job(&self, id: &str) -> Result<bool> {
+        self.engine
+            .query_with::<ScheduledJobRecord>(
+                "DELETE $id RETURN BEFORE;",
+                vec![("id", value(Self::id("scheduled_job", id)))],
+            )
+            .await
+            .map_err(Self::error)
+            .map(|rows| !rows.is_empty())
+    }
+
+    async fn claim_due_occurrence(
+        &self,
+        job_id: &str,
+        now: &str,
+        next_run_at: Option<&str>,
+    ) -> Result<Option<ClaimedOccurrence>> {
+        let now = Self::timestamp(now, "claim")?;
+        let next_run_at = next_run_at
+            .map(|raw| Self::timestamp(raw, "next run"))
+            .transpose()?;
+        let job_key = Self::id("scheduled_job", job_id);
+        let run_job_key = job_key.clone();
+        let job_record_id = job_id.to_string();
+
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM $id;")
+                        .bind(("id", value(job_key.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let jobs: Vec<ScheduledJobRecord> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let Some(job) = jobs.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    if job.state != JobState::Active.as_str() || job.next_run_at > now {
+                        return Ok(None);
+                    }
+                    let instant = job.next_run_at.clone();
+                    let run_record_id = Self::run_id(&job_record_id, &instant.to_string());
+                    let run_key = Self::id("scheduled_run", &run_record_id);
+                    let mut response = transaction
+                        .query(
+                            "UPDATE $id SET next_run_at = $next, state = $state, \
+                             updated_at = $now WHERE state = 'active' AND next_run_at <= $now \
+                             RETURN BEFORE;",
+                        )
+                        .bind((
+                            "next",
+                            value(next_run_at.clone().unwrap_or_else(|| now.clone())),
+                        ))
+                        .bind((
+                            "state",
+                            value(if next_run_at.is_some() {
+                                JobState::Active.as_str()
+                            } else {
+                                JobState::Completed.as_str()
+                            }),
+                        ))
+                        .bind(("now", value(now.clone())))
+                        .bind(("id", value(job_key.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let claimed: Vec<ScheduledJobRecord> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let Some(before) = claimed.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    let run = ScheduledRunRecord {
+                        id: run_key.clone(),
+                        record_id: run_record_id,
+                        job_id: run_job_key,
+                        scheduled_instant: instant.clone(),
+                        started_at: now,
+                        finished_at: None,
+                        status: "running".to_string(),
+                        run_id: None,
+                        detail: None,
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $run;")
+                        .bind(("id", value(run_key)))
+                        .bind(("run", value(run)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    Ok(Some(ClaimedOccurrence {
+                        job: Self::job_row(before),
+                        instant: instant.to_string(),
+                        next_run_at: next_run_at.map(|time| time.to_string()),
+                    }))
+                })
+            })
+            .await
+            .map_err(Self::error)
+    }
+
+    async fn finish_scheduled_run(
+        &self,
+        job_id: &str,
+        instant: &str,
+        status: &str,
+        run_id: Option<&str>,
+        detail: Option<&str>,
+    ) -> Result<()> {
+        let instant = Self::timestamp(instant, "occurrence")?;
+        let now = Datetime::now();
+        let run_key = Self::id("scheduled_run", &Self::run_id(job_id, &instant.to_string()));
+        let job_key = Self::id("scheduled_job", job_id);
+        let status = status.to_string();
+        let run_id = run_id.map(str::to_string);
+        let detail = detail.map(str::to_string);
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    transaction
+                        .query(
+                            "UPDATE $run SET finished_at = $now, status = $status, \
+                             run_id = $run_id, detail = $detail;",
+                        )
+                        .bind(("run", value(run_key)))
+                        .bind(("now", value(now.clone())))
+                        .bind(("status", value(status.clone())))
+                        .bind(("run_id", crate::engine::optional(run_id)))
+                        .bind(("detail", crate::engine::optional(detail)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    transaction
+                        .query(
+                            "UPDATE $job SET last_run_at = $now, last_status = $status, \
+                             updated_at = $now;",
+                        )
+                        .bind(("job", value(job_key)))
+                        .bind(("now", value(now)))
+                        .bind(("status", value(status)))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(Self::error)
+    }
+
+    async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
+        let job_key = Self::id("scheduled_job", job_id);
+        let limit = limit.clamp(1, 10_000) as i64;
+        let rows = self
+            .engine
+            .query_with::<ScheduledRunRecord>(
+                "SELECT * FROM scheduled_run WHERE job_id = $job \
+                 ORDER BY started_at DESC LIMIT $limit;",
+                vec![("job", value(job_key)), ("limit", value(limit))],
+            )
+            .await
+            .map_err(Self::error)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ScheduledRun {
+                id: row.record_id,
+                job_id: job_id.to_string(),
+                scheduled_instant: row.scheduled_instant.to_string(),
+                started_at: row.started_at.to_string(),
+                finished_at: row.finished_at.map(|time| time.to_string()),
+                status: row.status,
+                run_id: row.run_id,
+                detail: row.detail,
+            })
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(id: &str, kind: &str, next_run_at: &str) -> NewScheduledJob {
+        NewScheduledJob {
+            id: id.to_string(),
+            name: format!("job {id}"),
+            prompt: "run the scheduled task".to_string(),
+            schedule: if kind == "once" {
+                "at 2026-01-01T09:00:00Z".to_string()
+            } else {
+                "every 60 seconds".to_string()
+            },
+            schedule_kind: kind.to_string(),
+            schedule_interval_seconds: (kind == "every").then_some(60),
+            schedule_instant: None,
+            schedule_cron: None,
+            next_run_at: next_run_at.to_string(),
+            model: None,
+            provider: None,
+            workdir: None,
+            context_from: None,
+            owner_id: Some("owner-a".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn claims_an_occurrence_once_and_finishes_its_ledger_row() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+        let due = job("job-claim", "every", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&due).await.unwrap();
+
+        let first = repository
+            .claim_due_occurrence(
+                &due.id,
+                "2026-01-01T09:00:00Z",
+                Some("2026-01-01T09:01:00Z"),
+            )
+            .await
+            .unwrap()
+            .expect("the due occurrence is claimed");
+        assert_eq!(first.instant, "2026-01-01T09:00:00Z");
+        assert_eq!(first.next_run_at.as_deref(), Some("2026-01-01T09:01:00Z"));
+        assert!(
+            repository
+                .claim_due_occurrence(
+                    &due.id,
+                    "2026-01-01T09:00:00Z",
+                    Some("2026-01-01T09:01:00Z"),
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        repository
+            .finish_scheduled_run(
+                &due.id,
+                &first.instant,
+                "ok",
+                Some("run-1"),
+                Some("completed"),
+            )
+            .await
+            .unwrap();
+        let runs = repository.list_scheduled_runs(&due.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, "ok");
+        assert_eq!(runs[0].run_id.as_deref(), Some("run-1"));
+        assert_eq!(runs[0].detail.as_deref(), Some("completed"));
+        let stored = repository
+            .get_scheduled_job(&due.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.last_status.as_deref(), Some("ok"));
+    }
+
+    #[tokio::test]
+    async fn paused_jobs_do_not_claim_and_one_shot_jobs_complete_on_claim() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+
+        let paused = job("job-paused", "every", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&paused).await.unwrap();
+        repository
+            .set_scheduled_job_state(&paused.id, JobState::Paused)
+            .await
+            .unwrap();
+        assert!(
+            repository
+                .claim_due_occurrence(&paused.id, "2026-01-01T09:00:00Z", None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let once = job("job-once", "once", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&once).await.unwrap();
+        let claimed = repository
+            .claim_due_occurrence(&once.id, "2026-01-01T09:00:00Z", None)
+            .await
+            .unwrap()
+            .expect("the one-shot occurrence is claimed");
+        assert!(claimed.next_run_at.is_none());
+        assert_eq!(
+            repository
+                .get_scheduled_job(&once.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            JobState::Completed
+        );
+    }
+}

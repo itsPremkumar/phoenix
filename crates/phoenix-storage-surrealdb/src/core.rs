@@ -35,7 +35,7 @@
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{optional, value, SurrealEngine};
+use crate::engine::{SurrealEngine, optional, value};
 use crate::error::{SurrealError, SurrealResult};
 
 /// A conversation thread.
@@ -498,6 +498,11 @@ pub struct SurrealCoreStore {
 
 #[derive(Deserialize, SurrealValue)]
 struct RunEventCursor {
+    seq: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct AuditCursor {
     seq: i64,
 }
 
@@ -3325,9 +3330,7 @@ impl SurrealCoreStore {
                         })?;
                     let existing: Vec<RecordIdentity> =
                         existing_response.take(0).map_err(|error| {
-                            SurrealError::Query(format!(
-                                "cannot decode tool invocation: {error}"
-                            ))
+                            SurrealError::Query(format!("cannot decode tool invocation: {error}"))
                         })?;
                     if let Some(existing) = existing.first() {
                         return Ok(existing.record_id.clone());
@@ -3621,25 +3624,61 @@ impl SurrealCoreStore {
         subject: &str,
         detail: Option<surrealdb::types::Value>,
     ) -> SurrealResult<()> {
+        let record_id = record_id.to_string();
+        let owner_id = owner_id.to_string();
+        let outcome = outcome.to_string();
+        let subject = subject.to_string();
+        let detail = detail.unwrap_or(surrealdb::types::Value::None);
+        let event_id = Self::id("audit_event", &record_id);
+        let cursor_id = Self::id("audit_cursor", "global");
         self.engine
-            .execute_with(
-                "UPSERT $id SET record_id = $record, owner_id = $owner, outcome = $outcome, \
-                 subject = $subject, detail = $detail, created_at = time::now() RETURN NONE;",
-                vec![
-                    ("id", value(Self::id("audit_event", record_id))),
-                    ("record", value(record_id)),
-                    ("owner", value(owner_id)),
-                    ("outcome", value(outcome)),
-                    ("subject", value(subject)),
-                    (
-                        "detail",
-                        match detail {
-                            Some(detail) => detail,
-                            None => surrealdb::types::Value::None,
-                        },
-                    ),
-                ],
-            )
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut prior = transaction
+                        .query("SELECT seq FROM audit_event WHERE source_id = $source AND source_sequence = 1 LIMIT 1;")
+                        .bind(("source", value(record_id.clone())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot check audit replay: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot check audit replay: {error}")))?;
+                    let existing: Vec<AuditCursor> = prior
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode audit replay: {error}")))?;
+                    if !existing.is_empty() {
+                        return Ok(());
+                    }
+
+                    let mut cursor_response = transaction
+                        .query("UPSERT $cursor SET key = 'global', seq = IF seq = NONE THEN 1 ELSE seq + 1 END RETURN AFTER;")
+                        .bind(("cursor", value(cursor_id)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot allocate audit cursor: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot allocate audit cursor: {error}")))?;
+                    let cursors: Vec<AuditCursor> = cursor_response
+                        .take(0)
+                        .map_err(|error| SurrealError::Query(format!("cannot decode audit cursor: {error}")))?;
+                    let seq = cursors
+                        .first()
+                        .map(|cursor| cursor.seq)
+                        .ok_or_else(|| SurrealError::Record("audit cursor allocation returned no record".into()))?;
+
+                    transaction
+                        .query("UPSERT $id SET record_id = $record, owner_id = $owner, outcome = $outcome, subject = $subject, detail = $detail, created_at = time::now(), seq = $seq, kind = 'agent_run', action = $subject, actor = 'system', actor_id = $owner, agent_id = NONE, session_id = NONE, run_id = NONE, tool_name = NONE, tool_call_id = NONE, summary = $subject, source_id = $record, source_sequence = 1 RETURN NONE;")
+                        .bind(("id", value(event_id)))
+                        .bind(("record", value(record_id.clone())))
+                        .bind(("owner", value(owner_id)))
+                        .bind(("outcome", value(outcome)))
+                        .bind(("subject", value(subject)))
+                        .bind(("detail", detail))
+                        .bind(("seq", value(seq)))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot write audit record: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot write audit record: {error}")))?;
+                    Ok(())
+                })
+            })
             .await
     }
 

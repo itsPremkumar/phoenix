@@ -42,6 +42,7 @@
 //! SQLite remains the complete alpha runtime and migration source until the
 //! application repositories have been ported and the API/frontend parity gate passes.
 
+pub mod audit_repository;
 pub mod automation;
 pub mod backup;
 pub mod config;
@@ -56,11 +57,13 @@ pub mod memory;
 pub mod migrate;
 pub mod run_repository;
 pub mod runtime;
+pub mod scheduled_repository;
 pub mod schema;
 pub mod task_repository;
 pub mod tool_ledger;
 pub mod usage_repository;
 
+pub use audit_repository::SurrealAuditRepository;
 pub use automation::SurrealAutomationRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use context_windows::SurrealContextWindowRepository;
@@ -80,6 +83,7 @@ pub use memory::{
 pub use migrate::{MigrationReport, migrate_sqlite};
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;
+pub use scheduled_repository::SurrealScheduledJobRepository;
 pub use task_repository::SurrealTaskRepository;
 pub use tool_ledger::SurrealToolLedgerRepository;
 pub use usage_repository::SurrealUsageRepository;

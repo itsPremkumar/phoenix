@@ -16,11 +16,43 @@ use serde_json::{Value, json};
 
 use phoenix_core::ThreadId;
 use phoenix_storage::{
-    ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
-    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
+    EventRow, RunRow, ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow,
+    ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
+    ThreadSuggestionRow, ThreadUploadRow,
 };
 
 use crate::{AppState, Principal, memory_owner_for_principal};
+
+async fn inspection_run(
+    state: &AppState,
+    principal: &Principal,
+    id: phoenix_core::RunId,
+) -> phoenix_core::Result<Option<RunRow>> {
+    if let Some(repository) = state.run_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(principal))
+            .get_run(id)
+            .await
+    } else {
+        state.store.get_run(id).await
+    }
+}
+
+async fn inspection_events(
+    state: &AppState,
+    principal: &Principal,
+    id: phoenix_core::RunId,
+) -> phoenix_core::Result<Vec<EventRow>> {
+    if let Some(repository) = state.run_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(principal));
+        if repository.get_run(id).await?.is_none() {
+            return Ok(Vec::new());
+        }
+        repository.list_events_after(id, 0, 2_000).await
+    } else {
+        state.store.list_events(id, 2_000).await
+    }
+}
 
 /// The thread routes.
 pub fn router() -> Router<AppState> {
@@ -961,6 +993,7 @@ async fn page_runs(
 
 async fn run_event_summary(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
     if ThreadId::from_str(&raw_id).is_err() {
@@ -971,7 +1004,9 @@ async fn run_event_summary(
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
-        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        Some(id) => inspection_events(&state, &principal, id)
+            .await
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -988,6 +1023,7 @@ async fn run_event_summary(
 
 async fn run_usage(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
     if ThreadId::from_str(&raw_id).is_err() {
@@ -998,7 +1034,7 @@ async fn run_usage(
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     match match parsed {
-        Some(id) => state.store.get_run(id).await,
+        Some(id) => inspection_run(&state, &principal, id).await,
         None => Ok(None),
     } {
         Ok(Some(run)) => Json(json!({
@@ -1016,6 +1052,7 @@ async fn run_usage(
 
 async fn run_verification(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
     if ThreadId::from_str(&raw_id).is_err() {
@@ -1026,7 +1063,9 @@ async fn run_verification(
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
-        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        Some(id) => inspection_events(&state, &principal, id)
+            .await
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let evidence = events
@@ -1045,6 +1084,7 @@ async fn run_verification(
 
 async fn run_verification_recheck(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
     if ThreadId::from_str(&raw_id).is_err() {
@@ -1055,7 +1095,9 @@ async fn run_verification_recheck(
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
-        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        Some(id) => inspection_events(&state, &principal, id)
+            .await
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let evidence = events
@@ -1073,6 +1115,7 @@ async fn run_verification_recheck(
 
 async fn run_workspace_changes(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
     if ThreadId::from_str(&raw_id).is_err() {
@@ -1083,7 +1126,9 @@ async fn run_workspace_changes(
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     let events = match parsed {
-        Some(id) => state.store.list_events(id, 2000).await.unwrap_or_default(),
+        Some(id) => inspection_events(&state, &principal, id)
+            .await
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     let changes = events
@@ -1095,6 +1140,7 @@ async fn run_workspace_changes(
 
 async fn run_join(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, raw_run)): Path<(String, String)>,
 ) -> Response {
     let Ok(thread_id) = ThreadId::from_str(&raw_id) else {
@@ -1103,7 +1149,7 @@ async fn run_join(
     let run_id = raw_run.clone();
     let parsed = phoenix_core::RunId::from_str(&raw_run).ok();
     match match parsed {
-        Some(id) => state.store.get_run(id).await,
+        Some(id) => inspection_run(&state, &principal, id).await,
         None => Ok(None),
     } {
         Ok(Some(run)) => Json(json!({

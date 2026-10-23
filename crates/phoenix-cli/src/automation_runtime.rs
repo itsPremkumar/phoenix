@@ -13,9 +13,10 @@ use phoenix_automations::{
     AutomationExecutor, AutomationJob, ExecutionOutcome, Payload, SessionTarget,
 };
 use phoenix_core::{MessageId, ThreadId};
-use phoenix_storage::{MessageRow, Store};
+use phoenix_storage::{ConversationRepository, MessageRow, Store};
 use phoenix_tools::ToolRegistry;
 use serde_json::json;
+use std::sync::Arc;
 
 /// The token a command payload prints when its result should not be shown.
 pub const NO_REPLY: &str = "NO_REPLY";
@@ -23,6 +24,7 @@ pub const NO_REPLY: &str = "NO_REPLY";
 /// Executes automations against the live runtime.
 pub struct RuntimeExecutor {
     store: Store,
+    conversation_repository: Option<Arc<dyn ConversationRepository>>,
     agent: phoenix_agent::AgentRunner,
     tools: ToolRegistry,
     workspace: Option<String>,
@@ -38,10 +40,26 @@ impl RuntimeExecutor {
     ) -> Self {
         Self {
             store,
+            conversation_repository: None,
             agent,
             tools,
             workspace,
         }
+    }
+
+    /// Use an injected conversation backend for automation thread and message persistence.
+    ///
+    /// Keeping the repository optional preserves the existing Store-backed SQLite path.
+    pub fn with_conversation_repository(
+        mut self,
+        repository: Arc<dyn ConversationRepository>,
+    ) -> Self {
+        self.agent = self
+            .agent
+            .clone()
+            .with_conversation_repository(repository.clone());
+        self.conversation_repository = Some(repository);
+        self
     }
 
     /// Resolve the thread a job's work happens in.
@@ -63,15 +81,33 @@ impl RuntimeExecutor {
             SessionTarget::Isolated => Some(phoenix_automations::service::isolated_thread_id(job)),
         };
         let id = id.unwrap_or_else(|| deterministic_thread_id(&job.id));
-        if self.store.get_thread(id).await.ok().flatten().is_none() {
-            self.store
-                .create_thread(
-                    id,
-                    Some(&format!("automation: {}", job.name)),
-                    self.workspace.as_deref(),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
+        let existing = match self.conversation_repository.as_ref() {
+            Some(repository) => repository.get_thread(id).await,
+            None => self.store.get_thread(id).await,
+        }
+        .map_err(|error| error.to_string())?;
+        if existing.is_none() {
+            match self.conversation_repository.as_ref() {
+                Some(repository) => {
+                    repository
+                        .create_thread(
+                            id,
+                            Some(&format!("automation: {}", job.name)),
+                            self.workspace.as_deref(),
+                        )
+                        .await
+                }
+                None => {
+                    self.store
+                        .create_thread(
+                            id,
+                            Some(&format!("automation: {}", job.name)),
+                            self.workspace.as_deref(),
+                        )
+                        .await
+                }
+            }
+            .map_err(|error| error.to_string())?;
         }
         Ok(id)
     }
@@ -89,10 +125,11 @@ impl RuntimeExecutor {
             created_at: chrono::Utc::now().to_rfc3339(),
             run_id: None,
         };
-        self.store
-            .insert_message(&row)
-            .await
-            .map_err(|error| error.to_string())
+        match self.conversation_repository.as_ref() {
+            Some(repository) => repository.insert_message(&row).await,
+            None => self.store.insert_message(&row).await,
+        }
+        .map_err(|error| error.to_string())
     }
 
     /// Run a command through the `exec_command` tool.
@@ -188,4 +225,68 @@ fn deterministic_thread_id(name: &str) -> ThreadId {
     raw[6] = (raw[6] & 0x0f) | 0x50;
     raw[8] = (raw[8] & 0x3f) | 0x80;
     ThreadId::from_uuid(uuid::Uuid::from_bytes(raw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, Utc};
+    use phoenix_automations::{AutomationJob, Payload, Schedule, SessionTarget};
+
+    #[tokio::test]
+    async fn injected_conversation_repository_owns_automation_thread_and_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let sqlite = Store::new(&directory.path().join("sentinel.sqlite")).unwrap();
+        let surreal = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("owner-a")
+            .await
+            .unwrap();
+
+        let config = phoenix_config::Config::default();
+        let models = phoenix_models::build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], false, &[]).unwrap();
+        let agent = phoenix_agent::AgentRunner::new(sqlite.clone(), config, models, tools.clone());
+        let executor = RuntimeExecutor::new(sqlite.clone(), agent, tools, None)
+            .with_conversation_repository(surreal.conversations.clone());
+        let job = AutomationJob::new(
+            "repository-test",
+            Schedule::at(Utc::now() + Duration::hours(1)),
+            Payload::SystemEvent {
+                text: "persist through the injected repository".to_string(),
+            },
+            SessionTarget::Custom {
+                name: "repository-test".to_string(),
+            },
+            Some("owner-a".to_string()),
+        );
+
+        let thread_id = executor.resolve_thread(&job).await.unwrap();
+        executor
+            .enqueue_system_event(thread_id, "persist through the injected repository")
+            .await
+            .unwrap();
+
+        assert!(surreal
+            .conversations
+            .get_thread(thread_id)
+            .await
+            .unwrap()
+            .is_some());
+        let messages = surreal
+            .conversations
+            .list_messages(thread_id, 10)
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]
+            .parts
+            .contains("persist through the injected repository"));
+
+        // A SQLite row here would prove the injected adapter was bypassed.
+        assert!(sqlite.get_thread(thread_id).await.unwrap().is_none());
+        assert!(sqlite
+            .list_messages(thread_id, 10)
+            .await
+            .unwrap()
+            .is_empty());
+    }
 }

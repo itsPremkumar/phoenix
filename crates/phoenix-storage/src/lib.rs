@@ -3,6 +3,7 @@ pub mod artifacts;
 pub mod assistants;
 pub mod audit;
 pub mod audit_recorder;
+pub mod audit_repository;
 pub mod automations;
 pub mod backup;
 pub mod batches;
@@ -66,6 +67,7 @@ pub mod workforce_surface;
 
 pub use audit::AuditRow;
 pub use audit_recorder::AuditRecorder;
+pub use audit_repository::AuditReadRepository;
 pub use automations::{
     AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
 };
@@ -82,8 +84,8 @@ pub use conversation_repository::ConversationRepository;
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
-    build_export, export_thread, import_thread, parse_export, render_html, render_markdown,
-    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport, build_export, export_thread,
+    import_thread, parse_export, render_html, render_markdown,
 };
 pub use goal_contract_repository::GoalContractRepository;
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
@@ -104,7 +106,7 @@ pub use memory_repository::MemoryRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
-pub use ownership::{OwnedResource, Ownership, OwnershipRepository, LEGACY_OWNER};
+pub use ownership::{LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository};
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
@@ -114,7 +116,10 @@ pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
 pub use run_repository::RunRepository;
-pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
+pub use scheduled::{
+    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
+    ScheduledRun,
+};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,

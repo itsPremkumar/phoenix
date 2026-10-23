@@ -68,6 +68,11 @@ pub struct AppState {
     pub(crate) ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository>,
     /// Optional backend-neutral provider usage ledger.
     pub(crate) usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
+    /// Optional backend for the cursor-addressable audit stream.
+    pub(crate) audit_repository: Option<std::sync::Arc<dyn phoenix_storage::AuditReadRepository>>,
+    /// Optional persistence for scheduled jobs and occurrence records.
+    pub(crate) scheduled_job_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -91,16 +96,17 @@ pub struct AppState {
 impl AppState {
     /// The scheduler, built over the shared store.
     pub(crate) fn scheduler(&self) -> phoenix_scheduler::Scheduler {
-        phoenix_scheduler::Scheduler::new(
-            self.store.clone(),
-            phoenix_scheduler::SchedulerConfig {
-                max_parallel_jobs: self.config.scheduler.max_parallel_jobs.max(1),
-                catch_up_missed: self.config.scheduler.catch_up_missed,
-                catch_up_grace_seconds: self.config.scheduler.catch_up_grace_seconds,
-                inactivity_timeout_seconds: self.config.scheduler.inactivity_timeout_seconds,
-                tick_seconds: self.config.scheduler.tick_seconds.max(5),
-            },
-        )
+        let config = phoenix_scheduler::SchedulerConfig {
+            max_parallel_jobs: self.config.scheduler.max_parallel_jobs.max(1),
+            catch_up_missed: self.config.scheduler.catch_up_missed,
+            catch_up_grace_seconds: self.config.scheduler.catch_up_grace_seconds,
+            inactivity_timeout_seconds: self.config.scheduler.inactivity_timeout_seconds,
+            tick_seconds: self.config.scheduler.tick_seconds.max(5),
+        };
+        match self.scheduled_job_repository.clone() {
+            Some(repository) => phoenix_scheduler::Scheduler::with_repository(repository, config),
+            None => phoenix_scheduler::Scheduler::new(self.store.clone(), config),
+        }
     }
 
     /// The session token presented by the caller, if any.
@@ -125,6 +131,12 @@ impl AppState {
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage::ContextWindowRepository> {
         self.context_window_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage::AuditReadRepository> {
+        self.audit_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
@@ -292,6 +304,8 @@ pub fn router_with_automations(
             identity_repository: None,
             ownership_repository: None,
             usage_repository: None,
+            audit_repository: None,
+            scheduled_job_repository: None,
         },
     )
 }
@@ -328,6 +342,11 @@ pub struct Extras {
     pub ownership_repository: Option<std::sync::Arc<dyn phoenix_storage::OwnershipRepository>>,
     /// Optional backend for provider usage observations and aggregates.
     pub usage_repository: Option<std::sync::Arc<dyn phoenix_storage::UsageRepository>>,
+    /// Optional backend for the cursor-addressable audit stream.
+    pub audit_repository: Option<std::sync::Arc<dyn phoenix_storage::AuditReadRepository>>,
+    /// Optional backend for unattended scheduled jobs.
+    pub scheduled_job_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -608,6 +627,8 @@ pub fn router_with_extras(
             tool_ledger_repository: extras.tool_ledger_repository,
             ownership_repository: state_ownership_repository,
             usage_repository: extras.usage_repository,
+            audit_repository: extras.audit_repository,
+            scheduled_job_repository: extras.scheduled_job_repository,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {

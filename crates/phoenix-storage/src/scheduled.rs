@@ -15,8 +15,9 @@
 //! A job that cannot be claimed is *not* fired. A missed occurrence is reported as missed,
 //! not silently backfilled: running yesterday's report today is worse than not running it.
 
+use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
@@ -121,6 +122,34 @@ pub struct ClaimedOccurrence {
     pub instant: String,
     /// The next instant the job will fire for, already written.
     pub next_run_at: Option<String>,
+}
+
+/// Backend-neutral persistence contract for scheduled jobs and their occurrence ledger.
+///
+/// Implementations must claim an occurrence atomically with advancing the job and enforce
+/// at-most-once dispatch for each `(job_id, scheduled_instant)` pair.
+#[async_trait]
+pub trait ScheduledJobRepository: Send + Sync {
+    async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()>;
+    async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>>;
+    async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;
+    async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()>;
+    async fn remove_scheduled_job(&self, id: &str) -> Result<bool>;
+    async fn claim_due_occurrence(
+        &self,
+        job_id: &str,
+        now: &str,
+        next_run_at: Option<&str>,
+    ) -> Result<Option<ClaimedOccurrence>>;
+    async fn finish_scheduled_run(
+        &self,
+        job_id: &str,
+        instant: &str,
+        status: &str,
+        run_id: Option<&str>,
+        detail: Option<&str>,
+    ) -> Result<()>;
+    async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>>;
 }
 
 impl Store {
@@ -388,6 +417,53 @@ impl Store {
     }
 }
 
+#[async_trait]
+impl ScheduledJobRepository for Store {
+    async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()> {
+        Store::create_scheduled_job(self, job).await
+    }
+
+    async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>> {
+        Store::list_scheduled_jobs(self).await
+    }
+
+    async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
+        Store::get_scheduled_job(self, id).await
+    }
+
+    async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()> {
+        Store::set_scheduled_job_state(self, id, state).await
+    }
+
+    async fn remove_scheduled_job(&self, id: &str) -> Result<bool> {
+        Store::remove_scheduled_job(self, id).await
+    }
+
+    async fn claim_due_occurrence(
+        &self,
+        job_id: &str,
+        now: &str,
+        next_run_at: Option<&str>,
+    ) -> Result<Option<ClaimedOccurrence>> {
+        Store::claim_due_occurrence(self, job_id, now, next_run_at).await
+    }
+
+    async fn finish_scheduled_run(
+        &self,
+        job_id: &str,
+        instant: &str,
+        status: &str,
+        run_id: Option<&str>,
+        detail: Option<&str>,
+    ) -> Result<()> {
+        Store::finish_scheduled_run(self, job_id, instant, status, run_id, detail).await
+    }
+
+    async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
+        Store::list_scheduled_runs(self, job_id, limit).await
+    }
+}
+
 /// Advance a job's next run and record that it ran.
 fn advance_job(
     conn: &rusqlite::Connection,
@@ -633,10 +709,12 @@ mod tests {
             .unwrap();
         assert!(store.remove_scheduled_job("job-1").await.unwrap());
         assert!(store.get_scheduled_job("job-1").await.unwrap().is_none());
-        assert!(store
-            .list_scheduled_runs("job-1", 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_scheduled_runs("job-1", 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

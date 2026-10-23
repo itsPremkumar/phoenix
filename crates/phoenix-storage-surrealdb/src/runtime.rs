@@ -13,16 +13,17 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    AutomationRepository, ContextWindowRepository, ConversationRepository, GoalContractRepository,
-    IdentityRepository, MemoryRepository, OwnershipRepository, RunRepository, TaskRepository,
-    ToolLedgerRepository, UsageRepository,
+    AuditReadRepository, AutomationRepository, ContextWindowRepository, ConversationRepository,
+    GoalContractRepository, IdentityRepository, MemoryRepository, OwnershipRepository, RunRepository,
+    ScheduledJobRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
 };
 
 use crate::{
-    SurrealAutomationRepository, SurrealConfig, SurrealContextWindowRepository,
+    SurrealAuditRepository, SurrealAutomationRepository, SurrealConfig, SurrealContextWindowRepository,
     SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealGoalContractRepository,
     SurrealIdentityRepository, SurrealMemoryStore, SurrealResult, SurrealRunRepository,
-    SurrealTaskRepository, SurrealToolLedgerRepository, SurrealUsageRepository,
+    SurrealScheduledJobRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealUsageRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -48,6 +49,10 @@ pub struct SurrealRepositories {
     pub goal_contracts: Arc<dyn GoalContractRepository>,
     /// Owner-bound tool invocation ledger.
     pub tool_ledger: Arc<dyn ToolLedgerRepository>,
+    /// Cursor-addressable audit event reads from the same engine.
+    pub audit: Arc<dyn AuditReadRepository>,
+    /// Scheduled jobs and their at-most-once occurrence ledger.
+    pub scheduled_jobs: Arc<dyn ScheduledJobRepository>,
     /// Owner-bound provider usage journal and run accounting.
     pub usage: Arc<dyn UsageRepository>,
     /// Identity and ownership use the same database and schema.
@@ -99,6 +104,8 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            audit: Arc::new(SurrealAuditRepository::new(core.clone())),
+            scheduled_jobs: Arc::new(SurrealScheduledJobRepository::new(engine.clone())),
             usage: Arc::new(SurrealUsageRepository::new(core, owner_id)),
             identity: Arc::new(identity_adapter.clone()),
             ownership: Arc::new(identity_adapter),

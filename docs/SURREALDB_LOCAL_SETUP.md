@@ -220,6 +220,11 @@ unknown, not zero; a missing health claim is not drawn as healthy. A route the
 runtime does not serve becomes a `501` with a reason from the relay, so an
 unimplemented surface is unavailable rather than an empty store.
 
+The `local_items` field in `/api/memory/status` is currently derived from a
+one-row probe (`list(scope, 1)`), so it is 0 or 1 rather than a total. The
+memory view keeps it in the typed contract but does not render it as a count;
+use the tier counts and the loaded facts list as the measured views.
+
 The memory view is therefore a view of the **served runtime's** store. It does
 not display the standalone SurrealDB memory slice. Showing that slice in the UI
 requires the API to use the SurrealDB repository first, which is the blocked
@@ -261,3 +266,42 @@ The memory client tests pin the exact routes, verbs, payloads and envelopes:
   SurrealDB.
 - Chat, auth, tasks, goals, automations, usage and most other API families still
   need their SQLite `Store` calls ported before the startup gate can be removed.
+- Injected Surreal conversation, run-inspection, queue, audit-read, and scheduled-job
+  repository slices have focused integration coverage, but the live server does not
+  select them yet. A passing injected-repository test does not enable
+  `database.engine = "surreal"` for `phoenix serve`.
+
+## 7. Known client/runtime gaps outside the memory view
+
+These are current route and payload mismatches, not SurrealDB cutover blockers.
+They are documented so a working memory view is not mistaken for a fully
+connected operator UI.
+
+- `apps/frontend/src/lib/goals.ts` still targets the old gateway families
+  `GET/POST /api/goals/contracts`, `POST /api/goal-integrity/audit` and
+  `GET/POST /api/missions`. The Rust API serves `/api/goals`, goal tasks, plans
+  and projections, not those contract/mission/integrity resources.
+- `apps/frontend/src/lib/runs.ts` still calls thread-scoped run detail, event,
+  cancel, message and regenerate routes the Rust API does not serve. The served
+  run surface is primarily `/api/runs/{run_id}` plus
+  `/api/threads/{thread_id}/runs/{run_id}/` followed by `usage`,
+  `workspace-changes`, `events/summary`, `verification`, `feedback` or `join`.
+  There is no run-messages or regenerate-prepare route. `listThreadRuns` is
+  served but returns `id`, `state`, `tokens_in` and `tokens_out`, while the
+  client maps `run_id`, `status` and `total_*`.
+- `apps/frontend/src/lib/threads-ext.ts` has several payload/response
+  mismatches:
+  - `POST /api/threads/search` requires `q` and caps `limit` at 200; the client
+    sends no `q` and pages by 500 with `offset`, which the server ignores.
+  - `PATCH /api/threads/{id}` reads top-level `title`/`workspace`; the client
+    sends `{metadata: {title}}`, which is ignored.
+  - `POST /api/threads/{id}/branches` requires `{name, parent_id?, state?}`;
+    the client sends `{message_id, title}` and expects a new `thread_id`.
+  - `POST /api/threads/{id}/move` expects `{workspace?, title?}`; the client
+    sends `{project_id}`.
+  - `POST /api/threads/{id}/compact` returns
+    `{thread_id, compacted: <count>, summary}`; the client reads missing
+    removed/preserved counters and reports zero.
+  - `GET /api/threads/{id}/token-usage` returns `tokens_in`/`tokens_out`; the
+    client expects `total_input_tokens`/`total_output_tokens` and a context
+    percentage.

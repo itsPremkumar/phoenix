@@ -19,7 +19,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
-    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun, Store,
+    ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
+    ScheduledRun, Store,
 };
 use serde::{Deserialize, Serialize};
 
@@ -71,14 +72,22 @@ pub struct JobRequest {
 /// The scheduler.
 #[derive(Clone)]
 pub struct Scheduler {
-    store: Store,
+    repository: Arc<dyn ScheduledJobRepository>,
     config: SchedulerConfig,
 }
 
 impl Scheduler {
     /// Build a scheduler over a store.
     pub fn new(store: Store, config: SchedulerConfig) -> Self {
-        Self { store, config }
+        Self::with_repository(Arc::new(store), config)
+    }
+
+    /// Build a scheduler over an injected scheduled-job repository.
+    pub fn with_repository(
+        repository: Arc<dyn ScheduledJobRepository>,
+        config: SchedulerConfig,
+    ) -> Self {
+        Self { repository, config }
     }
 
     /// The settings.
@@ -131,8 +140,8 @@ impl Scheduler {
             context_from: request.context_from.clone(),
             owner_id: owner_id.map(|value| value.to_string()),
         };
-        self.store.create_scheduled_job(&new_job).await?;
-        self.store
+        self.repository.create_scheduled_job(&new_job).await?;
+        self.repository
             .get_scheduled_job(&new_job.id)
             .await?
             .ok_or_else(|| PhoenixError::Internal("the job was not persisted".to_string()))
@@ -140,41 +149,41 @@ impl Scheduler {
 
     /// Every job.
     pub async fn list_jobs(&self) -> Result<Vec<ScheduledJob>> {
-        self.store.list_scheduled_jobs().await
+        self.repository.list_scheduled_jobs().await
     }
 
     /// One job.
     pub async fn get_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
-        self.store.get_scheduled_job(id).await
+        self.repository.get_scheduled_job(id).await
     }
 
     /// Pause a job.
     pub async fn pause_job(&self, id: &str) -> Result<()> {
-        self.store
+        self.repository
             .set_scheduled_job_state(id, JobState::Paused)
             .await
     }
 
     /// Resume a job.
     pub async fn resume_job(&self, id: &str) -> Result<()> {
-        self.store
+        self.repository
             .set_scheduled_job_state(id, JobState::Active)
             .await
     }
 
     /// Remove a job.
     pub async fn remove_job(&self, id: &str) -> Result<bool> {
-        self.store.remove_scheduled_job(id).await
+        self.repository.remove_scheduled_job(id).await
     }
 
     /// The occurrence ledger of a job.
     pub async fn list_runs(&self, id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
-        self.store.list_scheduled_runs(id, limit).await
+        self.repository.list_scheduled_runs(id, limit).await
     }
 
     /// The jobs that are due at `now`.
     pub async fn due_jobs(&self, now: DateTime<Utc>) -> Result<Vec<ScheduledJob>> {
-        let jobs = self.store.list_scheduled_jobs().await?;
+        let jobs = self.repository.list_scheduled_jobs().await?;
         let now = now.to_rfc3339();
         Ok(jobs
             .into_iter()
@@ -194,7 +203,7 @@ impl Scheduler {
             let Some(next) = self.next_occurrence(&job, now) else {
                 // A one-shot job with no further occurrence: it is completed by the claim.
                 if let Ok(Some(occurrence)) = self
-                    .store
+                    .repository
                     .claim_due_occurrence(&job.id, &now.to_rfc3339(), None)
                     .await
                 {
@@ -203,7 +212,7 @@ impl Scheduler {
                 continue;
             };
             if let Ok(Some(occurrence)) = self
-                .store
+                .repository
                 .claim_due_occurrence(&job.id, &now.to_rfc3339(), Some(&next.to_rfc3339()))
                 .await
             {
@@ -250,7 +259,7 @@ impl Scheduler {
         run_id: Option<&str>,
         detail: Option<&str>,
     ) -> Result<()> {
-        self.store
+        self.repository
             .finish_scheduled_run(job_id, instant, status, run_id, detail)
             .await
     }
@@ -263,7 +272,7 @@ impl Scheduler {
             return Ok(job.prompt.clone());
         };
         let previous = self
-            .store
+            .repository
             .list_scheduled_runs(context_from, 1)
             .await?
             .into_iter()

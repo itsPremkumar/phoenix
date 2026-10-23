@@ -208,7 +208,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let server = axum::serve(
         listener,
         phoenix_api::router_with_extras(
-            store,
+            store.clone(),
             config,
             models,
             tools,
@@ -226,6 +226,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 tool_ledger_repository: Some(tool_ledger_repository),
                 identity_repository: None,
                 ownership_repository: None,
+                usage_repository: None,
+                audit_repository: None,
+                scheduled_job_repository: Some(Arc::new(store.clone())),
             },
         ),
     )

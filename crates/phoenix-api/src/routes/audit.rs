@@ -11,7 +11,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use phoenix_core::AuditKind;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::AppState;
 
@@ -43,12 +43,12 @@ pub struct AuditQuery {
 async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let kind = query.kind.as_deref().and_then(AuditKind::parse);
+    let audit = state.audit_events();
     let rows = if query.recent.unwrap_or(false) {
-        state.store.list_recent_audit_events(limit).await
+        audit.list_recent(limit).await
     } else {
-        state
-            .store
-            .list_audit_events(query.after.unwrap_or(0), limit, kind)
+        audit
+            .list_after(query.after.unwrap_or(0), limit, kind)
             .await
     };
     let rows = match rows {
@@ -56,7 +56,10 @@ async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) ->
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     };
     let cursor = rows.last().map(|row| row.seq).unwrap_or(0);
-    let latest = state.store.latest_audit_cursor().await.unwrap_or_default();
+    let latest = match audit.latest_cursor().await {
+        Ok(latest) => latest,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     Json(json!({
         "data": rows.iter().map(audit_json).collect::<Vec<_>>(),
         "cursor": cursor,
@@ -68,7 +71,7 @@ async fn list(State(state): State<AppState>, Query(query): Query<AuditQuery>) ->
 
 /// One audit event.
 async fn show(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.store.get_audit_event(&id).await {
+    match state.audit_events().get(&id).await {
         Ok(Some(row)) => Json(audit_json(&row)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "audit event not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
