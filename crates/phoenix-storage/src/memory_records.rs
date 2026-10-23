@@ -137,6 +137,15 @@ pub struct VectorCandidate {
     pub embedding_model: Option<String>,
 }
 
+/// A candidate returned by a backend's native hybrid recall engine.
+#[derive(Debug, Clone)]
+pub struct NativeMemoryHit {
+    pub row: MemoryRow,
+    pub fusion: f64,
+    pub lexical_rank: Option<usize>,
+    pub vector_rank: Option<usize>,
+}
+
 /// Read a `f32` vector back from its little-endian byte form.
 pub fn decode_embedding(bytes: &[u8], dim: i64) -> Option<Vec<f32>> {
     if dim <= 0 {

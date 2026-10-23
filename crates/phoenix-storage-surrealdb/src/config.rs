@@ -88,3 +88,70 @@ impl Default for SurrealConfig {
         }
     }
 }
+
+impl SurrealConfig {
+    /// Resolve the Phoenix database settings into the single SurrealDB connection
+    /// configuration used by the server, CLI, migrations and maintenance tools.
+    ///
+    /// When no SurrealDB path or server endpoint is configured, derive a separate
+    /// local datastore path from the legacy SQLite filename. Keeping it separate
+    /// prevents an accidental attempt to open the SQLite file as SurrealKV.
+    pub fn from_phoenix_database(
+        database: &phoenix_config::DatabaseConfig,
+    ) -> Result<Self, String> {
+        let settings = &database.surreal;
+        let endpoint = match (&settings.path, &settings.endpoint) {
+            (Some(_), Some(_)) => {
+                return Err(
+                    "configure either database.surreal.path or database.surreal.endpoint, not both"
+                        .to_string(),
+                );
+            }
+            (Some(path), None) => SurrealEndpoint::Local {
+                path: PathBuf::from(path),
+            },
+            (None, Some(url)) => SurrealEndpoint::Remote { url: url.clone() },
+            (None, None) => SurrealEndpoint::Local {
+                path: PathBuf::from(&database.url).with_extension("surrealdb"),
+            },
+        };
+
+        Ok(Self {
+            endpoint,
+            namespace: settings.namespace.clone(),
+            database: settings.database.clone(),
+            username: settings.username.clone(),
+            password: settings.password.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_phoenix_settings_resolve_to_a_separate_local_store() {
+        let config =
+            SurrealConfig::from_phoenix_database(&phoenix_config::DatabaseConfig::default())
+                .expect("default settings resolve");
+
+        assert_eq!(
+            config.endpoint,
+            SurrealEndpoint::Local {
+                path: PathBuf::from("phoenix.surrealdb")
+            }
+        );
+        assert_eq!(config.namespace, "phoenix");
+        assert_eq!(config.database, "phoenix");
+    }
+
+    #[test]
+    fn phoenix_settings_reject_ambiguous_path_and_endpoint() {
+        let mut database = phoenix_config::DatabaseConfig::default();
+        database.surreal.path = Some("local.db".to_string());
+        database.surreal.endpoint = Some("ws://127.0.0.1:8000".to_string());
+
+        assert!(SurrealConfig::from_phoenix_database(&database).is_err());
+    }
+}

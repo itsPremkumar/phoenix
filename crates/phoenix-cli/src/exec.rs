@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use phoenix_agent::{AgentRunner, AgentStreamEvent, ToolCallStatus};
-use phoenix_config::{Config, ConfigLoadOptions};
+use phoenix_config::{Config, ConfigLoadOptions, DatabaseEngine};
 use phoenix_core::{
     ContentPart, EventId, MessageId, ProcessSandboxMode, RunId, Severity, ThreadId,
 };
@@ -339,6 +339,7 @@ async fn apply_configured_posture(
 }
 
 pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Option<PathBuf>)> {
+    ensure_sqlite_engine(config)?;
     if ephemeral {
         let path = std::env::temp_dir().join(format!("phoenix-exec-{}.db", RunId::new().simple()));
         let store = Store::new(&path)
@@ -353,6 +354,19 @@ pub(crate) fn open_store(config: &Config, ephemeral: bool) -> Result<(Store, Opt
     let store = Store::new(&database)
         .with_context(|| format!("cannot open database `{}`", database.display()))?;
     Ok((store, None))
+}
+
+/// Refuse SQLite-backed commands when the operator selected SurrealDB.
+///
+/// This keeps every command using the shared Store constructor from silently writing
+/// SQLite after a SurrealDB selection. SurrealDB-backed commands opt in explicitly.
+pub(crate) fn ensure_sqlite_engine(config: &Config) -> Result<()> {
+    if config.database.engine == DatabaseEngine::Surreal {
+        bail!(
+            "this Phoenix command still requires the SQLite-backed runtime; SurrealDB command coverage is partial and no silent SQLite fallback is allowed"
+        );
+    }
+    Ok(())
 }
 
 /// Export the run's usage as OTLP metrics when an endpoint is configured.

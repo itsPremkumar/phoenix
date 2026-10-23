@@ -496,7 +496,7 @@ async fn sync_tree(
     let blocks = match service.blocks().list(&owner_of(&principal), &scope).await {
         Ok(blocks) => blocks,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
     let revision = phoenix_letta::git::head(service.memory_root()).unwrap_or_default();
@@ -891,7 +891,7 @@ async fn decide_proposal(
             return crate::api_error(
                 StatusCode::BAD_REQUEST,
                 "a proposal is applied, rejected or revised",
-            )
+            );
         }
     };
     match service

@@ -2301,10 +2301,12 @@ pub struct DatabaseConfig {
     /// the primary engine yet.
     #[serde(default = "default_database_url")]
     pub url: String,
-    /// Which engine opens the database.
+    /// Which engine opens the database. The alpha defaults to SQLite until every
+    /// enabled durable repository has a SurrealDB adapter.
     ///
-    /// `surreal` is the primary store. `sqlite` is the migration source, and the
-    /// store for the repositories that have not been ported yet.
+    /// `sqlite` is the complete alpha store. `surreal` is available for the
+    /// explicitly integrated SurrealDB paths while the rest of the application is
+    /// being ported.
     #[serde(default)]
     pub engine: DatabaseEngine,
     /// The SurrealDB settings, used when the engine is `surreal`.
@@ -2316,15 +2318,15 @@ pub struct DatabaseConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseEngine {
-    /// The SQLite file. The migration source, and the fallback.
+    /// The SQLite file used by the complete alpha runtime.
     Sqlite,
-    /// SurrealDB. The primary store.
+    /// SurrealDB, for explicitly supported paths.
     Surreal,
 }
 
 impl Default for DatabaseEngine {
     fn default() -> Self {
-        Self::Surreal
+        Self::Sqlite
     }
 }
 

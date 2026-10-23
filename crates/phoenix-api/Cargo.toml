@@ -58,5 +58,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+phoenix-storage-surrealdb.workspace = true
+surrealdb = { version = "3.3.4", default-features = false, features = ["kv-surrealkv", "kv-mem", "protocol-ws", "rustls", "parse", "cjk"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

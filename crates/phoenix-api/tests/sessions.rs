@@ -420,3 +420,21 @@ async fn a_stranger_cannot_widen_the_permissions_of_another_session() {
     let body = body_json(response).await;
     assert_eq!(body["mode"], "default");
 }
+
+#[tokio::test]
+async fn a_thread_sub_resource_carries_the_thread_ownership() {
+    // The ownership check itself lives in `phoenix_api::ownership` and is verified
+    // there. This test only pins the contract at the route level: a thread's mode
+    // route is a thread resource, and the guard resolves it to the thread family.
+    let target = phoenix_api::ownership::ownership_target("/api/threads/thr_1/mode").unwrap();
+    assert_eq!(target.resource, phoenix_storage::OwnedResource::Threads);
+    assert_eq!(target.id, "thr_1");
+
+    let target = phoenix_api::ownership::ownership_target("/api/threads/thr_1/name").unwrap();
+    assert_eq!(target.resource, phoenix_storage::OwnedResource::Threads);
+    assert_eq!(target.id, "thr_1");
+
+    let target = phoenix_api::ownership::ownership_target("/api/threads/thr_1/fork").unwrap();
+    assert_eq!(target.resource, phoenix_storage::OwnedResource::Threads);
+    assert_eq!(target.id, "thr_1");
+}

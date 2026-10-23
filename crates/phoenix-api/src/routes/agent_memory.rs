@@ -7,7 +7,7 @@
 //! Everything a caller can read here is untrusted data. Nothing in this surface can
 //! authorize an action, and a retrieved record is never a truth-confidence score.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -20,7 +20,7 @@ use phoenix_memory::{
     ProvenanceSource, RelationKind, RetrievalOptions, Sensitivity,
 };
 
-use crate::AppState;
+use crate::{AppState, ScopedAppState};
 
 /// The typed agent-memory routes.
 pub fn router() -> Router<AppState> {
@@ -248,7 +248,7 @@ pub struct InvalidateRecord {
 }
 
 /// The taxonomy: every memory type Phoenix supports.
-async fn types(State(_state): State<AppState>) -> Response {
+async fn types(ScopedAppState(_state): ScopedAppState) -> Response {
     let types: Vec<Value> = MemoryType::ALL
         .iter()
         .map(|memory_type| {
@@ -270,7 +270,7 @@ async fn types(State(_state): State<AppState>) -> Response {
 }
 
 /// The live record counts per memory type.
-async fn overview(State(state): State<AppState>) -> Response {
+async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = state.config.memory.scope_name();
     match state.memory.overview(&scope).await {
         Ok(counts) => {
@@ -285,7 +285,10 @@ async fn overview(State(state): State<AppState>) -> Response {
 }
 
 /// The typed records of a scope.
-async fn list_records(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn list_records(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -298,7 +301,7 @@ async fn list_records(State(state): State<AppState>, Query(query): Query<RecordQ
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     &format!("`{name}` is not a known memory type"),
-                )
+                );
             }
         },
         None => Vec::new(),
@@ -308,7 +311,7 @@ async fn list_records(State(state): State<AppState>, Query(query): Query<RecordQ
         match state.memory.list_typed(*memory_type, &scope, limit).await {
             Ok(records) => items.extend(records),
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
             }
         }
     }
@@ -319,14 +322,19 @@ async fn list_records(State(state): State<AppState>, Query(query): Query<RecordQ
             state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
             ..phoenix_storage::MemoryRecordFilter::default()
         };
-        match state.store.list_memory_records(&filter, limit).await {
+        match state
+            .memory
+            .store()
+            .list_memory_records(&filter, limit)
+            .await
+        {
             Ok(rows) => {
                 for row in rows {
                     items.push(phoenix_memory::row_to_item(row));
                 }
             }
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
             }
         }
     }
@@ -339,7 +347,10 @@ async fn list_records(State(state): State<AppState>, Query(query): Query<RecordQ
 }
 
 /// Write one typed record.
-async fn create_record(State(state): State<AppState>, Json(body): Json<CreateRecord>) -> Response {
+async fn create_record(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<CreateRecord>,
+) -> Response {
     let memory_type = match &body.memory_type {
         Some(name) => match MemoryType::parse(name) {
             Some(memory_type) => memory_type,
@@ -347,7 +358,7 @@ async fn create_record(State(state): State<AppState>, Json(body): Json<CreateRec
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     &format!("`{name}` is not a known memory type"),
-                )
+                );
             }
         },
         None => MemoryType::Note,
@@ -389,7 +400,10 @@ async fn create_record(State(state): State<AppState>, Json(body): Json<CreateRec
 }
 
 /// Read one record.
-async fn get_record(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
+async fn get_record(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+) -> Response {
     if record_id.trim().is_empty() || record_id.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
     }
@@ -401,7 +415,10 @@ async fn get_record(State(state): State<AppState>, Path(record_id): Path<String>
 }
 
 /// Withdraw one record.
-async fn forget_record(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
+async fn forget_record(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+) -> Response {
     if record_id.trim().is_empty() || record_id.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
     }
@@ -417,7 +434,7 @@ async fn forget_record(State(state): State<AppState>, Path(record_id): Path<Stri
 
 /// Mark one record as superseded, refuted, expired or deleted.
 async fn invalidate_record(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
     Json(body): Json<InvalidateRecord>,
 ) -> Response {
@@ -427,7 +444,7 @@ async fn invalidate_record(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 "`state` must be one of active, superseded, refuted, expired or deleted",
-            )
+            );
         }
     };
     match state.memory.invalidate(&record_id, target).await {
@@ -438,7 +455,10 @@ async fn invalidate_record(
 }
 
 /// Hybrid recall: the lexical index and the vector index, fused.
-async fn recall(State(state): State<AppState>, Json(body): Json<RecallRequest>) -> Response {
+async fn recall(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<RecallRequest>,
+) -> Response {
     if body.query.trim().is_empty() {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -456,7 +476,7 @@ async fn recall(State(state): State<AppState>, Json(body): Json<RecallRequest>) 
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     &format!("`{name}` is not a known memory type"),
-                )
+                );
             }
         },
         None => Vec::new(),
@@ -477,7 +497,7 @@ async fn recall(State(state): State<AppState>, Json(body): Json<RecallRequest>) 
     {
         Ok(hits) => hits,
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
-            return api_error(StatusCode::BAD_REQUEST, &message)
+            return api_error(StatusCode::BAD_REQUEST, &message);
         }
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     };
@@ -516,7 +536,7 @@ async fn recall(State(state): State<AppState>, Json(body): Json<RecallRequest>) 
 
 /// The preferences of a scope.
 async fn list_preferences(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Query(query): Query<RecordQuery>,
 ) -> Response {
     let scope = query
@@ -554,7 +574,7 @@ fn preference_json(preference: &phoenix_memory::MemoryPreference) -> Value {
 
 /// Record one preference.
 async fn set_preference(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<SetPreference>,
 ) -> Response {
     let scope = body
@@ -569,7 +589,7 @@ async fn set_preference(
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     &format!("`{name}` is not a known sensitivity"),
-                )
+                );
             }
         },
         None => Sensitivity::Normal,
@@ -581,7 +601,7 @@ async fn set_preference(
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     &format!("`{name}` is not a known consent state"),
-                )
+                );
             }
         },
         None => Consent::Granted,
@@ -612,7 +632,7 @@ async fn set_preference(
 
 /// Withdraw one preference.
 async fn delete_preference(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(preference_id): Path<String>,
 ) -> Response {
     if preference_id.trim().is_empty() || preference_id.len() > 128 {
@@ -639,7 +659,10 @@ pub struct CreateRelation {
 }
 
 /// The knowledge-graph edges of a record.
-async fn relations(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
+async fn relations(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+) -> Response {
     if record_id.trim().is_empty() || record_id.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
     }
@@ -666,7 +689,7 @@ async fn relations(State(state): State<AppState>, Path(record_id): Path<String>)
 
 /// Link two records in the memory knowledge graph.
 async fn create_relation(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateRelation>,
 ) -> Response {
     let relation = match RelationKind::parse(&body.relation) {
@@ -675,7 +698,7 @@ async fn create_relation(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 &format!("`{}` is not a known relation", body.relation),
-            )
+            );
         }
     };
     match state
@@ -697,7 +720,10 @@ async fn create_relation(
 }
 
 /// The compressed-context summaries of a scope.
-async fn summaries(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn summaries(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -728,7 +754,10 @@ async fn summaries(State(state): State<AppState>, Query(query): Query<RecordQuer
 }
 
 /// The detected contradictions.
-async fn conflicts(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn conflicts(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -763,7 +792,7 @@ async fn conflicts(State(state): State<AppState>, Query(query): Query<RecordQuer
 
 /// Resolve a contradiction: one record survives, the other is refuted.
 async fn resolve_conflict(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(conflict_id): Path<String>,
     Json(body): Json<ResolveConflict>,
 ) -> Response {
@@ -790,7 +819,7 @@ async fn resolve_conflict(
 
 /// Run one consolidation pass.
 async fn consolidate(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
     let scope = body
@@ -866,7 +895,7 @@ fn api_error(status: StatusCode, message: &str) -> Response {
 
 /// Record that a memory was used, which resets its decay.
 async fn reinforce_record(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
 ) -> Response {
     if record_id.trim().is_empty() || record_id.len() > 128 {
@@ -881,7 +910,7 @@ async fn reinforce_record(
 
 /// Record the outcome of following a procedure.
 async fn record_outcome(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
     Json(body): Json<OutcomeRequest>,
 ) -> Response {
@@ -900,7 +929,10 @@ async fn record_outcome(
 }
 
 /// Measure the retrieval quality, latency and storage cost of the memory store.
-async fn benchmark(State(state): State<AppState>, Json(body): Json<BenchmarkRequest>) -> Response {
+async fn benchmark(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<BenchmarkRequest>,
+) -> Response {
     let options = phoenix_memory::BenchmarkOptions {
         records: body.records,
         topics: body.topics,
@@ -927,7 +959,10 @@ async fn benchmark(State(state): State<AppState>, Json(body): Json<BenchmarkRequ
 }
 
 /// Write a checksummed backup of a scope.
-async fn backup(State(state): State<AppState>, Json(body): Json<ConsolidateRequest>) -> Response {
+async fn backup(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
     let scope = body
         .scope
         .clone()
@@ -939,7 +974,10 @@ async fn backup(State(state): State<AppState>, Json(body): Json<ConsolidateReque
 }
 
 /// Restore a scope from a checksummed backup.
-async fn restore(State(state): State<AppState>, Json(body): Json<RestoreRequest>) -> Response {
+async fn restore(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<RestoreRequest>,
+) -> Response {
     let raw = match serde_json::to_string(&body.backup) {
         Ok(raw) => raw,
         Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -947,7 +985,7 @@ async fn restore(State(state): State<AppState>, Json(body): Json<RestoreRequest>
     let document = match phoenix_memory::backup::parse_backup(&raw) {
         Ok(document) => document,
         Err(phoenix_core::PhoenixError::Invalid(message)) => {
-            return api_error(StatusCode::BAD_REQUEST, &message)
+            return api_error(StatusCode::BAD_REQUEST, &message);
         }
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     };
@@ -958,7 +996,10 @@ async fn restore(State(state): State<AppState>, Json(body): Json<RestoreRequest>
 }
 
 /// Compress a thread's turns into a summary memory.
-async fn summarize(State(state): State<AppState>, Json(body): Json<SummarizeRequest>) -> Response {
+async fn summarize(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SummarizeRequest>,
+) -> Response {
     let scope = body
         .scope
         .clone()
@@ -1019,7 +1060,10 @@ fn default_apply_action() -> String {
 }
 
 /// The proposed consolidations of a scope.
-async fn proposals(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn proposals(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -1041,7 +1085,10 @@ async fn proposals(State(state): State<AppState>, Query(query): Query<RecordQuer
 ///
 /// The plan is the honest part: the operator reads what the pass *would* do before
 /// anything is removed or rewritten.
-async fn plan(State(state): State<AppState>, Json(body): Json<ConsolidateRequest>) -> Response {
+async fn plan(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
     let scope = body
         .scope
         .clone()
@@ -1055,7 +1102,7 @@ async fn plan(State(state): State<AppState>, Json(body): Json<ConsolidateRequest
 
 /// Apply or refuse a proposed consolidation.
 async fn apply_proposal(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(proposal_id): Path<String>,
     Json(body): Json<ApplyProposalRequest>,
 ) -> Response {
@@ -1094,7 +1141,10 @@ async fn apply_proposal(
 ///
 /// Dreaming never removes or rewrites a record. It only links, so it can run
 /// unattended without the operator having to read anything first.
-async fn dream(State(state): State<AppState>, Json(body): Json<ConsolidateRequest>) -> Response {
+async fn dream(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
     let scope = body
         .scope
         .clone()
@@ -1109,7 +1159,10 @@ async fn dream(State(state): State<AppState>, Json(body): Json<ConsolidateReques
 /// What the agents in a shared scope agree on, and where they differ.
 ///
 /// A subject only one agent wrote about is not a consensus and is not reported.
-async fn consensus(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn consensus(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -1140,7 +1193,7 @@ async fn consensus(State(state): State<AppState>, Query(query): Query<RecordQuer
 /// Record the multi-agent divergences as conflicts, so the operator resolves them the
 /// same way they resolve a single agent's contradiction.
 async fn record_divergences(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsolidateRequest>,
 ) -> Response {
     let scope = body
@@ -1207,7 +1260,10 @@ pub struct ConsequenceRequest {
 }
 
 /// The beliefs of a scope.
-async fn beliefs(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn beliefs(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -1227,7 +1283,7 @@ async fn beliefs(State(state): State<AppState>, Query(query): Query<RecordQuery>
 
 /// Record a belief.
 async fn claim_belief(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<ClaimBeliefRequest>,
 ) -> Response {
     let scope = body
@@ -1254,7 +1310,10 @@ async fn claim_belief(
 }
 
 /// Withdraw a belief.
-async fn retract_belief(State(state): State<AppState>, Path(belief_id): Path<String>) -> Response {
+async fn retract_belief(
+    ScopedAppState(state): ScopedAppState,
+    Path(belief_id): Path<String>,
+) -> Response {
     let service = phoenix_memory::EpistemicService::new(state.memory.clone());
     match service.retract(&belief_id, None).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
@@ -1264,7 +1323,10 @@ async fn retract_belief(State(state): State<AppState>, Path(belief_id): Path<Str
 }
 
 /// The experiences of a scope.
-async fn experiences(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn experiences(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -1290,7 +1352,7 @@ async fn experiences(State(state): State<AppState>, Query(query): Query<RecordQu
 
 /// Record an experience.
 async fn record_experience(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<RecordExperienceRequest>,
 ) -> Response {
     let scope = body
@@ -1318,7 +1380,7 @@ async fn record_experience(
 
 /// Record the outcome of applying an experience.
 async fn record_experience_outcome(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(experience_id): Path<String>,
     Json(body): Json<ExperienceOutcomeRequest>,
 ) -> Response {
@@ -1337,7 +1399,7 @@ async fn record_experience_outcome(
 
 /// What would this action touch?
 async fn simulate_consequence(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<ConsequenceRequest>,
 ) -> Response {
     if body.action.trim().is_empty() {
@@ -1358,8 +1420,8 @@ async fn simulate_consequence(
 }
 
 /// The failed runs, grouped by their classification.
-async fn failure_counts(State(state): State<AppState>) -> Response {
-    match state.store.failure_counts().await {
+async fn failure_counts(ScopedAppState(state): ScopedAppState) -> Response {
+    match state.memory.store().failure_counts().await {
         Ok(counts) => {
             let data: Vec<Value> = counts
                 .iter()
@@ -1402,7 +1464,7 @@ fn default_evidence_kind() -> String {
 
 /// Check whether a claim is backed by evidence.
 async fn ground_claim(
-    State(_state): State<AppState>,
+    ScopedAppState(_state): ScopedAppState,
     Json(body): Json<GroundClaimRequest>,
 ) -> Response {
     if body.claim.trim().is_empty() {
@@ -1430,7 +1492,10 @@ async fn ground_claim(
 }
 
 /// Run a repair pass over the memory store.
-async fn repair(State(state): State<AppState>, Json(body): Json<ConsolidateRequest>) -> Response {
+async fn repair(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<ConsolidateRequest>,
+) -> Response {
     let scope = body
         .scope
         .clone()
@@ -1446,7 +1511,10 @@ async fn repair(State(state): State<AppState>, Json(body): Json<ConsolidateReque
 ///
 /// The report names the problems it finds: a record that cannot be found by keyword, a
 /// contradiction nobody has settled, a store that has stopped capturing.
-async fn health(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn health(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -1467,7 +1535,10 @@ async fn health(State(state): State<AppState>, Query(query): Query<RecordQuery>)
 }
 
 /// How much of each memory's salience has faded.
-async fn decay(State(state): State<AppState>, Query(query): Query<RecordQuery>) -> Response {
+async fn decay(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<RecordQuery>,
+) -> Response {
     let scope = query
         .scope
         .clone()
@@ -1477,7 +1548,7 @@ async fn decay(State(state): State<AppState>, Query(query): Query<RecordQuery>) 
         state: Some(phoenix_memory::MemoryState::Active.as_str().to_string()),
         ..phoenix_storage::MemoryRecordFilter::default()
     };
-    let rows = match state.store.list_memory_records(&filter, 500).await {
+    let rows = match state.memory.store().list_memory_records(&filter, 500).await {
         Ok(rows) => rows,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     };

@@ -345,6 +345,73 @@ impl HybridRetriever {
             .map(|memory_type| memory_type.as_str().to_string())
             .collect();
 
+        let query_vector = match &self.embedder {
+            Some(embedder) => embedder.embed(query).await.ok(),
+            None => None,
+        };
+        let supports_native_rrf_weights = options.lexical_weight > 0.0
+            && options.vector_weight > 0.0
+            && (options.lexical_weight - options.vector_weight).abs() < f64::EPSILON;
+        if self.service.store().has_native_memory_recall()
+            && ((options.lexical_weight > 0.0
+                && options.vector_weight > 0.0
+                && !supports_native_rrf_weights)
+                || (options.lexical_weight == 0.0 && options.vector_weight > 0.0))
+        {
+            return Err(PhoenixError::Unavailable(
+                "this database's native rank fusion does not support the requested per-signal retrieval weights".into(),
+            ));
+        }
+        if supports_native_rrf_weights {
+            if let Some(native_hits) = self
+                .service
+                .store()
+                .native_memory_recall(query, scope, query_vector.as_deref(), candidate_limit)
+                .await?
+            {
+                let max_fusion = native_hits
+                    .iter()
+                    .map(|hit| hit.fusion)
+                    .fold(0.0_f64, f64::max);
+                let mut hits: Vec<HybridHit> = native_hits
+                    .into_iter()
+                    .filter_map(|candidate| {
+                        let item = crate::service::row_to_item(candidate.row);
+                        if !item.state.is_live()
+                            || scope.is_some_and(|scope| item.scope != scope)
+                            || (!options.types.is_empty()
+                                && !options.types.contains(&item.memory_type))
+                        {
+                            return None;
+                        }
+                        let signal = signal_score(&item, self.service.decay_enabled());
+                        let normalized = if max_fusion > 0.0 {
+                            candidate.fusion / max_fusion
+                        } else {
+                            0.0
+                        };
+                        let score = normalized * (1.0 - options.signal_weight.min(1.0))
+                            + signal * options.signal_weight.min(1.0);
+                        Some(HybridHit {
+                            item,
+                            score,
+                            lexical_rank: candidate.lexical_rank,
+                            vector_rank: candidate.vector_rank,
+                            fusion: candidate.fusion,
+                        })
+                    })
+                    .collect();
+                hits.sort_by(|a, b| {
+                    b.score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                hits.retain(|hit| hit.score >= options.min_score);
+                hits.truncate(candidate_limit);
+                return self.finish_hits(query, scope, options, hits).await;
+            }
+        }
+
         // ---- the lexical half ------------------------------------------------
         let mut lexical: Vec<(String, f64)> = Vec::new();
         if let Some(expression) = match_expression(query) {
@@ -363,29 +430,27 @@ impl HybridRetriever {
 
         // ---- the semantic half -----------------------------------------------
         let mut vector: Vec<(String, f64)> = Vec::new();
-        if let Some(embedder) = &self.embedder {
-            if let Ok(query_vector) = embedder.embed(query).await {
-                let candidates = self
-                    .service
-                    .store()
-                    .list_memory_vectors(scope, &kinds, candidate_limit.max(50))
-                    .await
-                    .unwrap_or_default();
-                let mut scored: Vec<(String, f64)> = candidates
-                    .into_iter()
-                    .filter_map(|candidate| {
-                        if candidate.embedding.len() != query_vector.len() {
-                            return None;
-                        }
-                        let similarity = cosine(&query_vector, &candidate.embedding).max(0.0);
-                        Some((candidate.row.id, similarity))
-                    })
-                    .filter(|(_, similarity)| *similarity > 0.05)
-                    .collect();
-                scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                scored.truncate(candidate_limit);
-                vector = scored;
-            }
+        if let Some(query_vector) = &query_vector {
+            let candidates = self
+                .service
+                .store()
+                .list_memory_vectors(scope, &kinds, candidate_limit.max(50))
+                .await
+                .unwrap_or_default();
+            let mut scored: Vec<(String, f64)> = candidates
+                .into_iter()
+                .filter_map(|candidate| {
+                    if candidate.embedding.len() != query_vector.len() {
+                        return None;
+                    }
+                    let similarity = cosine(&query_vector, &candidate.embedding).max(0.0);
+                    Some((candidate.row.id, similarity))
+                })
+                .filter(|(_, similarity)| *similarity > 0.05)
+                .collect();
+            scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            scored.truncate(candidate_limit);
+            vector = scored;
         }
 
         // ---- fuse ------------------------------------------------------------
@@ -466,10 +531,20 @@ impl HybridRetriever {
         hits.retain(|hit| hit.score >= options.min_score);
         hits.truncate(candidate_limit);
 
+        self.finish_hits(query, scope, options, hits).await
+    }
+
+    async fn finish_hits(
+        &self,
+        query: &str,
+        scope: Option<&str>,
+        options: &RetrievalOptions,
+        mut hits: Vec<HybridHit>,
+    ) -> Result<Vec<HybridHit>> {
         if let Some(reranker) = &self.reranker {
             hits = reranker.rerank(query, hits).await?;
         }
-        hits.truncate(limit);
+        hits.truncate(options.limit.clamp(1, 100));
 
         // The recall is journalled so an operator can answer "what did the agent look
         // at, and what did it find".

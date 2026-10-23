@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use phoenix_core::{MemoryId, PhoenixError, Result};
-use phoenix_storage::{MemoryRow, PendingMemoryProposalRow, Store};
+use phoenix_storage::{MemoryRepository, MemoryRow, PendingMemoryProposalRow, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash;
@@ -412,7 +412,7 @@ impl MemoryWrite {
 /// Persistence and retrieval for agent memory.
 #[derive(Clone)]
 pub struct MemoryService {
-    store: Arc<Store>,
+    store: Arc<dyn MemoryRepository>,
     embedder: Option<Arc<dyn Embedder>>,
     retention_days: Option<u64>,
     /// Whether a record fades when it is not used.
@@ -452,12 +452,30 @@ fn scrub(text: &str) -> String {
 
 impl MemoryService {
     pub fn new(store: Arc<Store>) -> Self {
+        Self::with_repository(store)
+    }
+
+    /// Build the policy and retrieval service over any Phoenix memory repository.
+    ///
+    /// The same memory workflows can now run against the SQLite reference backend or a
+    /// native SurrealDB adapter without making API and agent code backend-specific.
+    pub fn with_repository(store: Arc<dyn MemoryRepository>) -> Self {
         Self {
             store,
             embedder: None,
             retention_days: None,
             decay_enabled: true,
         }
+    }
+
+    /// Return a service view whose repository is restricted to one owner.
+    ///
+    /// Database adapters must enforce the owner at the storage boundary. The API uses
+    /// this to bind each request to its authenticated principal before reading memory.
+    pub fn for_owner(&self, owner_id: &str) -> Self {
+        let mut scoped = self.clone();
+        scoped.store = self.store.scoped_to(owner_id);
+        scoped
     }
 
     /// Turn the forgetting curve on or off.
@@ -494,7 +512,7 @@ impl MemoryService {
     }
 
     /// The store behind the service.
-    pub fn store(&self) -> &Arc<Store> {
+    pub fn store(&self) -> &Arc<dyn MemoryRepository> {
         &self.store
     }
 

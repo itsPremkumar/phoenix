@@ -1,4 +1,4 @@
-//! Rust-owned bounded agent execution.
+﻿//! Rust-owned bounded agent execution.
 //!
 //! Swarms-RS delegation and handoff behavior is adapted here to Phoenix bot profiles and
 //! parent-linked runs. See `THIRD_PARTY_NOTICES.md` for the upstream source and license.
@@ -262,6 +262,8 @@ fn parse_route_choice(content: &str) -> Option<(String, String)> {
 #[derive(Clone)]
 pub struct AgentRunner {
     store: Store,
+    /// Optional backend for the conversation and transcript source of truth.
+    conversation_repository: Option<Arc<dyn phoenix_storage::ConversationRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -324,6 +326,7 @@ impl AgentRunner {
         let audit = phoenix_storage::AuditRecorder::new(store.clone());
         Self {
             store,
+            conversation_repository: None,
             config,
             models,
             tools,
@@ -348,6 +351,56 @@ impl AgentRunner {
             letta_owner: "local".to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
         }
+    }
+
+    /// Replace the memory backend while keeping the runner's configured policy,
+    /// embedder, retrieval, context assembly, and preference services in sync.
+    ///
+    /// This is the runtime seam for a native SurrealDB memory repository. The rest of
+    /// the runner still uses its core `Store` until those repositories are ported too.
+    pub fn with_memory_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::MemoryRepository>,
+    ) -> Self {
+        let memory = MemoryService::with_repository(repository)
+            .with_retention_days(self.config.memory.retention_days)
+            .with_decay_enabled(self.config.memory.decay_enabled)
+            .with_embedder(phoenix_memory::embedder_for(&self.config));
+        self.retriever = HybridRetriever::new(memory.clone());
+        self.assembler = ContextAssembler::new(memory.clone());
+        self.preferences = PreferenceService::new(memory.clone());
+        self.memory = memory;
+        self
+    }
+
+    /// Bind this runner's memory view to one authenticated owner.
+    ///
+    /// Long-lived API runners are shared between requests, so database adapters that
+    /// enforce row ownership must receive a request-local scope before a turn runs.
+    pub fn with_memory_owner(self, owner_id: &str) -> Self {
+        let repository = self.memory.store().scoped_to(owner_id);
+        let mut runner = self.with_memory_repository(repository);
+        let conversations = runner
+            .conversation_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(runner.store.clone()));
+        runner.conversation_repository = Some(conversations.scoped_to(owner_id));
+        runner
+    }
+
+    /// Route thread and transcript persistence through a backend-neutral repository.
+    pub fn with_conversation_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ConversationRepository>,
+    ) -> Self {
+        self.conversation_repository = Some(repository);
+        self
+    }
+
+    fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
+        self.conversation_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
 
     /// Record where this runner's calls come from.
@@ -417,8 +470,8 @@ impl AgentRunner {
 
     /// The tool registry this runner dispatches through.
     ///
-    /// A caller that needs to run a command *under this runner's policy* — a recipe's
-    /// success check, for instance — must go through the registry rather than spawn a
+    /// A caller that needs to run a command *under this runner's policy* â€” a recipe's
+    /// success check, for instance â€” must go through the registry rather than spawn a
     /// process itself, so the allowlist, the jail and the sandbox still apply.
     pub fn tool_registry(&self) -> &ToolRegistry {
         &self.tools
@@ -426,8 +479,8 @@ impl AgentRunner {
 
     /// The store this runner persists to.
     ///
-    /// A caller that needs to record something about a run — a child session's link back to
-    /// its parent, for instance — uses the same store, so the record lands in the same
+    /// A caller that needs to record something about a run â€” a child session's link back to
+    /// its parent, for instance â€” uses the same store, so the record lands in the same
     /// database as the run it belongs to.
     pub fn store(&self) -> &Store {
         &self.store
@@ -1166,7 +1219,7 @@ impl AgentRunner {
             bot.name,
             truncate_text_bytes(&task.task, 96)
         );
-        self.store
+        self.conversations()
             .create_thread(child_thread_id, Some(&title), None)
             .await
             .map_err(|error| {
@@ -1474,7 +1527,7 @@ impl AgentRunner {
 
     /// Change the session's permission mode.
     ///
-    /// A session may always make itself *more* restrictive — switching to plan mode or
+    /// A session may always make itself *more* restrictive â€” switching to plan mode or
     /// to `dontAsk` grants nothing and takes nothing away. It may not make itself less
     /// restrictive on its own: an agent that could talk itself into `bypassPermissions`
     /// would be an agent that approves its own writes, and the approval would mean
@@ -2527,7 +2580,7 @@ impl AgentRunner {
     }
 
     /// The stateful-agent layer's contribution to the system prompt.    ///
-    /// It is the agent's own standing context — the memory blocks it may rewrite —
+    /// It is the agent's own standing context â€” the memory blocks it may rewrite â€”
     /// and the catalogue of subagents it may call. The blocks are marked as the
     /// agent's own, because a model that knows which text it wrote behaves
     /// differently from one that is told nothing.
@@ -3289,11 +3342,11 @@ impl AgentRunner {
     ///
     /// Three things go into the window, in this order of precedence:
     ///
-    /// 1. the **standing profile** — a small, always-present digest of what the agent
+    /// 1. the **standing profile** â€” a small, always-present digest of what the agent
     ///    durably knows, in the spirit of the knowledge that lives in a model's weights;
-    /// 2. the **stated preferences** — what the user asked to be treated like, minus
+    /// 2. the **stated preferences** â€” what the user asked to be treated like, minus
     ///    anything whose consent was withheld or revoked;
-    /// 3. the **retrieved records** — hybrid retrieval over the lexical index and the
+    /// 3. the **retrieved records** â€” hybrid retrieval over the lexical index and the
     ///    vector index, compressed to fit what is left of the budget.
     ///
     /// Every part is untrusted data. None of it is policy, and none of it is
@@ -3370,7 +3423,7 @@ impl AgentRunner {
 
         // The belief ledger: what the agent itself currently thinks, and how sure it
         // is. It is its own estimate, not a fact, and a contested belief is marked as
-        // contested — the agent must not read a belief it no longer trusts as settled.
+        // contested â€” the agent must not read a belief it no longer trusts as settled.
         let epistemic = phoenix_memory::EpistemicService::new(self.memory.clone());
         match epistemic.beliefs(MEMORY_SCOPE).await {
             Ok(beliefs) => {
@@ -3396,8 +3449,8 @@ impl AgentRunner {
 
     /// Check the turn's report against the turn's own evidence.
     ///
-    /// This is the authoritative grounding check: it runs on the *run's* evidence —
-    /// the outputs the tools actually produced — not on evidence the model chose to
+    /// This is the authoritative grounding check: it runs on the *run's* evidence â€”
+    /// the outputs the tools actually produced â€” not on evidence the model chose to
     /// offer. A model that omits an inconvenient tool output cannot hide it from
     /// this.
     ///
@@ -3476,7 +3529,7 @@ impl AgentRunner {
     /// Record what this turn did, so a later turn can find it.
     ///
     /// The record is an *episode*: a specific event, with the run that produced it as
-    /// its provenance. It is not a fact — an episode may later be distilled into one
+    /// its provenance. It is not a fact â€” an episode may later be distilled into one
     /// during consolidation, and only then does it become durable knowledge.
     async fn remember_turn(&self, thread_id: ThreadId, run_id: RunId, content: &str) {
         if !self.config.memory.record_episodes {
@@ -3623,7 +3676,7 @@ impl AgentRunner {
 
     /// Count the user turns already in a thread.
     async fn count_user_turns(&self, thread_id: ThreadId) -> u64 {
-        self.store
+        self.conversations()
             .list_messages(thread_id, 2_000)
             .await
             .map(|messages| {
@@ -3672,7 +3725,7 @@ impl AgentRunner {
         carried
     }
 
-    /// Capture a "remind me to â€¦" request from a user turn.
+    /// Capture a "remind me to Ã¢â‚¬Â¦" request from a user turn.
     ///
     /// The capture is idempotent on the intent itself, so the same request is never
     /// recorded twice, and the due time is bounded: a reminder that is due in ten years
@@ -3694,7 +3747,7 @@ impl AgentRunner {
         });
     }
 
-    /// The intent of a "remind me to â€¦" request, if the turn is one.
+    /// The intent of a "remind me to Ã¢â‚¬Â¦" request, if the turn is one.
     fn reminder_intent(text: &str) -> Option<String> {
         let lowered = text.to_lowercase();
         let marker = lowered.find("remind me to ")?;
@@ -4502,7 +4555,7 @@ impl AgentRunner {
         .await?;
         let result =
             Message::tool_result(call.id.clone(), call.name.clone(), output.content.clone());
-        self.store
+        self.conversations()
             .insert_message(&message_row(thread_id, Some(run_id), &result)?)
             .await?;
         let history = self
@@ -4850,7 +4903,7 @@ impl AgentRunner {
         }
         let thread_id = ThreadId::new();
         let thread_title = format!("Task: {}", claim.task.title);
-        self.store
+        self.conversations()
             .create_thread(thread_id, Some(&thread_title), None)
             .await?;
         self.execute_turn_with_task_link(
@@ -4982,7 +5035,7 @@ impl AgentRunner {
                 "content must be non-empty and at most 64 KiB".into(),
             ));
         }
-        if self.store.get_thread(thread_id).await?.is_none() {
+        if self.conversations().get_thread(thread_id).await?.is_none() {
             return Err(PhoenixError::NotFound {
                 entity: "thread",
                 id: thread_id.to_string(),
@@ -5277,7 +5330,7 @@ impl AgentRunner {
         let marker = Message::user(TURN_ABORTED_MARKER);
         match message_row(thread_id, Some(run_id), &marker) {
             Ok(row) => {
-                if let Err(error) = self.store.insert_message(&row).await {
+                if let Err(error) = self.conversations().insert_message(&row).await {
                     tracing::warn!(%error, "could not persist the interrupted-turn marker");
                 }
             }
@@ -5320,7 +5373,7 @@ impl AgentRunner {
                 return Err(PhoenixError::Cancelled);
             }
         }
-        let rows = self.store.list_messages(thread_id, 500).await?;
+        let rows = self.conversations().list_messages(thread_id, 500).await?;
         let mut history = rows
             .into_iter()
             .filter_map(stored_message)
@@ -5418,7 +5471,7 @@ impl AgentRunner {
                     }
                 }
                 // The head of the compacted history. When the window was archived, the
-                // summary lives in the lineage — one place, named, numbered — so this
+                // summary lives in the lineage â€” one place, named, numbered â€” so this
                 // message points at it rather than repeating it. Otherwise the summary
                 // is stated here, as it always was.
                 let head = match archived_window {
@@ -5681,7 +5734,7 @@ impl AgentRunner {
         // run can park and wait for the answer.
         //
         // It is advertised only when the runner has tools at all. A tool-less runner
-        // — a planner decomposing a goal — has no conversation to ask a question in,
+        // â€” a planner decomposing a goal â€” has no conversation to ask a question in,
         // and a tool it cannot use is a tool the model will try to use.
         if !tool_specs.is_empty() {
             tool_specs.push(
@@ -5799,7 +5852,7 @@ impl AgentRunner {
             if !inbound.is_empty() {
                 let note = Message::user(render_inbound_messages(&inbound));
                 if let Ok(row) = message_row(thread_id, Some(run_id), &note) {
-                    let _ = self.store.insert_message(&row).await;
+                    let _ = self.conversations().insert_message(&row).await;
                 }
                 history.push(note);
             }
@@ -6085,7 +6138,7 @@ impl AgentRunner {
                          still outstanding. Do not acknowledge again; report the result.",
                     );
                     history.push(follow_up.clone());
-                    self.store
+                    self.conversations()
                         .insert_message(&message_row(thread_id, Some(run_id), &follow_up)?)
                         .await?;
                     tracing::info!("the model acknowledged without a result; asking again");
@@ -6093,7 +6146,7 @@ impl AgentRunner {
                 }
                 let assistant = Message::assistant(response.content.clone());
                 let row = message_row(thread_id, Some(run_id), &assistant)?;
-                self.store.insert_message(&row).await?;
+                self.conversations().insert_message(&row).await?;
                 // The turn's own claims are checked against the turn's own evidence,
                 // before the report is trusted.
                 self.ground_the_report(run_id, &response.content, &evidence)
@@ -6141,7 +6194,7 @@ impl AgentRunner {
                 return Err(PhoenixError::PermissionDenied("approval-required tools cannot suspend a delegated or scheduler-owned run; execute that work in an interactive run with an approval workflow".into()));
             }
             let assistant_call = Message::assistant_tool_calls(calls.clone(), response.content);
-            self.store
+            self.conversations()
                 .insert_message(&message_row(thread_id, Some(run_id), &assistant_call)?)
                 .await?;
             history.push(assistant_call);
@@ -6231,7 +6284,7 @@ impl AgentRunner {
                                     later.name.clone(),
                                     deferred.content.clone(),
                                 );
-                                self.store
+                                self.conversations()
                                     .insert_message(&message_row(
                                         thread_id,
                                         Some(run_id),
@@ -6368,7 +6421,7 @@ impl AgentRunner {
                 if let Some(image) = image_part_from_output(&output) {
                     result_message.parts.push(image);
                 }
-                self.store
+                self.conversations()
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
                 // The tool's own output is the evidence a later claim is checked
@@ -6403,7 +6456,7 @@ impl AgentRunner {
                 if call.name.starts_with("transfer_to_") && !output.is_error {
                     let answer = Message::assistant(output.content.clone());
                     let final_row = message_row(thread_id, Some(run_id), &answer)?;
-                    self.store.insert_message(&final_row).await?;
+                    self.conversations().insert_message(&final_row).await?;
                     return Ok(final_row);
                 }
             }
@@ -6493,7 +6546,7 @@ fn summarize_history(messages: &[Message]) -> String {
     }
     if messages.len() > MAX_ENTRIES {
         lines.push(format!(
-            "- (â€¦ {} more messages)",
+            "- (Ã¢â‚¬Â¦ {} more messages)",
             messages.len() - MAX_ENTRIES
         ));
     }
@@ -7135,8 +7188,8 @@ impl AgentRunner {
     /// Archive the context window and return its digest.
     ///
     /// The window is written whole: every message the model was holding, verbatim. A
-    /// window is a checkpoint rather than a turn — one is archived when the conversation
-    /// has moved on by `window_span` messages since the last one — because a window per
+    /// window is a checkpoint rather than a turn â€” one is archived when the conversation
+    /// has moved on by `window_span` messages since the last one â€” because a window per
     /// turn would make the sequence say nothing.
     ///
     /// `None` means no window was archived: the conversation has not moved on far enough,
@@ -7165,8 +7218,8 @@ impl AgentRunner {
             .await
             .ok()
             .and_then(|windows| windows.into_iter().next());
-        // The conversation has to have moved on. The window itself saturates — the agent
-        // reads a bounded slice of the thread back — so the thread's own count is the
+        // The conversation has to have moved on. The window itself saturates â€” the agent
+        // reads a bounded slice of the thread back â€” so the thread's own count is the
         // counter that says whether anything has happened since the last window.
         if let Some(last) = &last {
             let span = settings.window_span.max(1) as i64;

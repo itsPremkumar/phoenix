@@ -8,9 +8,11 @@ export function Memory() {
 
   const load = useCallback(async () => {
     try {
-      const suffix = query.trim() ? `?query=${encodeURIComponent(query)}` : "";
-      const payload = await api.api<{ data: api.Memory[] }>(`/api/memory${suffix}`);
-      setRecords(payload.data ?? []);
+      const suffix = query.trim() ? `?q=${encodeURIComponent(query)}` : "";
+      const payload = await api.api<{
+        data: Array<api.Memory | { item: api.Memory; relevance: number }>;
+      }>(`/api/memory${suffix}`);
+      setRecords((payload.data ?? []).map((entry) => ("item" in entry ? entry.item : entry)));
       setError(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));

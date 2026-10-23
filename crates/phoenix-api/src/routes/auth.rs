@@ -427,7 +427,7 @@ pub async fn set_roles(
         Err(_) => {
             return auth_error(phoenix_core::PhoenixError::Invalid(
                 "invalid user id".into(),
-            ))
+            ));
         }
     };
     if user_id == principal.id {
@@ -445,7 +445,7 @@ pub async fn set_roles(
                 }
             }
             Err(error) => {
-                return auth_error(phoenix_core::PhoenixError::Invalid(error.to_string()))
+                return auth_error(phoenix_core::PhoenixError::Invalid(error.to_string()));
             }
         }
     }

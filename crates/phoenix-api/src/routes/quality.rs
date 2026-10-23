@@ -142,7 +142,7 @@ async fn ground_claims(
                 return crate::api_error(
                     StatusCode::CONFLICT,
                     "no workspace root is configured to check the claims against",
-                )
+                );
             }
         },
     };

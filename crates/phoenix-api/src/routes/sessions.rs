@@ -215,7 +215,7 @@ async fn decide_message(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 &format!("`{other}` is not a decision; use `accept` or `refuse`"),
-            )
+            );
         }
     };
     let status = if accept {

@@ -13,6 +13,7 @@ pub mod cognitive;
 pub mod companies;
 pub mod context_windows;
 pub mod contracts;
+pub mod conversation_repository;
 pub mod cross_session;
 pub mod effects;
 pub mod engines;
@@ -25,6 +26,7 @@ pub mod groups;
 pub mod harness;
 pub mod identity;
 pub mod memory_records;
+pub mod memory_repository;
 pub mod mods;
 pub mod nested;
 pub mod operations;
@@ -38,6 +40,7 @@ pub mod repair;
 pub mod restore;
 pub mod routing;
 pub mod rsi;
+pub mod run_repository;
 pub mod scheduled;
 pub mod search;
 pub mod skills;
@@ -60,6 +63,7 @@ pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tie
 pub use context_windows::{
     ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
 };
+pub use conversation_repository::ConversationRepository;
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
@@ -76,8 +80,9 @@ pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRo
 pub use memory_records::{
     ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
     MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
-    MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, VectorCandidate,
+    MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, NativeMemoryHit, VectorCandidate,
 };
+pub use memory_repository::MemoryRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
@@ -90,6 +95,7 @@ pub use projects::{
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
+pub use run_repository::RunRepository;
 pub use scheduled::{ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledRun};
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
 pub use skills::{

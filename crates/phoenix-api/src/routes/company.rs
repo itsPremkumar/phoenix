@@ -230,7 +230,7 @@ async fn list_figures(
                 return crate::api_error(
                     StatusCode::BAD_REQUEST,
                     "the basis must be one of actual, budgeted, projected, quote",
-                )
+                );
             }
         },
     };

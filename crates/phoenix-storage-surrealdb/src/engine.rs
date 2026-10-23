@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
+use surrealdb::types::SurrealValue;
 use surrealdb::Surreal;
 
 use crate::config::SurrealConfig;
@@ -84,6 +85,29 @@ impl SurrealEngine {
     /// The schema is applied on every open. Every statement in it is idempotent, so
     /// this is cheap on an existing database and never destroys data.
     pub async fn open(config: &SurrealConfig) -> SurrealResult<Self> {
+        let engine = Self::open_uninitialized(config).await?;
+        engine.apply_schema().await?;
+        engine.write_marker().await?;
+        Ok(engine)
+    }
+
+    /// Connect without defining schema or writing Phoenix metadata.
+    ///
+    /// Restore uses this to import a complete SurrealDB dump into an empty target;
+    /// normal startup must use [`Self::open`] so schema and marker checks run.
+    pub(crate) async fn open_uninitialized(config: &SurrealConfig) -> SurrealResult<Self> {
+        if let crate::config::SurrealEndpoint::Local { path } = &config.endpoint {
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    SurrealError::Connect(format!(
+                        "cannot create the local datastore parent directory: {error}"
+                    ))
+                })?;
+            }
+        }
         let db = connect(&config.endpoint).await?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
@@ -102,10 +126,7 @@ impl SurrealEngine {
                 SurrealError::Connect(format!("cannot select the database: {error}"))
             })?;
 
-        let engine = Self { db: Arc::new(db) };
-        engine.apply_schema().await?;
-        engine.write_marker().await?;
-        Ok(engine)
+        Ok(Self { db: Arc::new(db) })
     }
 
     /// Open an in-memory datastore. Used by the tests and by the ephemeral mode.
@@ -148,16 +169,17 @@ impl SurrealEngine {
     /// The marker is what lets Phoenix refuse to open a datastore with the wrong
     /// engine, rather than discovering the mismatch halfway through a write.
     pub async fn write_marker(&self) -> SurrealResult<()> {
-        self.db
-            .query(
-                "UPSERT phoenix_meta:engine SET key = 'engine', value = 'surrealdb', \
-                 updated_at = time::now() RETURN NONE;",
-            )
+        let _: Option<EngineMarker> = self
+            .db
+            .upsert(surrealdb::types::RecordId::new(
+                schema::META_TABLE,
+                "engine",
+            ))
+            .content(EngineMarker {
+                key: "engine".to_string(),
+                value: Some("surrealdb".to_string()),
+            })
             .await
-            .map_err(|error| {
-                SurrealError::Query(format!("cannot write the engine marker: {error}"))
-            })?
-            .check()
             .map_err(|error| {
                 SurrealError::Query(format!("cannot write the engine marker: {error}"))
             })?;
@@ -166,20 +188,17 @@ impl SurrealEngine {
 
     /// Read the engine marker.
     pub async fn read_marker(&self) -> SurrealResult<Option<String>> {
-        let mut response = self
+        let row: Option<EngineMarker> = self
             .db
-            .query("SELECT value FROM phoenix_meta:engine;")
+            .select(surrealdb::types::RecordId::new(
+                schema::META_TABLE,
+                "engine",
+            ))
             .await
             .map_err(|error| {
                 SurrealError::Query(format!("cannot read the engine marker: {error}"))
             })?;
-        response = response.check().map_err(|error| {
-            SurrealError::Query(format!("cannot read the engine marker: {error}"))
-        })?;
-        let value: Option<String> = response.take(0).map_err(|error| {
-            SurrealError::Query(format!("cannot read the engine marker: {error}"))
-        })?;
-        Ok(value)
+        Ok(row.and_then(|row| row.value))
     }
 
     /// Run a statement and return the records it produced.
@@ -225,13 +244,41 @@ impl SurrealEngine {
         Ok(records)
     }
 
+    /// Run a multi-statement query and return one selected statement's records.
+    ///
+    /// Earlier statements can perform transaction work while the selected statement
+    /// returns the result to the caller.
+    pub async fn query_with_at<T>(
+        &self,
+        statement: &str,
+        params: Vec<Param>,
+        statement_index: usize,
+    ) -> SurrealResult<Vec<T>>
+    where
+        T: surrealdb::types::SurrealValue,
+    {
+        let mut query = self.db.query(statement);
+        for (key, value) in params {
+            query = query.bind((key, value));
+        }
+        let mut response = query
+            .await
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        response = response
+            .check()
+            .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        response.take(statement_index).map_err(|error| {
+            SurrealError::Query(format!("cannot read statement {statement_index}: {error}"))
+        })
+    }
+
     /// Run a statement with bound parameters, for its effect.
     pub async fn execute_with(&self, statement: &str, params: Vec<Param>) -> SurrealResult<()> {
         let mut query = self.db.query(statement);
         for (key, value) in params {
             query = query.bind((key, value));
         }
-        let mut response = query
+        let response = query
             .await
             .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
         let _ = response
@@ -293,6 +340,12 @@ impl SurrealEngine {
             .map(|_| ())
             .map_err(|error| SurrealError::Health(error.to_string()))
     }
+}
+
+#[derive(surrealdb::types::SurrealValue)]
+struct EngineMarker {
+    key: String,
+    value: Option<String>,
 }
 
 /// Open a datastore without selecting a namespace or applying the schema.

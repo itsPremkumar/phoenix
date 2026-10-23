@@ -4,7 +4,7 @@
 //! system. A recall searches the tiers and the local store; a consolidation moves episodes
 //! into facts and journals what it moved.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use phoenix_storage::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, WorkingRow};
 
-use crate::AppState;
+use crate::{AppState, ScopedAppState};
 
 /// The memory routes.
 pub fn router() -> Router<AppState> {
@@ -173,7 +173,7 @@ fn scope_of(query: &ScopeQuery) -> String {
         .unwrap_or_else(|| "workspace".to_string())
 }
 
-async fn status(State(state): State<AppState>) -> Response {
+async fn status(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
     let overview = state
         .store
@@ -198,7 +198,7 @@ async fn status(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn config(State(state): State<AppState>) -> Response {
+async fn config(ScopedAppState(state): ScopedAppState) -> Response {
     Json(json!({
         "retrieval_enabled": state.config.memory.retrieval_enabled,
         "retrieval_limit": state.config.memory.retrieval_limit,
@@ -209,7 +209,10 @@ async fn config(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn export(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn export(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
     let scope = scope_of(&query);
     let episodes = state
         .store
@@ -245,7 +248,7 @@ async fn export(State(state): State<AppState>, Query(query): Query<ScopeQuery>) 
     .into_response()
 }
 
-async fn import(State(state): State<AppState>, Json(body): Json<Import>) -> Response {
+async fn import(ScopedAppState(state): ScopedAppState, Json(body): Json<Import>) -> Response {
     let scope = body
         .scope
         .clone()
@@ -288,12 +291,12 @@ async fn import(State(state): State<AppState>, Json(body): Json<Import>) -> Resp
         .into_response()
 }
 
-async fn reload(State(state): State<AppState>) -> Response {
+async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
     let pruned = state.store.prune_expired_memories().await.unwrap_or(0);
     Json(json!({"reloaded": true, "pruned": pruned})).into_response()
 }
 
-async fn facts(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQuery>) -> Response {
     let scope = scope_of(&query);
     let semantics = state
         .store
@@ -304,7 +307,7 @@ async fn facts(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -
 }
 
 async fn update_fact(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(fact_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -327,7 +330,10 @@ async fn update_fact(
     }
 }
 
-async fn delete_fact(State(state): State<AppState>, Path(fact_id): Path<String>) -> Response {
+async fn delete_fact(
+    ScopedAppState(state): ScopedAppState,
+    Path(fact_id): Path<String>,
+) -> Response {
     match state.store.delete_semantic(&fact_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
@@ -335,7 +341,10 @@ async fn delete_fact(State(state): State<AppState>, Path(fact_id): Path<String>)
     }
 }
 
-async fn prospective(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn prospective(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
     let scope = scope_of(&query);
     let items = state
         .store
@@ -346,14 +355,14 @@ async fn prospective(State(state): State<AppState>, Query(query): Query<ScopeQue
 }
 
 async fn cancel_prospective(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(item_id): Path<String>,
 ) -> Response {
     resolve_prospective(&state, &item_id, "cancelled").await
 }
 
 async fn complete_prospective(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(item_id): Path<String>,
 ) -> Response {
     resolve_prospective(&state, &item_id, "completed").await
@@ -367,7 +376,7 @@ async fn resolve_prospective(state: &AppState, item_id: &str, new_state: &str) -
     }
 }
 
-async fn overview(State(state): State<AppState>) -> Response {
+async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
     let overview = state
         .store
@@ -384,7 +393,10 @@ async fn overview(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn list_episodic(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn list_episodic(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let rows = state
@@ -396,7 +408,7 @@ async fn list_episodic(State(state): State<AppState>, Query(query): Query<ScopeQ
 }
 
 async fn create_episodic(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateEpisodic>,
 ) -> Response {
     if body.content.trim().is_empty() {
@@ -428,7 +440,10 @@ async fn create_episodic(
     (StatusCode::CREATED, Json(episodic_json(&row))).into_response()
 }
 
-async fn delete_episodic(State(state): State<AppState>, Path(trace_id): Path<String>) -> Response {
+async fn delete_episodic(
+    ScopedAppState(state): ScopedAppState,
+    Path(trace_id): Path<String>,
+) -> Response {
     match state.store.delete_episodic(&trace_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "episode not found"),
@@ -436,7 +451,10 @@ async fn delete_episodic(State(state): State<AppState>, Path(trace_id): Path<Str
     }
 }
 
-async fn list_semantic(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn list_semantic(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let rows = state
@@ -448,7 +466,7 @@ async fn list_semantic(State(state): State<AppState>, Query(query): Query<ScopeQ
 }
 
 async fn create_semantic(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateSemantic>,
 ) -> Response {
     if body.content.trim().is_empty() {
@@ -478,7 +496,10 @@ async fn create_semantic(
     (StatusCode::CREATED, Json(semantic_json(&row))).into_response()
 }
 
-async fn delete_semantic(State(state): State<AppState>, Path(node_id): Path<String>) -> Response {
+async fn delete_semantic(
+    ScopedAppState(state): ScopedAppState,
+    Path(node_id): Path<String>,
+) -> Response {
     match state.store.delete_semantic(&node_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
@@ -487,7 +508,7 @@ async fn delete_semantic(State(state): State<AppState>, Path(node_id): Path<Stri
 }
 
 async fn list_procedural(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
@@ -500,7 +521,7 @@ async fn list_procedural(
 }
 
 async fn create_procedural(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<CreateProcedural>,
 ) -> Response {
     if body.skill_id.trim().is_empty() || body.title.trim().is_empty() {
@@ -532,7 +553,7 @@ async fn create_procedural(
 }
 
 async fn delete_procedural(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(skill_id): Path<String>,
 ) -> Response {
     let scope = "workspace";
@@ -547,13 +568,19 @@ async fn delete_procedural(
     }
 }
 
-async fn list_working(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn list_working(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
     let scope = scope_of(&query);
     let rows = state.store.list_working(&scope).await.unwrap_or_default();
     Json(json!({"data": rows.iter().map(working_json).collect::<Vec<_>>()})).into_response()
 }
 
-async fn set_working(State(state): State<AppState>, Json(body): Json<SetWorking>) -> Response {
+async fn set_working(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SetWorking>,
+) -> Response {
     if body.key.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the key must not be empty");
     }
@@ -593,13 +620,19 @@ async fn set_working(State(state): State<AppState>, Json(body): Json<SetWorking>
     (StatusCode::CREATED, Json(working_json(&row))).into_response()
 }
 
-async fn clear_working(State(state): State<AppState>, Query(query): Query<ScopeQuery>) -> Response {
+async fn clear_working(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ScopeQuery>,
+) -> Response {
     let scope = scope_of(&query);
     let cleared = state.store.clear_working(&scope).await.unwrap_or(0);
     Json(json!({"cleared": cleared, "scope": scope})).into_response()
 }
 
-async fn consolidate(State(state): State<AppState>, Json(body): Json<Consolidate>) -> Response {
+async fn consolidate(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<Consolidate>,
+) -> Response {
     let scope = body
         .scope
         .clone()
@@ -617,7 +650,7 @@ async fn consolidate(State(state): State<AppState>, Json(body): Json<Consolidate
     }
 }
 
-async fn recall(State(state): State<AppState>, Json(body): Json<Recall>) -> Response {
+async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>) -> Response {
     let scope = body
         .scope
         .clone()
@@ -718,7 +751,7 @@ async fn recall(State(state): State<AppState>, Json(body): Json<Recall>) -> Resp
     Json(json!({"hits": hits, "tiers": requested, "count": identifiers.len()})).into_response()
 }
 
-async fn reconcile(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value>) -> Response {
     let scope = body
         .get("scope")
         .and_then(Value::as_str)

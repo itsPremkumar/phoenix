@@ -16,8 +16,115 @@ use crate::cli::{
     MemoryArgs, MemoryBackupArgs, MemoryBeliefSubcommand, MemoryBenchmarkArgs, MemoryDecideArgs,
     MemoryExperienceSubcommand, MemoryIdArgs, MemoryImportArgs, MemoryListArgs, MemoryOutcomeArgs,
     MemoryPreferenceSubcommand, MemoryRecallArgs, MemoryResolveArgs, MemoryRestoreArgs,
-    MemoryScopeArgs, MemorySubcommand, MemorySummarizeArgs,
+    MemoryScopeArgs, MemorySubcommand, MemorySummarizeArgs, SurrealMemorySubcommand,
 };
+
+async fn surreal_memory(config: &Config, command: SurrealMemorySubcommand) -> Result<()> {
+    use phoenix_storage_surrealdb::{
+        RecallQuery, SurrealConfig, SurrealEngine, SurrealMemoryStore,
+    };
+
+    let surreal = &config.database.surreal;
+    let surreal_config =
+        SurrealConfig::from_phoenix_database(&config.database).map_err(anyhow::Error::msg)?;
+    let engine = SurrealEngine::open(&surreal_config).await?;
+    let memory = SurrealMemoryStore::new(engine.clone());
+
+    match command {
+        SurrealMemorySubcommand::Status => {
+            engine.health_check().await?;
+            println!(
+                "SurrealDB {} is ready (namespace={}, database={})",
+                phoenix_storage_surrealdb::ENGINE_VERSION,
+                surreal.namespace,
+                surreal.database
+            );
+        }
+        SurrealMemorySubcommand::List {
+            owner,
+            scope,
+            limit,
+        } => {
+            let items = memory.list(&owner, &scope, limit.clamp(1, 256)).await?;
+            println!("{} active memory record(s)", items.len());
+            for item in items {
+                println!("{} [{}] {}", item.record_id, item.memory_type, item.content);
+            }
+        }
+        SurrealMemorySubcommand::Write {
+            content,
+            owner,
+            scope,
+            memory_type,
+            summary,
+            tags,
+        } => {
+            let id = memory
+                .write_text(
+                    &owner,
+                    &scope,
+                    &memory_type,
+                    &content,
+                    summary.as_deref(),
+                    tags,
+                )
+                .await?;
+            println!("stored memory {id} in scope {scope}");
+        }
+        SurrealMemorySubcommand::Recall {
+            query,
+            owner,
+            scope,
+            limit,
+        } => {
+            let vector = phoenix_memory::HashingEmbedder::default().embed_sync(&query);
+            let result = memory
+                .recall(&RecallQuery::hybrid(
+                    &query,
+                    &owner,
+                    &scope,
+                    vector,
+                    limit.clamp(1, 128),
+                ))
+                .await?;
+            println!(
+                "mode=hybrid trace={} hits={}",
+                result.trace.trace_id,
+                result.hits.len()
+            );
+            for hit in result.hits {
+                println!(
+                    "{} score={:.5} {}",
+                    hit.record_id, hit.rrf_score, hit.content
+                );
+            }
+        }
+        SurrealMemorySubcommand::Forget { record_id, owner } => {
+            if memory.forget(&owner, &record_id).await? {
+                println!("forgot memory {record_id}");
+            } else {
+                bail!("memory `{record_id}` was not found for owner `{owner}`");
+            }
+        }
+        SurrealMemorySubcommand::Graph {
+            record_id,
+            owner,
+            scope,
+            limit,
+        } => {
+            let related = memory
+                .related_scoped(&owner, &scope, &record_id, limit.clamp(1, 256))
+                .await?;
+            for record in related {
+                println!(
+                    "{} [{}] {}",
+                    record.record_id, record.memory_type, record.content
+                );
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Run one repair pass over the memory store.
 async fn repair(memory: &MemoryService, config: &Config, args: MemoryScopeArgs) -> Result<()> {
@@ -250,8 +357,13 @@ fn scope_of(config: &Config, scope: &Option<String>) -> String {
 
 pub async fn run(args: MemoryArgs) -> Result<()> {
     let config = Config::load().unwrap_or_default();
+    let command = match args.command {
+        MemorySubcommand::Surreal(args) => return surreal_memory(&config, args.command).await,
+        command => command,
+    };
     let memory = open_memory(&config)?;
-    match args.command {
+    match command {
+        MemorySubcommand::Surreal(_) => unreachable!("SurrealDB memory command returned above"),
         MemorySubcommand::Pending => {
             println!(
                 "{}",
@@ -571,8 +683,11 @@ async fn summarize(
 ) -> Result<()> {
     let scope = scope_of(config, &args.scope);
     let thread_id: phoenix_core::ThreadId = args.thread_id.parse()?;
-    let messages = memory
-        .store()
+    // Transcript storage belongs to the main application repository, not the memory
+    // repository contract. Until thread/message SurrealDB parity is complete, resolve
+    // the transcript through the existing application store explicitly.
+    let (application_store, _) = crate::exec::open_store(config, false)?;
+    let messages = application_store
         .list_messages(thread_id, args.turns.clamp(1, 500))
         .await?;
     let turns: Vec<phoenix_memory::Turn> = messages

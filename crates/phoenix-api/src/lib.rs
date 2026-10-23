@@ -25,12 +25,13 @@ use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
 use phoenix_storage::{
-    ApprovalRow, GoalRow, MessageRow, Store, TaskRoute, TaskRouteCondition, TaskRow,
+    ApprovalRow, GoalRow, MessageRow, RunRepository, Store, TaskRoute, TaskRouteCondition, TaskRow,
 };
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::str::FromStr;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
@@ -45,6 +46,13 @@ pub struct AppState {
     pub(crate) tools: ToolRegistry,
     pub(crate) plugin_statuses: Vec<PluginStatus>,
     pub(crate) memory: MemoryService,
+    /// Whether the memory service is backed by an injected repository.
+    pub(crate) memory_repository_injected: bool,
+    /// Optional backend for threads and transcripts, shared with the agent runtime.
+    pub(crate) conversation_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional backend for run status and replayable event journals.
+    pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -110,6 +118,50 @@ impl AppState {
             }
         }
         None
+    }
+}
+
+/// Request-local API state with memory storage bound to the authenticated owner.
+///
+/// Memory routes use this extractor so a database backend with native owner fields can
+/// enforce isolation in every query, including search and graph traversal.
+#[derive(Clone)]
+pub(crate) struct ScopedAppState(AppState);
+
+impl Deref for ScopedAppState {
+    type Target = AppState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl FromRequestParts<AppState> for ScopedAppState {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let principal = parts
+            .extensions
+            .get::<Principal>()
+            .cloned()
+            .unwrap_or_else(Principal::anonymous);
+        let owner = memory_owner_for_principal(&principal);
+        let mut scoped = state.clone();
+        scoped.memory = state.memory.for_owner(&owner);
+        Ok(ScopedAppState(scoped))
+    }
+}
+
+fn memory_owner_for_principal(principal: &Principal) -> String {
+    // The static service token and local unauthenticated mode operate on the
+    // single local workspace. Human sessions and PATs get a stable user owner ID.
+    if principal.can_own_resources() {
+        principal.id.to_string()
+    } else {
+        "local-user".to_string()
     }
 }
 
@@ -207,6 +259,9 @@ pub fn router_with_automations(
             automations: Some(automations),
             capture: None,
             letta: None,
+            memory_repository: None,
+            conversation_repository: None,
+            run_repository: None,
         },
     )
 }
@@ -220,6 +275,13 @@ pub struct Extras {
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     /// The stateful-agent layer, when it is enabled.
     pub letta: Option<phoenix_letta::LettaService>,
+    /// Optional memory repository shared by API routes and the agent runtime.
+    pub memory_repository: Option<std::sync::Arc<dyn phoenix_storage::MemoryRepository>>,
+    /// Optional backend for threads and transcripts, shared with the agent runtime.
+    pub conversation_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional backend for run status and replayable event journals.
+    pub run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -242,7 +304,11 @@ pub fn router_with_extras(
     } else {
         CorsLayer::new().allow_origin(AllowOrigin::list(origins))
     };
-    let memory = MemoryService::new(std::sync::Arc::new(store.clone()))
+    let base_memory = match extras.memory_repository.clone() {
+        Some(repository) => MemoryService::with_repository(repository),
+        None => MemoryService::new(std::sync::Arc::new(store.clone())),
+    };
+    let memory = base_memory
         .with_retention_days(config.memory.retention_days)
         .with_decay_enabled(config.memory.decay_enabled)
         // The embedder the configuration names makes the semantic half of hybrid
@@ -440,6 +506,14 @@ pub fn router_with_extras(
                 // sees its own memory blocks and the transcript search tool.
                 let runner =
                     AgentRunner::new(store.clone(), config, model_router.clone(), tools.clone());
+                let runner = match extras.memory_repository.clone() {
+                    Some(repository) => runner.with_memory_repository(repository),
+                    None => runner,
+                };
+                let runner = match extras.conversation_repository.clone() {
+                    Some(repository) => runner.with_conversation_repository(repository),
+                    None => runner,
+                };
                 match extras.letta.clone() {
                     Some(service) => runner.with_letta(service),
                     None => runner,
@@ -447,7 +521,10 @@ pub fn router_with_extras(
             },
             tools,
             plugin_statuses,
+            memory_repository_injected: extras.memory_repository.is_some(),
             memory,
+            conversation_repository: extras.conversation_repository,
+            run_repository: extras.run_repository,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -721,7 +798,7 @@ async fn vitals(State(state): State<AppState>) -> Response {
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("the vitals could not be sampled: {error}"),
-            )
+            );
         }
     };
     let process = phoenix_vitals::process_exists(std::process::id());
@@ -1105,13 +1182,23 @@ async fn search_memory(
     axum::extract::Query(query): axum::extract::Query<MemorySearchQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(20).clamp(1, 50);
-    let owned = owned_ids(&state, &principal, phoenix_storage::OwnedResource::Memories).await;
+    let memory = if state.memory_repository_injected {
+        state
+            .memory
+            .for_owner(&memory_owner_for_principal(&principal))
+    } else {
+        state.memory.clone()
+    };
+    let owned = if state.memory_repository_injected {
+        None
+    } else {
+        owned_ids(&state, &principal, phoenix_storage::OwnedResource::Memories).await
+    };
     let result = match query.q.as_deref().filter(|q| !q.trim().is_empty()) {
-        Some(q) => state.memory.search(q, Some("workspace"), limit).await.map(|hits| {
+        Some(q) => memory.search(q, Some("workspace"), limit).await.map(|hits| {
             json!({"data":hits.into_iter().filter(|hit| owned.as_ref().is_none_or(|ids| ids.contains(&hit.item.id.to_string()))).map(|hit| json!({"item":hit.item,"relevance":hit.score})).collect::<Vec<_>>()})
         }),
-        None => state
-            .memory
+        None => memory
             .list("workspace", limit)
             .await
             .map(|items| {
@@ -1137,8 +1224,14 @@ async fn create_memory(
         );
     }
     let tags = request.tags.iter().map(String::as_str).collect::<Vec<_>>();
-    let id = match state
-        .memory
+    let memory = if state.memory_repository_injected {
+        state
+            .memory
+            .for_owner(&memory_owner_for_principal(&principal))
+    } else {
+        state.memory.clone()
+    };
+    let id = match memory
         .add_with_source(
             request.kind.as_str(),
             "workspace",
@@ -1156,20 +1249,22 @@ async fn create_memory(
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     };
     // The creator owns the memory.
-    if let Some(owner) = resolve_owner(&state, &principal).await {
-        if let Err(error) = state
-            .store
-            .set_resource_owner(
-                phoenix_storage::OwnedResource::Memories,
-                &id.to_string(),
-                &owner,
-            )
-            .await
-        {
-            tracing::warn!(%error, "failed to record memory ownership");
+    if !state.memory_repository_injected {
+        if let Some(owner) = resolve_owner(&state, &principal).await {
+            if let Err(error) = state
+                .store
+                .set_resource_owner(
+                    phoenix_storage::OwnedResource::Memories,
+                    &id.to_string(),
+                    &owner,
+                )
+                .await
+            {
+                tracing::warn!(%error, "failed to record memory ownership");
+            }
         }
     }
-    match state.memory.get(&id).await {
+    match memory.get(&id).await {
         Ok(Some(item)) => (StatusCode::CREATED, Json(json!({"data":item}))).into_response(),
         Ok(None) => api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1179,14 +1274,25 @@ async fn create_memory(
     }
 }
 
-async fn delete_memory(State(state): State<AppState>, Path(memory_id): Path<String>) -> Response {
+async fn delete_memory(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(memory_id): Path<String>,
+) -> Response {
     if memory_id.trim().is_empty() || memory_id.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "invalid memory ID");
     }
-    match state.memory.get(&memory_id).await {
+    let memory = if state.memory_repository_injected {
+        state
+            .memory
+            .for_owner(&memory_owner_for_principal(&principal))
+    } else {
+        state.memory.clone()
+    };
+    match memory.get(&memory_id).await {
         Ok(None) => api_error(StatusCode::NOT_FOUND, "memory not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        Ok(Some(_)) => match state.memory.forget(&memory_id).await {
+        Ok(Some(_)) => match memory.forget(&memory_id).await {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
             Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
         },
@@ -1471,22 +1577,48 @@ async fn decide_approval(
     }
 }
 
-async fn resume_approval(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn resume_approval(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match ApprovalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
     };
-    match state.agent.resume_approved_call(id).await {
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    match agent.resume_approved_call(id).await {
         Ok(row) => (StatusCode::OK, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
 
-async fn get_run(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn get_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
+    if let Some(repository) = state.run_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        return match repository.get_run(id).await {
+            Ok(Some(run)) => Json(json!({
+                "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,
+                "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
+                "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
+                "cost_micros":run.cost_micros,"error":run.error,"failure_class":run.failure_class,
+                "failure_rule":run.failure_class.as_deref().and_then(phoenix_core::NodeFailureClass::parse).map(|class| class.rule()),
+            })).into_response(),
+            Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        };
+    }
     match state.store.get_run(id).await {
         Ok(Some(run)) => Json(json!({
             "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,
@@ -1535,11 +1667,33 @@ async fn list_child_runs(State(state): State<AppState>, Path(raw_id): Path<Strin
     }
 }
 
-async fn list_run_events(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn list_run_events(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
+    if let Some(repository) = state.run_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        match repository.get_run(id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        }
+        return match repository.list_events_after(id, 0, 200).await {
+            Ok(rows) => Json(json!({"data":rows.into_iter().map(|event| {
+                let payload = serde_json::from_str::<Value>(&event.payload).unwrap_or(Value::Null);
+                json!({"id":event.id,"run_id":event.run_id,"seq":event.seq,"kind":event.kind,
+                    "severity":event.severity,"message":event.message,"payload":payload,"created_at":event.created_at})
+            }).collect::<Vec<_>>()})).into_response(),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        };
+    }
     match state.store.get_run(id).await {
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1558,13 +1712,22 @@ async fn list_run_events(State(state): State<AppState>, Path(raw_id): Path<Strin
 async fn stream_run_events(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
+    principal: Principal,
     headers: HeaderMap,
 ) -> Response {
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    match state.store.get_run(id).await {
+    let repository: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+        .run_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
+        .unwrap_or_else(|| {
+            std::sync::Arc::new(state.store.clone())
+                .scoped_to(&memory_owner_for_principal(&principal))
+        });
+    match repository.get_run(id).await {
         Ok(Some(_)) => {}
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -1582,26 +1745,26 @@ async fn stream_run_events(
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     "event cursor must be a non-negative integer",
-                )
+                );
             }
         },
         None => 0,
     };
-    match state.store.latest_event_seq(id).await {
+    match repository.latest_event_seq(id).await {
         Ok(latest) if cursor <= latest => {}
         Ok(_) => {
             return api_error(
                 StatusCode::BAD_REQUEST,
                 "event cursor is ahead of the run event history",
-            )
+            );
         }
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
-    let store = state.store.clone();
+    let repository = repository.clone();
     let stream = async_stream::stream! {
         let mut last_sent = cursor;
         loop {
-            match store.list_events_after(id, last_sent, 128).await {
+            match repository.list_events_after(id, last_sent, 128).await {
                 Ok(rows) if !rows.is_empty() => {
                     for row in rows {
                         last_sent = row.seq;
@@ -1613,14 +1776,14 @@ async fn stream_run_events(
                             Err(_) => yield Ok(Event::default().event("error").data("{\"message\":\"event serialization failed\"}")),
                         }
                     }
-                    if last_sent >= match store.latest_event_seq(id).await { Ok(seq) => seq, Err(_) => last_sent } {
-                        if let Ok(Some(run)) = store.get_run(id).await {
+                    if last_sent >= match repository.latest_event_seq(id).await { Ok(seq) => seq, Err(_) => last_sent } {
+                        if let Ok(Some(run)) = repository.get_run(id).await {
                             if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") { break; }
                         }
                     }
                 }
                 Ok(_) => {
-                    if let Ok(Some(run)) = store.get_run(id).await {
+                    if let Ok(Some(run)) = repository.get_run(id).await {
                         if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") { break; }
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -1646,6 +1809,16 @@ async fn stream_run_events(
     response
 }
 async fn list_threads(State(state): State<AppState>, principal: Principal) -> Response {
+    if let Some(repository) = state.conversation_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        return match repository.list_threads(200).await {
+            Ok(rows) => {
+                Json(json!({"data": rows.into_iter().map(thread_json).collect::<Vec<_>>()}))
+                    .into_response()
+            }
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        };
+    }
     match state.store.list_threads(200).await {
         Ok(rows) => {
             // A principal only sees the threads it owns.
@@ -2012,7 +2185,7 @@ async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<Str
         let dependencies = match state.store.list_task_dependencies(task_id).await {
             Ok(dependencies) => dependencies,
             Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
             }
         };
         plan.push(phoenix_orchestrator::projection::PlanTask {
@@ -2038,7 +2211,11 @@ async fn project_goal_plan(State(state): State<AppState>, Path(raw_id): Path<Str
     .into_response()
 }
 
-async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn generate_goal_plan(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let goal_id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
@@ -2056,7 +2233,7 @@ async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<St
     }
     match state.store.list_tasks_by_goal(goal_id).await {
         Ok(tasks) if !tasks.is_empty() => {
-            return api_error(StatusCode::CONFLICT, "goal already has tasks")
+            return api_error(StatusCode::CONFLICT, "goal already has tasks");
         }
         Ok(_) => {}
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -2074,7 +2251,11 @@ async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<St
         goal.title,
         goal.description.as_deref().unwrap_or("(no description)")
     );
-    let planner = match state.agent.without_tools() {
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    let planner = match agent.without_tools() {
         Ok(planner) => planner,
         Err(error) => return phoenix_error(error),
     };
@@ -2088,7 +2269,7 @@ async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<St
             return api_error(
                 StatusCode::BAD_GATEWAY,
                 "planner response had no readable text parts",
-            )
+            );
         }
     };
     let text = parts
@@ -2101,7 +2282,7 @@ async fn generate_goal_plan(State(state): State<AppState>, Path(raw_id): Path<St
             return api_error(
                 StatusCode::BAD_GATEWAY,
                 "planner response was not valid task-plan JSON; no tasks were created",
-            )
+            );
         }
     };
     apply_goal_plan(State(state), Path(raw_id), Json(plan)).await
@@ -2194,7 +2375,7 @@ async fn apply_goal_plan(
                     return api_error(
                         StatusCode::BAD_REQUEST,
                         "unknown specialist role; query /api/agents for roles",
-                    )
+                    );
                 }
             },
             None => Some("general".to_owned()),
@@ -2237,7 +2418,7 @@ async fn apply_goal_plan(
                     return api_error(
                         StatusCode::BAD_REQUEST,
                         "plan dependency references an unknown task key",
-                    )
+                    );
                 }
             }
         }
@@ -2343,7 +2524,7 @@ async fn create_goal_task(
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     "unknown specialist role; query /api/agents for available roles",
-                )
+                );
             }
         },
         None => None,
@@ -2361,7 +2542,10 @@ async fn create_goal_task(
             .as_ref()
             .is_some_and(|v| v.len() > 16 * 1024)
     {
-        return api_error(StatusCode::BAD_REQUEST, "invalid task fields: title is 1–512 bytes, priority is -100..100, attempts are 1..10, and text fields are bounded to 16 KiB");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid task fields: title is 1–512 bytes, priority is -100..100, attempts are 1..10, and text fields are bounded to 16 KiB",
+        );
     }
     let parent_id = match input.parent_id {
         Some(raw_parent) => {
@@ -2375,11 +2559,11 @@ async fn create_goal_task(
                     return api_error(
                         StatusCode::BAD_REQUEST,
                         "parent task belongs to a different goal",
-                    )
+                    );
                 }
                 Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent task not found"),
                 Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message())
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
                 }
             }
         }
@@ -2602,7 +2786,7 @@ async fn resolve_goal_task(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 "decision must be `accept` or `reject`",
-            )
+            );
         }
     };
     match state.store.get_task(task_id).await {
@@ -2683,6 +2867,23 @@ async fn create_thread(
     Json(input): Json<CreateThread>,
 ) -> Response {
     let id = ThreadId::new();
+    if let Some(repository) = state.conversation_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        return match repository
+            .create_thread(id, input.title.as_deref(), input.workspace.as_deref())
+            .await
+        {
+            Ok(()) => match repository.get_thread(id).await {
+                Ok(Some(row)) => (StatusCode::CREATED, Json(thread_json(row))).into_response(),
+                Ok(None) => api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "created thread could not be read back",
+                ),
+                Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+            },
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        };
+    }
     match state
         .store
         .create_thread(id, input.title.as_deref(), input.workspace.as_deref())
@@ -2716,11 +2917,32 @@ async fn create_thread(
     }
 }
 
-async fn list_messages(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn list_messages(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
+    if let Some(repository) = state.conversation_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        match repository.get_thread(id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        }
+        return match repository.list_messages(id, 500).await {
+            Ok(rows) => {
+                Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()}))
+                    .into_response()
+            }
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+        };
+    }
     match state.store.get_thread(id).await {
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
@@ -2740,6 +2962,7 @@ struct NewMessage {
 
 async fn add_message(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<NewMessage>,
 ) -> Response {
@@ -2766,7 +2989,11 @@ async fn add_message(
         Ok(_) => input.content.clone(),
         Err(error) => return phoenix_error(error),
     };
-    match state.agent.execute_turn(id, &content).await {
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    match agent.execute_turn(id, &content).await {
         Ok(row) => (StatusCode::CREATED, Json(message_json(row))).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -2774,6 +3001,7 @@ async fn add_message(
 
 async fn stream_message(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<NewMessage>,
 ) -> Response {
@@ -2787,12 +3015,29 @@ async fn stream_message(
             "content must be non-empty and at most 64 KiB",
         );
     }
-    match state.store.get_thread(id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    if let Some(repository) = state.conversation_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        match repository.get_thread(id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        }
+    } else {
+        match state.store.get_thread(id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        }
     }
-    let events = state.agent.execute_turn_stream(id, input.content);
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    let events = agent.execute_turn_stream(id, input.content);
     let body = tokio_stream::wrappers::ReceiverStream::new(events).map(|event| {
         Ok::<_, std::convert::Infallible>(Event::default().json_data(event).unwrap_or_else(|_| {
             Event::default()
@@ -5504,10 +5749,12 @@ mod tests {
         // The task without acceptance criteria refuses the plan.
         assert_eq!(body["refused"], true);
         let lint = body["lint"].as_array().expect("the lint is reported");
-        assert!(lint.iter().any(|finding| finding["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("acceptance criteria")));
+        assert!(lint.iter().any(|finding| {
+            finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("acceptance criteria")
+        }));
     }
 
     #[tokio::test]

@@ -90,15 +90,42 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
     let text = std::fs::read_to_string(&manifest)
         .map_err(|error| SurrealError::Backup(format!("cannot read the manifest: {error}")))?;
 
+    let mut snapshot_name = None;
     let mut digest = None;
     let mut bytes = None;
     for line in text.lines() {
+        if let Some(value) = line.strip_prefix("snapshot=") {
+            if snapshot_name.replace(value.trim().to_string()).is_some() {
+                return Err(SurrealError::Backup(
+                    "the manifest contains duplicate snapshot entries".to_string(),
+                ));
+            }
+        }
         if let Some(value) = line.strip_prefix("digest=") {
-            digest = Some(value.trim().to_string());
+            if digest.replace(value.trim().to_string()).is_some() {
+                return Err(SurrealError::Backup(
+                    "the manifest contains duplicate digest entries".to_string(),
+                ));
+            }
         }
         if let Some(value) = line.strip_prefix("bytes=") {
-            bytes = value.trim().parse::<u64>().ok();
+            if bytes
+                .replace(value.trim().parse::<u64>().map_err(|_| {
+                    SurrealError::Backup("the manifest byte count is invalid".to_string())
+                })?)
+                .is_some()
+            {
+                return Err(SurrealError::Backup(
+                    "the manifest contains duplicate byte-count entries".to_string(),
+                ));
+            }
         }
+    }
+
+    if snapshot_name.as_deref() != Some(SNAPSHOT_NAME) {
+        return Err(SurrealError::Backup(format!(
+            "the manifest must name the expected snapshot {SNAPSHOT_NAME}"
+        )));
     }
 
     let expected = digest
@@ -106,6 +133,15 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
 
     let data = std::fs::read(&snapshot)
         .map_err(|error| SurrealError::Backup(format!("cannot read the snapshot: {error}")))?;
+    let actual_bytes = data.len() as u64;
+    let expected_bytes = bytes.ok_or_else(|| {
+        SurrealError::Backup("the manifest does not name a byte count".to_string())
+    })?;
+    if actual_bytes != expected_bytes {
+        return Err(SurrealError::Backup(format!(
+            "the snapshot size does not match its manifest (expected {expected_bytes}, found {actual_bytes})"
+        )));
+    }
     let actual = format!("{:x}", Sha256::digest(&data));
     if actual != expected {
         return Err(SurrealError::Backup(format!(
@@ -118,7 +154,7 @@ pub fn verify_backup(directory: &Path) -> SurrealResult<Backup> {
         snapshot,
         manifest,
         digest: actual,
-        bytes: bytes.unwrap_or(data.len() as u64),
+        bytes: actual_bytes,
     })
 }
 
@@ -136,12 +172,12 @@ pub async fn restore_backup(
         SurrealEndpoint::Memory => {
             return Err(SurrealError::Backup(
                 "a restore cannot target an in-memory datastore".to_string(),
-            ))
+            ));
         }
         other => other.clone(),
     };
 
-    let engine = SurrealEngine::open(&SurrealConfig {
+    let engine = SurrealEngine::open_uninitialized(&SurrealConfig {
         endpoint,
         ..target.clone()
     })
@@ -154,4 +190,74 @@ pub async fn restore_backup(
         .map_err(|error| SurrealError::Backup(format!("cannot import the snapshot: {error}")))?;
 
     Ok(engine)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(manifest: &str, data: &[u8]) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "phoenix-surreal-backup-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir(&directory).expect("create isolated fixture directory");
+        std::fs::write(directory.join(SNAPSHOT_NAME), data).expect("write fixture snapshot");
+        std::fs::write(directory.join(MANIFEST_NAME), manifest).expect("write fixture manifest");
+        directory
+    }
+
+    fn remove_fixture(directory: &Path) {
+        std::fs::remove_file(directory.join(SNAPSHOT_NAME)).expect("remove fixture snapshot");
+        std::fs::remove_file(directory.join(MANIFEST_NAME)).expect("remove fixture manifest");
+        std::fs::remove_dir(directory).expect("remove fixture directory");
+    }
+
+    #[test]
+    fn verification_requires_snapshot_name_and_exact_size() {
+        let data = b"surreal snapshot";
+        let digest = format!("{:x}", Sha256::digest(data));
+        let wrong_name = fixture(
+            &format!(
+                "snapshot=other.dump\ndigest={digest}\nbytes={}\n",
+                data.len()
+            ),
+            data,
+        );
+        assert!(verify_backup(&wrong_name).is_err());
+        remove_fixture(&wrong_name);
+
+        let wrong_size = fixture(
+            &format!(
+                "snapshot={SNAPSHOT_NAME}\ndigest={digest}\nbytes={}\n",
+                data.len() + 1
+            ),
+            data,
+        );
+        assert!(verify_backup(&wrong_size).is_err());
+        remove_fixture(&wrong_size);
+    }
+
+    #[test]
+    fn verification_rejects_a_missing_size_and_duplicate_manifest_fields() {
+        let data = b"surreal snapshot";
+        let digest = format!("{:x}", Sha256::digest(data));
+        let missing_size = fixture(
+            &format!("snapshot={SNAPSHOT_NAME}\ndigest={digest}\n"),
+            data,
+        );
+        assert!(verify_backup(&missing_size).is_err());
+        remove_fixture(&missing_size);
+
+        let duplicate_digest = fixture(
+            &format!(
+                "snapshot={SNAPSHOT_NAME}\ndigest={digest}\ndigest={digest}\nbytes={}\n",
+                data.len()
+            ),
+            data,
+        );
+        assert!(verify_backup(&duplicate_digest).is_err());
+        remove_fixture(&duplicate_digest);
+    }
 }

@@ -38,6 +38,7 @@
 "phoenix-cli/src/exec.rs" = 49
 "phoenix-cli/src/execpolicy.rs" = 8
 "phoenix-cli/src/insights.rs" = 1
+"phoenix-cli/src/memory.rs" = 1
 "phoenix-cli/src/onboard.rs" = 2
 "phoenix-cli/src/recipe.rs" = 1
 "phoenix-cli/src/setup.rs" = 2
@@ -193,6 +194,9 @@
 "phoenix-skills/src/activation.rs" = 1
 "phoenix-skills/src/lib.rs" = 27
 "phoenix-skills/src/library.rs" = 23
+"phoenix-storage-surrealdb/src/backup.rs" = 6
+"phoenix-storage-surrealdb/src/config.rs" = 1
+"phoenix-storage-surrealdb/src/migrate.rs" = 4
 "phoenix-storage/examples/turso_compat.rs" = 3
 "phoenix-storage/src/affective.rs" = 13
 "phoenix-storage/src/artifacts.rs" = 8

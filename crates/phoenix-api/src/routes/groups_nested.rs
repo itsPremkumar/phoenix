@@ -92,7 +92,7 @@ async fn list_parents(
     let parents = match state.store.list_group_parents(&group.id).await {
         Ok(parents) => parents,
         Err(error) => {
-            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
         }
     };
     let mut parents = parents;

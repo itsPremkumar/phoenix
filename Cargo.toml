@@ -165,6 +165,22 @@ codegen-units = 1
 panic = "unwind"
 strip = "symbols"
 
+# `surrealdb-engine-local` is a thin adapter around the engine that does the real
+# work. At `opt-level = 3` its codegen peaks at roughly 2 GB of LLVM memory, which a
+# small developer machine cannot supply — the failure is
+# `rustc-LLVM ERROR: out of memory`, not a compile error. Optimizing the adapter buys
+# nothing measurable, because the hot code lives in `surrealdb-core`, which keeps the
+# full release settings. Building just the adapter unoptimized keeps the build within
+# reach of a 6 GB machine.
+[profile.release.package.surrealdb-engine-local]
+opt-level = 0
+
+# The `surrealdb` facade crate re-exports the engine and adds the query builder. Its
+# own code is small, but it is generic over every query path, so optimizing it also
+# peaks in the gigabytes. The engine below it stays optimized.
+[profile.release.package.surrealdb]
+opt-level = 0
+
 [profile.dev]
 opt-level = 0
 debug = 1

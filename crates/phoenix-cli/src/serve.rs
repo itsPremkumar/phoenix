@@ -5,13 +5,23 @@ use std::time::Duration;
 use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
 use futures_util::FutureExt;
-use phoenix_config::Config;
+use phoenix_config::{Config, DatabaseEngine};
 use phoenix_storage::Store;
 
 use crate::setup;
 use crate::usage;
 
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    if config.database.engine == DatabaseEngine::Surreal {
+        return Err(
+            "database.engine = 'surreal' is not yet supported by the complete Phoenix runtime; \
+             this build still opens SQLite for threads, runs, identity, tasks, automations, and \
+             API memory routes. Set database.engine = 'sqlite' to run the complete current alpha. \
+             The standalone SurrealDB engine and memory repository are being integrated behind \
+             explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected."
+                .into(),
+        );
+    }
     let address = format!("{}:{}", config.server.bind, config.server.port);
     let resolved = address.to_socket_addrs()?.collect::<Vec<_>>();
     if resolved.is_empty() || resolved.iter().any(|socket| !socket.ip().is_loopback()) {
@@ -185,6 +195,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 automations: Some(automations),
                 capture: capture_sink,
                 letta,
+                memory_repository: None,
+                conversation_repository: None,
+                run_repository: None,
             },
         ),
     )

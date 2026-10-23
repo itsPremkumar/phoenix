@@ -518,7 +518,7 @@ async fn start_evolution(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 &format!("unknown dataset source `{other}`"),
-            )
+            );
         }
     };
 
@@ -556,7 +556,7 @@ async fn start_evolution(
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &format!("the evolution run failed: {error}"),
-            )
+            );
         }
     };
 

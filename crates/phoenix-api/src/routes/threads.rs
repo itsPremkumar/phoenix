@@ -683,7 +683,7 @@ async fn export_thread(
             return api_error(
                 StatusCode::BAD_REQUEST,
                 "the format must be json, markdown or html",
-            )
+            );
         }
     };
     match phoenix_storage::build_export(&state.store, id).await {

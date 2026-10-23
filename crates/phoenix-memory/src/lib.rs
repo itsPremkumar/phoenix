@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use phoenix_storage::Store;
+use phoenix_storage::{MemoryRepository, Store};
 use serde::{Deserialize, Serialize};
 
 pub mod backup;
@@ -112,6 +112,11 @@ pub fn memory_service(store: Arc<Store>) -> MemoryService {
     MemoryService::new(store)
 }
 
+/// Build the memory subsystem over a backend-neutral Phoenix repository.
+pub fn memory_service_with_repository(repository: Arc<dyn MemoryRepository>) -> MemoryService {
+    MemoryService::with_repository(repository)
+}
+
 /// The whole memory subsystem, wired together.
 ///
 /// This is the entry point an application uses: one object that owns the record store,
@@ -126,6 +131,13 @@ impl AgentMemory {
     pub fn new(store: Arc<Store>) -> Self {
         AgentMemory {
             service: MemoryService::new(store),
+        }
+    }
+
+    /// Build the subsystem over any Phoenix memory repository.
+    pub fn with_repository(repository: Arc<dyn MemoryRepository>) -> Self {
+        AgentMemory {
+            service: MemoryService::with_repository(repository),
         }
     }
 

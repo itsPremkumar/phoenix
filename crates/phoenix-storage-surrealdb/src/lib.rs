@@ -1,8 +1,10 @@
 //! The SurrealDB backend for Phoenix.
 //!
-//! **SurrealDB is Phoenix's primary database.** This crate is the implementation of
-//! that decision: the engine, the schema, the agent memory store, and the backup
-//! story.
+//! This crate is Phoenix's SurrealDB integration: the embedded engine, schema,
+//! agent-memory repository, core record mappings, migration helpers, and backup
+//! story. The current Phoenix API and complete alpha runtime still use SQLite for
+//! application state; selecting SurrealDB for those paths is gated until adapters
+//! preserve their behavior.
 //!
 //! # What the engine gives Phoenix that the previous store could not
 //!
@@ -37,19 +39,22 @@
 //! largest and the data is most document-shaped, and the relational core last,
 //! because it is the part where the risk is highest.
 //!
-//! SQLite remains available as the **migration source** and as the store for the
-//! repositories that have not been ported yet. It is no longer the primary store.
+//! SQLite remains the complete alpha runtime and migration source until the
+//! application repositories have been ported and the API/frontend parity gate passes.
 
 pub mod backup;
 pub mod config;
+pub mod conversation;
 pub mod core;
 pub mod engine;
 pub mod error;
 pub mod memory;
 pub mod migrate;
+pub mod run_repository;
 pub mod schema;
 
 pub use config::{SurrealConfig, SurrealEndpoint};
+pub use conversation::SurrealConversationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalRecord, MessageRecord, RunEventRecord, RunRecord,
     SurrealCoreStore, SwarmRecord, TaskRecord, ThreadRecord,
@@ -60,6 +65,7 @@ pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
 pub use migrate::{migrate_sqlite, MigrationReport};
+pub use run_repository::SurrealRunRepository;
 
 /// The version of the engine this crate is written against.
 pub const ENGINE_VERSION: &str = "3.3.4";

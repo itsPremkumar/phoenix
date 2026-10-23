@@ -95,7 +95,7 @@ async fn read_lines(State(state): State<AppState>, Json(body): Json<ReadRequest>
             return crate::api_error(
                 StatusCode::NOT_FOUND,
                 format!("the file could not be read: {error}"),
-            )
+            );
         }
     };
     let lines = hashline::hash_lines(&content);
@@ -136,7 +136,7 @@ async fn edit_lines(State(state): State<AppState>, Json(body): Json<EditRequest>
             return crate::api_error(
                 StatusCode::NOT_FOUND,
                 format!("the file could not be read: {error}"),
-            )
+            );
         }
     };
     if metadata.len() > MAX_FILE_BYTES {
@@ -151,7 +151,7 @@ async fn edit_lines(State(state): State<AppState>, Json(body): Json<EditRequest>
             return crate::api_error(
                 StatusCode::NOT_FOUND,
                 format!("the file could not be read: {error}"),
-            )
+            );
         }
     };
     let edits: Vec<LineEdit> = body
@@ -165,7 +165,7 @@ async fn edit_lines(State(state): State<AppState>, Json(body): Json<EditRequest>
             return crate::api_error(
                 StatusCode::CONFLICT,
                 format!("the edit was refused: {error}"),
-            )
+            );
         }
     };
     if let Err(error) = std::fs::write(&path, &result.content) {

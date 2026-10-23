@@ -149,6 +149,12 @@ weight, the validity window — are declared normally.
 UUIDs, and a hyphen is also SurrealQL's graph arrow, so `memory_item:6f1c…-…` does not
 parse. The implementation uses the SDK's typed entry points, which escape correctly.
 
+**A changed definition does not reach an existing datastore.** `IF NOT EXISTS` makes the
+schema safe to re-apply, but it also means that editing an event, a field or an index
+here changes new datastores only. The file is therefore append-only until a recorded
+migration mechanism exists: changing an existing definition requires an explicit
+`OVERWRITE` (or `REMOVE` followed by `DEFINE`) applied once by a migration.
+
 ### 3. The vector lives apart from the record
 
 `memory_vector` carries the embeddings and the HNSW index. `memory_item` carries the
@@ -185,6 +191,23 @@ SurrealDB is licensed under the Business Source License 1.1 and becomes Apache 2
 which Phoenix does not do: it is an application, not a database product. The licence
 text is retained in `licenses/` and the notice is recorded in `THIRD_PARTY_NOTICES.md`,
 alongside the MIT and Apache texts already there.
+
+### 7. The database enforces two invariants itself
+
+Two rules are enforced by `DEFINE EVENT`, inside the same commit as the write that would
+otherwise break them, rather than by application code that a second writer could bypass.
+
+- **A keyed memory record supersedes the record it replaces.** Creating a record with a
+  `key` marks the previous live record with that `scope` and `key` as `superseded`, with
+  `superseded_by` pointing at the replacement. No reader can observe two live records for
+  one key.
+- **A terminal run event closes its run.** Appending a `completed`, `failed` or
+  `cancelled` event to a run's journal sets the run's `state` and `finished_at`. The
+  journal is the source of truth; the run row is a projection of it.
+
+Both are covered by tests that run against a real engine, not by inspection. A trigger
+that only wrote a log line was rejected: an event is earned only when something depends
+on it.
 
 ## Consequences
 
