@@ -1,3 +1,9 @@
+// memory.test.mjs — the frontend memory clients against the Phoenix runtime.
+//
+// The runtime is the source of truth. These tests pin the routes, verbs,
+// request payloads and the exact envelope mapping (`{data: [...]}` for tier
+// lists, `{hits, tiers, count}` for recall). A failed read rejects; it never
+// becomes an empty list that would look like a real empty store.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -8,79 +14,7 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function loadMemory(getImpl) {
-  const calls = [];
-  const exports = {};
-  new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "./http");
-    return {
-      async get(path) {
-        calls.push({ path, method: "GET" });
-        return getImpl(path);
-      },
-      async send() {
-        throw new Error("unexpected write");
-      },
-      asList(body, keys) {
-        if (Array.isArray(body)) return body;
-        for (const key of keys) if (Array.isArray(body?.[key])) return body[key];
-        return [];
-      },
-      pick(body, keys, fallback) {
-        for (const key of keys) if (body?.[key] !== undefined && body?.[key] !== null) return body[key];
-        return fallback;
-      },
-    };
-  });
-  return { memory: exports, calls };
-}
-
-test("memory status reads the gateway's bounded L1 capture projection", async () => {
-  const response = {
-    config: { enabled: true },
-    health: {
-      status: "degraded",
-      extraction_enabled: true,
-      model: "auto",
-      model_source: "host_llm (app default model)",
-      last_error_type: "JSONDecodeError",
-      consecutive_failures: 3,
-      total_successes: 0,
-      total_failures: 3,
-    },
-    l1_capture: {
-      status: "available",
-      window_days: 7,
-      latest: {
-        timestamp: "2026-10-16T11:59:00Z",
-        run_status: "succeeded",
-        surfaces: [{ surface: "entities", status: "written", written: 2, considered: 3, rejected: 0 }],
-      },
-    },
-  };
-  const { memory, calls } = loadMemory((path) => {
-    assert.equal(path, "/memory/status");
-    return response;
-  });
-
-  assert.deepEqual(await memory.memoryStatus(), response);
-  assert.deepEqual(calls, [{ path: "/memory/status", method: "GET" }]);
-});
-
-test("memory status preserves Gateway failures for an unavailable UI state", async () => {
-  const { memory } = loadMemory(() => {
-    throw new Error("generation status unavailable");
-  });
-
-  await assert.rejects(memory.memoryStatus(), /generation status unavailable/);
-});
-
-
-// ---------------------------------------------------------------------------
-// Prospective (reminder / commitment) memory surface — fetch + transitions.
-// ---------------------------------------------------------------------------
-
-function loadProspectiveMemory(getImpl, sendImpl) {
+function loadMemory(getImpl, sendImpl) {
   const calls = [];
   const sends = [];
   const exports = {};
@@ -89,10 +23,12 @@ function loadProspectiveMemory(getImpl, sendImpl) {
     return {
       async get(path, timeoutMs) {
         calls.push({ path, method: "GET", timeoutMs });
+        if (!getImpl) throw new Error("unexpected read");
         return getImpl(path, timeoutMs);
       },
       async send(path, method, payload, timeoutMs) {
         sends.push({ path, method, payload, timeoutMs });
+        if (!sendImpl) throw new Error("unexpected write");
         return sendImpl(path, method, payload, timeoutMs);
       },
       asList(body, keys) {
@@ -109,82 +45,320 @@ function loadProspectiveMemory(getImpl, sendImpl) {
   return { memory: exports, calls, sends };
 }
 
-test("fetchProspectiveMemory uses GET /memory/prospective and returns the payload", async () => {
-  const response = {
-    status: "succeeded",
-    items: [
-      { id: "r1", content: "remember X", kind: "reminder", status: "pending", priority: 0, due_at: null, created_at: 5, occurrence: 0 },
-    ],
-    reason: null,
-  };
-  const { memory, calls } = loadProspectiveMemory(
-    (path) => {
-      assert.equal(path, "/memory/prospective");
-      return response;
-    },
-    () => {
-      throw new Error("unexpected write");
-    },
+test("fetchMemory reads GET /memory/facts and maps the runtime data envelope", async () => {
+  const { memory, calls } = loadMemory(() => ({
+    data: [{ id: "msem_1", content: "User prefers TypeScript", state: "asserted" }],
+  }));
+
+  assert.deepEqual(await memory.fetchMemory(), {
+    facts: [{ id: "msem_1", content: "User prefers TypeScript", state: "asserted" }],
+  });
+  assert.deepEqual(calls, [{ path: "/memory/facts", method: "GET", timeoutMs: undefined }]);
+});
+
+test("fetchMemory rejects instead of rendering an unreadable store as empty", async () => {
+  const { memory } = loadMemory(() => {
+    throw new Error("memory store unreadable");
+  });
+
+  await assert.rejects(memory.fetchMemory(), /memory store unreadable/);
+});
+
+test("reloadMemory posts to /memory/reload and re-reads facts", async () => {
+  const { memory, calls, sends } = loadMemory(
+    () => ({ data: [{ id: "msem_1", content: "x" }] }),
+    () => ({ reloaded: true, pruned: 0 }),
   );
 
-  assert.deepEqual(await memory.fetchProspectiveMemory(), response);
+  assert.deepEqual(await memory.reloadMemory(), {
+    facts: [{ id: "msem_1", content: "x" }],
+  });
+  assert.deepEqual(sends, [{ path: "/memory/reload", method: "POST", payload: {}, timeoutMs: undefined }]);
+  assert.deepEqual(calls, [{ path: "/memory/facts", method: "GET", timeoutMs: undefined }]);
+});
+
+test("addFact creates a semantic fact; deleteFact encodes the id", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({}));
+
+  await memory.addFact("Always run tests");
+  await memory.deleteFact("a/b");
+
+  assert.deepEqual(sends[0], {
+    path: "/memory/cognitive/semantic",
+    method: "POST",
+    payload: { content: "Always run tests" },
+    timeoutMs: undefined,
+  });
+  assert.equal(sends[1].path, "/memory/facts/a%2Fb");
+  assert.equal(sends[1].method, "DELETE");
+});
+
+test("fetchCognitiveOverview maps the runtime's tier array, not a nested metrics object", async () => {
+  const { memory, calls } = loadMemory(() => ({
+    scope: "workspace",
+    tiers: [
+      { tier: "episodic", count: 3 },
+      { tier: "semantic", count: 2 },
+      { tier: "custom", count: null },
+    ],
+  }));
+
+  assert.deepEqual(await memory.fetchCognitiveOverview(), {
+    scope: "workspace",
+    tiers: [
+      { tier: "episodic", count: 3 },
+      { tier: "semantic", count: 2 },
+      { tier: "custom", count: null },
+    ],
+  });
+  assert.deepEqual(calls, [{ path: "/memory/cognitive/overview", method: "GET", timeoutMs: undefined }]);
+});
+
+test("recallCognitiveMemory sends the query and maps the hits envelope", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({
+    hits: [
+      { id: "msem_1", tier: "semantic", content: "TypeScript is preferred", confidence: 0.8, state: "supported" },
+      { id: "mepi_1", tier: "episodic", content: "Ran the build", strength: 0.6, trace: { tool: "build" } },
+    ],
+    tiers: ["semantic", "episodic"],
+    count: 2,
+  }));
+
+  const result = await memory.recallCognitiveMemory({ query: "typescript", limit: 6 });
+
+  assert.deepEqual(sends, [{
+    path: "/memory/cognitive/recall",
+    method: "POST",
+    payload: { query: "typescript", limit: 6 },
+    timeoutMs: undefined,
+  }]);
+  assert.equal(result.count, 2);
+  assert.deepEqual(result.tiers, ["semantic", "episodic"]);
+  assert.deepEqual(result.hits[0], {
+    id: "msem_1",
+    tier: "semantic",
+    content: "TypeScript is preferred",
+    title: null,
+    state: "supported",
+    confidence: 0.8,
+    strength: null,
+  });
+  assert.equal(result.hits[1].strength, 0.6);
+});
+
+test("working memory reads the data envelope and writes task_id/key/value", async () => {
+  const { memory, calls, sends } = loadMemory(
+    () => ({
+      data: [{
+        id: "mwrk_1",
+        scope: "workspace",
+        task_id: "task-1",
+        key: "goal",
+        value: "ship the fix",
+        created_at: "2026-10-23T10:00:00Z",
+        expires_at: null,
+      }],
+    }),
+    () => ({
+      id: "mwrk_2",
+      scope: "workspace",
+      task_id: "task-1",
+      key: "focus",
+      value: "tests",
+      created_at: "2026-10-23T10:00:00Z",
+      expires_at: null,
+    }),
+  );
+
+  const items = await memory.fetchWorkingMemory();
+  assert.equal(items[0].task_id, "task-1");
+  assert.equal(items[0].key, "goal");
+  assert.equal(items[0].value, "ship the fix");
+
+  const added = await memory.addWorkingMemory("task-1", "focus", "tests");
+  assert.equal(added.value, "tests");
+  assert.deepEqual(sends[0], {
+    path: "/memory/cognitive/working",
+    method: "POST",
+    payload: { task_id: "task-1", key: "focus", value: "tests" },
+    timeoutMs: undefined,
+  });
+
+  await memory.clearWorkingMemory();
+  assert.equal(sends[1].path, "/memory/cognitive/working");
+  assert.equal(sends[1].method, "DELETE");
+  assert.deepEqual(calls, [{ path: "/memory/cognitive/working", method: "GET", timeoutMs: undefined }]);
+});
+
+test("episodic memory reads the data envelope and posts content/outcome", async () => {
+  const row = {
+    id: "mepi_1",
+    scope: "workspace",
+    content: "Ran the tests",
+    outcome: "success",
+    strength: 0.7,
+    trace: { command: "cargo test" },
+    sources: [],
+    created_at: "2026-10-23T10:00:00Z",
+    expires_at: null,
+  };
+  const { memory, calls, sends } = loadMemory(
+    () => ({ data: [row] }),
+    () => row,
+  );
+
+  assert.equal((await memory.fetchEpisodicMemory())[0].content, "Ran the tests");
+  await memory.recordEpisodicTrace("Ran the tests", "success");
+
+  assert.deepEqual(calls, [{ path: "/memory/cognitive/episodic", method: "GET", timeoutMs: undefined }]);
+  assert.deepEqual(sends, [{
+    path: "/memory/cognitive/episodic",
+    method: "POST",
+    payload: { content: "Ran the tests", outcome: "success" },
+    timeoutMs: undefined,
+  }]);
+});
+
+test("semantic beliefs read object/state and post the full belief payload", async () => {
+  const row = {
+    id: "msem_1",
+    scope: "workspace",
+    subject: "User",
+    predicate: "prefers",
+    object: "TypeScript",
+    content: "User prefers TypeScript",
+    state: "asserted",
+    confidence: 0.5,
+    sources: [],
+    created_at: "2026-10-23T10:00:00Z",
+    updated_at: null,
+  };
+  const { memory, calls, sends } = loadMemory(
+    () => ({ data: [row] }),
+    () => row,
+  );
+
+  const graph = await memory.fetchSemanticGraph();
+  assert.equal(graph.nodes[0].object, "TypeScript");
+  assert.equal(graph.nodes[0].state, "asserted");
+
+  await memory.addSemanticBelief("User", "prefers", "TypeScript");
+  assert.deepEqual(sends[0], {
+    path: "/memory/cognitive/semantic",
+    method: "POST",
+    payload: {
+      content: "User prefers TypeScript",
+      subject: "User",
+      predicate: "prefers",
+      object: "TypeScript",
+      confidence: 0.5,
+    },
+    timeoutMs: undefined,
+  });
+
+  await memory.deleteSemanticBelief("a/b");
+  assert.equal(sends[1].path, "/memory/cognitive/semantic/a%2Fb");
+  assert.equal(sends[1].method, "DELETE");
+  assert.deepEqual(calls, [{ path: "/memory/cognitive/semantic", method: "GET", timeoutMs: undefined }]);
+});
+
+test("procedural skills use skill_id/title/steps and preserve outcome counts", async () => {
+  const row = {
+    id: "mpro_1",
+    scope: "workspace",
+    skill_id: "run-tests",
+    title: "Run tests",
+    steps: ["cargo test"],
+    success_count: 2,
+    failure_count: 1,
+    created_at: "2026-10-23T10:00:00Z",
+    updated_at: null,
+  };
+  const { memory, calls, sends } = loadMemory(
+    () => ({ data: [row] }),
+    () => row,
+  );
+
+  const skills = await memory.fetchProceduralSkills();
+  assert.equal(skills[0].title, "Run tests");
+  assert.deepEqual(skills[0].steps, ["cargo test"]);
+  assert.equal(skills[0].success_count, 2);
+
+  await memory.registerProceduralSkill("run-tests", "Run tests", ["cargo test"]);
+  assert.deepEqual(sends[0], {
+    path: "/memory/cognitive/procedural",
+    method: "POST",
+    payload: { skill_id: "run-tests", title: "Run tests", steps: ["cargo test"] },
+    timeoutMs: undefined,
+  });
+
+  await memory.deleteProceduralSkill("run/tests");
+  assert.equal(sends[1].path, "/memory/cognitive/procedural/run%2Ftests");
+  assert.deepEqual(calls, [{ path: "/memory/cognitive/procedural", method: "GET", timeoutMs: undefined }]);
+});
+
+test("prospective memory reads the data envelope and transitions by id", async () => {
+  const row = {
+    id: "mpros_1",
+    scope: "workspace",
+    intent: "remind me to run the tests",
+    state: "pending",
+    trigger: { kind: "time" },
+    due_at: "2026-10-24T10:00:00Z",
+    created_at: "2026-10-23T10:00:00Z",
+    completed_at: null,
+  };
+  const { memory, calls, sends } = loadMemory(() => ({ data: [row] }), () => ({}));
+
+  const items = await memory.fetchProspectiveMemory();
+  assert.equal(items[0].intent, "remind me to run the tests");
+  assert.equal(items[0].state, "pending");
+  assert.equal(items[0].due_at, "2026-10-24T10:00:00Z");
+
+  await memory.transitionProspectiveMemory("a/b", "complete");
+  await memory.transitionProspectiveMemory("plain", "cancel");
+
+  assert.deepEqual(sends, [
+    { path: "/memory/prospective/a%2Fb/complete", method: "POST", payload: {}, timeoutMs: undefined },
+    { path: "/memory/prospective/plain/cancel", method: "POST", payload: {}, timeoutMs: undefined },
+  ]);
   assert.deepEqual(calls, [{ path: "/memory/prospective", method: "GET", timeoutMs: undefined }]);
 });
 
-test("fetchProspectiveMemory rejects with the gateway reason instead of an empty list", async () => {
-  const { memory } = loadProspectiveMemory(
-    () => {
-      throw new Error("reminder store unreadable");
-    },
-    () => {
-      throw new Error("unexpected write");
-    },
-  );
+test("consolidation and reconciliation map the runtime's measured counters", async () => {
+  const { memory, sends } = loadMemory(undefined, (path) => {
+    if (path === "/memory/cognitive/consolidate") {
+      return { scope: "workspace", moved: 2, facts: ["msem_1", "msem_2"] };
+    }
+    return {
+      scope: "workspace",
+      expired_working: 1,
+      cleared_working: 3,
+      cancelled_intentions: 2,
+    };
+  });
 
-  await assert.rejects(memory.fetchProspectiveMemory(), /reminder store unreadable/);
+  assert.deepEqual(await memory.triggerConsolidation(), {
+    scope: "workspace",
+    moved: 2,
+    facts: ["msem_1", "msem_2"],
+  });
+  assert.deepEqual(await memory.triggerBeliefReconciliation(), {
+    scope: "workspace",
+    expired_working: 1,
+    cleared_working: 3,
+    cancelled_intentions: 2,
+  });
+  assert.deepEqual(sends.map((send) => [send.path, send.method, send.payload]), [
+    ["/memory/cognitive/consolidate", "POST", {}],
+    ["/memory/cognitive/reconcile", "POST", {}],
+  ]);
 });
 
-test("transitionProspectiveMemory uses POST with the recovery reason and encodes the id", async () => {
-  const item = {
-    id: "a/b",
-    content: "x",
-    kind: "commitment",
-    status: "pending",
-    priority: 1,
-    due_at: 1000,
-    created_at: 1,
-    occurrence: 0,
-  };
-  const { memory, sends } = loadProspectiveMemory(
-    () => {
-      throw new Error("unexpected read");
-    },
-    (path, method, payload) => {
-      assert.equal(method, "POST");
-      return payload;
-    },
-  );
+test("a failed write rejects with the runtime's reason", async () => {
+  const { memory } = loadMemory(undefined, () => {
+    throw new Error("working memory store unavailable");
+  });
 
-  await memory.transitionProspectiveMemory(item.id, "complete");
-  await memory.transitionProspectiveMemory("plain", "cancel");
-
-  assert.equal(sends.length, 2);
-  assert.equal(sends[0].path, "/memory/prospective/a%2Fb/complete");
-  assert.equal(sends[0].method, "POST");
-  assert.deepEqual(sends[0].payload, { reason: "marked complete from Memory UI" });
-  assert.equal(sends[1].path, "/memory/prospective/plain/cancel");
-  assert.deepEqual(sends[1].payload, { reason: "marked cancel from Memory UI" });
-});
-
-test("transitionProspectiveMemory rejects on gateway failure", async () => {
-  const { memory } = loadProspectiveMemory(
-    () => {
-      throw new Error("unexpected read");
-    },
-    () => {
-      throw new Error("gateway rejected transition");
-    },
-  );
-
-  await assert.rejects(memory.transitionProspectiveMemory("x", "complete"), /gateway rejected transition/);
+  await assert.rejects(memory.addWorkingMemory("task", "goal", "value"), /working memory store unavailable/);
 });

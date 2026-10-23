@@ -1,14 +1,12 @@
 // memory-status.test.mjs — the GET /memory/status client and the surface that
 // renders it.
 //
-// `GET /api/memory/status` returns { config, data, health? }. The `health` row
-// is the extraction pipeline's own verdict (ok/degraded/disabled/unknown plus
-// failure counters and a server-masked error). This file pins three things:
-//   1. the route/verb and strict field mapping (absent → null, unknown → verbatim),
-//   2. the honesty inversions (`health` missing is *not* health; `null` counts
-//      are never coerced to 0; a failed read rejects instead of rendering healthy),
-//   3. the MemorySection render claims (unavailable line, no-`status.enabled`
-//      dead badge, process-restart basis, no claimed health).
+// The Phoenix runtime answers `/api/memory/status` with
+// `{scope, retrieval_enabled, retrieval_limit, retention_days, local_items,
+// tiers: [{tier, count}]}`. It does not report `config.enabled` or extraction
+// health. This file pins the route/verb, the strict field mapping (absent →
+// null, never 0/false), and the component's refusal to claim a health or
+// extraction state the runtime did not send.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -52,145 +50,119 @@ code = code.replace(/from\s+"\.\/http"/, `from "${stubUrl}"`);
 const memory = await import(toDataUrl(code));
 const { setHttpHandler, ApiError } = await import(stubUrl);
 
-const fullHealth = {
-  status: "degraded",
-  reason: "update_memory returned False on the last extraction attempt",
-  extraction_enabled: true,
-  model: "deepseek-chat",
-  model_source: "backend_config.model",
-  last_attempt_at: "2026-10-16T08:04:00+00:00",
-  last_success_at: "2026-10-14T21:12:00+00:00",
-  last_failure_at: "2026-10-16T08:04:00+00:00",
-  last_error_type: "RejectedExtraction",
-  last_error: "Bearer [redacted] was refused by the provider",
-  last_error_scope: "users/default/agents/lead-agent",
-  consecutive_failures: 2,
-  total_successes: 41,
-  total_failures: 2,
+const runtimeStatus = {
+  scope: "workspace",
+  retrieval_enabled: true,
+  retrieval_limit: 8,
+  retention_days: 30,
+  local_items: 3,
+  tiers: [
+    { tier: "episodic", count: 2 },
+    { tier: "semantic", count: 1 },
+  ],
 };
 
-test("fetchMemoryStatus reads exactly GET /memory/status and maps config", async () => {
+test("fetchMemoryStatus reads exactly GET /memory/status and maps the runtime contract", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/memory/status");
     assert.equal(method, "GET");
-    return {
-      config: { enabled: true, mode: "middleware", injection_enabled: true, manager_class: "alpha.agents.memory.backends.deermem.backends.deer_mem", backend_config: {} },
-      data: { facts: [{ id: "f1", content: "x" }] },
-      health: fullHealth,
-    };
+    return runtimeStatus;
   });
-  const status = await memory.fetchMemoryStatus();
-  assert.deepEqual(status.config, {
-    enabled: true,
-    mode: "middleware",
-    injection_enabled: true,
-    manager_class: "alpha.agents.memory.backends.deermem.backends.deer_mem",
-  });
-  assert.deepEqual(status.health, fullHealth);
+
+  assert.deepEqual(await memory.fetchMemoryStatus(), runtimeStatus);
 });
 
-test("a degraded health row maps counters as numbers, not strings", async () => {
-  // Guards against the string/number swap that would make "not reported"
-  // indistinguishable from 0 and vice versa.
-  setHttpHandler(() => ({ config: { enabled: true }, health: fullHealth }));
-  const status = await memory.fetchMemoryStatus();
-  assert.equal(status.health.consecutive_failures, 2);
-  assert.equal(typeof status.health.consecutive_failures, "number");
-  assert.equal(status.health.total_failures, 2);
-  assert.equal(status.health.last_error, "Bearer [redacted] was refused by the provider");
-});
-
-test("a missing health field maps to null — no health statement is not a health claim", async () => {
-  // Backends before the health hook omit the field entirely
-  // (response_model_exclude_none). Rendering that as ok/green would claim
-  // health nobody reported.
-  setHttpHandler(() => ({ config: { enabled: true, mode: "middleware" }, data: {} }));
-  const status = await memory.fetchMemoryStatus();
-  assert.equal(status.health, null);
-  assert.equal(status.config.enabled, true);
-});
-
-test("a non-dict health payload degrades to null the way the route intends", async () => {
-  setHttpHandler(() => ({ config: { enabled: true }, data: {}, health: "not-a-dict" }));
-  const status = await memory.fetchMemoryStatus();
-  assert.equal(status.health, null);
-});
-
-test("unknown status words and null fields pass through verbatim — never coerced", async () => {
-  // extraction_enabled: null means "not determined yet" (backend not built
-  // yet); coercing it to false would name a problem that does not exist, and
-  // coercing it to true would claim health. A newer server status word must
-  // not disappear into one of today's known ones.
+test("absent runtime fields map to null — never to 0 or false", async () => {
   setHttpHandler(() => ({
-    config: { enabled: null, mode: null },
-    data: {},
-    health: {
-      status: "circuit-breaker-reset",
-      reason: null,
-      extraction_enabled: null,
-      model: null,
-      model_source: null,
-      last_attempt_at: null,
-      last_success_at: null,
-      last_failure_at: null,
-      last_error_type: null,
-      last_error: null,
-      last_error_scope: null,
-      consecutive_failures: null,
-      total_successes: null,
-      total_failures: null,
-    },
+    scope: null,
+    retrieval_enabled: null,
+    retrieval_limit: null,
+    retention_days: null,
+    local_items: null,
+    tiers: null,
   }));
-  const status = await memory.fetchMemoryStatus();
-  assert.equal(status.health.status, "circuit-breaker-reset");
-  assert.equal(status.health.extraction_enabled, null);
-  assert.equal(status.health.total_failures, null);
-  assert.equal(status.config.enabled, null);
-  assert.equal(status.config.mode, null);
+
+  assert.deepEqual(await memory.fetchMemoryStatus(), {
+    scope: null,
+    retrieval_enabled: null,
+    retrieval_limit: null,
+    retention_days: null,
+    local_items: null,
+    tiers: [],
+  });
 });
 
-test("a failed status read rejects with the Gateway's reason — never renders as a healthy null", async () => {
-  // A minimal backend answers 501 (get memory unsupported); an outage
-  // answers 0/network. Both must reach the UI; the old
-  // `memoryStatus().catch(() => null)` folded them into a silent blank.
-  setHttpHandler((path, method) => {
-    throw new ApiError(501, "This memory backend doesn't support 'get memory status'.");
+test("tier names are preserved verbatim and a missing count is not coerced to zero", async () => {
+  setHttpHandler(() => ({
+    scope: "workspace",
+    retrieval_enabled: false,
+    retrieval_limit: 4,
+    retention_days: 7,
+    local_items: 0,
+    tiers: [
+      { tier: "working", count: 3 },
+      { tier: "future-tier", count: null },
+    ],
+  }));
+
+  const status = await memory.fetchMemoryStatus();
+  assert.deepEqual(status.tiers, [
+    { tier: "working", count: 3 },
+    { tier: "future-tier", count: null },
+  ]);
+  assert.equal(status.retrieval_enabled, false);
+  assert.equal(status.local_items, 0);
+});
+
+test("a malformed status envelope is a failure, not an empty store", async () => {
+  setHttpHandler(() => null);
+
+  await assert.rejects(memory.fetchMemoryStatus(), /malformed memory status/);
+});
+
+test("a failed status read rejects with the runtime's reason", async () => {
+  setHttpHandler(() => {
+    throw new ApiError(501, "memory status is not available on this runtime");
   });
+
   await assert.rejects(
     () => memory.fetchMemoryStatus(),
-    (err) => err instanceof ApiError && err.status === 501 && /get memory status/.test(err.message),
+    (err) => err instanceof ApiError && err.status === 501 && /memory status/.test(err.message),
   );
 });
 
-test("MemorySection renders the extraction row honestly", () => {
+test("MemorySection renders the runtime contract and does not invent health or nested metrics", () => {
   const src = readFileSync(
     new URL("../components/sections/MemorySection.tsx", import.meta.url),
     "utf8",
   );
-  // config.enabled, not the dead `status.enabled` read that never rendered.
-  assert.match(src, /status\.config\.enabled/);
-  assert.doesNotMatch(src, /typeof status\.enabled/);
-  // All four states of the extraction badge, plus the verbatim unknown word.
-  assert.match(src, /"extraction ok"/);
-  assert.match(src, /"extraction degraded"/);
-  assert.match(src, /"extraction disabled"/);
-  assert.match(src, /extraction health not reported/);
-  assert.match(src, /`extraction: \$\{health\.status\}`/);
-  // A failed status read names its reason instead of disappearing.
-  assert.match(src, /Memory status is unavailable: \{statusError\}/);
-  assert.doesNotMatch(src, /fetchMemoryStatus\(\)\.catch\(\(\) => null\)/);
-  // The no-health disclosure says unknown, not healthy.
-  assert.match(src, /the answer is unknown, not healthy/);
-  // Counters carry their basis: counted by this process since restart.
-  assert.match(src, /since the last Gateway restart/);
-  // The shown error is disclosed as masked server-side — the UI adds nothing.
-  assert.match(src, /credential-masked by the server/);
-  // No answer yet vs answered-and-omitted are different claims: while the read
-  // is in flight (or failed) the badge must say checking (or nothing) — never
-  // "extraction health not reported", which is a claim about what the server
-  // sent and may only render after a successful read.
-  assert.match(src, /status && !statusError \? extractionHealthBadge\(status\.health\) : null/);
-  assert.match(src, /extraction health: checking/);
-  // The compact health badge itself only renders after a successful status read.
-  assert.match(src, /status && !statusError \? extractionHealthBadge\(status\.health\) : null/);
+
+  // The status card reads the fields the runtime actually sends.
+  assert.match(src, /status\.retrieval_enabled/);
+  assert.match(src, /status\.retrieval_limit/);
+  assert.match(src, /status\.retention_days/);
+  // `local_items` is computed from a one-row probe, so it is 0 or 1, not a
+  // count. The surface must not present that value as "local facts".
+  assert.doesNotMatch(src, /status\.local_items/);
+
+  // Tier counts are a flat array, not the old nested semantic_graph object.
+  assert.match(src, /cognitive\.tiers\.map/);
+  assert.doesNotMatch(src, /cognitive\.tiers\.semantic_graph/);
+  assert.doesNotMatch(src, /cognitive\.tiers\.working_memory/);
+
+  // The old gateway-only claims are gone rather than rendered as zero/healthy.
+  assert.doesNotMatch(src, /status\.config/);
+  assert.doesNotMatch(src, /extractionHealthBadge|L1CaptureCard|MemoryHealthCard/);
+  assert.doesNotMatch(src, /Sleep\/Dream/);
+  assert.doesNotMatch(src, /composite_score|bm25_score|vector_score|graph_score|temporal_score/);
+
+  // Recall and prospective rows use the runtime's fields.
+  assert.match(src, /recallResult\.hits/);
+  assert.match(src, /item\.intent/);
+  assert.match(src, /item\.state/);
+
+  // The runtime does not report extraction health; the surface says so instead
+  // of substituting a green badge.
+  assert.match(src, /does not report extraction health/);
+  assert.match(src, /not reported/);
 });

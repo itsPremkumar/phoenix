@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use phoenix_storage::{ConversationRepository, MessageRow, QueuedMessage, ThreadRow};
 use std::{str::FromStr, sync::Arc};
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
 use crate::{MessageRecord, SurrealCoreStore, ThreadRecord};
 
@@ -129,6 +129,38 @@ impl ConversationRepository for SurrealConversationRepository {
             .into_iter()
             .map(Self::thread_row)
             .collect()
+    }
+
+    async fn update_thread(
+        &self,
+        id: ThreadId,
+        title: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<bool> {
+        let mut assignments = vec!["updated_at = time::now()"];
+        let mut params = vec![
+            ("id", Value::from_t(RecordId::new("thread", id.to_string()))),
+            ("owner", Value::from_t(self.owner_id.clone())),
+        ];
+        if let Some(title) = title {
+            assignments.push("title = $title");
+            params.push(("title", Value::from_t(title.to_string())));
+        }
+        if let Some(workspace) = workspace {
+            assignments.push("workspace = $workspace");
+            params.push(("workspace", Value::from_t(workspace.to_string())));
+        }
+        let statement = format!(
+            "UPDATE thread SET {} WHERE id = $id AND owner_id = $owner RETURN AFTER;",
+            assignments.join(", ")
+        );
+        let updated: Vec<ThreadRecord> = self
+            .core
+            .engine()
+            .query_with(&statement, params)
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(!updated.is_empty())
     }
 
     async fn delete_thread(&self, id: ThreadId) -> Result<bool> {

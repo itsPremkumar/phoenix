@@ -20,6 +20,12 @@ pub trait ConversationRepository: Send + Sync {
 
     async fn get_thread(&self, id: ThreadId) -> Result<Option<ThreadRow>>;
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>>;
+    async fn update_thread(
+        &self,
+        id: ThreadId,
+        title: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<bool>;
     async fn delete_thread(&self, id: ThreadId) -> Result<bool>;
     async fn insert_message(&self, message: &MessageRow) -> Result<()>;
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>>;
@@ -55,6 +61,15 @@ impl ConversationRepository for Store {
 
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>> {
         Store::list_threads(self, limit).await
+    }
+
+    async fn update_thread(
+        &self,
+        id: ThreadId,
+        title: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<bool> {
+        Store::update_thread(self, id, title, workspace).await
     }
 
     async fn delete_thread(&self, id: ThreadId) -> Result<bool> {
@@ -162,6 +177,16 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
             return Ok(false);
         }
         self.store.delete_thread(id).await
+    }
+
+    async fn update_thread(
+        &self,
+        id: ThreadId,
+        title: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<bool> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.update_thread(id, title, workspace).await
     }
 
     async fn insert_message(&self, message: &MessageRow) -> Result<()> {

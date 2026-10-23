@@ -110,7 +110,7 @@ impl SurrealRepositories {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::{MemoryRecordFilter, MemoryRepository};
+    use phoenix_storage::MemoryRecordFilter;
 
     #[tokio::test]
     async fn in_memory_composition_opens_one_schema_and_binds_memory_owner() {

@@ -1,10 +1,10 @@
-use axum::body::{to_bytes, Body};
+use axum::body::{Body, to_bytes};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
 use phoenix_storage::{
-    BeliefRow, MemoryRepository, RunRepository, Store, ToolLedgerRepository, UsageRecord,
-    UsageRepository,
+    BeliefRow, ConversationRepository, MemoryRepository, MessageRow, RunRepository, Store,
+    ToolLedgerRepository, UsageRecord, UsageRepository,
 };
 use phoenix_storage_surrealdb::{
     RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
@@ -12,7 +12,7 @@ use phoenix_storage_surrealdb::{
     SurrealToolLedgerRepository, SurrealUsageRepository,
 };
 use phoenix_tools::ToolRegistry;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tempfile::tempdir;
 use tower::ServiceExt;
 
@@ -129,7 +129,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         Vec::new(),
         phoenix_api::Extras {
             memory_repository: Some(std::sync::Arc::new(memory)),
-            conversation_repository: Some(std::sync::Arc::new(conversations)),
+            conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
             run_repository: Some(std::sync::Arc::new(runs.clone())),
             usage_repository: Some(std::sync::Arc::new(usage)),
             task_repository: None,
@@ -219,11 +219,11 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{links}");
-    assert!(links["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|link| { link["to_id"] == related_memory_id && link["relation"] == "derived_from" }));
+    assert!(
+        links["data"].as_array().unwrap().iter().any(|link| {
+            link["to_id"] == related_memory_id && link["relation"] == "derived_from"
+        })
+    );
 
     let (status, recalled) = request(
         app.clone(),
@@ -241,11 +241,13 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{recalled}");
-    assert!(recalled["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|hit| hit["id"] == memory_id));
+    assert!(
+        recalled["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["id"] == memory_id)
+    );
 
     let (status, frontend_memory) = request(
         app.clone(),
@@ -265,11 +267,13 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{frontend_memory}");
     let frontend_memory_id = frontend_memory["data"]["id"].as_str().unwrap();
-    assert!(sqlite
-        .get_memory(frontend_memory_id)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        sqlite
+            .get_memory(frontend_memory_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let (status, frontend_search) = request(
         app.clone(),
         Request::get("/api/memory?q=legacy%20frontend%20SurrealDB")
@@ -278,19 +282,21 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{frontend_search}");
-    assert!(frontend_search["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|hit| hit["item"]["id"] == frontend_memory_id));
-    let (status, _) = request(
+    assert!(
+        frontend_search["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["item"]["id"] == frontend_memory_id)
+    );
+    let (status, deleted_memory) = request(
         app.clone(),
         Request::delete(format!("/api/memory/{frontend_memory_id}"))
             .body(Body::empty())
             .unwrap(),
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted_memory}");
 
     let (status, created) = request(
         app.clone(),
@@ -302,11 +308,13 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let id = created["id"].as_str().unwrap();
-    assert!(sqlite
-        .get_thread(id.parse().unwrap())
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        sqlite
+            .get_thread(id.parse().unwrap())
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     let (status, listed) = request(
         app.clone(),
@@ -316,6 +324,90 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["data"][0]["id"], id);
 
+    let (status, detail) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["id"], id);
+
+    let (status, searched_threads) = request(
+        app.clone(),
+        Request::post("/api/threads/search")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"q":"Surreal UI"}).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{searched_threads}");
+    assert!(
+        searched_threads["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|thread| thread["id"] == id)
+    );
+
+    let (status, patched) = request(
+        app.clone(),
+        Request::patch(format!("/api/threads/{id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"title":"Renamed Surreal thread"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["updated"], true);
+    let updated_thread = conversations
+        .scoped_to("local-user")
+        .get_thread(id.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        updated_thread.title.as_deref(),
+        Some("Renamed Surreal thread")
+    );
+
+    conversations
+        .scoped_to("local-user")
+        .insert_message(&MessageRow {
+            id: phoenix_core::EventId::new().to_string(),
+            thread_id: id.to_string(),
+            role: "user".into(),
+            parts: "surreal searchable transcript marker".into(),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            run_id: None,
+        })
+        .await
+        .unwrap();
+    let (status, searched_content) = request(
+        app.clone(),
+        Request::post("/api/threads/search/content")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"q":"searchable transcript marker"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{searched_content}");
+    assert!(
+        searched_content["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|result| result["thread_id"] == id)
+    );
+
     let (status, transcript) = request(
         app.clone(),
         Request::get(format!("/api/threads/{id}/messages"))
@@ -324,7 +416,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(transcript["data"].as_array().unwrap().len(), 0);
+    assert_eq!(transcript["data"].as_array().unwrap().len(), 1);
 
     runs.create_run_with_parent(run_id, id.parse().unwrap(), "test run", None)
         .await
@@ -388,6 +480,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert!(body.contains("\"to\":\"completed\""));
 
     let response = app
+        .clone()
         .oneshot(
             Request::get(format!("/api/runs/{run_id}/events/stream"))
                 .header("last-event-id", "99")
@@ -397,6 +490,24 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .oneshot(
+            Request::delete(format!("/api/threads/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        conversations
+            .scoped_to("local-user")
+            .get_thread(id.parse().unwrap())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -545,11 +656,13 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{pending}");
     assert_eq!(pending["data"].as_array().unwrap().len(), 1);
-    assert!(!pending["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|task| task["id"] == created_task["id"]));
+    assert!(
+        !pending["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["id"] == created_task["id"])
+    );
     let (status, listed) = request(
         app.clone(),
         Request::get(format!("/api/goals/{goal_id}/tasks"))
@@ -643,11 +756,13 @@ async fn frontend_goal_and_task_routes_use_injected_surreal_repository() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{cancelled_events}");
-    assert!(cancelled_events["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|event| event["kind"] == "task.cancelled"));
+    assert!(
+        cancelled_events["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["kind"] == "task.cancelled")
+    );
     assert_eq!(sqlite.list_goals(20).await.unwrap().len(), 0);
     assert_eq!(sqlite.list_tasks(20).await.unwrap().len(), 0);
 }
@@ -736,11 +851,13 @@ async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
     .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let experience_id = created["id"].as_str().unwrap();
-    assert!(sqlite
-        .list_experiences("workspace-a", 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        sqlite
+            .list_experiences("workspace-a", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let (status, experiences) = request(
         app.clone(),
@@ -811,11 +928,13 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{episode}");
     let episode_id = episode["id"].as_str().unwrap();
-    assert!(sqlite
-        .list_episodic("workspace", 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        sqlite
+            .list_episodic("workspace", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let (status, consolidated) = request(
         app.clone(),
@@ -840,11 +959,13 @@ async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{facts}");
     assert_eq!(facts["data"][0]["id"], fact_id);
-    assert!(sqlite
-        .list_semantic("workspace", 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        sqlite
+            .list_semantic("workspace", 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let (status, deleted_episode) = request(
         app.clone(),
@@ -980,9 +1101,11 @@ async fn frontend_tool_ledger_route_uses_injected_surreal_repository() {
     assert_eq!(body["data"][0]["call_id"], "call-1");
     assert_eq!(body["data"][0]["tool"], "fs_write");
     assert_eq!(body["data"][0]["status"], "pending");
-    assert!(sqlite
-        .list_tool_invocations(run_id)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        sqlite
+            .list_tool_invocations(run_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

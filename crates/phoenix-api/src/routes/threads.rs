@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_core::ThreadId;
 use phoenix_storage::{
@@ -20,7 +20,7 @@ use phoenix_storage::{
     ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
-use crate::AppState;
+use crate::{AppState, Principal, memory_owner_for_principal};
 
 /// The thread routes.
 pub fn router() -> Router<AppState> {
@@ -252,11 +252,28 @@ pub struct InboxQuery {
 
 async fn search_threads(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<SearchThreads>,
 ) -> Response {
     let needle = body.q.trim().to_lowercase();
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
-    let threads = state.store.list_threads(500).await.unwrap_or_default();
+    let threads = if let Some(repository) = state.conversation_repository.as_ref() {
+        match repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .list_threads(500)
+            .await
+        {
+            Ok(threads) => threads,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        }
+    } else {
+        match state.store.list_threads(500).await {
+            Ok(threads) => threads,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        }
+    };
     let data = threads
         .into_iter()
         .filter(|thread| {
@@ -278,21 +295,48 @@ async fn search_threads(
 
 async fn search_content(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<SearchContent>,
 ) -> Response {
     let needle = body.q.trim().to_lowercase();
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
-    let threads = state.store.list_threads(200).await.unwrap_or_default();
+    let repository = state
+        .conversation_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let threads = if let Some(repository) = repository.as_ref() {
+        match repository.list_threads(200).await {
+            Ok(threads) => threads,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        }
+    } else {
+        match state.store.list_threads(200).await {
+            Ok(threads) => threads,
+            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        }
+    };
     let mut data = Vec::new();
     for thread in threads {
-        let messages = state
-            .store
-            .list_messages(
-                ThreadId::from_str(&thread.id).unwrap_or_else(|_| ThreadId::new()),
-                500,
-            )
-            .await
-            .unwrap_or_default();
+        let Ok(thread_id) = ThreadId::from_str(&thread.id) else {
+            continue;
+        };
+        let messages = if let Some(repository) = repository.as_ref() {
+            match repository.list_messages(thread_id, 500).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+                }
+            }
+        } else {
+            match state.store.list_messages(thread_id, 500).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+                }
+            }
+        };
         for message in messages {
             if needle.is_empty() {
                 continue;
@@ -316,12 +360,24 @@ async fn search_content(
     Json(json!({"data": data})).into_response()
 }
 
-async fn get_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn get_thread(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    match state.store.get_thread(id).await {
+    let result = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .get_thread(id)
+            .await
+    } else {
+        state.store.get_thread(id).await
+    };
+    match result {
         Ok(Some(row)) => Json(thread_json(row)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -330,6 +386,7 @@ async fn get_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -
 
 async fn patch_thread(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -339,18 +396,42 @@ async fn patch_thread(
     };
     let title = body.get("title").and_then(Value::as_str);
     let workspace = body.get("workspace").and_then(Value::as_str);
-    if let Err(error) = state.store.update_thread(id, title, workspace).await {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    let result = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .update_thread(id, title, workspace)
+            .await
+    } else {
+        state.store.update_thread(id, title, workspace).await
+    };
+    match result {
+        Ok(true) => {}
+        Ok(false) => return api_error(StatusCode::NOT_FOUND, "thread not found"),
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        }
     }
     Json(json!({"id": id.to_string(), "updated": true})).into_response()
 }
 
-async fn delete_thread(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn delete_thread(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    match state.store.delete_thread(id).await {
+    let result = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .delete_thread(id)
+            .await
+    } else {
+        state.store.delete_thread(id).await
+    };
+    match result {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1626,6 +1707,6 @@ fn agent_message_json(message: &ThreadAgentMessageRow) -> Value {
     })
 }
 
-fn api_error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({"error": message}))).into_response()
+fn api_error(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(json!({"error": message.into()}))).into_response()
 }
