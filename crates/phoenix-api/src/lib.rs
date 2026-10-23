@@ -51,6 +51,9 @@ pub struct AppState {
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional owner-scoped session search backed by the selected database.
+    pub(crate) session_search_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
     /// Optional context-window archive backend shared with the agent runtime.
     pub(crate) context_window_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
@@ -296,6 +299,7 @@ pub fn router_with_automations(
             letta: None,
             memory_repository: None,
             conversation_repository: None,
+            session_search_repository: None,
             context_window_repository: None,
             run_repository: None,
             task_repository: None,
@@ -324,6 +328,9 @@ pub struct Extras {
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional owner-scoped session search backend.
+    pub session_search_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
     /// Optional backend for model context window archives.
     pub context_window_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
@@ -610,6 +617,10 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_tool_ledger_repository(repository),
                     None => runner,
                 };
+                let runner = match extras.audit_repository.clone() {
+                    Some(repository) => runner.with_audit_repository(repository),
+                    None => runner,
+                };
                 match extras.letta.clone() {
                     Some(service) => runner.with_letta(service),
                     None => runner,
@@ -620,6 +631,7 @@ pub fn router_with_extras(
             memory_repository_injected: extras.memory_repository.is_some(),
             memory,
             conversation_repository: extras.conversation_repository,
+            session_search_repository: extras.session_search_repository,
             context_window_repository: extras.context_window_repository,
             run_repository: extras.run_repository,
             task_repository: extras.task_repository,
@@ -1180,7 +1192,11 @@ async fn search_sessions(
         before: params.before,
         include_demoted: params.include_demoted.unwrap_or(false),
     };
-    match state.store.search_sessions(&request).await {
+    let result = match state.session_search_repository.as_ref() {
+        Some(repository) => repository.search_sessions(&request).await,
+        None => state.store.search_sessions(&request).await,
+    };
+    match result {
         Ok(results) => Json(json!({"data": results})),
         Err(error) => Json(json!({"error": error.to_string()})),
     }

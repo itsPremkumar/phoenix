@@ -793,7 +793,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path) {
+        Some(cli::Command::Restore(args)) => match backup::run_restore(args.path).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

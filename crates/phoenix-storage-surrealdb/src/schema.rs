@@ -688,6 +688,7 @@ pub const CORE_SCHEMA: &[&str] = &[
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS role ON TABLE message TYPE string;
     DEFINE FIELD IF NOT EXISTS parts ON TABLE message TYPE string;
+    DEFINE FIELD IF NOT EXISTS search_text ON TABLE message TYPE string VALUE parts;
     DEFINE FIELD IF NOT EXISTS name ON TABLE message TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS tool_call_id ON TABLE message TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS tool_calls ON TABLE message TYPE option<string>;
@@ -696,6 +697,7 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS message_thread ON TABLE message FIELDS thread_id, created_at;
     DEFINE INDEX IF NOT EXISTS message_run ON TABLE message FIELDS run_id;
+    DEFINE INDEX IF NOT EXISTS message_search ON TABLE message FIELDS search_text FULLTEXT ANALYZER phoenix_prose BM25;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS queued_message SCHEMAFULL

@@ -49,6 +49,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let run_repository: Arc<dyn phoenix_storage::RunRepository> = Arc::new(store.clone());
     let tool_ledger_repository: Arc<dyn phoenix_storage::ToolLedgerRepository> =
         Arc::new(store.clone());
+    // The SQLite compatibility path still supplies the backend-neutral repository
+    // seams, so a SurrealDB runtime can replace them without changing the API.
+    let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = Arc::new(store.clone());
+    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> =
+        Arc::new(store.clone());
     let expired_memories = memory_repository.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -77,7 +82,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     // The model router reports one usage observation per provider request; the sink folds each
     // into durable run accounting.
-    let usage_sink = Arc::new(usage::StoreUsageSink::new(store.clone()));
+    let usage_sink = Arc::new(usage::StoreUsageSink::with_repository(
+        usage_repository.clone(),
+    ));
     // The provider capture is opt-in and always redacted.
     let capture = phoenix_models::build_capture(&config);
     let models = match capture.as_ref() {
@@ -226,8 +233,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 tool_ledger_repository: Some(tool_ledger_repository),
                 identity_repository: None,
                 ownership_repository: None,
-                usage_repository: None,
-                audit_repository: None,
+                usage_repository: Some(usage_repository),
+                audit_repository: Some(audit_repository),
                 scheduled_job_repository: Some(Arc::new(store.clone())),
             },
         ),
@@ -279,7 +286,8 @@ pub fn build_automation_service_with_repositories(
             .with_memory_repository(memory_repository)
             .with_run_repository(std::sync::Arc::new(store.clone()))
             .with_task_repository(std::sync::Arc::new(store.clone()))
-            .with_tool_ledger_repository(std::sync::Arc::new(store.clone()));
+            .with_tool_ledger_repository(std::sync::Arc::new(store.clone()))
+            .with_audit_repository(std::sync::Arc::new(store.clone()));
     let workspace = config
         .security
         .workspace_roots

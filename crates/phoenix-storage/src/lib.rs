@@ -52,6 +52,7 @@ pub mod rsi;
 pub mod run_repository;
 pub mod scheduled;
 pub mod search;
+pub mod search_repository;
 pub mod skills;
 pub mod store;
 pub mod task_repository;
@@ -121,6 +122,7 @@ pub use scheduled::{
     ScheduledRun,
 };
 pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
+pub use search_repository::SessionSearchRepository;
 pub use skills::{
     SkillCuratorRow, SkillGraphRow, SkillProposalRow, SkillRevisionRow, SkillRow, SkillTier,
     SkillTierRow, SkillUsageRow,

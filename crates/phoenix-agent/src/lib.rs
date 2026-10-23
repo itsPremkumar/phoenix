@@ -410,7 +410,20 @@ impl AgentRunner {
             .tool_ledger_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
+        runner.audit = runner.audit.scoped_to(owner_id);
         runner
+    }
+
+    /// Route durable audit appends through a backend-neutral repository.
+    ///
+    /// The runner still keeps its SQLite recorder when this is unset. Once set,
+    /// every run and tool event is appended with the runner's current audit owner.
+    pub fn with_audit_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::AuditReadRepository>,
+    ) -> Self {
+        self.audit = phoenix_storage::AuditRecorder::with_repository(repository, "local");
+        self
     }
 
     /// Route thread and transcript persistence through a backend-neutral repository.

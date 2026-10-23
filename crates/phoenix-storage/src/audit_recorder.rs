@@ -7,13 +7,15 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-use crate::Store;
+use crate::{AuditReadRepository, Store};
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};
 
 /// Records audit events for one process.
 #[derive(Clone)]
 pub struct AuditRecorder {
-    store: Store,
+    repository: Arc<dyn AuditReadRepository>,
+    /// The owner the events are attributed to.
+    owner_id: String,
     /// The sequence counter of this recorder, used for replay deduplication.
     sequence: Arc<AtomicI64>,
 }
@@ -21,9 +23,31 @@ pub struct AuditRecorder {
 impl AuditRecorder {
     /// Build a recorder over a store.
     pub fn new(store: Store) -> Self {
+        Self::with_repository(Arc::new(store), "local")
+    }
+
+    /// Build a recorder over a backend-neutral audit repository.
+    ///
+    /// The repository receives the owner id with every append. A SQLite-backed
+    /// repository ignores it; an owner-scoped backend persists and enforces it.
+    pub fn with_repository(
+        repository: Arc<dyn AuditReadRepository>,
+        owner_id: impl Into<String>,
+    ) -> Self {
         Self {
-            store,
+            repository,
+            owner_id: owner_id.into(),
             sequence: Arc::new(AtomicI64::new(0)),
+        }
+    }
+
+    /// Rebind this recorder to one authenticated owner while sharing its replay
+    /// sequence with the original recorder.
+    pub fn scoped_to(&self, owner_id: &str) -> Self {
+        Self {
+            repository: self.repository.clone(),
+            owner_id: owner_id.to_string(),
+            sequence: self.sequence.clone(),
         }
     }
 
@@ -39,7 +63,7 @@ impl AuditRecorder {
         if event.source_sequence == 0 {
             event.source_sequence = self.next_sequence();
         }
-        let _ = self.store.append_audit_event(&event).await;
+        let _ = self.repository.append(&self.owner_id, &event).await;
     }
 
     /// Record the start of an agent run.
