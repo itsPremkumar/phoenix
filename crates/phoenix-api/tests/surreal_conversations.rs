@@ -4,7 +4,7 @@ use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
 use phoenix_storage::{RunRepository, Store};
 use phoenix_storage_surrealdb::{
-    SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
+    RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
     SurrealRunRepository,
 };
 use phoenix_tools::ToolRegistry;
@@ -37,6 +37,35 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     let memory = SurrealMemoryStore::new(engine);
     let run_id = phoenix_core::RunId::new();
     let runs = SurrealRunRepository::new(core.clone(), "local-user");
+    let now = surrealdb::types::Datetime::now();
+    core.start_run(&RunRecord {
+        id: surrealdb::types::RecordId::new("run", "failed-run"),
+        record_id: "failed-run".into(),
+        owner_id: "local-user".into(),
+        thread_id: None,
+        goal_id: None,
+        parent_run_id: None,
+        agent_id: None,
+        state: "failed".into(),
+        input: None,
+        output: None,
+        error: Some("provider unavailable".into()),
+        failure_class: Some("provider".into()),
+        model: None,
+        created_at: now.clone(),
+        updated_at: None,
+        started_at: now.clone(),
+        ended_at: Some(now.clone()),
+        finished_at: Some(now),
+        steps: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_micros: 0,
+        cancel_requested: false,
+        checkpoint: None,
+    })
+    .await
+    .unwrap();
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
         config,
@@ -70,6 +99,16 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert_eq!(status, StatusCode::CREATED, "{memory}");
     let memory_id = memory["data"]["id"].as_str().unwrap();
     assert!(sqlite.get_memory(memory_id).await.unwrap().is_none());
+
+    let (status, failures) = request(
+        app.clone(),
+        Request::get("/api/memory/failures")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{failures}");
+    assert_eq!(failures["data"][0], json!({"kind":"provider","count":1}));
 
     let (status, related_memory) = request(
         app.clone(),

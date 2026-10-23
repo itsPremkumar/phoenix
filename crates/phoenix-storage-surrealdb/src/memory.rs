@@ -3140,6 +3140,34 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
         Ok(removed)
     }
 
+    async fn failure_counts(&self) -> phoenix_core::Result<Vec<(String, usize)>> {
+        #[derive(Debug, Deserialize, SurrealValue)]
+        struct FailureCount {
+            failure_class: Option<String>,
+            total: i64,
+        }
+
+        let rows: Vec<FailureCount> = self
+            .engine
+            .query_with(
+                "SELECT failure_class, count() AS total FROM run \
+                 WHERE owner_id = $owner AND state = 'failed' GROUP BY failure_class \
+                 ORDER BY total DESC;",
+                vec![("owner", value(self.repository_owner()?))],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.failure_class
+                        .unwrap_or_else(|| "unclassified".to_string()),
+                    row.total.max(0) as usize,
+                )
+            })
+            .collect())
+    }
+
     async fn memory_health(
         &self,
         scope: &str,

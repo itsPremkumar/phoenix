@@ -6,7 +6,9 @@
 
 use phoenix_memory::{HybridRetriever, MemoryService, MemoryWrite, RetrievalOptions};
 use phoenix_storage::MemoryRepository;
-use phoenix_storage_surrealdb::{MemoryRecord, RecallQuery, SurrealEngine, SurrealMemoryStore};
+use phoenix_storage_surrealdb::{
+    MemoryRecord, RecallQuery, RunRecord, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
+};
 use std::sync::Arc;
 
 /// A record, with only the fields the tests care about filled in.
@@ -189,6 +191,66 @@ async fn duplicate_pruning_keeps_one_record_and_cleans_its_native_projections() 
     assert!(vectors
         .iter()
         .all(|candidate| candidate.row.id != "duplicate-a"));
+}
+
+#[tokio::test]
+async fn failed_run_counts_use_owner_scoped_surreal_records() {
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("open an in-memory SurrealDB engine");
+    let core = SurrealCoreStore::new(engine.clone());
+    let now = surrealdb::types::Datetime::now();
+    for (record_id, owner_id, failure_class) in [
+        ("failed-a", "owner-1", Some("model".to_string())),
+        ("failed-b", "owner-1", None),
+        ("failed-c", "owner-2", Some("model".to_string())),
+    ] {
+        core.start_run(&RunRecord {
+            id: surrealdb::types::RecordId::new("run", record_id),
+            record_id: record_id.to_string(),
+            owner_id: owner_id.to_string(),
+            thread_id: None,
+            goal_id: None,
+            parent_run_id: None,
+            agent_id: None,
+            state: "failed".into(),
+            input: None,
+            output: None,
+            error: None,
+            failure_class,
+            model: None,
+            created_at: now.clone(),
+            updated_at: None,
+            started_at: now.clone(),
+            ended_at: Some(now.clone()),
+            finished_at: Some(now.clone()),
+            steps: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            cancel_requested: false,
+            checkpoint: None,
+        })
+        .await
+        .expect("insert failed run projection");
+    }
+
+    let owner_one = SurrealMemoryStore::new(engine.clone()).scoped_to("owner-1");
+    let mut counts = owner_one
+        .failure_counts()
+        .await
+        .expect("query owner-scoped failed run counts");
+    counts.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(
+        counts,
+        vec![("model".into(), 1), ("unclassified".into(), 1)]
+    );
+
+    let owner_two = SurrealMemoryStore::new(engine).scoped_to("owner-2");
+    assert_eq!(
+        owner_two.failure_counts().await.unwrap(),
+        vec![("model".into(), 1)]
+    );
 }
 
 #[tokio::test]
