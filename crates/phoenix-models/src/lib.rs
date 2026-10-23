@@ -6,8 +6,8 @@ pub mod auxiliary;
 pub mod capabilities;
 pub mod capture;
 pub mod circuit;
-pub mod diagnostics;
 pub mod credentials;
+pub mod diagnostics;
 pub mod embeddings;
 pub mod images;
 pub mod metadata;
@@ -34,8 +34,8 @@ pub use capture::{
     TeeCaptureSink,
 };
 pub use circuit::CircuitBreaker;
-pub use diagnostics::PublicDiagnostic;
 pub use credentials::{Credential, CredentialPool};
+pub use diagnostics::PublicDiagnostic;
 pub use embeddings::{
     build_embedder, Embedder, EmbedderConfig, GeminiEmbedder, OllamaEmbedder,
     OpenAiCompatibleEmbedder,

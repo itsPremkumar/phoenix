@@ -8,6 +8,7 @@
 //! principal (the configured static token) is a machine identity, not a user, so it does not
 //! own rows; it can still read them through an explicit, separately-audited path.
 
+use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_identity::UserId;
 use rusqlite::params;
@@ -72,6 +73,64 @@ pub enum Ownership {
     Foreign,
     /// The resource does not exist.
     Missing,
+}
+
+/// Backend-neutral resource ownership operations used by API authorization.
+#[async_trait]
+pub trait OwnershipRepository: Send + Sync {
+    async fn resource_owner(&self, resource: OwnedResource, id: &str) -> Result<Option<String>>;
+    async fn check_ownership(
+        &self,
+        resource: OwnedResource,
+        id: &str,
+        principal: &phoenix_identity::Principal,
+    ) -> Result<Ownership>;
+    async fn set_resource_owner(
+        &self,
+        resource: OwnedResource,
+        id: &str,
+        owner: &str,
+    ) -> Result<bool>;
+    async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>>;
+    async fn count_legacy_rows(&self) -> Result<usize>;
+    async fn list_owned_ids(
+        &self,
+        resource: OwnedResource,
+        owner: &str,
+        limit: usize,
+    ) -> Result<Vec<String>>;
+}
+
+#[async_trait]
+impl OwnershipRepository for Store {
+    async fn resource_owner(&self, r: OwnedResource, id: &str) -> Result<Option<String>> {
+        Store::resource_owner(self, r, id).await
+    }
+    async fn check_ownership(
+        &self,
+        r: OwnedResource,
+        id: &str,
+        p: &phoenix_identity::Principal,
+    ) -> Result<Ownership> {
+        Store::check_ownership(self, r, id, p).await
+    }
+    async fn set_resource_owner(&self, r: OwnedResource, id: &str, owner: &str) -> Result<bool> {
+        Store::set_resource_owner(self, r, id, owner).await
+    }
+    async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
+        Store::claim_legacy_rows(self, owner).await
+    }
+    async fn count_legacy_rows(&self) -> Result<usize> {
+        Store::count_legacy_rows(self).await
+    }
+    async fn list_owned_ids(
+        &self,
+        r: OwnedResource,
+        owner: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        Store::list_owned_ids(self, r, owner, limit).await
+    }
 }
 
 impl Store {

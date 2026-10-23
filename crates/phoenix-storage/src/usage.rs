@@ -46,10 +46,7 @@ pub struct SessionUsageRow {
 
 impl crate::Store {
     /// The usage grouped by model, over a period.
-    pub async fn usage_by_model(
-        &self,
-        since: Option<DateTime<Utc>>,
-    ) -> Result<Vec<ModelUsageRow>> {
+    pub async fn usage_by_model(&self, since: Option<DateTime<Utc>>) -> Result<Vec<ModelUsageRow>> {
         let pool = self.pool.clone();
         let since = since.map(|value| value.to_rfc3339());
         tokio::task::spawn_blocking(move || {
@@ -90,10 +87,7 @@ impl crate::Store {
     }
 
     /// The usage grouped by day, over a period.
-    pub async fn usage_by_day(
-        &self,
-        since: Option<DateTime<Utc>>,
-    ) -> Result<Vec<DailyUsageRow>> {
+    pub async fn usage_by_day(&self, since: Option<DateTime<Utc>>) -> Result<Vec<DailyUsageRow>> {
         let pool = self.pool.clone();
         let since = since.map(|value| value.to_rfc3339());
         tokio::task::spawn_blocking(move || {
@@ -157,16 +151,19 @@ impl crate::Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(rusqlite::params![since, limit.clamp(1, 2000) as i64], |row| {
-                        Ok(SessionUsageRow {
-                            thread_id: row.get(0)?,
-                            title: row.get(1)?,
-                            input_tokens: row.get(2)?,
-                            output_tokens: row.get(3)?,
-                            cost_micros: row.get(4)?,
-                            text: row.get(5)?,
-                        })
-                    })
+                    .query_map(
+                        rusqlite::params![since, limit.clamp(1, 2000) as i64],
+                        |row| {
+                            Ok(SessionUsageRow {
+                                thread_id: row.get(0)?,
+                                title: row.get(1)?,
+                                input_tokens: row.get(2)?,
+                                output_tokens: row.get(3)?,
+                                cost_micros: row.get(4)?,
+                                text: row.get(5)?,
+                            })
+                        },
+                    )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))

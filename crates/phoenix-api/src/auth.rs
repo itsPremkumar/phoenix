@@ -24,7 +24,7 @@ use phoenix_identity::{
     hash_password, PasswordError, Permission, Principal, PrincipalKind, RbacPolicy, Role,
     SessionId, TokenClaims, TokenId, TokenKind, UserId,
 };
-use phoenix_storage::Store;
+use phoenix_storage::{IdentityRepository, Store};
 
 /// Key under which the session signing key is stored in the `kv` table.
 const SIGNING_KEY_KV: &str = "auth.signing_key";
@@ -88,6 +88,7 @@ impl From<AuthError> for PhoenixError {
 #[derive(Clone)]
 pub struct AuthService {
     store: Store,
+    identity: std::sync::Arc<dyn IdentityRepository>,
     policy: Arc<RbacPolicy>,
     /// The session signing key, loaded from the database on first use.
     signing_key: Arc<tokio::sync::OnceCell<String>>,
@@ -107,9 +108,19 @@ impl AuthService {
     /// sessions survive a restart and the database must be treated as sensitive at rest. It is
     /// loaded lazily so this constructor stays synchronous.
     pub fn new(store: Store, config: &Config) -> Result<Self> {
+        Self::with_identity_repository(store.clone(), config, std::sync::Arc::new(store))
+    }
+
+    /// Build the auth service with an explicitly selected persistence backend.
+    pub fn with_identity_repository(
+        store: Store,
+        config: &Config,
+        identity: std::sync::Arc<dyn IdentityRepository>,
+    ) -> Result<Self> {
         let policy = build_policy(config)?;
         Ok(Self {
             store,
+            identity,
             policy: Arc::new(policy),
             signing_key: Arc::new(tokio::sync::OnceCell::new()),
             session_ttl: Duration::hours(config.auth.session_ttl_hours.max(1)),
@@ -128,11 +139,28 @@ impl AuthService {
         config: &Config,
         signing_key: impl Into<String>,
     ) -> Result<Self> {
+        Self::with_identity_repository_and_signing_key(
+            store.clone(),
+            config,
+            std::sync::Arc::new(store),
+            signing_key,
+        )
+    }
+
+    /// Build the service with an explicit repository and signing key. Used by tests
+    /// and the local SurrealDB integration.
+    pub fn with_identity_repository_and_signing_key(
+        store: Store,
+        config: &Config,
+        identity: std::sync::Arc<dyn IdentityRepository>,
+        signing_key: impl Into<String>,
+    ) -> Result<Self> {
         let policy = build_policy(config)?;
         let cell = tokio::sync::OnceCell::new();
         let _ = cell.set(signing_key.into());
         Ok(Self {
             store,
+            identity,
             policy: Arc::new(policy),
             signing_key: Arc::new(cell),
             session_ttl: Duration::hours(config.auth.session_ttl_hours.max(1)),
@@ -147,14 +175,14 @@ impl AuthService {
 
     /// The session signing key, loading or creating it on first use.
     async fn signing_key(&self) -> Result<String> {
-        let store = self.store.clone();
+        let identity = self.identity.clone();
         self.signing_key
             .get_or_try_init(|| async move {
-                match store.kv_get(SIGNING_KEY_KV).await? {
+                match identity.kv_get(SIGNING_KEY_KV).await? {
                     Some(existing) => Ok(existing),
                     None => {
                         let generated = phoenix_identity::token::generate_signing_key();
-                        store.kv_set(SIGNING_KEY_KV, &generated).await?;
+                        identity.kv_set(SIGNING_KEY_KV, &generated).await?;
                         Ok(generated)
                     }
                 }
@@ -171,6 +199,11 @@ impl AuthService {
     /// The underlying store, for routes that need to resolve ownership.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Identity persistence used by auth and user management routes.
+    pub fn identity(&self) -> &std::sync::Arc<dyn IdentityRepository> {
+        &self.identity
     }
 
     /// Whether self-service registration is open.
@@ -266,14 +299,14 @@ impl AuthService {
             }
         }
         let user = self
-            .store
+            .identity
             .get_user(row.user_id)
             .await?
             .ok_or_else(|| PhoenixError::from(AuthError::InvalidCredentials))?;
         if !user.is_active() {
             return Err(AuthError::Disabled.into());
         }
-        self.store.touch_personal_access_token(row.id).await.ok();
+        self.identity.touch_personal_access_token(row.id).await.ok();
         Ok(Principal {
             id: user.id,
             kind: PrincipalKind::PersonalAccessToken,
@@ -303,7 +336,7 @@ impl AuthService {
     pub async fn resolve_session(&self, token: &str) -> Result<Principal> {
         let hash = hash_token(token);
         let session = self
-            .store
+            .identity
             .get_session_by_token_hash(&hash)
             .await?
             .ok_or_else(|| PhoenixError::from(AuthError::InvalidCredentials))?;
@@ -314,7 +347,7 @@ impl AuthService {
             return Err(AuthError::InvalidCredentials.into());
         }
         let user = self
-            .store
+            .identity
             .get_user(session.user_id)
             .await?
             .ok_or_else(|| PhoenixError::from(AuthError::InvalidCredentials))?;
@@ -334,7 +367,7 @@ impl AuthService {
 
     /// Whether the installation still needs its first account.
     pub async fn needs_setup(&self) -> Result<bool> {
-        Ok(self.store.count_users().await? == 0)
+        Ok(self.identity.count_users().await? == 0)
     }
 
     /// Create the first owner account and claim any pre-identity rows.
@@ -351,7 +384,7 @@ impl AuthService {
         let hash = hash_password(password)
             .map_err(|error: PasswordError| AuthError::WeakPassword(error.to_string()))?;
         let roles = vec![self.owner_role.clone()];
-        self.store
+        self.identity
             .create_user(id, email, display_name, &hash, &roles)
             .await
             .map_err(|error| match error {
@@ -360,7 +393,7 @@ impl AuthService {
             })?;
         // Rows that existed before identity are claimed by the first owner so an existing
         // installation is never orphaned.
-        self.store.claim_legacy_rows(id).await?;
+        self.identity.claim_legacy_rows(id).await?;
         Ok(id)
     }
 
@@ -381,7 +414,7 @@ impl AuthService {
             .iter()
             .map(|role| (*role).to_string())
             .collect();
-        self.store
+        self.identity
             .create_user(id, email, display_name, &hash, &roles)
             .await
             .map_err(|error| match error {
@@ -394,7 +427,7 @@ impl AuthService {
     /// Authenticate with an email and password, returning a session token.
     pub async fn login(&self, email: &str, password: &str) -> Result<(String, UserId)> {
         let user = self
-            .store
+            .identity
             .get_user_by_email(email)
             .await?
             .ok_or_else(|| PhoenixError::from(AuthError::InvalidCredentials))?;
@@ -404,7 +437,7 @@ impl AuthService {
         if !user.is_active() {
             return Err(AuthError::Disabled.into());
         }
-        self.store.touch_user_login(user.id).await?;
+        self.identity.touch_user_login(user.id).await?;
         let session = SessionId::new();
         let claims = TokenClaims {
             sub: user.id.to_string(),
@@ -417,7 +450,7 @@ impl AuthService {
         };
         let token = sign(&claims, self.signing_key().await?.as_bytes())?;
         let expires_at = (Utc::now() + self.session_ttl).to_rfc3339();
-        self.store
+        self.identity
             .create_session(
                 session,
                 user.id,
@@ -433,10 +466,10 @@ impl AuthService {
     /// Revoke a session.
     pub async fn logout(&self, token: &str) -> Result<bool> {
         let hash = hash_token(token);
-        let Some(session) = self.store.get_session_by_token_hash(&hash).await? else {
+        let Some(session) = self.identity.get_session_by_token_hash(&hash).await? else {
             return Ok(false);
         };
-        self.store.revoke_session(session.id).await
+        self.identity.revoke_session(session.id).await
     }
 
     /// Change a user's password after verifying the current one.
@@ -447,7 +480,7 @@ impl AuthService {
         new_password: &str,
     ) -> Result<()> {
         let user =
-            self.store
+            self.identity
                 .get_user(principal.id)
                 .await?
                 .ok_or_else(|| PhoenixError::NotFound {
@@ -459,9 +492,9 @@ impl AuthService {
         }
         let hash = hash_password(new_password)
             .map_err(|error: PasswordError| AuthError::WeakPassword(error.to_string()))?;
-        self.store.set_user_password(user.id, &hash).await?;
+        self.identity.set_user_password(user.id, &hash).await?;
         // Every other session is invalidated: a password change must end other sessions.
-        self.store.revoke_user_sessions(user.id).await?;
+        self.identity.revoke_user_sessions(user.id).await?;
         Ok(())
     }
 
@@ -487,7 +520,7 @@ impl AuthService {
         let token = sign(&claims, self.signing_key().await?.as_bytes())?;
         let expires_at =
             expires_in_days.map(|days| (Utc::now() + Duration::days(days.max(1))).to_rfc3339());
-        self.store
+        self.identity
             .create_personal_access_token(
                 id,
                 principal.id,

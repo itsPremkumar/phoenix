@@ -88,15 +88,7 @@ impl crate::Store {
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now')) \
                          ON CONFLICT(name) DO UPDATE SET role = ?3, owns = ?4, digest = ?5, \
                          bytes = ?6, last_backup_path = ?7, updated_at = datetime('now')",
-                        rusqlite::params![
-                            id,
-                            name,
-                            role,
-                            owns,
-                            digest,
-                            bytes,
-                            last_backup_path
-                        ],
+                        rusqlite::params![id, name, role, owns, digest, bytes, last_backup_path],
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 connection
@@ -182,9 +174,7 @@ impl crate::Store {
         proposal: NewBrainProposal,
     ) -> Result<BrainProposalRow> {
         if proposal.rationale.trim().is_empty() {
-            return Err(PhoenixError::Invalid(
-                "a proposal needs a rationale".into(),
-            ));
+            return Err(PhoenixError::Invalid("a proposal needs a rationale".into()));
         }
         let id = phoenix_core::EventId::new().to_string();
         let owner_id = proposal.owner_id.clone();
@@ -193,8 +183,8 @@ impl crate::Store {
         let content = proposal.content.clone();
         let diff = proposal.diff.clone();
         let rationale = proposal.rationale.clone();
-        let evidence_refs = serde_json::to_string(&proposal.evidence_refs)
-            .unwrap_or_else(|_| "[]".to_string());
+        let evidence_refs =
+            serde_json::to_string(&proposal.evidence_refs).unwrap_or_else(|_| "[]".to_string());
         let confidence = proposal.confidence.clamp(0.0, 1.0);
         let pool = self.pool.clone();
 

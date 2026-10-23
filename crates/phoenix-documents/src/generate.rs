@@ -86,7 +86,10 @@ pub enum Section {
     /// A page break.
     PageBreak,
     /// An image, referenced by path.
-    Image { path: String, caption: Option<String> },
+    Image {
+        path: String,
+        caption: Option<String>,
+    },
 }
 
 /// The description of a document.
@@ -202,7 +205,10 @@ fn write_xlsx(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
                     row += 1;
                 }
             }
-            Section::Table { headers, rows: table_rows } => {
+            Section::Table {
+                headers,
+                rows: table_rows,
+            } => {
                 let header_row = row;
                 for (column, header) in headers.iter().enumerate() {
                     worksheet
@@ -410,7 +416,10 @@ fn write_pdf(path: &Path, spec: &DocumentSpec) -> Result<(), GenerateError> {
 
     objects.push(String::new()); // 1: the catalogue
     objects.push(String::new()); // 2: the page tree
-    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string());
+    objects.push(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_string(),
+    );
 
     for (index, page) in pages.iter().enumerate() {
         let page_object = first_page_object + index * 2;
@@ -559,7 +568,9 @@ impl PdfLayout {
         if self.cursor < self.bottom {
             self.page_break();
         }
-        self.current.lines.push((self.cursor, size, text.to_string()));
+        self.current
+            .lines
+            .push((self.cursor, size, text.to_string()));
         self.cursor -= size * 3 / 2;
     }
 

@@ -141,8 +141,11 @@ pub fn parse_path(path: &Path) -> Result<ParsedDocument, ParseError> {
 /// Parse a document from its bytes.
 pub fn parse_bytes(format: DocumentFormat, bytes: &[u8]) -> Result<ParsedDocument, ParseError> {
     match format {
-        DocumentFormat::PlainText | DocumentFormat::Markdown | DocumentFormat::Json
-        | DocumentFormat::Xml | DocumentFormat::Csv => {
+        DocumentFormat::PlainText
+        | DocumentFormat::Markdown
+        | DocumentFormat::Json
+        | DocumentFormat::Xml
+        | DocumentFormat::Csv => {
             let text = String::from_utf8_lossy(bytes).to_string();
             Ok(ParsedDocument::text_only(format, text))
         }

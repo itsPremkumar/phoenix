@@ -1,4 +1,4 @@
-﻿//! Rust-owned bounded agent execution.
+//! Rust-owned bounded agent execution.
 //!
 //! Swarms-RS delegation and handoff behavior is adapted here to Phoenix bot profiles and
 //! parent-linked runs. See `THIRD_PARTY_NOTICES.md` for the upstream source and license.
@@ -265,6 +265,8 @@ pub struct AgentRunner {
     store: Store,
     /// Optional backend for the conversation and transcript source of truth.
     conversation_repository: Option<Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional archive backend for context windows, shared with the API.
+    context_window_repository: Option<Arc<dyn phoenix_storage::ContextWindowRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -328,6 +330,7 @@ impl AgentRunner {
         Self {
             store,
             conversation_repository: None,
+            context_window_repository: None,
             config,
             models,
             tools,
@@ -396,6 +399,21 @@ impl AgentRunner {
     ) -> Self {
         self.conversation_repository = Some(repository);
         self
+    }
+
+    /// Route context archive persistence through a backend-neutral repository.
+    pub fn with_context_window_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ContextWindowRepository>,
+    ) -> Self {
+        self.context_window_repository = Some(repository);
+        self
+    }
+
+    fn context_windows(&self) -> Arc<dyn phoenix_storage::ContextWindowRepository> {
+        self.context_window_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
 
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
@@ -2117,7 +2135,11 @@ impl AgentRunner {
                     .map(|value| value as usize)
                     .unwrap_or(20)
                     .clamp(1, 200);
-                let windows = match self.store.list_context_windows(&thread, limit).await {
+                let windows = match self
+                    .context_windows()
+                    .list_context_windows(&thread, limit)
+                    .await
+                {
                     Ok(windows) => windows,
                     Err(error) => return finish(ToolOutput::error(error.public_message())),
                 };
@@ -2183,12 +2205,12 @@ impl AgentRunner {
                     .unwrap_or(40)
                     .clamp(1, 200);
                 let total = self
-                    .store
+                    .context_windows()
                     .count_context_window_messages(&window.id)
                     .await
                     .unwrap_or(window.message_count);
                 let messages = match self
-                    .store
+                    .context_windows()
                     .list_context_window_messages(&window.id, offset, limit)
                     .await
                 {
@@ -2259,7 +2281,7 @@ impl AgentRunner {
                     .unwrap_or(20)
                     .clamp(1, 100);
                 let (hits, strategy) = match self
-                    .store
+                    .context_windows()
                     .search_context_window_messages(Some(&thread), query, limit)
                     .await
                 {
@@ -2308,7 +2330,7 @@ impl AgentRunner {
     ) -> Result<phoenix_storage::ContextWindowRow, String> {
         if let Some(id) = object.get("window_id").and_then(serde_json::Value::as_str) {
             return self
-                .store
+                .context_windows()
                 .get_context_window(id)
                 .await
                 .map_err(|error| error.public_message())?
@@ -2317,7 +2339,7 @@ impl AgentRunner {
         let Some(seq) = object.get("window").and_then(serde_json::Value::as_i64) else {
             return Err("context window read needs a `window` number or a `window_id`".into());
         };
-        self.store
+        self.context_windows()
             .get_context_window_at(thread, seq)
             .await
             .map_err(|error| error.public_message())?
@@ -7174,7 +7196,7 @@ impl AgentRunner {
         }
         let thread_id = thread_id.to_string();
         let windows = match self
-            .store
+            .context_windows()
             .list_context_windows(&thread_id, max_windows)
             .await
         {
@@ -7217,12 +7239,12 @@ impl AgentRunner {
         }
         let thread_id_str = thread_id.to_string();
         let thread_messages = self
-            .store
+            .context_windows()
             .count_thread_messages(&thread_id_str)
             .await
             .unwrap_or(window.len() as i64);
         let last = self
-            .store
+            .context_windows()
             .list_context_windows(&thread_id_str, 1)
             .await
             .ok()
@@ -7242,7 +7264,7 @@ impl AgentRunner {
         // the row records that it was stored in part.
         let captured = context_archive::bound(captured, settings.max_window_bytes);
         let seq = self
-            .store
+            .context_windows()
             .next_context_window_seq(&thread_id_str)
             .await
             .unwrap_or_else(|_| last.as_ref().map(|w| w.seq + 1).unwrap_or(1));
@@ -7292,12 +7314,20 @@ impl AgentRunner {
                 created_at: message.created_at.clone(),
             })
             .collect::<Vec<_>>();
-        match self.store.insert_context_window(&row, &messages).await {
+        match self
+            .context_windows()
+            .insert_context_window(&row, &messages)
+            .await
+        {
             Ok(()) => {
                 // The archive is bounded: the oldest windows are the ones a continuing
                 // task needs least.
                 let keep = settings.max_windows.max(1);
-                if let Err(error) = self.store.prune_context_windows(&thread_id_str, keep).await {
+                if let Err(error) = self
+                    .context_windows()
+                    .prune_context_windows(&thread_id_str, keep)
+                    .await
+                {
                     tracing::warn!(%error, "could not prune the context window archive");
                 }
                 let _ = append_context_archive_event(

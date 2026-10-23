@@ -38,7 +38,17 @@
 //! | `memory_consolidation_proposals` | `memory_consolidation` |
 //! | `approvals` | `approval` |
 //! | `audit_events` | `audit_event` |
+//! | `users` | `auth_user` |
+//! | `sessions` | `auth_session` |
+//! | `personal_access_tokens` | `personal_access_token` |
+//! | `automations` | `automation` |
+//! | `automation_runs` | `automation_run` |
+//! | `automation_receipts` | `automation_receipt` |
 //! | `kv` | `kv` |
+//!
+//! The table below is a typed row mapping, not proof that every corresponding
+//! production repository has been switched to SurrealDB. `legacy_row` is a
+//! recovery archive only; application workflows cannot use its opaque values.
 //!
 //! # Derived data and tables without a domain mapping
 //!
@@ -53,7 +63,9 @@
 //! in `legacy_row` with its source table, ordered column names, SQLite storage types,
 //! and byte-preserving cell values. These archived rows prevent data loss, but Phoenix
 //! cannot use them through domain operations until an adapter is added. The migration
-//! report keeps the typed-mapped and archived row counts separate.
+//! report keeps the typed-mapped and archived row counts separate. A table must be
+//! explicitly classified as active, derived, retired, or archive-only before runtime
+//! cutover; archive presence is not repository parity.
 //!
 //! # Safety
 //!
@@ -93,6 +105,8 @@ impl MigrationReport {
 const MAPPING: &[(&str, &str)] = &[
     ("threads", "thread"),
     ("messages", "message"),
+    ("context_windows", "context_window"),
+    ("context_window_messages", "context_window_message"),
     ("runs", "run"),
     ("run_events", "run_event"),
     ("goals", "goal"),
@@ -118,6 +132,12 @@ const MAPPING: &[(&str, &str)] = &[
     ("memory_consolidation_proposals", "memory_consolidation"),
     ("approvals", "approval"),
     ("audit_events", "audit_event"),
+    ("users", "auth_user"),
+    ("sessions", "auth_session"),
+    ("personal_access_tokens", "personal_access_token"),
+    ("automations", "automation"),
+    ("automation_runs", "automation_run"),
+    ("automation_receipts", "automation_receipt"),
     ("kv", "kv"),
 ];
 
@@ -658,11 +678,17 @@ fn record_link_target(sqlite_table: &str, column: &str) -> Option<&'static str> 
     match (sqlite_table, column) {
         ("messages", "thread_id") => Some("thread"),
         ("messages", "run_id") => Some("run"),
+        ("context_windows", "thread_id") => Some("thread"),
+        ("context_window_messages", "thread_id") => Some("thread"),
+        ("context_window_messages", "window_id") => Some("context_window"),
         ("runs", "thread_id") => Some("thread"),
         ("runs", "goal_id") => Some("goal"),
         ("runs", "parent_run_id") => Some("run"),
         ("run_events", "run_id") | ("approvals", "run_id") => Some("run"),
         ("approvals", "thread_id") => Some("thread"),
+        ("sessions", "user_id") | ("personal_access_tokens", "user_id") => Some("auth_user"),
+        ("automations", "thread_id") => Some("thread"),
+        ("automation_runs", "job_id") | ("automation_receipts", "job_id") => Some("automation"),
         ("tasks", "goal_id") | ("swarms", "goal_id") => Some("goal"),
         ("tasks", "parent_id") => Some("task"),
         ("tasks", "assigned_bot") => Some("bot"),
@@ -975,12 +1001,26 @@ async fn copy_memory_policy_table(
     surreal_table: &str,
 ) -> SurrealResult<usize> {
     let query = match sqlite_table {
-        "memory_preferences" => "SELECT id, scope, subject, key, value, category, sensitivity, consent, confidence, source_kind, source_ref, created_at, updated_at, expires_at FROM memory_preferences",
-        "memory_summaries" => "SELECT id, scope, thread_id, kind, content, covers_from, covers_to, message_count, source_ids, created_at FROM memory_summaries",
-        "memory_beliefs" => "SELECT id, scope, agent_id, proposition, subject, confidence, status, evidence, contra_evidence, reason, created_at, updated_at, revised_at FROM memory_beliefs",
-        "memory_experiences" => "SELECT id, scope, situation, action, outcome, evidence, success_count, failure_count, min_evidence, enabled, created_at, updated_at, last_used_at FROM memory_experiences",
-        "memory_lifecycle" => "SELECT kind, retention_days, max_items, decay, updated_at FROM memory_lifecycle",
-        _ => return Err(SurrealError::Backup("unsupported memory policy table mapping".into())),
+        "memory_preferences" => {
+            "SELECT id, scope, subject, key, value, category, sensitivity, consent, confidence, source_kind, source_ref, created_at, updated_at, expires_at FROM memory_preferences"
+        }
+        "memory_summaries" => {
+            "SELECT id, scope, thread_id, kind, content, covers_from, covers_to, message_count, source_ids, created_at FROM memory_summaries"
+        }
+        "memory_beliefs" => {
+            "SELECT id, scope, agent_id, proposition, subject, confidence, status, evidence, contra_evidence, reason, created_at, updated_at, revised_at FROM memory_beliefs"
+        }
+        "memory_experiences" => {
+            "SELECT id, scope, situation, action, outcome, evidence, success_count, failure_count, min_evidence, enabled, created_at, updated_at, last_used_at FROM memory_experiences"
+        }
+        "memory_lifecycle" => {
+            "SELECT kind, retention_days, max_items, decay, updated_at FROM memory_lifecycle"
+        }
+        _ => {
+            return Err(SurrealError::Backup(
+                "unsupported memory policy table mapping".into(),
+            ));
+        }
     };
     let mut statement = source.prepare(query).map_err(|error| {
         SurrealError::Backup(format!("cannot read the table {sqlite_table}: {error}"))
@@ -1344,7 +1384,22 @@ fn sql_value(
                 _ => {
                     return Err(SurrealError::Backup(format!(
                         "invalid boolean in {table}.{column}: expected 0 or 1, found {value}"
-                    )))
+                    )));
+                }
+            }
+        }
+        ValueRef::Integer(value)
+            if (table == "automations" && matches!(column, "enabled" | "keep_after_run"))
+                || (table == "automation_runs" && column == "silent")
+                || (table == "context_windows" && column == "truncated") =>
+        {
+            match value {
+                0 => Some(crate::engine::value(false)),
+                1 => Some(crate::engine::value(true)),
+                _ => {
+                    return Err(SurrealError::Backup(format!(
+                        "invalid boolean in {table}.{column}: expected 0 or 1, found {value}"
+                    )));
                 }
             }
         }
@@ -1391,6 +1446,8 @@ fn is_datetime_column(column: &str) -> bool {
         column,
         "created_at"
             | "updated_at"
+            | "next_run_at"
+            | "last_run_at"
             | "started_at"
             | "finished_at"
             | "ended_at"
@@ -1407,6 +1464,10 @@ fn is_datetime_column(column: &str) -> bool {
             | "due_at"
             | "resolved_at"
             | "applied_at"
+            | "last_login_at"
+            | "last_used_at"
+            | "revoked_at"
+            | "occurrence_at"
             | "created_at_rfc3339"
             | "decided_at_rfc3339"
             | "valid_from"

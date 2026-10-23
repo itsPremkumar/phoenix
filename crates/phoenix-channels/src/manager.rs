@@ -240,13 +240,15 @@ impl ChannelManager {
     /// Register an adapter.
     pub fn register(&mut self, adapter: Arc<dyn ChannelAdapter>, config: ChannelConfig) {
         let id = adapter.id().to_string();
-        let mut governor = self.governor.lock().map(|guard| guard.clone()).unwrap_or_default();
+        let mut governor = self
+            .governor
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
         if let Some(per_minute) = config.rate_per_minute {
             governor = RateGovernor::new(
                 per_minute,
-                config
-                    .rate_burst
-                    .unwrap_or(crate::governor::DEFAULT_BURST),
+                config.rate_burst.unwrap_or(crate::governor::DEFAULT_BURST),
             );
         }
         if let Ok(mut guard) = self.governor.lock() {
@@ -319,13 +321,16 @@ impl ChannelManager {
             .and_then(|config| config.respond_to.as_deref())
             .and_then(RespondTo::parse)
             .unwrap_or(RespondTo::Auto);
-        if !self.is_allowed(channel, &ChannelPrincipal {
-            channel: channel.to_string(),
-            sender_id: message.sender_id.clone(),
-            display_name: message.sender_name.clone(),
-            principal_id: None,
-            is_bot: false,
-        }) {
+        if !self.is_allowed(
+            channel,
+            &ChannelPrincipal {
+                channel: channel.to_string(),
+                sender_id: message.sender_id.clone(),
+                display_name: message.sender_name.clone(),
+                principal_id: None,
+                is_bot: false,
+            },
+        ) {
             return false;
         }
         respond_to.should_answer(message)
@@ -382,7 +387,12 @@ impl ChannelManager {
         for entry in due {
             let Some(adapter) = self.adapter(&entry.channel) else {
                 self.store
-                    .finish_delivery(&entry.id, false, Some("the channel is not configured"), None)
+                    .finish_delivery(
+                        &entry.id,
+                        false,
+                        Some("the channel is not configured"),
+                        None,
+                    )
                     .await?;
                 continue;
             };
@@ -401,9 +411,14 @@ impl ChannelManager {
                 }
             };
             let target = ChannelTarget::new(entry.channel.clone(), entry.chat_id.clone());
-            match self.deliver_with_governor(&adapter, &target, &message).await {
+            match self
+                .deliver_with_governor(&adapter, &target, &message)
+                .await
+            {
                 Ok(_) => {
-                    self.store.finish_delivery(&entry.id, true, None, None).await?;
+                    self.store
+                        .finish_delivery(&entry.id, true, None, None)
+                        .await?;
                     sent += 1;
                 }
                 Err(error) => {
@@ -431,7 +446,11 @@ impl ChannelManager {
         // The governor is behind a lock, so the decision is made and the lock released
         // before the network call.
         let decision = {
-            let mut governor = self.governor.lock().map(|guard| guard.clone()).unwrap_or_default();
+            let mut governor = self
+                .governor
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default();
             let decision = governor.take(&target.channel);
             if let Ok(mut guard) = self.governor.lock() {
                 *guard = governor;
@@ -535,10 +554,9 @@ mod tests {
     }
 
     fn manager() -> ChannelManager {
-        let mut manager = ChannelManager::new(phoenix_storage::Store::new(
-            std::path::Path::new(":memory:"),
-        )
-        .expect("store"));
+        let mut manager = ChannelManager::new(
+            phoenix_storage::Store::new(std::path::Path::new(":memory:")).expect("store"),
+        );
         manager.register(
             Arc::new(FakeAdapter),
             ChannelConfig {

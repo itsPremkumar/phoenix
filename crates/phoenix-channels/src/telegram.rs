@@ -199,7 +199,11 @@ impl TelegramAdapter {
     }
 
     /// Deliver a message.
-    async fn send(&self, target: &ChannelTarget, payload: Value) -> Result<DeliveryReceipt, ChannelError> {
+    async fn send(
+        &self,
+        target: &ChannelTarget,
+        payload: Value,
+    ) -> Result<DeliveryReceipt, ChannelError> {
         let body = self.call("sendMessage", &payload).await?;
         let result = body.get("result").cloned().unwrap_or(Value::Null);
         let message_id = result.get("message_id").and_then(Value::as_i64);
@@ -384,7 +388,9 @@ impl ChannelAdapter for TelegramAdapter {
                     "caption": caption,
                     "document": path,
                 });
-                self.call("sendDocument", &payload).await.map(|body| receipt(&body))
+                self.call("sendDocument", &payload)
+                    .await
+                    .map(|body| receipt(&body))
             }
             OutboundMessage::Image { path, caption } => {
                 let payload = json!({
@@ -392,7 +398,9 @@ impl ChannelAdapter for TelegramAdapter {
                     "caption": caption,
                     "photo": path,
                 });
-                self.call("sendPhoto", &payload).await.map(|body| receipt(&body))
+                self.call("sendPhoto", &payload)
+                    .await
+                    .map(|body| receipt(&body))
             }
             OutboundMessage::Voice { path, caption } => {
                 let payload = json!({
@@ -400,7 +408,9 @@ impl ChannelAdapter for TelegramAdapter {
                     "caption": caption,
                     "voice": path,
                 });
-                self.call("sendVoice", &payload).await.map(|body| receipt(&body))
+                self.call("sendVoice", &payload)
+                    .await
+                    .map(|body| receipt(&body))
             }
             OutboundMessage::Actions { text, buttons } => {
                 // The inline keyboard is the interactive surface: an approval request

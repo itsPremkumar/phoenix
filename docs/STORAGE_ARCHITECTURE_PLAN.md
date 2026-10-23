@@ -1,5 +1,13 @@
 # Phoenix database and storage architecture plan
 
+**Implementation status (2026-10-23):** SurrealDB is the target primary database,
+but SQLite is still the only complete application runtime. The current SurrealDB
+schema/importer and selected repositories do **not** constitute an end-to-end
+cutover. This plan's executable migration ledger is
+[`PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md`](PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md).
+No data family is considered migrated merely because its row can be copied into
+`legacy_row`.
+
 **Status:** proposed target architecture, grounded in the Phoenix schema and Alpha audit as of 2026-10-18. Phoenix is a local-only application and SQLite is its only database. This plan does not claim that every listed storage capability is implemented.
 
 > **Revised 2026-10-22.** The executive decision below has changed. **SurrealDB is now
@@ -129,6 +137,92 @@ decision and its evidence are in
 7. **Cut over, and keep the SQLite file.** The `[database] engine` setting chooses
    between the two, so a rollback is a configuration change. SQLite is not deleted
    until the last repository has moved and a restore drill has passed on both.
+
+### Full SQLite-to-SurrealDB completion ledger
+
+The source schema has many more tables than the current typed migration map. Keep
+three statuses distinct:
+
+1. **Mapped:** the row is converted to a typed SurrealDB record. This is data
+   preservation, not yet behavior parity.
+2. **Repository complete:** all production operations for that domain use a
+   SurrealDB adapter and SQLite/SurrealDB contract behavior is equivalent.
+3. **Cut over:** service, CLI commands, background workers, API routes and frontend
+   flows use that adapter; no SQLite connection is opened for that domain.
+
+Current typed/mapped families (not all fully cut over):
+
+| Family | Current SurrealDB representation | Remaining completion work |
+|---|---|---|
+| Conversations/context | `thread`, `message`, `context_window`, `context_window_message` | Inject one repository set into API and agent; port deletes, pagination, branching, uploads, feedback, suggestions, artifacts and complete context lifecycle |
+| Runs/events/approvals | `run`, `run_event`, `approval` | Replace all agent/orchestrator lifecycle calls and task/approval transactions; preserve replay cursors, recovery, cancellation, tool ledger and idempotency |
+| Task/goal/workforce graph | `task`, `goal`, `bot`, `swarm`, `task_dep`, `swarm_member` | Port claims/leases/retries/dependencies/events/comments/attachments/routes, profiles, messages, kill switches, heartbeat and cross-domain invariants |
+| Agent memory | Memory tiers, vectors, relations, recall/consolidation traces, preferences, summaries, beliefs, experiences, lifecycle/conflicts/proposals | Finish advanced HTTP/frontend contract, jobs and all maintenance/review semantics; dimension/model migration and measured retrieval/index behavior |
+| Identity/auth | `auth_user`, `auth_session`, `personal_access_token` | Complete password/token/session lifecycle, auth middleware, CLI auth and owner authorization in the actual server |
+| Automations | `automation`, `automation_run`, `automation_receipt` | Finish API/worker/scheduler injection and transactional scheduling/receipt invariants |
+| Audit and settings | `audit_event`, `kv` | Wire every caller, define retention and secret exclusion, CLI access through the owning process |
+
+Unmapped application tables are archived by the importer as `legacy_row`; this
+allows recovery but does not make them queryable through Phoenix domain APIs. Audit
+the live SQLite schema and callers, then port active families with typed records and
+repository methods. Retire only a compatibility table whose caller has been removed
+and whose data is intentionally disposable or converted.
+
+| Outstanding active domain family | Representative SQLite data | SurrealDB form and useful engine capability |
+|---|---|---|
+| Workflows and schedules | workflow plans/runs/events/triggers/quarantine/worktrees, cron jobs/runs | Typed records, linked runs, transactional claims/leases, ordered event history, changefeeds |
+| Projects, groups and companies | project locks/handoffs/evidence/events/goals/crew; groups/messages/presence/rules; company/employee/figure | Records and relation tables, bounded graph traversals, unique ownership and presence indexes |
+| Skills and capabilities | skills/revisions/proposals/usage/graph, capability profiles/compositions | Versioned records and graph edges, full-text search, approval state transitions |
+| Tool safety and side effects | tool invocations, permissions, credentials, notifications/delivery, audit | Immutable event records, idempotency keys, indexed state/expiry, transaction-backed state machine |
+| Usage and routing | model usage/session aggregates, routing decisions, benchmark results | Append-only records, time/owner indexes and database aggregation |
+| Threads and session surfaces | branches/history/feedback/uploads/artifacts/scheduled tasks/agent rosters, cross-session peers/messages | Linked typed records, scoped search and lifecycle cleanup; binary content remains files |
+| Evolution and evaluation | experiments/candidates/evaluations/versions/decisions/examples, harness runs/selections/lessons | Typed history and graph provenance; indexes for experiment/state and reproducible lineage |
+| Memory adjacent state | affective/scenario, epistemic, brain files/proposals, cognitive tables not covered by canonical memory adapter | Typed records and relations; memory policy remains Phoenix Rust code |
+| Operations and compatibility | operations, assistant compatibility, nested groups, project instructions, repair/war-room and remaining schema tables | Explicitly classify as active, deprecated, or derived; then port, retire, or rebuild with audited mapping |
+
+#### Files that remain files
+
+Do not put every byte in SurrealDB. These are durable stores with a different
+purpose, not SQLite database gaps:
+
+- Large generated artifacts, attachments, imported source documents and checkpoint
+  payloads remain in app-managed directories. SurrealDB stores owner, opaque relative
+  key, size, MIME type, checksum, provenance and lifecycle state. Use bounded, atomic
+  writes and verify checksums during restore.
+- Project/workspace files and source code remain in their directories or Git. The
+  database stores metadata, ownership, task/run references and checksummed snapshots.
+- Operator configuration remains TOML/JSON; provider secrets belong in the OS secret
+  store or an explicitly configured secret provider. Never migrate plaintext secrets
+  into records, logs or exports.
+- Logs and metrics remain bounded local telemetry. Business events, audit records and
+  workflow history belong in SurrealDB.
+- SQLite remains only as the untouched migration/rollback source until the cutover
+  gates pass; it is not a second runtime store after a domain is cut over.
+
+No custom Rust database or general-purpose storage engine is planned. Use Rust for
+Phoenix-specific policy, repository adapters, embedding/outbox orchestration and
+filesystem blob lifecycle only when SurrealDB does not provide that capability.
+Before proposing a custom persistent subsystem, record the concrete missing
+capability, verify it is absent in the pinned SurrealDB version, and constrain the
+implementation to that gap with checksums, recovery, migration and parity behavior.
+
+#### Completion gates for the whole conversion
+
+- Every table in a real migrated installation has a disposition: typed active
+  mapping, explicitly derived/rebuildable, intentionally retired with evidence, or
+  byte-preserving archive with an owner and recovery procedure. No unexplained rows.
+- Every active repository has the same domain contract on both engines until cutover;
+  fixtures cover ordering, atomicity, constraints, owner isolation, failure and restart.
+- Production construction uses a shared SurrealDB engine/repository bundle. Embedded
+  SurrealKV has one process owner; CLI/background operations either run in that
+  process or use an authenticated loopback service rather than opening the same path.
+- API, agent runner, schedulers, workers and CLI have no hidden SQLite fallback when
+  `database.engine = "surreal"`; unsupported domains fail startup with a named gap.
+- Migration validates source row counts, mapped field/type/null conversions, record
+  links, checksums and derived-index rebuilds. It is repeatable, interruption-safe,
+  and leaves the source intact for rollback.
+- Only after every enabled durable path and UI flow passes these checks may the
+  runtime gate be removed and the default switch to SurrealDB.
 
 ## Acceptance checklist
 

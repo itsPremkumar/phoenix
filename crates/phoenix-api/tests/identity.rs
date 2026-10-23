@@ -1049,7 +1049,7 @@ async fn viewer_and_read_scoped_pat_cannot_start_browser_runs() {
     let response = app
         .clone()
         .oneshot(
-            Request::post(format!("/api/threads/{thread}/runs"))
+            Request::post(format!("/api/threads/{thread}/runs/stream"))
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({"run_id":run,"content":"hi"}).to_string()))
@@ -1095,7 +1095,7 @@ async fn viewer_and_read_scoped_pat_cannot_start_browser_runs() {
     let response = app
         .clone()
         .oneshot(
-            Request::post(format!("/api/threads/{owner_thread}/runs"))
+            Request::post(format!("/api/threads/{owner_thread}/runs/stream"))
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({"run_id":run,"content":"hi"}).to_string()))

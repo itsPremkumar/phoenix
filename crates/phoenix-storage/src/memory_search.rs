@@ -103,12 +103,7 @@ impl crate::Store {
                 let now = Utc::now().to_rfc3339();
                 let rows = statement
                     .query_map(
-                        params![
-                            match_expression,
-                            scope,
-                            now,
-                            limit.clamp(1, 500) as i64
-                        ],
+                        params![match_expression, scope, now, limit.clamp(1, 500) as i64],
                         |row| {
                             Ok(MemoryRow {
                                 id: row.get(0)?,

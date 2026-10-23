@@ -7,7 +7,7 @@
 //! A retire pass is an operator action, not an automatic death, and a retired
 //! experience keeps its history.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -16,7 +16,7 @@ use phoenix_storage::epistemic::{experience_is_applicable, ExperienceRow};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::AppState;
+use crate::{AppState, ScopedAppState};
 
 /// The experience routes.
 pub fn router() -> Router<AppState> {
@@ -93,13 +93,14 @@ pub fn experience_json(experience: &ExperienceRow) -> Value {
 
 /// The experience library, by scope or across the scopes.
 async fn list_experiences(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Query(query): Query<ExperienceQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let repository = state.memory.repository();
     let listed = match &query.scope {
-        Some(scope) => state.store.list_experiences(scope.trim(), limit).await,
-        None => state.store.list_all_experiences(limit).await,
+        Some(scope) => repository.list_experiences(scope.trim(), limit).await,
+        None => repository.list_all_experiences(limit).await,
     };
     match listed {
         Ok(experiences) => Json(json!({
@@ -114,7 +115,7 @@ async fn list_experiences(
 /// Record a new experience. It starts with no evidence and no successes, so it is
 /// not applicable until the gate is met.
 async fn add_experience(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<NewExperience>,
 ) -> Response {
     if body.situation.trim().is_empty() || body.action.trim().is_empty() {
@@ -143,9 +144,8 @@ async fn add_experience(
         last_used_at: None,
     };
     let id = row.id.clone();
-    match state.store.insert_experience(&row).await {
-        Ok(()) => Json(json!({"id": id, "applicable": false}))
-            .into_response(),
+    match state.memory.repository().insert_experience(&row).await {
+        Ok(()) => Json(json!({"id": id, "applicable": false})).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }
 }
@@ -153,21 +153,19 @@ async fn add_experience(
 /// Record the outcome of applying an experience: the counts and the evidence move,
 /// and the gate is read from the stored counts, never assumed.
 async fn record_outcome(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Path(id): Path<String>,
     Json(body): Json<OutcomeRequest>,
 ) -> Response {
     match state
-        .store
+        .memory
+        .repository()
         .record_experience_outcome(id.trim(), body.success, body.evidence.as_deref())
         .await
     {
         Ok(exists) => {
             if !exists {
-                return api_invalid(&format!(
-                    "the experience `{}` is not known",
-                    id.trim()
-                ));
+                return api_invalid(&format!("the experience `{}` is not known", id.trim()));
             }
             Json(json!({"ok": true})).into_response()
         }
@@ -178,13 +176,18 @@ async fn record_outcome(
 /// Retire the experiences of a scope that no longer have the evidence to be
 /// applied. They keep their history; they only stop giving advice.
 async fn retire_experiences(
-    State(state): State<AppState>,
+    ScopedAppState(state): ScopedAppState,
     Json(body): Json<RetireRequest>,
 ) -> Response {
     if body.scope.trim().is_empty() {
         return api_invalid("a retire pass belongs to a scope");
     }
-    match state.store.retire_weak_experiences(body.scope.trim()).await {
+    match state
+        .memory
+        .repository()
+        .retire_weak_experiences(body.scope.trim())
+        .await
+    {
         Ok(retired) => Json(json!({"retired": retired})).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }

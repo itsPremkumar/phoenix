@@ -46,7 +46,9 @@
 //! must match. This is the historical `crontab` rule and it is what an operator expects
 //! from `0 0 13 * Fri` ("the 13th, or any Friday").
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc,
+};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +128,9 @@ pub enum CronError {
     WrongFieldCount { found: usize },
     #[error("the {field} field is empty")]
     EmptyField { field: FieldName },
-    #[error("the {field} field has the value {value:?}, which is not in the allowed range {min}-{max}")]
+    #[error(
+        "the {field} field has the value {value:?}, which is not in the allowed range {min}-{max}"
+    )]
     OutOfRange {
         field: FieldName,
         value: String,
@@ -210,7 +214,9 @@ impl CronSchedule {
         let timezone = parse_timezone(timezone)?;
         let fields: Vec<&str> = trimmed.split_whitespace().collect();
         if fields.len() != 5 {
-            return Err(CronError::WrongFieldCount { found: fields.len() });
+            return Err(CronError::WrongFieldCount {
+                found: fields.len(),
+            });
         }
 
         let minute = parse_field(fields[0], FieldName::Minute, 0, 59, &[])?;
@@ -364,10 +370,7 @@ impl CronSchedule {
         let dow = self
             .day_of_week
             .contains(day.weekday().num_days_from_sunday() as u32);
-        match (
-            self.day_of_month.restricted,
-            self.day_of_week.restricted,
-        ) {
+        match (self.day_of_month.restricted, self.day_of_week.restricted) {
             // Neither restricted: every day matches.
             (false, false) => true,
             // Exactly one restricted: that one decides.

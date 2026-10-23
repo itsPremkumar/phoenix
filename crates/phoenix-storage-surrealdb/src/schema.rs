@@ -507,6 +507,125 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS automation SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE automation TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE automation TYPE string;
+    DEFINE FIELD IF NOT EXISTS schedule_json ON TABLE automation TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload_json ON TABLE automation TYPE string;
+    DEFINE FIELD IF NOT EXISTS session_target ON TABLE automation TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE automation TYPE option<record<thread>>
+        REFERENCE ON DELETE UNSET;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE automation TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS keep_after_run ON TABLE automation TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS tools ON TABLE automation TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS model ON TABLE automation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS delivery ON TABLE automation TYPE string DEFAULT 'none';
+    DEFINE FIELD IF NOT EXISTS delivery_url ON TABLE automation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE automation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state_json ON TABLE automation TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS pacing_json ON TABLE automation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS spec_json ON TABLE automation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS next_run_at ON TABLE automation TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS last_run_at ON TABLE automation TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS last_status ON TABLE automation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS consecutive_errors ON TABLE automation TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE automation TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE automation TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS automation_due ON TABLE automation FIELDS enabled, next_run_at;
+    DEFINE INDEX IF NOT EXISTS automation_owner ON TABLE automation FIELDS owner_id;
+    DEFINE INDEX IF NOT EXISTS automation_thread ON TABLE automation FIELDS thread_id;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS automation_run SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE automation_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS job_id ON TABLE automation_run TYPE record<automation>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE automation_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS trigger ON TABLE automation_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE automation_run TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS finished_at ON TABLE automation_run TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE automation_run TYPE option<number>;
+    DEFINE FIELD IF NOT EXISTS output ON TABLE automation_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE automation_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS silent ON TABLE automation_run TYPE bool DEFAULT false;
+    DEFINE INDEX IF NOT EXISTS automation_run_job ON TABLE automation_run FIELDS job_id, started_at;
+    DEFINE INDEX IF NOT EXISTS automation_run_started ON TABLE automation_run FIELDS started_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS automation_receipt SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE automation_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS job_id ON TABLE automation_receipt TYPE record<automation>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS occurrence_at ON TABLE automation_receipt TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE automation_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE automation_receipt TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE automation_receipt TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS automation_receipt_occurrence_unique
+        ON TABLE automation_receipt FIELDS job_id, occurrence_at UNIQUE;
+    "#,
+    // Authentication records are native SurrealDB records too. Credential material
+    // is limited to the Argon2id password hash and keyed token hashes already used
+    // by Phoenix; raw session and PAT secrets are never persisted.
+    r#"
+    DEFINE TABLE IF NOT EXISTS auth_user SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE auth_user TYPE string;
+    DEFINE FIELD IF NOT EXISTS email ON TABLE auth_user TYPE string;
+    DEFINE FIELD IF NOT EXISTS email_normalized ON TABLE auth_user TYPE string;
+    DEFINE FIELD IF NOT EXISTS display_name ON TABLE auth_user TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS password_hash ON TABLE auth_user TYPE string;
+    DEFINE FIELD IF NOT EXISTS roles ON TABLE auth_user TYPE string DEFAULT 'viewer';
+    DEFINE FIELD IF NOT EXISTS status ON TABLE auth_user TYPE string DEFAULT 'active'
+        ASSERT $value IN ['active', 'disabled'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE auth_user TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE auth_user TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS last_login_at ON TABLE auth_user TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS auth_user_email_unique ON TABLE auth_user FIELDS email_normalized UNIQUE;
+    DEFINE INDEX IF NOT EXISTS auth_user_status ON TABLE auth_user FIELDS status;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS auth_session SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE auth_session TYPE string;
+    DEFINE FIELD IF NOT EXISTS user_id ON TABLE auth_session TYPE record<auth_user>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS token_hash ON TABLE auth_session TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE auth_session TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE auth_session TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS revoked_at ON TABLE auth_session TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS user_agent ON TABLE auth_session TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS ip ON TABLE auth_session TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS auth_session_token_hash_unique ON TABLE auth_session FIELDS token_hash UNIQUE;
+    DEFINE INDEX IF NOT EXISTS auth_session_user ON TABLE auth_session FIELDS user_id;
+    DEFINE INDEX IF NOT EXISTS auth_session_expiry ON TABLE auth_session FIELDS expires_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS personal_access_token SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE personal_access_token TYPE string;
+    DEFINE FIELD IF NOT EXISTS user_id ON TABLE personal_access_token TYPE record<auth_user>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE personal_access_token TYPE string;
+    DEFINE FIELD IF NOT EXISTS token_hash ON TABLE personal_access_token TYPE string;
+    DEFINE FIELD IF NOT EXISTS scopes ON TABLE personal_access_token TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE personal_access_token TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE personal_access_token TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS last_used_at ON TABLE personal_access_token TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS revoked_at ON TABLE personal_access_token TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS personal_access_token_hash_unique ON TABLE personal_access_token FIELDS token_hash UNIQUE;
+    DEFINE INDEX IF NOT EXISTS personal_access_token_user ON TABLE personal_access_token FIELDS user_id;
+    DEFINE INDEX IF NOT EXISTS personal_access_token_revoked ON TABLE personal_access_token FIELDS revoked_at;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS message SCHEMAFULL
         CHANGEFEED 7d
         PERMISSIONS NONE;
@@ -526,6 +645,46 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS message_thread ON TABLE message FIELDS thread_id, created_at;
     DEFINE INDEX IF NOT EXISTS message_run ON TABLE message FIELDS run_id;
+    "#,
+    // Archived model context windows and their verbatim message snapshots.
+    r#"
+    DEFINE TABLE IF NOT EXISTS context_window SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE context_window TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE context_window TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE context_window TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE context_window TYPE number;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE context_window TYPE string;
+    DEFINE FIELD IF NOT EXISTS message_count ON TABLE context_window TYPE number;
+    DEFINE FIELD IF NOT EXISTS truncated ON TABLE context_window TYPE bool;
+    DEFINE FIELD IF NOT EXISTS original_message_count ON TABLE context_window TYPE number;
+    DEFINE FIELD IF NOT EXISTS thread_message_count ON TABLE context_window TYPE number;
+    DEFINE FIELD IF NOT EXISTS bytes ON TABLE context_window TYPE number;
+    DEFINE FIELD IF NOT EXISTS tokens ON TABLE context_window TYPE number;
+    DEFINE FIELD IF NOT EXISTS prompt ON TABLE context_window TYPE string;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE context_window TYPE string;
+    DEFINE FIELD IF NOT EXISTS first_message_id ON TABLE context_window TYPE string;
+    DEFINE FIELD IF NOT EXISTS last_message_id ON TABLE context_window TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE context_window TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS context_window_thread_seq_unique ON TABLE context_window FIELDS thread_id, seq UNIQUE;
+    DEFINE INDEX IF NOT EXISTS context_window_thread_seq ON TABLE context_window FIELDS thread_id, seq;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS context_window_message SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE context_window_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS window_id ON TABLE context_window_message TYPE record<context_window> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS window_seq ON TABLE context_window_message TYPE number;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE context_window_message TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS position ON TABLE context_window_message TYPE number;
+    DEFINE FIELD IF NOT EXISTS message_id ON TABLE context_window_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE context_window_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE context_window_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE context_window_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS search_text ON TABLE context_window_message TYPE string VALUE content;
+    DEFINE FIELD IF NOT EXISTS bytes ON TABLE context_window_message TYPE number;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE context_window_message TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS context_window_message_window_position ON TABLE context_window_message FIELDS window_id, position UNIQUE;
+    DEFINE INDEX IF NOT EXISTS context_window_message_thread_seq ON TABLE context_window_message FIELDS thread_id, window_seq, position;
+    DEFINE INDEX IF NOT EXISTS context_window_message_search ON TABLE context_window_message FIELDS search_text FULLTEXT ANALYZER phoenix_prose BM25;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS run SCHEMAFULL
@@ -630,6 +789,20 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS task_state ON TABLE task FIELDS state, created_at;
     DEFINE INDEX IF NOT EXISTS task_goal ON TABLE task FIELDS goal_id;
     "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS task_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE task_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS task_id ON TABLE task_event TYPE record<task> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE task_event TYPE number;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE task_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_state ON TABLE task_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS to_state ON TABLE task_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS worker_id ON TABLE task_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE task_event TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS task_event_task_seq ON TABLE task_event FIELDS task_id, seq UNIQUE;
+    "#,
     // The task graph. The edges are record links, so the dependency walk is a
     // traversal and a delete of a task removes its edges with it. As with every
     // edge table, this one is schemaless and does not constrain `in` or `out`.
@@ -638,6 +811,20 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS kind ON TABLE task_dep TYPE string DEFAULT 'depends_on';
     DEFINE FIELD IF NOT EXISTS weight ON TABLE task_dep TYPE number DEFAULT 1;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task_dep TYPE datetime;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS task_route SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE task_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE task_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE task_route TYPE record<goal> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS source_task_id ON TABLE task_route TYPE record<task> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS target_task_id ON TABLE task_route TYPE record<task> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS condition_json ON TABLE task_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved ON TABLE task_route TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS taken ON TABLE task_route TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS evaluated_at ON TABLE task_route TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS task_route_edge ON TABLE task_route FIELDS source_task_id, target_task_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS task_route_goal ON TABLE task_route FIELDS owner_id, goal_id;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS bot SCHEMAFULL

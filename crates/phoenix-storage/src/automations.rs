@@ -8,8 +8,11 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::{params, OptionalExtension, Row};
+
+use crate::Store;
 
 /// One persisted automation job.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +81,45 @@ pub struct AutomationReceiptRow {
     pub status: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// Backend-neutral persistence contract for the automation scheduler.
+///
+/// Implementations must claim due jobs atomically and make receipt acquisition
+/// idempotent by `(job_id, occurrence_at)`, so concurrent schedulers cannot replay
+/// the same occurrence.
+#[async_trait]
+pub trait AutomationRepository: Send + Sync {
+    async fn insert_automation(&self, job: &AutomationRow) -> Result<()>;
+    async fn get_automation(&self, id: &str) -> Result<Option<AutomationRow>>;
+    async fn list_automations(
+        &self,
+        owner: Option<&str>,
+        include_disabled: bool,
+        limit: usize,
+    ) -> Result<Vec<AutomationRow>>;
+    async fn update_automation(&self, job: &AutomationRow) -> Result<bool>;
+    async fn delete_automation(&self, id: &str) -> Result<bool>;
+    async fn claim_due_automations(&self, now: &str, limit: usize) -> Result<Vec<AutomationRow>>;
+    async fn insert_automation_run(&self, run: &AutomationRunRow) -> Result<()>;
+    async fn update_automation_run(&self, run: &AutomationRunRow) -> Result<bool>;
+    async fn list_automation_runs(
+        &self,
+        job_id: &str,
+        limit: usize,
+    ) -> Result<Vec<AutomationRunRow>>;
+    async fn list_automation_runs_recent(&self, limit: usize) -> Result<Vec<AutomationRunRow>>;
+    async fn take_automation_receipt(
+        &self,
+        job_id: &str,
+        occurrence_at: &str,
+    ) -> Result<AutomationReceiptRow>;
+    async fn complete_automation_receipt(&self, id: &str) -> Result<bool>;
+    async fn get_automation_receipt(
+        &self,
+        job_id: &str,
+        occurrence_at: &str,
+    ) -> Result<Option<AutomationReceiptRow>>;
 }
 
 const AUTOMATION_COLUMNS: &str = "id, name, schedule_json, payload_json, session_target, thread_id, enabled, keep_after_run, tools, model, delivery, delivery_url, owner_id, state_json, pacing_json, next_run_at, last_run_at, last_status, consecutive_errors, created_at, updated_at, spec_json";
@@ -550,6 +592,78 @@ impl crate::Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+}
+
+#[async_trait]
+impl AutomationRepository for Store {
+    async fn insert_automation(&self, job: &AutomationRow) -> Result<()> {
+        Store::insert_automation(self, job).await
+    }
+
+    async fn get_automation(&self, id: &str) -> Result<Option<AutomationRow>> {
+        Store::get_automation(self, id).await
+    }
+
+    async fn list_automations(
+        &self,
+        owner: Option<&str>,
+        include_disabled: bool,
+        limit: usize,
+    ) -> Result<Vec<AutomationRow>> {
+        Store::list_automations(self, owner, include_disabled, limit).await
+    }
+
+    async fn update_automation(&self, job: &AutomationRow) -> Result<bool> {
+        Store::update_automation(self, job).await
+    }
+
+    async fn delete_automation(&self, id: &str) -> Result<bool> {
+        Store::delete_automation(self, id).await
+    }
+
+    async fn claim_due_automations(&self, now: &str, limit: usize) -> Result<Vec<AutomationRow>> {
+        Store::claim_due_automations(self, now, limit).await
+    }
+
+    async fn insert_automation_run(&self, run: &AutomationRunRow) -> Result<()> {
+        Store::insert_automation_run(self, run).await
+    }
+
+    async fn update_automation_run(&self, run: &AutomationRunRow) -> Result<bool> {
+        Store::update_automation_run(self, run).await
+    }
+
+    async fn list_automation_runs(
+        &self,
+        job_id: &str,
+        limit: usize,
+    ) -> Result<Vec<AutomationRunRow>> {
+        Store::list_automation_runs(self, job_id, limit).await
+    }
+
+    async fn list_automation_runs_recent(&self, limit: usize) -> Result<Vec<AutomationRunRow>> {
+        Store::list_automation_runs_recent(self, limit).await
+    }
+
+    async fn take_automation_receipt(
+        &self,
+        job_id: &str,
+        occurrence_at: &str,
+    ) -> Result<AutomationReceiptRow> {
+        Store::take_automation_receipt(self, job_id, occurrence_at).await
+    }
+
+    async fn complete_automation_receipt(&self, id: &str) -> Result<bool> {
+        Store::complete_automation_receipt(self, id).await
+    }
+
+    async fn get_automation_receipt(
+        &self,
+        job_id: &str,
+        occurrence_at: &str,
+    ) -> Result<Option<AutomationReceiptRow>> {
+        Store::get_automation_receipt(self, job_id, occurrence_at).await
     }
 }
 

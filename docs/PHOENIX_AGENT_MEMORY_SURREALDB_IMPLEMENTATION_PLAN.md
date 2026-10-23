@@ -30,6 +30,17 @@ Build Rust components only for Phoenix application semantics that SurrealDB does
 - The current SurrealDB `search::rrf` API takes result lists, limit, and the RRF constant; it has no per-list weights ([official reference](https://surrealdb.com/docs/reference/query-language/functions/database-functions/search)). Phoenix now uses native fusion when lexical and vector weights match and fails explicitly for unsupported weighted combinations, avoiding a silent change in ranking. If weighted fusion is needed, the bounded gap is to fetch each candidate list natively from SurrealDB and apply only the weighted rank formula in Rust.
 - API extras can inject one `MemoryRepository` shared by the API memory routes and `AgentRunner`. API agent turns now scope that injected repository to the authenticated principal before executing, matching the existing owner rule used by memory routes. The SurrealDB API integration fixture now proves browser-facing HTTP record creation, native graph relation create/read, hybrid recall, run detail, event-list and terminal SSE replay all use the injected SurrealDB repositories, with canonical memory/thread/run records absent from SQLite. These are in-process integration tests, not a browser acceptance run. The server still passes no SurrealDB repository because other memory route families and application repositories remain incomplete; the default frontend and `phoenix serve` still use SQLite.
 - The existing lightweight Memory page uses `/api/memory`, separate from the typed `/api/memory/records` API. Its create/search/delete handlers now use the injected memory service with the authenticated owner's SurrealDB scope, while the SQLite compatibility path retains its resource-owner filter. The page sends the API's `q` search parameter and unwraps the established ranked-hit response shape. The API integration fixture verifies create/search/delete against SurrealDB and confirms the memory rows do not land in SQLite; the SQLite API unit test also passes for the compatibility path. A full browser acceptance run is still pending.
+- The `/api/experience` and `/api/world` surfaces now use the same owner-scoped `MemoryRepository` as canonical memory. All-scope experience and belief listing are supported by both the SQLite compatibility adapter and SurrealDB's native owner-filtered queries. The SurrealDB API integration test verifies experience create/list/outcome, world-belief listing, cross-owner isolation, and absence of SQLite writes. The broader cognitive-memory, learning-belief, and legacy memory route families still have SQLite-bound operations; this does not unblock the `phoenix serve` SurrealDB gate.
+- The `/api/memory` cognitive routes now use the injected owner-scoped repository for episodic, semantic, procedural, prospective, and working records, including tier deletion and consolidation journaling. Consolidation copies eligible episodes into semantic records through the domain contract. The API integration test verifies tier creation, consolidation, listing, deletion, and working-memory flow against SurrealDB, with no corresponding SQLite records. This route coverage does not port the remaining non-memory Store domains.
+- SQLite migration now maps `users`, `sessions`, and `personal_access_tokens` to typed SurrealDB identity tables. Session and PAT owners become native user record links with delete cascades, and token hashes remain the only persisted token material. The focused migration fixture verifies user hashes, token hashes, scopes, and both owner links. This advances data migration coverage; `AuthService` still consumes the SQLite `Store`, so authentication runtime parity and the server cutover remain incomplete.
+- SQLite migration also maps `automations`, `automation_runs`, and `automation_receipts` to typed SurrealDB tables. Scheduler enable/silent flags become booleans, job-history and receipt rows link to their job, run timestamps retain datetime types, and the occurrence uniqueness constraint is enforced by SurrealDB. Runtime scheduler repositories are still SQLite-backed; this is migration/schema parity only.
+- `cargo test -p phoenix-storage-surrealdb --test migration -j 1` passes all 17 migration tests after adding typed identity and automation coverage. The complete-schema accounting fixture confirms every source table is still accounted for; the separate archive count remains for tables that do not yet have a native domain mapping.
+- The automation decision service now depends on the backend-neutral `AutomationRepository`; SQLite `Store` implements it for compatibility, and `SurrealAutomationRepository` implements job CRUD, owner filtering, run history, atomic due claims, unique idempotent receipts, and receipt completion using the native tables and transaction API. Snapshot write conflicts retry up to three times, so concurrent schedulers resolve to one claim. The CLI exposes a builder accepting an injected scheduler repository, while the current server still selects SQLite because agent execution and other runtime domains require `Store`. The Surreal scheduler integration test passes concurrent claim, receipt retry, run update, and cascade behavior; all 59 existing `phoenix-automations` service tests pass against SQLite, and `cargo check -p phoenix-cli` succeeds.
+- Identity now has a backend-neutral `IdentityRepository` used by `AuthService` and account-management HTTP routes. SQLite remains the default implementation; `SurrealIdentityRepository` covers account lookup/admin updates, sessions, PATs, signing-key KV, and legacy ownership claiming. Its local SurrealDB round-trip test passes for normalized email lookup, session and PAT revocation, and durable signing-key storage. The CLI has not wired this adapter into the Surreal runtime because ownership enforcement and numerous active application repositories still depend directly on SQLite; the server remains gated.
+- Resource ownership now has an `OwnershipRepository` contract injected into API middleware. The SQLite adapter preserves the existing storage path, while the Surreal identity adapter can resolve, assign, claim, count and list owners over native Surreal records. The middleware fails closed with HTTP 500 if ownership storage cannot decide, replacing a prior fail-open path. Two in-memory SurrealDB identity/ownership integration tests pass, including foreign-owner denial and missing-record behavior. CLI startup still selects SQLite and remains gated until the agent runtime and the remaining operational repositories are ported.
+- The API identity regression suite now passes all 17 tests. It exposed that the viewer/PAT execution test targeted the GET-only run-list path; the test now targets the actual streaming-run endpoint, which now enforces `threads:execute` before starting an agent turn. The targeted permission regression passes and the full identity suite passes 17/17.
+- Surreal identity record decoding now rejects malformed account/session/token IDs as storage errors instead of silently substituting default IDs. `cargo check -p phoenix-storage-surrealdb -j 1` and the two embedded identity/ownership tests pass after this change.
+- Context-window archives now have a `ContextWindowRepository` contract, SQLite compatibility adapter, and SurrealDB adapter with typed thread links, atomic window-plus-message writes, native FULLTEXT/BM25 search and transactional pruning. The same injected repository seam reaches the agent's context tools, compaction archive path and HTTP archive routes. The SQLite importer maps both archive tables into these native tables and converts the `truncated` flag correctly. An embedded-engine test exercises write/read, search, pagination/count and pruning. Full runtime selection is still gated by the agent runner's remaining non-archive SQLite calls and other operational repositories.
 - The default engine is SQLite until all application repositories are ported. When `database.engine = surreal` is selected, the server and SQLite-backed CLI commands fail closed instead of silently writing SQLite; `phoenix memory surreal ...` is the explicit supported CLI surface.
 - `cargo test -p phoenix-storage-surrealdb --test memory -j 1` passes all 18 tests, including duplicate-pruning cleanup and owner-scoped failed-run counts. The suite covers cognitive tiers, beliefs/experiences, proposal review, expiry, health, native vectors, shared `MemoryService`, typed preferences/summaries, local embeddings, BM25/KNN/RRF recall, graph relations, and all-scope retrieval. The expanded `cargo test -p phoenix-api --test surreal_conversations -j 1` passes, as does `cargo test -p phoenix-storage-surrealdb --test core -j 1` with all 14 core tests. Relevant Rust files pass rustfmt checks. The API request-time owner binding is implemented, but the server still refuses `database.engine = surreal` because the other application repositories are incomplete; browser acceptance, full SQLite domain parity and production cutover remain unverified.
 - Backup manifest verification requires the expected SurrealDB export filename, a valid single digest and byte count, and an exact byte-size match before import. The persistent SurrealKV export/restore integration test passes. Production crash recovery and backup compatibility across every supported SurrealDB version still require deployment-level validation.
@@ -49,6 +60,123 @@ Build Rust components only for Phoenix application semantics that SurrealDB does
 Parsing the repository's SQLite migrations finds 175 non-internal table declarations. The SurrealDB importer explicitly maps 28 application tables, including all five cognitive memory tiers, both memory journals, and typed preference, summary, belief, experience, and lifecycle records. It archives the other 147 declared tables without Phoenix domain mappings; this count includes compatibility and surface-specific tables and is a scope inventory, not a claim that every table is active in the current runtime. The feature families that need audited mapping and behavior parity include identity/auth (`users`, tokens, credentials), sessions and context archives, teams/groups/companies/projects, workflows and schedules, task routing and event history, tool/audit/usage/side-effect records, notifications and delivery, skills/capability graphs, memory lifecycle/recall history, and evolution/harness/repair/war-room operations. A full-schema fixture verifies every SQLite table is represented in the migration report and that mapped-plus-archived row counts match the source. Before cutover, compare the live migrated SQLite schema and repository call paths against this inventory, explicitly map active tables, and explicitly retire or preserve deprecated compatibility tables.
 
 Runtime cutover order is: (1) define repository contracts around Phoenix domain operations, (2) connect memory policy/retrieval and its existing HTTP/frontend contract, (3) move transcript/run/task/workforce transactions and events, (4) port identity/authorization and operational records, (5) move schedules/workers/other active surfaces, (6) run full data migration with row counts and relationship validation, and (7) enable the SurrealDB default only after process-restart, backup/restore, auth-isolation, and frontend/API acceptance gates pass. Each stage keeps SurrealDB's native transactions, record links, indexes, and graph features as the implementation; Rust code is limited to Phoenix policy and adapters.
+
+### User-directed full-conversion constraint (2026-10-23)
+
+The implementation priority is **SurrealDB first for every SQLite-backed Phoenix
+domain**. A row copied into SurrealDB is only a typed migration mapping; it does not
+count as a working feature until the corresponding Rust repository, API/worker/CLI
+callers, owner checks, and frontend behavior use SurrealDB with equivalent semantics.
+`legacy_row` is a byte-preserving recovery archive, not an active backend.
+
+Do not build a second general-purpose database in Rust. Add a small Rust-owned store
+only for a demonstrated capability gap after checking the pinned SurrealDB version
+and its local/free embedded features. Appropriate examples are app-managed blob bytes
+or Phoenix-specific provenance and memory policy; SurrealDB remains the canonical
+record store and owns transactions, indexes, graph edges, change history and search
+where those features exist. Each exception must name the missing operation, scope its
+data, and specify migration, backup, recovery, and consistency rules.
+
+The 175-table inventory is a discovery baseline, not a promise that all tables are
+current. Before cutover, classify every real-install table as: typed active domain,
+derived/rebuildable, retired with evidence, or archive-only with a recovery owner.
+Then verify counts and relationships. Binary artifacts, checkpoints, project source,
+configuration, OS secrets, and bounded operational logs retain their appropriate
+filesystem/config/OS role; SurrealDB stores their metadata and references. These
+non-SQLite stores are not missing database features and should not be reimplemented.
+
+**Immediate next stage:** port and inject the agent runner's run lifecycle, then the
+remaining task/workforce transactions, because those are still on hot production
+paths and block removing the explicit SurrealDB runtime gate. Continue through the
+remaining active repository families before enabling the selected engine in `serve`.
+
+On inspection of the current runtime, run-only injection would still leave most of
+the live turn path in SQLite. Treat the cutover as a shared runtime storage bundle,
+then move coherent domain contracts through all their callers. The first runtime
+bundle must cover conversations/context, agent memory, run journal, task claims and
+verification, approvals, ownership/identity, automation scheduler, tool side-effect
+ledger, audit, and usage. The bundle is constructed once in `serve`; API handlers,
+AgentRunner, `TaskScheduler`, automation workers and maintenance workers receive
+cloned repository handles from it. Embedded SurrealKV is opened once by the service
+process. CLI database commands must use the running local API or an authenticated
+loopback endpoint and must not independently open that embedded path.
+
+Task/workforce parity specifically includes dependency-ready selection, priority and
+capacity, expired lease recovery, worker fencing, lease renewal, attempt/retry budget,
+kill switch, cancellation, event sequence allocation, assigned bot/specialization,
+swarm budget, run linkage, verification parking, evidence persistence, completion,
+failure and restart recovery. SurrealQL transactions and unique indexes should own
+these invariants; Rust only coordinates domain policy and bounded retries.
+
+**Updated user direction:** current SQLite contents are dummy/test data, so do not
+spend the implementation effort on legacy data migration, row archival, or rollback
+compatibility. Prioritize an accurate new-install workflow that any user can start
+locally with SurrealDB. Keep tests focused on repositories/runtime behavior, but do
+not make migration completeness a release gate for this target. Retain a minimal
+optional importer only if it helps development; remove it from the critical path.
+The production gate still stays until every runtime path uses SurrealDB: `serve`
+currently opens `phoenix_storage::Store`, and agent execution, automations, tools,
+memory maintenance and scheduler workers still require that SQLite Store. No
+database-engine toggle may silently leave those paths on SQLite.
+
+### Verified state in this work session
+
+- The SurrealDB context archive repository is wired into the existing agent/API
+  injection seams; its native full-text search and prune operations work against the
+  embedded engine.
+- The SQLite `context_windows` and `context_window_messages` fixture mapping now
+  preserves datetime/link/boolean types. `cargo test -p phoenix-storage-surrealdb
+  --test migration -j 1` passes 18 tests.
+- `cargo check -p phoenix-agent -p phoenix-api -p phoenix-cli
+  -p phoenix-storage-surrealdb -j 1` completes successfully. `git diff --check`
+  reports no whitespace errors.
+- Production remains SQLite-only. `phoenix-cli/src/serve.rs` fails fast for the
+  Surreal setting; this is safer than creating a hidden second SQLite store while
+  the agent and worker graph still needs `Store`.
+- Added `phoenix_storage::TaskRepository` as the typed scheduler contract with the
+  SQLite adapter as the behavior reference. SurrealDB now defines an append-only
+  `task_event` table, and `SurrealCoreStore::append_task_event_next` allocates the
+  per-task sequence and verifies task ownership in one transaction. The embedded
+  core fixture verifies ordered sequence numbers and rejects a foreign owner. Task
+  claim selection, lease fencing/recovery, retries, cancellation, verification,
+  worker injection and `TaskScheduler` are not yet switched to this contract.
+- Added `SurrealCoreStore::claim_next_unassigned_task`: one transaction checks
+  active task capacity and goal state, traverses task dependency edges, promotes
+  unblocked pending tasks to ready with a journal event, then writes the live lease
+  and `task.claimed` event atomically. Its embedded tests verify capacity and that
+  unresolved dependencies remain blocked. Conditional routes and bot/swarm dispatch
+  remain unsupported and fail closed.
+- Added owner-scoped SurrealDB lease renewal and failed-attempt transitions. Renewal
+  requires a live unexpired lease, matching owner/worker, running state, and no
+  cancellation. Failure is worker-fenced, applies the persisted attempt budget,
+  releases the lease and appends `task.attempt_failed` atomically. Embedded test
+  evidence covers successful renewal, stale-worker denial, retry then terminal
+  failure, and lease release. Owner-scoped verification parking, evidence-backed
+  completion, and operator cancellation are now implemented transactionally and
+  tested against the embedded engine. Expired lease recovery is now owner-scoped and
+  transactional: cancellation takes precedence, otherwise persisted attempts choose
+  retry versus terminal failure, with the lease cleared and recovery event appended.
+  An embedded fixture verifies all three outcomes and idempotent repeat recovery.
+- `SurrealTaskRepository` implements the backend-neutral goal/task contract for
+  owner-scoped goal create/read/list/state transitions, task listing, atomic plan
+  application, claim, renew/recover, fail, cancel, worker completion, and a distinct
+  operator-review resolution path. Plan application writes native dependency
+  relations and typed conditional-route rows. Embedded tests verify insert -> claim
+  -> renew -> park -> approve -> read, cross-owner denial, plan graph traversal,
+  dependency dispatch order, route persistence, and cycle rejection without partial
+  task writes. An HTTP integration fixture verifies goal create, plan apply, and task
+  listing all go through the injected Surreal repository while SQLite has no goal
+  rows. Conditional route *evaluation* and assigned bot/swarm selection remain
+  unsupported by the worker claim path.
+- API repository injection now covers goal create/list/get/state update, task listing
+  by goal, and atomic plan apply. Goal plan analysis/projection, generated plans,
+  standalone task create/update/cancel/review/event/dependency routes, and
+  `AgentTaskExecutor` are still SQLite-bound. `TaskScheduler` is not yet injected
+  with `TaskRepository`.
+- `phoenix serve` still fails fast for `database.engine = surreal`: authentication,
+  usage, tools, operational routes, and core agent execution remain Store-bound.
+  This work makes the tested task and goal paths portable but does not claim the
+  complete frontend or production runtime has cut over to SurrealDB.
 
 ### Standalone CLI slice
 

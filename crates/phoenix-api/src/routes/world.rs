@@ -6,7 +6,7 @@
 //! A belief is an estimate, not a fact: the surface says so, because a surface
 //! that presented an estimate as a map would be a lie with a font.
 
-use axum::extract::{Query, State};
+use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -15,7 +15,7 @@ use phoenix_storage::epistemic::BeliefRow;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::AppState;
+use crate::{AppState, ScopedAppState};
 
 /// The world routes.
 pub fn router() -> Router<AppState> {
@@ -50,12 +50,9 @@ fn belief_json(belief: &BeliefRow) -> Value {
 
 /// The world picture: the held beliefs, the contested ones that disagree with
 /// them, and the counts, across every scope.
-async fn world(
-    State(state): State<AppState>,
-    Query(query): Query<WorldQuery>,
-) -> Response {
+async fn world(ScopedAppState(state): ScopedAppState, Query(query): Query<WorldQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    match state.store.list_all_beliefs(limit).await {
+    match state.memory.repository().list_all_beliefs(limit).await {
         Ok(beliefs) => {
             let held: Vec<&BeliefRow> = beliefs
                 .iter()
@@ -65,7 +62,10 @@ async fn world(
                 .iter()
                 .filter(|belief| belief.status == "contested")
                 .collect();
-            let retracted = beliefs.iter().filter(|bel| bel.status == "retracted").count();
+            let retracted = beliefs
+                .iter()
+                .filter(|bel| bel.status == "retracted")
+                .count();
             let counts = json!({
                 "held": held.len(),
                 "contested": contested.len(),

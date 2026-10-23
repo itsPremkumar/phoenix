@@ -60,7 +60,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use commands::{Command, CommandCatalog, CommandError, CommandAction};
+pub use commands::{Command, CommandAction, CommandCatalog, CommandError};
 pub use safety::{BackupRecord, SafetyError, WriteOutcome};
 
 /// The default set of core brain files, injected in full on every turn.
@@ -288,7 +288,9 @@ pub fn discover(root: &Path, core: &[String], contextual: &[String]) -> BrainCon
             BrainFileRole::Contextual
         };
         let owns = read_owns_header(&path);
-        let bytes = std::fs::metadata(&path).map(|meta| meta.len() as usize).unwrap_or(0);
+        let bytes = std::fs::metadata(&path)
+            .map(|meta| meta.len() as usize)
+            .unwrap_or(0);
         found.push(BrainFile {
             name: name.to_string(),
             role,
@@ -335,7 +337,10 @@ pub fn discover_default(root: &Path) -> BrainContext {
 
 /// The default core file names.
 pub fn default_core_names() -> Vec<String> {
-    DEFAULT_CORE_FILES.iter().map(|name| name.to_string()).collect()
+    DEFAULT_CORE_FILES
+        .iter()
+        .map(|name| name.to_string())
+        .collect()
 }
 
 /// The default contextual file names.
@@ -464,7 +469,8 @@ pub fn render_core(context: &BrainContext) -> String {
     let others: Vec<&&BrainFile> = core
         .iter()
         .filter(|file| {
-            !file.name.eq_ignore_ascii_case("SOUL.md") && !file.name.eq_ignore_ascii_case("AGENTS.md")
+            !file.name.eq_ignore_ascii_case("SOUL.md")
+                && !file.name.eq_ignore_ascii_case("AGENTS.md")
         })
         .collect();
 
@@ -589,7 +595,10 @@ pub fn render_runtime(runtime: &RuntimeInfo) -> String {
         out.push_str(&format!("\nProvider: {}", runtime.provider));
     }
     if !runtime.working_directory.is_empty() {
-        out.push_str(&format!("\nWorking directory: {}", runtime.working_directory));
+        out.push_str(&format!(
+            "\nWorking directory: {}",
+            runtime.working_directory
+        ));
     }
     if !runtime.version.is_empty() {
         out.push_str(&format!("\nPhoenix version: {}", runtime.version));
@@ -789,14 +798,25 @@ mod tests {
     fn discovery_splits_core_from_contextual_and_reports_missing_files() {
         let root = temp_root();
         fs::write(root.join("SOUL.md"), "> **Owns:** voice\n\nBe brief.\n").unwrap();
-        fs::write(root.join("AGENTS.md"), "> **Owns:** hard rules\n\nNever break these.\n").unwrap();
-        fs::write(root.join("CODE.md"), "> **Owns:** standards\n\nUse rustfmt.\n").unwrap();
+        fs::write(
+            root.join("AGENTS.md"),
+            "> **Owns:** hard rules\n\nNever break these.\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("CODE.md"),
+            "> **Owns:** standards\n\nUse rustfmt.\n",
+        )
+        .unwrap();
 
         let context = discover_default(&root);
         assert_eq!(context.files.len(), 3);
         assert!(context.find("SOUL.md").is_some());
         assert_eq!(context.find("SOUL.md").unwrap().role, BrainFileRole::Core);
-        assert_eq!(context.find("CODE.md").unwrap().role, BrainFileRole::Contextual);
+        assert_eq!(
+            context.find("CODE.md").unwrap().role,
+            BrainFileRole::Contextual
+        );
         assert!(context.missing.iter().any(|name| name == "USER.md"));
         assert!(context.missing.iter().any(|name| name == "SECURITY.md"));
         let _ = fs::remove_dir_all(&root);
@@ -818,14 +838,21 @@ mod tests {
             owns_header("> **Owns:** the hard rules\n\nbody\n"),
             Some("the hard rules".to_string())
         );
-        assert_eq!(owns_header("> Owns: plain form\n"), Some("plain form".to_string()));
+        assert_eq!(
+            owns_header("> Owns: plain form\n"),
+            Some("plain form".to_string())
+        );
         assert_eq!(owns_header("no header here\n"), None);
     }
 
     #[test]
     fn the_context_index_lists_names_and_ownership_but_not_content() {
         let root = temp_root();
-        fs::write(root.join("CODE.md"), "> **Owns:** standards\n\nSECRET-BODY\n").unwrap();
+        fs::write(
+            root.join("CODE.md"),
+            "> **Owns:** standards\n\nSECRET-BODY\n",
+        )
+        .unwrap();
         let context = discover_default(&root);
         let index = render_context_index(&context);
         assert!(index.contains("CODE.md"));
@@ -849,8 +876,14 @@ mod tests {
         let agents = prompt.find("AGENTS-BODY").expect("agents body");
         assert!(user < soul, "USER.md must come before SOUL.md");
         assert!(soul < agents, "SOUL.md must come before AGENTS.md");
-        assert!(!prompt.contains("CODE-BODY"), "contextual bodies stay out of the prompt");
-        assert!(prompt.contains("CODE.md"), "the index still names the contextual file");
+        assert!(
+            !prompt.contains("CODE-BODY"),
+            "contextual bodies stay out of the prompt"
+        );
+        assert!(
+            prompt.contains("CODE.md"),
+            "the index still names the contextual file"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

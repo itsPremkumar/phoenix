@@ -3,6 +3,7 @@
 //! Only hashes are stored. Passwords are Argon2id PHC strings; session and personal access
 //! tokens are keyed hashes, so a database leak does not hand out usable credentials.
 
+use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_identity::{SessionId, TokenId, UserId};
 use rusqlite::{params, OptionalExtension, Row};
@@ -70,6 +71,63 @@ pub struct PersonalAccessTokenSummary {
     pub expires_at: Option<String>,
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
+}
+
+/// Backend-neutral contract for accounts, sessions, access tokens and the auth key.
+#[async_trait]
+pub trait IdentityRepository: Send + Sync {
+    async fn create_user(
+        &self,
+        id: UserId,
+        email: &str,
+        display_name: Option<&str>,
+        password_hash: &str,
+        roles: &[String],
+    ) -> Result<()>;
+    async fn get_user(&self, id: UserId) -> Result<Option<UserRow>>;
+    async fn get_user_by_email(&self, email: &str) -> Result<Option<UserRow>>;
+    async fn count_users(&self) -> Result<usize>;
+    async fn list_users(&self) -> Result<Vec<UserRow>>;
+    async fn set_user_password(&self, id: UserId, password_hash: &str) -> Result<()>;
+    async fn set_user_roles(&self, id: UserId, roles: &[String]) -> Result<()>;
+    async fn set_user_status(&self, id: UserId, status: &str) -> Result<()>;
+    async fn set_user_display_name(&self, id: UserId, display_name: Option<&str>) -> Result<()>;
+    async fn touch_user_login(&self, id: UserId) -> Result<()>;
+    async fn create_session(
+        &self,
+        id: SessionId,
+        user_id: UserId,
+        token_hash: &str,
+        expires_at: &str,
+        user_agent: Option<&str>,
+        ip: Option<&str>,
+    ) -> Result<()>;
+    async fn get_session_by_token_hash(&self, token_hash: &str) -> Result<Option<SessionRow>>;
+    async fn revoke_session(&self, id: SessionId) -> Result<bool>;
+    async fn revoke_user_sessions(&self, user_id: UserId) -> Result<usize>;
+    async fn purge_expired_sessions(&self, before: &str) -> Result<usize>;
+    async fn create_personal_access_token(
+        &self,
+        id: TokenId,
+        user_id: UserId,
+        name: &str,
+        token_hash: &str,
+        scopes: &[String],
+        expires_at: Option<&str>,
+    ) -> Result<()>;
+    async fn get_personal_access_token_by_hash(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<PersonalAccessTokenRow>>;
+    async fn touch_personal_access_token(&self, id: TokenId) -> Result<()>;
+    async fn list_personal_access_tokens(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<PersonalAccessTokenSummary>>;
+    async fn revoke_personal_access_token(&self, id: TokenId, user_id: UserId) -> Result<bool>;
+    async fn kv_get(&self, key: &str) -> Result<Option<String>>;
+    async fn kv_set(&self, key: &str, value: &str) -> Result<()>;
+    async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(crate::OwnedResource, usize)>>;
 }
 
 impl Store {
@@ -635,6 +693,109 @@ fn is_unique_violation(error: &rusqlite::Error) -> bool {
                 || inner.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
         }
         _ => false,
+    }
+}
+
+#[async_trait]
+impl IdentityRepository for Store {
+    async fn create_user(
+        &self,
+        id: UserId,
+        email: &str,
+        display_name: Option<&str>,
+        password_hash: &str,
+        roles: &[String],
+    ) -> Result<()> {
+        Store::create_user(self, id, email, display_name, password_hash, roles).await
+    }
+    async fn get_user(&self, id: UserId) -> Result<Option<UserRow>> {
+        Store::get_user(self, id).await
+    }
+    async fn get_user_by_email(&self, email: &str) -> Result<Option<UserRow>> {
+        Store::get_user_by_email(self, email).await
+    }
+    async fn count_users(&self) -> Result<usize> {
+        Store::count_users(self).await
+    }
+    async fn list_users(&self) -> Result<Vec<UserRow>> {
+        Store::list_users(self).await
+    }
+    async fn set_user_password(&self, id: UserId, password_hash: &str) -> Result<()> {
+        Store::set_user_password(self, id, password_hash).await
+    }
+    async fn set_user_roles(&self, id: UserId, roles: &[String]) -> Result<()> {
+        Store::set_user_roles(self, id, roles).await
+    }
+    async fn set_user_status(&self, id: UserId, status: &str) -> Result<()> {
+        Store::set_user_status(self, id, status).await
+    }
+    async fn set_user_display_name(&self, id: UserId, display_name: Option<&str>) -> Result<()> {
+        Store::set_user_display_name(self, id, display_name).await
+    }
+    async fn touch_user_login(&self, id: UserId) -> Result<()> {
+        Store::touch_user_login(self, id).await
+    }
+    async fn create_session(
+        &self,
+        id: SessionId,
+        user_id: UserId,
+        token_hash: &str,
+        expires_at: &str,
+        user_agent: Option<&str>,
+        ip: Option<&str>,
+    ) -> Result<()> {
+        Store::create_session(self, id, user_id, token_hash, expires_at, user_agent, ip).await
+    }
+    async fn get_session_by_token_hash(&self, token_hash: &str) -> Result<Option<SessionRow>> {
+        Store::get_session_by_token_hash(self, token_hash).await
+    }
+    async fn revoke_session(&self, id: SessionId) -> Result<bool> {
+        Store::revoke_session(self, id).await
+    }
+    async fn revoke_user_sessions(&self, user_id: UserId) -> Result<usize> {
+        Store::revoke_user_sessions(self, user_id).await
+    }
+    async fn purge_expired_sessions(&self, before: &str) -> Result<usize> {
+        Store::purge_expired_sessions(self, before).await
+    }
+    async fn create_personal_access_token(
+        &self,
+        id: TokenId,
+        user_id: UserId,
+        name: &str,
+        token_hash: &str,
+        scopes: &[String],
+        expires_at: Option<&str>,
+    ) -> Result<()> {
+        Store::create_personal_access_token(self, id, user_id, name, token_hash, scopes, expires_at)
+            .await
+    }
+    async fn get_personal_access_token_by_hash(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<PersonalAccessTokenRow>> {
+        Store::get_personal_access_token_by_hash(self, token_hash).await
+    }
+    async fn touch_personal_access_token(&self, id: TokenId) -> Result<()> {
+        Store::touch_personal_access_token(self, id).await
+    }
+    async fn list_personal_access_tokens(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<PersonalAccessTokenSummary>> {
+        Store::list_personal_access_tokens(self, user_id).await
+    }
+    async fn revoke_personal_access_token(&self, id: TokenId, user_id: UserId) -> Result<bool> {
+        Store::revoke_personal_access_token(self, id, user_id).await
+    }
+    async fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        Store::kv_get(self, key).await
+    }
+    async fn kv_set(&self, key: &str, value: &str) -> Result<()> {
+        Store::kv_set(self, key, value).await
+    }
+    async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(crate::OwnedResource, usize)>> {
+        Store::claim_legacy_rows(self, owner).await
     }
 }
 

@@ -176,7 +176,8 @@ fn scope_of(query: &ScopeQuery) -> String {
 async fn status(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
     let overview = state
-        .store
+        .memory
+        .repository()
         .cognitive_overview(scope)
         .await
         .unwrap_or_default();
@@ -215,23 +216,32 @@ async fn export(
 ) -> Response {
     let scope = scope_of(&query);
     let episodes = state
-        .store
+        .memory
+        .repository()
         .list_episodic(&scope, 1000)
         .await
         .unwrap_or_default();
     let semantics = state
-        .store
+        .memory
+        .repository()
         .list_semantic(&scope, 1000)
         .await
         .unwrap_or_default();
     let procedures = state
-        .store
+        .memory
+        .repository()
         .list_procedural(&scope)
         .await
         .unwrap_or_default();
-    let working = state.store.list_working(&scope).await.unwrap_or_default();
+    let working = state
+        .memory
+        .repository()
+        .list_working(&scope)
+        .await
+        .unwrap_or_default();
     let prospective = state
-        .store
+        .memory
+        .repository()
         .list_prospective(&scope)
         .await
         .unwrap_or_default();
@@ -292,14 +302,20 @@ async fn import(ScopedAppState(state): ScopedAppState, Json(body): Json<Import>)
 }
 
 async fn reload(ScopedAppState(state): ScopedAppState) -> Response {
-    let pruned = state.store.prune_expired_memories().await.unwrap_or(0);
+    let pruned = state
+        .memory
+        .repository()
+        .prune_expired_memories()
+        .await
+        .unwrap_or(0);
     Json(json!({"reloaded": true, "pruned": pruned})).into_response()
 }
 
 async fn facts(ScopedAppState(state): ScopedAppState, Query(query): Query<ScopeQuery>) -> Response {
     let scope = scope_of(&query);
     let semantics = state
-        .store
+        .memory
+        .repository()
         .list_semantic(&scope, 1000)
         .await
         .unwrap_or_default();
@@ -320,7 +336,8 @@ async fn update_fact(
     }
     let confidence = body.get("confidence").and_then(Value::as_f64);
     match state
-        .store
+        .memory
+        .repository()
         .update_semantic(&fact_id, new_state, confidence)
         .await
     {
@@ -334,7 +351,7 @@ async fn delete_fact(
     ScopedAppState(state): ScopedAppState,
     Path(fact_id): Path<String>,
 ) -> Response {
-    match state.store.delete_semantic(&fact_id).await {
+    match state.memory.repository().delete_semantic(&fact_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -347,7 +364,8 @@ async fn prospective(
 ) -> Response {
     let scope = scope_of(&query);
     let items = state
-        .store
+        .memory
+        .repository()
         .list_prospective(&scope)
         .await
         .unwrap_or_default();
@@ -369,7 +387,12 @@ async fn complete_prospective(
 }
 
 async fn resolve_prospective(state: &AppState, item_id: &str, new_state: &str) -> Response {
-    match state.store.resolve_prospective(item_id, new_state).await {
+    match state
+        .memory
+        .repository()
+        .resolve_prospective(item_id, new_state)
+        .await
+    {
         Ok(true) => Json(json!({"id": item_id, "state": new_state})).into_response(),
         Ok(false) => api_error(StatusCode::CONFLICT, "the intention is already resolved"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -379,7 +402,8 @@ async fn resolve_prospective(state: &AppState, item_id: &str, new_state: &str) -
 async fn overview(ScopedAppState(state): ScopedAppState) -> Response {
     let scope = "workspace";
     let overview = state
-        .store
+        .memory
+        .repository()
         .cognitive_overview(scope)
         .await
         .unwrap_or_default();
@@ -400,7 +424,8 @@ async fn list_episodic(
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let rows = state
-        .store
+        .memory
+        .repository()
         .list_episodic(&scope, limit)
         .await
         .unwrap_or_default();
@@ -434,7 +459,7 @@ async fn create_episodic(
         created_at: chrono::Utc::now().to_rfc3339(),
         expires_at: None,
     };
-    if let Err(error) = state.store.insert_episodic(&row).await {
+    if let Err(error) = state.memory.repository().insert_episodic(&row).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(episodic_json(&row))).into_response()
@@ -444,7 +469,7 @@ async fn delete_episodic(
     ScopedAppState(state): ScopedAppState,
     Path(trace_id): Path<String>,
 ) -> Response {
-    match state.store.delete_episodic(&trace_id).await {
+    match state.memory.repository().delete_episodic(&trace_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "episode not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -458,7 +483,8 @@ async fn list_semantic(
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
     let rows = state
-        .store
+        .memory
+        .repository()
         .list_semantic(&scope, limit)
         .await
         .unwrap_or_default();
@@ -490,7 +516,7 @@ async fn create_semantic(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_semantic(&row).await {
+    if let Err(error) = state.memory.repository().insert_semantic(&row).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(semantic_json(&row))).into_response()
@@ -500,7 +526,7 @@ async fn delete_semantic(
     ScopedAppState(state): ScopedAppState,
     Path(node_id): Path<String>,
 ) -> Response {
-    match state.store.delete_semantic(&node_id).await {
+    match state.memory.repository().delete_semantic(&node_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "fact not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -513,7 +539,8 @@ async fn list_procedural(
 ) -> Response {
     let scope = scope_of(&query);
     let rows = state
-        .store
+        .memory
+        .repository()
         .list_procedural(&scope)
         .await
         .unwrap_or_default();
@@ -546,7 +573,7 @@ async fn create_procedural(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_procedural(&row).await {
+    if let Err(error) = state.memory.repository().insert_procedural(&row).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(procedural_json(&row))).into_response()
@@ -557,11 +584,16 @@ async fn delete_procedural(
     Path(skill_id): Path<String>,
 ) -> Response {
     let scope = "workspace";
-    let rows = state.store.list_procedural(scope).await.unwrap_or_default();
+    let rows = state
+        .memory
+        .repository()
+        .list_procedural(scope)
+        .await
+        .unwrap_or_default();
     let Some(row) = rows.into_iter().find(|row| row.skill_id == skill_id) else {
         return api_error(StatusCode::NOT_FOUND, "procedure not found");
     };
-    match state.store.delete_procedural(&row.id).await {
+    match state.memory.repository().delete_procedural(&row.id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "procedure not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -573,7 +605,12 @@ async fn list_working(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let rows = state.store.list_working(&scope).await.unwrap_or_default();
+    let rows = state
+        .memory
+        .repository()
+        .list_working(&scope)
+        .await
+        .unwrap_or_default();
     Json(json!({"data": rows.iter().map(working_json).collect::<Vec<_>>()})).into_response()
 }
 
@@ -591,7 +628,8 @@ async fn set_working(
         .unwrap_or_else(|| "workspace".to_string());
     let id = format!("mwrk_{}", uuid::Uuid::now_v7().simple());
     if let Err(error) = state
-        .store
+        .memory
+        .repository()
         .set_working(
             &id,
             &scope,
@@ -604,7 +642,12 @@ async fn set_working(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let rows = state.store.list_working(&scope).await.unwrap_or_default();
+    let rows = state
+        .memory
+        .repository()
+        .list_working(&scope)
+        .await
+        .unwrap_or_default();
     let row = rows
         .into_iter()
         .find(|row| row.task_id == body.task_id && row.key == body.key)
@@ -625,7 +668,12 @@ async fn clear_working(
     Query(query): Query<ScopeQuery>,
 ) -> Response {
     let scope = scope_of(&query);
-    let cleared = state.store.clear_working(&scope).await.unwrap_or(0);
+    let cleared = state
+        .memory
+        .repository()
+        .clear_working(&scope)
+        .await
+        .unwrap_or(0);
     Json(json!({"cleared": cleared, "scope": scope})).into_response()
 }
 
@@ -639,15 +687,49 @@ async fn consolidate(
         .filter(|scope| !scope.trim().is_empty())
         .unwrap_or_else(|| "workspace".to_string());
     let threshold = body.threshold.unwrap_or(0.6).clamp(0.0, 1.0);
-    match state.store.consolidate(&scope, threshold).await {
-        Ok((moved, created)) => Json(json!({
-            "scope": scope,
-            "moved": moved,
-            "facts": created,
-        }))
-        .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    let repository = state.memory.repository();
+    let episodes = match repository.list_episodic(&scope, 500).await {
+        Ok(episodes) => episodes,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    let mut created = Vec::new();
+    for episode in episodes
+        .into_iter()
+        .filter(|episode| episode.strength >= threshold)
+    {
+        let id = format!("msem_{}", phoenix_core::MemoryId::new().simple());
+        let fact = SemanticRow {
+            id: id.clone(),
+            scope: scope.clone(),
+            subject: "episode".into(),
+            predicate: None,
+            object: None,
+            content: episode.content,
+            state: "asserted".into(),
+            confidence: episode.strength,
+            sources: episode.sources,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+        };
+        if let Err(error) = repository.insert_semantic(&fact).await {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+        created.push(id);
     }
+    if !created.is_empty() {
+        if let Err(error) = repository
+            .journal_consolidation(&scope, "episodic", "semantic", created.len(), &created)
+            .await
+        {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+    }
+    Json(json!({
+        "scope": scope,
+        "moved": created.len(),
+        "facts": created,
+    }))
+    .into_response()
 }
 
 async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>) -> Response {
@@ -679,7 +761,8 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
         match tier.as_str() {
             "episodic" => {
                 for row in state
-                    .store
+                    .memory
+                    .repository()
                     .list_episodic(&scope, 500)
                     .await
                     .unwrap_or_default()
@@ -692,7 +775,8 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             }
             "semantic" => {
                 for row in state
-                    .store
+                    .memory
+                    .repository()
                     .list_semantic(&scope, 500)
                     .await
                     .unwrap_or_default()
@@ -705,7 +789,8 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             }
             "procedural" => {
                 for row in state
-                    .store
+                    .memory
+                    .repository()
                     .list_procedural(&scope)
                     .await
                     .unwrap_or_default()
@@ -717,7 +802,13 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
                 }
             }
             "working" => {
-                for row in state.store.list_working(&scope).await.unwrap_or_default() {
+                for row in state
+                    .memory
+                    .repository()
+                    .list_working(&scope)
+                    .await
+                    .unwrap_or_default()
+                {
                     if row.value.to_lowercase().contains(&needle) {
                         identifiers.push(row.id.clone());
                         hits.push(working_json(&row));
@@ -726,7 +817,8 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
             }
             "prospective" => {
                 for row in state
-                    .store
+                    .memory
+                    .repository()
                     .list_prospective(&scope)
                     .await
                     .unwrap_or_default()
@@ -745,7 +837,8 @@ async fn recall(ScopedAppState(state): ScopedAppState, Json(body): Json<Recall>)
     }
     hits.truncate(limit);
     let _ = state
-        .store
+        .memory
+        .repository()
         .journal_recall(&scope, &body.query, &requested, &identifiers)
         .await;
     Json(json!({"hits": hits, "tiers": requested, "count": identifiers.len()})).into_response()
@@ -760,7 +853,12 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
         .to_string();
     // Reconciliation drops working memory that has expired and cancels intentions whose due
     // time has passed.
-    let working = state.store.list_working(&scope).await.unwrap_or_default();
+    let working = state
+        .memory
+        .repository()
+        .list_working(&scope)
+        .await
+        .unwrap_or_default();
     let now = chrono::Utc::now().to_rfc3339();
     let expired = working
         .iter()
@@ -770,9 +868,15 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
                 .is_some_and(|at| at <= now.as_str())
         })
         .count();
-    let cleared = state.store.clear_working(&scope).await.unwrap_or(0);
+    let cleared = state
+        .memory
+        .repository()
+        .clear_working(&scope)
+        .await
+        .unwrap_or(0);
     let prospective = state
-        .store
+        .memory
+        .repository()
         .list_prospective(&scope)
         .await
         .unwrap_or_default();
@@ -787,7 +891,8 @@ async fn reconcile(ScopedAppState(state): ScopedAppState, Json(body): Json<Value
             .is_some_and(|due| due <= now.as_str())
         {
             if state
-                .store
+                .memory
+                .repository()
                 .resolve_prospective(&item.id, "cancelled")
                 .await
                 .unwrap_or(false)

@@ -42,30 +42,38 @@
 //! SQLite remains the complete alpha runtime and migration source until the
 //! application repositories have been ported and the API/frontend parity gate passes.
 
+pub mod automation;
 pub mod backup;
 pub mod config;
+pub mod context_windows;
 pub mod conversation;
 pub mod core;
 pub mod engine;
 pub mod error;
+pub mod identity;
 pub mod memory;
 pub mod migrate;
 pub mod run_repository;
 pub mod schema;
+pub mod task_repository;
 
+pub use automation::SurrealAutomationRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
+pub use context_windows::SurrealContextWindowRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalRecord, MessageRecord, RunEventRecord, RunRecord,
-    SurrealCoreStore, SwarmRecord, TaskRecord, ThreadRecord,
+    SurrealCoreStore, SwarmRecord, TaskEventRecord, TaskRecord, ThreadRecord,
 };
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
+pub use identity::SurrealIdentityRepository;
 pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
 pub use migrate::{migrate_sqlite, MigrationReport};
 pub use run_repository::SurrealRunRepository;
+pub use task_repository::SurrealTaskRepository;
 
 /// The version of the engine this crate is written against.
 pub const ENGINE_VERSION: &str = "3.3.4";

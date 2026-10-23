@@ -638,7 +638,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(first.id, second.id);
-        let messages = store.list_channel_messages("telegram", "12345", 10).await.unwrap();
+        let messages = store
+            .list_channel_messages("telegram", "12345", 10)
+            .await
+            .unwrap();
         assert_eq!(messages.len(), 1);
     }
 

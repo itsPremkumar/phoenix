@@ -3920,10 +3920,17 @@ fn default_brain_core_files() -> Vec<String> {
         .collect()
 }
 fn default_brain_contextual_files() -> Vec<String> {
-    ["CODE.md", "TOOLS.md", "SECURITY.md", "MEMORY.md", "BOOT.md", "HEARTBEAT.md"]
-        .into_iter()
-        .map(str::to_string)
-        .collect()
+    [
+        "CODE.md",
+        "TOOLS.md",
+        "SECURITY.md",
+        "MEMORY.md",
+        "BOOT.md",
+        "HEARTBEAT.md",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
 }
 fn default_brain_preamble() -> String {
     "default".into()

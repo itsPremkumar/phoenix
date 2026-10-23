@@ -16,7 +16,7 @@
 //!   can never take ownership of them.
 
 use phoenix_identity::Principal;
-use phoenix_storage::{OwnedResource, Ownership, Store};
+use phoenix_storage::{OwnedResource, Ownership, OwnershipRepository};
 
 /// The resource a request path refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +123,8 @@ pub enum OwnershipVerdict {
     Forbidden,
     /// The resource does not exist.
     NotFound,
+    /// Ownership storage could not establish authorization.
+    Unavailable,
 }
 
 /// Check whether a principal may act on the resource addressed by a request path.
@@ -130,7 +132,11 @@ pub enum OwnershipVerdict {
 /// The guard only *denies* access; it never asserts existence. A resource that is not there is
 /// left to the handler, which answers `404` for a well-formed identifier and `400` for a
 /// malformed one. A resource owned by somebody else is refused here, before the handler runs.
-pub async fn check(store: &Store, principal: &Principal, path: &str) -> OwnershipVerdict {
+pub async fn check(
+    repository: &dyn OwnershipRepository,
+    principal: &Principal,
+    path: &str,
+) -> OwnershipVerdict {
     let Some(target) = ownership_target(path) else {
         return OwnershipVerdict::Allowed;
     };
@@ -139,7 +145,7 @@ pub async fn check(store: &Store, principal: &Principal, path: &str) -> Ownershi
     if !principal.can_own_resources() {
         return OwnershipVerdict::Allowed;
     }
-    match store
+    match repository
         .check_ownership(target.resource, &target.id, principal)
         .await
     {
@@ -147,8 +153,7 @@ pub async fn check(store: &Store, principal: &Principal, path: &str) -> Ownershi
         Ok(Ownership::Foreign) => OwnershipVerdict::Forbidden,
         // Missing: the handler decides between `404` and `400`.
         Ok(Ownership::Missing) => OwnershipVerdict::NotFound,
-        // A storage failure is not an authorization decision; the handler will surface it.
-        Err(_) => OwnershipVerdict::Allowed,
+        Err(_) => OwnershipVerdict::Unavailable,
     }
 }
 

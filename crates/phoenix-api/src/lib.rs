@@ -51,8 +51,13 @@ pub struct AppState {
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional context-window archive backend shared with the agent runtime.
+    pub(crate) context_window_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
     /// Optional backend for run status and replayable event journals.
     pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional owner-scoped durable goal/task repository.
+    pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -104,6 +109,14 @@ impl AppState {
             .and_then(|value| value.strip_prefix("Bearer "))
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
+    }
+
+    pub(crate) fn context_windows(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage::ContextWindowRepository> {
+        self.context_window_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
     /// Read one cookie from the request headers.
@@ -261,7 +274,11 @@ pub fn router_with_automations(
             letta: None,
             memory_repository: None,
             conversation_repository: None,
+            context_window_repository: None,
             run_repository: None,
+            task_repository: None,
+            identity_repository: None,
+            ownership_repository: None,
         },
     )
 }
@@ -280,8 +297,17 @@ pub struct Extras {
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional backend for model context window archives.
+    pub context_window_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
     /// Optional backend for run status and replayable event journals.
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional owner-scoped durable goal/task repository.
+    pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional backend for accounts, sessions and personal access tokens.
+    pub identity_repository: Option<std::sync::Arc<dyn phoenix_storage::IdentityRepository>>,
+    /// Optional backend for owner checks and account resource claims.
+    pub ownership_repository: Option<std::sync::Arc<dyn phoenix_storage::OwnershipRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -316,9 +342,18 @@ pub fn router_with_extras(
         .with_embedder(phoenix_memory::embedder_for(&config));
     let api_token = config.server.api_token.clone();
     let auth_enabled = config.auth.enabled;
-    let auth = AuthService::new(store.clone(), &config)
-        .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
+    let auth = match extras.identity_repository.clone() {
+        Some(repository) => {
+            AuthService::with_identity_repository(store.clone(), &config, repository)
+        }
+        None => AuthService::new(store.clone(), &config),
+    }
+    .unwrap_or_else(|error| panic!("failed to initialize the authentication service: {error}"));
     let auth_for_middleware = auth.clone();
+    let ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository> = extras
+        .ownership_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(store.clone()));
     let app = Router::new()
         .route("/", get(index))
         .route("/assets/{*path}", get(web_asset))
@@ -484,6 +519,7 @@ pub fn router_with_extras(
                     .map(|token| token.expose().to_string())
                     .unwrap_or_default();
                 let middleware_auth = auth_for_middleware.clone();
+                let middleware_ownership = ownership_repository.clone();
                 async move {
                     authenticate(
                         headers,
@@ -491,6 +527,7 @@ pub fn router_with_extras(
                         next,
                         static_token.as_str(),
                         middleware_auth,
+                        middleware_ownership,
                         auth_enabled,
                     )
                     .await
@@ -517,6 +554,10 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_conversation_repository(repository),
                     None => runner,
                 };
+                let runner = match extras.context_window_repository.clone() {
+                    Some(repository) => runner.with_context_window_repository(repository),
+                    None => runner,
+                };
                 match extras.letta.clone() {
                     Some(service) => runner.with_letta(service),
                     None => runner,
@@ -527,7 +568,9 @@ pub fn router_with_extras(
             memory_repository_injected: extras.memory_repository.is_some(),
             memory,
             conversation_repository: extras.conversation_repository,
+            context_window_repository: extras.context_window_repository,
             run_repository: extras.run_repository,
+            task_repository: extras.task_repository,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -568,6 +611,7 @@ async fn authenticate(
     next: Next,
     static_token: &str,
     auth: AuthService,
+    ownership_repository: std::sync::Arc<dyn phoenix_storage::OwnershipRepository>,
     auth_enabled: bool,
 ) -> Response {
     // Keep the static app and CORS preflight reachable; all API operations still require auth.
@@ -620,7 +664,13 @@ async fn authenticate(
             // Ownership: a resource owned by another account is neither readable nor writable
             // here. A resource that does not exist is left to the handler, which answers `404`
             // for a well-formed identifier and `400` for a malformed one.
-            match ownership::check(auth.store(), &principal, request.uri().path()).await {
+            match ownership::check(
+                ownership_repository.as_ref(),
+                &principal,
+                request.uri().path(),
+            )
+            .await
+            {
                 ownership::OwnershipVerdict::Allowed => {}
                 ownership::OwnershipVerdict::Forbidden => {
                     return api_error(
@@ -629,6 +679,12 @@ async fn authenticate(
                     );
                 }
                 ownership::OwnershipVerdict::NotFound => {}
+                ownership::OwnershipVerdict::Unavailable => {
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "ownership authorization is unavailable",
+                    );
+                }
             }
         }
     }
@@ -1873,13 +1929,21 @@ async fn resolve_owner(state: &AppState, principal: &Principal) -> Option<String
     if principal.can_own_resources() {
         return Some(principal.id.to_string());
     }
-    match state.store.list_users().await {
+    match state.auth.identity().list_users().await {
         Ok(users) if users.len() == 1 => Some(users[0].id.to_string()),
         _ => None,
     }
 }
 
 async fn list_goals(State(state): State<AppState>, principal: Principal) -> Response {
+    if let Some(repository) = &state.task_repository {
+        let scoped = repository.scoped_to(&memory_owner_for_principal(&principal));
+        return match scoped.list_goals(200).await {
+            Ok(rows) => Json(json!({"data": rows.into_iter().map(goal_json).collect::<Vec<_>>()}))
+                .into_response(),
+            Err(error) => phoenix_error(error),
+        };
+    }
     match state.store.list_goals(200).await {
         Ok(rows) => {
             // A principal only sees the goals it owns.
@@ -1933,6 +1997,13 @@ async fn create_goal(
         budget: None,
         result: None,
     };
+    if let Some(repository) = &state.task_repository {
+        let scoped = repository.scoped_to(&memory_owner_for_principal(&principal));
+        return match scoped.insert_goal(&goal).await {
+            Ok(()) => (StatusCode::CREATED, Json(goal_json(goal))).into_response(),
+            Err(error) => phoenix_error(error),
+        };
+    }
     match state.store.insert_goal(&goal).await {
         Ok(()) => {
             // The creator owns the goal.
@@ -1951,11 +2022,26 @@ async fn create_goal(
     }
 }
 
-async fn get_goal(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn get_goal(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
+    if let Some(repository) = &state.task_repository {
+        return match repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .get_goal(id)
+            .await
+        {
+            Ok(Some(goal)) => Json(goal_json(goal)).into_response(),
+            Ok(None) => api_error(StatusCode::NOT_FOUND, "goal not found"),
+            Err(error) => phoenix_error(error),
+        };
+    }
     match state.store.get_goal(id).await {
         Ok(Some(goal)) => Json(goal_json(goal)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "goal not found"),
@@ -1970,6 +2056,7 @@ struct StateUpdate {
 
 async fn update_goal_state(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<StateUpdate>,
 ) -> Response {
@@ -1981,10 +2068,23 @@ async fn update_goal_state(
         Some(next) => next,
         None => return api_error(StatusCode::BAD_REQUEST, "unknown goal state"),
     };
-    if let Err(error) = state.store.update_goal_state(id, next).await {
+    let goal_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let update = if let Some(repository) = &goal_repository {
+        repository.update_goal_state(id, next).await
+    } else {
+        state.store.update_goal_state(id, next).await
+    };
+    if let Err(error) = update {
         return phoenix_error(error);
     }
-    let goal = match state.store.get_goal(id).await {
+    let goal = match if let Some(repository) = &goal_repository {
+        repository.get_goal(id).await
+    } else {
+        state.store.get_goal(id).await
+    } {
         Ok(Some(goal)) => goal,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -2011,11 +2111,33 @@ async fn update_goal_state(
     Json(goal_json(goal)).into_response()
 }
 
-async fn list_goal_tasks(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn list_goal_tasks(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match GoalId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid goal id"),
     };
+    let task_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    if let Some(repository) = &task_repository {
+        match repository.get_goal(id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
+            Err(error) => return phoenix_error(error),
+        }
+        return match repository.list_tasks_by_goal(id).await {
+            Ok(tasks) => {
+                Json(json!({"data": tasks.into_iter().map(task_json).collect::<Vec<_>>()}))
+                    .into_response()
+            }
+            Err(error) => phoenix_error(error),
+        };
+    }
     match state.store.get_goal(id).await {
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -2131,6 +2253,7 @@ struct GoalFlowPlanRequest {
 
 async fn apply_goal_flow(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<GoalFlowPlanRequest>,
 ) -> Response {
@@ -2157,7 +2280,7 @@ async fn apply_goal_flow(
         routes: None,
         workflow_analysis: Some(workflow_analysis),
     };
-    apply_goal_plan(State(state), Path(raw_id), Json(plan)).await
+    apply_goal_plan(State(state), principal, Path(raw_id), Json(plan)).await
 }
 
 /// The projection and the lint of a goal's plan.
@@ -2288,7 +2411,7 @@ async fn generate_goal_plan(
             );
         }
     };
-    apply_goal_plan(State(state), Path(raw_id), Json(plan)).await
+    apply_goal_plan(State(state), principal, Path(raw_id), Json(plan)).await
 }
 
 #[derive(Debug, Deserialize, serde::Serialize)]
@@ -2313,6 +2436,7 @@ struct PlannedRoute {
 
 async fn apply_goal_plan(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(input): Json<GoalPlanRequest>,
 ) -> Response {
@@ -2330,7 +2454,15 @@ async fn apply_goal_plan(
         return api_error(StatusCode::BAD_REQUEST, "plan must contain 1..64 tasks");
     }
     let workflow_analysis = input.workflow_analysis.clone();
-    let goal = match state.store.get_goal(goal_id).await {
+    let task_repository = state
+        .task_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
+    let goal = match if let Some(repository) = &task_repository {
+        repository.get_goal(goal_id).await
+    } else {
+        state.store.get_goal(goal_id).await
+    } {
         Ok(Some(goal)) => goal,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "goal not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
@@ -2483,6 +2615,16 @@ async fn apply_goal_plan(
         Ok(value) => value,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "plan could not be serialized"),
     };
+    if let Some(repository) = &state.task_repository {
+        let scoped = repository.scoped_to(&memory_owner_for_principal(&principal));
+        match scoped.apply_goal_task_plan(goal_id, plan_json, task_rows, edges, routes).await {
+            Ok(()) => return match scoped.list_tasks_by_goal(goal_id).await {
+                Ok(tasks) => (StatusCode::CREATED, Json(json!({"goal_id":goal_id,"summary":input.summary.trim(),"tasks":tasks.into_iter().map(task_json).collect::<Vec<_>>(),"workflow":workflow_analysis,"next_state":"planning","requires_operator_activation":true}))).into_response(),
+                Err(error) => phoenix_error(error),
+            },
+            Err(error) => return phoenix_error(error),
+        }
+    }
     let applied = if has_routes {
         state
             .store
@@ -3008,6 +3150,18 @@ async fn stream_message(
     Path(raw_id): Path<String>,
     Json(input): Json<NewMessage>,
 ) -> Response {
+    if !state.auth.allows(
+        &principal,
+        phoenix_identity::Permission::new(
+            phoenix_identity::Resource::Threads,
+            phoenix_identity::Action::Execute,
+        ),
+    ) {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "thread execution permission is required",
+        );
+    }
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),

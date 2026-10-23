@@ -7,18 +7,18 @@ pub mod automations;
 pub mod backup;
 pub mod batches;
 pub mod board;
+pub mod bot_led;
 pub mod brain;
 pub mod browser_runs;
-pub mod channels;
-pub mod bot_led;
 pub mod capability;
-pub mod cognitive;
+pub mod channels;
 pub mod chunks;
+pub mod cognitive;
 pub mod companies;
 pub mod context_windows;
-pub mod cron;
 pub mod contracts;
 pub mod conversation_repository;
+pub mod cron;
 pub mod cross_session;
 pub mod effects;
 pub mod engines;
@@ -52,10 +52,11 @@ pub mod scheduled;
 pub mod search;
 pub mod skills;
 pub mod store;
+pub mod task_repository;
 pub mod threads;
-pub mod usage;
 pub mod tool_ledger;
 pub mod tool_permissions;
+pub mod usage;
 pub mod war_rooms;
 pub mod workflow;
 pub mod workforce;
@@ -63,13 +64,16 @@ pub mod workforce_surface;
 
 pub use audit::AuditRow;
 pub use audit_recorder::AuditRecorder;
-pub use automations::{AutomationRow, AutomationRunRow};
+pub use automations::{
+    AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
+};
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use cognitive::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, Tier, WorkingRow};
 pub use context_windows::{
-    ContextWindowHit, ContextWindowMessageRow, ContextWindowRow, WindowReason,
+    ContextWindowHit, ContextWindowMessageRow, ContextWindowRepository, ContextWindowRow,
+    WindowReason,
 };
 pub use conversation_repository::ConversationRepository;
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
@@ -84,7 +88,9 @@ pub use groups::{
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
 pub use harness::{HarnessLessonRow, HarnessRunRow, HarnessSelectionRow};
-pub use identity::{PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow};
+pub use identity::{
+    IdentityRepository, PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow,
+};
 pub use memory_records::{
     ConsolidationProposalRow, LexicalHit, MemoryAge, MemoryCapture, MemoryConflictRow,
     MemoryHealthCounters, MemoryLifecycleRow, MemoryPreferenceRow, MemoryRecordFilter,
@@ -94,7 +100,7 @@ pub use memory_repository::MemoryRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
-pub use ownership::{OwnedResource, Ownership, LEGACY_OWNER};
+pub use ownership::{OwnedResource, Ownership, OwnershipRepository, LEGACY_OWNER};
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
@@ -117,6 +123,7 @@ pub use store::{
     TaskGraphRow, TaskReviewDecision, TaskRoute, TaskRouteCondition, TaskRouteRow, TaskRow,
     ThreadRow, UsageRecord, UsageTotals,
 };
+pub use task_repository::TaskRepository;
 pub use threads::{
     ThreadAgentMessageRow, ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow,
     ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,

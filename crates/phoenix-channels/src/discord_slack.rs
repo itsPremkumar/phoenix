@@ -56,9 +56,7 @@ impl DiscordAdapter {
 
     /// The messages of a channel that have not been seen.
     async fn channel_messages(&self, channel_id: &str) -> Result<Vec<Value>, ChannelError> {
-        let url = self.api(&format!(
-            "/channels/{channel_id}/messages?limit=20"
-        ));
+        let url = self.api(&format!("/channels/{channel_id}/messages?limit=20"));
         let response = self
             .client
             .get(url)
@@ -115,10 +113,9 @@ impl ChannelAdapter for DiscordAdapter {
                 let Some(id) = entry.get("id").and_then(Value::as_str) else {
                     continue;
                 };
-                let mut seen = self
-                    .last_seen
-                    .lock()
-                    .map_err(|_| ChannelError::Other("the discord state lock was poisoned".into()))?;
+                let mut seen = self.last_seen.lock().map_err(|_| {
+                    ChannelError::Other("the discord state lock was poisoned".into())
+                })?;
                 if let Some(watermark) = seen.get(channel_id) {
                     if id <= watermark.as_str() {
                         continue;
@@ -335,11 +332,7 @@ impl ChannelAdapter for SlackAdapter {
                     continue;
                 }
                 // A bot's own message must not come back as an instruction.
-                if entry
-                    .get("bot_id")
-                    .and_then(Value::as_str)
-                    .is_some()
-                {
+                if entry.get("bot_id").and_then(Value::as_str).is_some() {
                     continue;
                 }
                 messages.push(InboundMessage {

@@ -409,7 +409,8 @@ enum ClaimOutcome {
 /// A shared SQLite-backed task scheduler with a global active-lease ceiling.
 #[derive(Clone)]
 pub struct TaskScheduler {
-    store: Store,
+    tasks: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+    store: Option<Store>,
     max_concurrency: usize,
     lease_duration: Duration,
     /// Optional reviewer that must approve a task before it may complete.
@@ -429,7 +430,31 @@ impl TaskScheduler {
             ));
         }
         Ok(Self {
-            store,
+            tasks: std::sync::Arc::new(store.clone()),
+            store: Some(store),
+            max_concurrency,
+            lease_duration,
+            guardian: None,
+            collaboration: CollaborationMode::default(),
+        })
+    }
+
+    /// Build the task scheduler against an explicitly selected durable repository.
+    pub fn with_repository(
+        repository: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+        max_concurrency: usize,
+        lease_duration: Duration,
+    ) -> Result<Self> {
+        if !(1..=128).contains(&max_concurrency)
+            || !(Duration::from_secs(5)..=Duration::from_secs(3600)).contains(&lease_duration)
+        {
+            return Err(PhoenixError::Config(
+                "task scheduler concurrency must be 1..128 and lease duration 5..3600 seconds".into(),
+            ));
+        }
+        Ok(Self {
+            tasks: repository,
+            store: None,
             max_concurrency,
             lease_duration,
             guardian: None,
@@ -462,7 +487,7 @@ impl TaskScheduler {
 
     /// Claim the next eligible task. Calls across workers share the database lease cap.
     pub async fn claim(&self, worker_id: &str) -> Result<Option<TaskClaim>> {
-        self.store
+        self.tasks
             .claim_next_task(
                 worker_id,
                 self.max_concurrency,
@@ -473,14 +498,14 @@ impl TaskScheduler {
 
     /// Extend a claim only if the worker still owns an unexpired lease.
     pub async fn heartbeat(&self, task_id: TaskId, worker_id: &str) -> Result<Option<String>> {
-        self.store
+        self.tasks
             .renew_task_lease(task_id, worker_id, self.lease_duration.as_secs())
             .await
     }
 
     /// Release a failed attempt, retrying within the task's persisted attempt budget.
     pub async fn fail(&self, task_id: TaskId, worker_id: &str, reason: &str) -> Result<()> {
-        self.store
+        self.tasks
             .fail_task_claim(task_id, worker_id, reason)
             .await
             .map(|_| ())
@@ -494,8 +519,8 @@ impl TaskScheduler {
         result: &str,
         verification_evidence: serde_json::Value,
     ) -> Result<()> {
-        self.store
-            .complete_task_claim(task_id, worker_id, result, verification_evidence)
+        self.tasks
+            .complete_task_claim(task_id, worker_id, result, &verification_evidence)
             .await
     }
 
@@ -535,8 +560,8 @@ impl TaskScheduler {
         loop {
             tokio::select! {
                 result = &mut execution => {
-                    if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
-                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                    if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
                         return Err(PhoenixError::Cancelled);
                     }
                     return match result {
@@ -549,10 +574,10 @@ impl TaskScheduler {
                     };
                 }
                 _ = cancel_poll.tick() => {
-                    if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                    if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
                         cancellation.cancel();
                         let _ = tokio::time::timeout(Duration::from_secs(5), &mut execution).await;
-                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
                         return Err(PhoenixError::Cancelled);
                     }
                 }
@@ -560,11 +585,11 @@ impl TaskScheduler {
                     match self.heartbeat(task_id, worker_id).await {
                         Ok(Some(_)) => {}
                         Ok(None) => {
-                            let cancel_requested = self.store.task_cancellation_requested(task_id, worker_id, attempt).await?;
+                            let cancel_requested = self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await?;
                             cancellation.cancel();
                             let _ = execution.await;
                             if cancel_requested {
-                                self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                                self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
                                 return Err(PhoenixError::Cancelled);
                             }
                             return Err(PhoenixError::PermissionDenied(
@@ -711,7 +736,8 @@ impl TaskScheduler {
         let Ok(goal_id) = claim.task.goal_id.parse::<GoalId>() else {
             return;
         };
-        match self.store.settle_swarms_for_goal(goal_id).await {
+        let Some(store) = &self.store else { return; };
+        match store.settle_swarms_for_goal(goal_id).await {
             Ok(settled) => {
                 for (swarm_id, state) in settled {
                     tracing::info!(swarm_id, state = state.as_str(), "swarm settled");
@@ -754,12 +780,12 @@ impl TaskScheduler {
                                 ))
                             });
                         if let GuardianDecision::Rejected(reason) = decision {
-                            self.store
+                            self.tasks
                                 .park_task_claim_for_verification(
                                     task_id,
                                     worker_id,
                                     &verified.result,
-                                    serde_json::json!({
+                                    &serde_json::json!({
                                         "guardian": "rejected",
                                         "reason": reason,
                                     }),
@@ -773,8 +799,8 @@ impl TaskScheduler {
                     Ok(ClaimOutcome::Completed)
                 }
                 TaskExecutionOutcome::AwaitingVerification { result, report } => {
-                    self.store
-                        .park_task_claim_for_verification(task_id, worker_id, &result, report)
+                    self.tasks
+                        .park_task_claim_for_verification(task_id, worker_id, &result, &report)
                         .await?;
                     Ok(ClaimOutcome::AwaitingVerification)
                 }
@@ -791,17 +817,17 @@ impl TaskScheduler {
         let work_result = loop {
             tokio::select! {
                 result = &mut work => {
-                    if result.is_err() && self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
-                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                    if result.is_err() && self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
                         break Ok(ClaimOutcome::Cancelled);
                     }
                     break result;
                 }
                 _ = cancel_poll.tick() => {
-                    if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                    if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
                         cancellation.cancel();
                         let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
-                        self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                        self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
                         break Ok(ClaimOutcome::Cancelled);
                     }
                 }
@@ -816,14 +842,14 @@ impl TaskScheduler {
                     match self.heartbeat(task_id, worker_id).await {
                         Ok(Some(_)) => {}
                         Ok(None) => {
-                            if self.store.task_cancellation_requested(task_id, worker_id, attempt).await? {
+                            if self.tasks.task_cancellation_requested(task_id, worker_id, attempt).await? {
                                 cancellation.cancel();
                                 let _ = tokio::time::timeout(Duration::from_secs(5), &mut work).await;
-                                self.store.finish_task_cancellation(task_id, worker_id, attempt).await?;
+                                self.tasks.finish_task_cancellation(task_id, worker_id, attempt).await?;
                                 break Ok(ClaimOutcome::Cancelled);
                             }
                             cancellation.cancel();
-                            if let Some(task) = self.store.get_task(task_id).await? {
+                            if let Some(task) = self.tasks.get_task(task_id).await? {
                                 match task.state.as_str() {
                                     "completed" => return Ok(ClaimOutcome::Completed),
                                     "verifying" if task.owner_agent.is_none() => {
@@ -849,11 +875,11 @@ impl TaskScheduler {
 
         if let Err(error) = work_result {
             if self
-                .store
+                .tasks
                 .task_cancellation_requested(task_id, worker_id, attempt)
                 .await?
             {
-                self.store
+                self.tasks
                     .finish_task_cancellation(task_id, worker_id, attempt)
                     .await?;
                 return Ok(ClaimOutcome::Cancelled);

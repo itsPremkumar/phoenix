@@ -179,9 +179,10 @@ impl crate::Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(rusqlite::params![match_expression, limit.clamp(1, 500) as i64], |row| {
-                        Ok((row.get(0)?, row.get::<_, f64>(1)?))
-                    })
+                    .query_map(
+                        rusqlite::params![match_expression, limit.clamp(1, 500) as i64],
+                        |row| Ok((row.get(0)?, row.get::<_, f64>(1)?)),
+                    )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -246,9 +247,7 @@ impl crate::Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 let mut statement = connection
-                    .prepare(
-                        "SELECT day, path, turns FROM memory_daily_logs ORDER BY day DESC",
-                    )
+                    .prepare("SELECT day, path, turns FROM memory_daily_logs ORDER BY day DESC")
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
                     .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -273,7 +272,12 @@ mod tests {
 
     #[test]
     fn a_short_memory_is_one_chunk() {
-        let chunks = split("m1", "a short memory", DEFAULT_CHUNK_CHARS, DEFAULT_CHUNK_OVERLAP);
+        let chunks = split(
+            "m1",
+            "a short memory",
+            DEFAULT_CHUNK_CHARS,
+            DEFAULT_CHUNK_OVERLAP,
+        );
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].position, 0);
         assert_eq!(chunks[0].content, "a short memory");

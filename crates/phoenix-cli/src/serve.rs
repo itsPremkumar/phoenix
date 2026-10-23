@@ -197,7 +197,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 letta,
                 memory_repository: None,
                 conversation_repository: None,
+                context_window_repository: None,
                 run_repository: None,
+                task_repository: None,
+                identity_repository: None,
+                ownership_repository: None,
             },
         ),
     )
@@ -241,6 +245,26 @@ pub fn build_automation_service(
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
+    build_automation_service_with_repository(
+        config,
+        store.clone(),
+        std::sync::Arc::new(store),
+        models,
+        tools,
+    )
+}
+
+/// Build the automation service with a separately injected scheduler repository.
+///
+/// This keeps agent execution dependencies on the host runtime while allowing the
+/// durable scheduler state to move to SurrealDB independently.
+pub fn build_automation_service_with_repository(
+    config: &Config,
+    store: phoenix_storage::Store,
+    automation_repository: std::sync::Arc<dyn phoenix_storage::AutomationRepository>,
+    models: phoenix_models::ModelRouter,
+    tools: phoenix_tools::ToolRegistry,
+) -> phoenix_automations::AutomationService {
     let agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone());
     let workspace = config
@@ -261,7 +285,7 @@ pub fn build_automation_service(
             "the scheduler checks the local provider endpoints before a run"
         );
     }
-    phoenix_automations::AutomationService::new(std::sync::Arc::new(store))
+    phoenix_automations::AutomationService::new(automation_repository)
         .with_executor(executor)
         .with_preflight(endpoints)
 }

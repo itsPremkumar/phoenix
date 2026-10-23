@@ -293,14 +293,19 @@ impl DecisionCache {
         }
         self.stats.stored += 1;
         let digest = key.digest.clone();
-        if self.entries.insert(digest.clone(), CachedDecision {
-            key,
-            output: output.to_string(),
-            is_error,
-            recorded_at: Utc::now(),
-            saved_tokens,
-        })
-        .is_some()
+        if self
+            .entries
+            .insert(
+                digest.clone(),
+                CachedDecision {
+                    key,
+                    output: output.to_string(),
+                    is_error,
+                    recorded_at: Utc::now(),
+                    saved_tokens,
+                },
+            )
+            .is_some()
         {
             // The entry was already there; its position does not change.
             return;
@@ -327,12 +332,7 @@ impl DecisionCache {
                 // The work is still done in shadow mode; that is the point of shadow
                 // mode: the accounting is real and the behaviour is unchanged.
                 let output = work()?;
-                self.store(
-                    key.clone(),
-                    &output.content,
-                    output.is_error,
-                    0,
-                );
+                self.store(key.clone(), &output.content, output.is_error, 0);
                 Ok(output)
             }
             Lookup::Miss => {

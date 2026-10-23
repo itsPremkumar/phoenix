@@ -158,6 +158,22 @@ pub struct RunEventRecord {
     pub created_at: Datetime,
 }
 
+/// One immutable event in a task's state history.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct TaskEventRecord {
+    pub id: RecordId,
+    pub record_id: String,
+    pub owner_id: String,
+    pub task_id: RecordId,
+    pub seq: i64,
+    pub kind: String,
+    pub from_state: Option<String>,
+    pub to_state: Option<String>,
+    pub worker_id: Option<String>,
+    pub detail: String,
+    pub created_at: Datetime,
+}
+
 /// A goal an agent is pursuing.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 pub struct GoalRecord {
@@ -400,6 +416,11 @@ struct RunEventCursor {
 }
 
 #[derive(Deserialize, SurrealValue)]
+struct Count {
+    total: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
 struct RunOwner {
     owner_id: String,
 }
@@ -433,6 +454,577 @@ impl SurrealCoreStore {
     /// Build the native record id used for an immutable run event.
     pub fn event_record_id(&self, identifier: &str) -> RecordId {
         Self::id("run_event", identifier)
+    }
+
+    /// Append a task event and allocate its per-task sequence in the same
+    /// transaction. The task must belong to the supplied owner.
+    pub async fn append_task_event_next(&self, event: &TaskEventRecord) -> SurrealResult<i64> {
+        let event = event.clone();
+        let event_key = Self::id("task_event", &event.record_id);
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut task_response = transaction.query("SELECT owner_id FROM $task;")
+                    .bind(("task", value(event.task_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot verify task owner: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify task owner: {error}")))?;
+                let tasks: Vec<RunOwner> = task_response.take(0)
+                    .map_err(|error| SurrealError::Query(format!("cannot decode task owner: {error}")))?;
+                let Some(task) = tasks.first() else { return Err(SurrealError::Record("task does not exist".into())); };
+                if task.owner_id != event.owner_id { return Err(SurrealError::Record("task owner mismatch".into())); }
+
+                let mut cursor_response = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                    .bind(("task", value(event.task_id.clone())))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                let prior: Vec<RunEventCursor> = cursor_response.take(0)
+                    .map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                let seq = prior.first().map_or(0, |row| row.seq + 1);
+                let mut body = event;
+                body.id = event_key.clone();
+                body.seq = seq;
+                transaction.query("CREATE $id CONTENT $event;")
+                    .bind(("id", value(event_key)))
+                    .bind(("event", value(body)))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot create task event: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot create task event: {error}")))?;
+                Ok(seq)
+            })
+        }).await
+    }
+
+    /// Atomically claim the highest-priority eligible task for one owner. Native
+    /// dependency edges are traversed and every prerequisite must be completed or
+    /// skipped. Assigned bot/swarm and conditional route policy is still fail-closed.
+    pub async fn claim_next_unassigned_task(
+        &self,
+        owner_id: &str,
+        worker_id: &str,
+        max_concurrency: usize,
+        lease_seconds: u64,
+    ) -> SurrealResult<Option<(TaskRecord, Datetime)>> {
+        if owner_id.trim().is_empty() || worker_id.trim().is_empty() || worker_id.len() > 128 {
+            return Err(SurrealError::Record(
+                "owner and worker identifiers are required".into(),
+            ));
+        }
+        if !(1..=128).contains(&max_concurrency) || !(5..=3600).contains(&lease_seconds) {
+            return Err(SurrealError::Record(
+                "task concurrency must be 1..128 and lease duration 5..3600 seconds".into(),
+            ));
+        }
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut active_response = transaction.query(
+                    "SELECT count() AS total FROM task WHERE owner_id = $owner AND state = 'running' AND lease_expires > time::now() GROUP ALL;"
+                ).bind(("owner", value(owner_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot count active tasks: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot count active tasks: {error}")))?;
+                let active: Vec<Count> = active_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode active task count: {error}")))?;
+                if active.first().is_some_and(|count| count.total >= max_concurrency as i64) { return Ok(None); }
+
+                let mut candidates_response = transaction.query(
+                    "SELECT * FROM task WHERE owner_id = $owner AND goal_id.state = 'active' AND state IN ['pending','ready','waiting_dependency','retrying'] AND cancel_requested = false AND attempt < max_attempts AND assigned_bot = NONE ORDER BY priority DESC, created_at ASC LIMIT 64;"
+                ).bind(("owner", value(owner_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot find ready tasks: {error}")))?;
+                let candidates: Vec<TaskRecord> = candidates_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode ready tasks: {error}")))?;
+                for candidate in candidates {
+                    let mut dependency_response = transaction.query(
+                        "SELECT * FROM $task->task_dep->task;"
+                    ).bind(("task", value(candidate.id.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot read task dependencies: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot read task dependencies: {error}")))?;
+                    let dependencies: Vec<TaskRecord> = dependency_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task dependencies: {error}")))?;
+                    if dependencies.iter().any(|dependency| !matches!(dependency.state.as_str(), "completed" | "skipped")) { continue; }
+
+                    let mut from = candidate.state.clone();
+                    if matches!(from.as_str(), "pending" | "waiting_dependency") {
+                        let previous = from.clone();
+                        phoenix_core::TaskState::parse(&previous)
+                            .ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?
+                            .transition_to(phoenix_core::TaskState::Ready)
+                            .map_err(|error| SurrealError::Record(error.to_string()))?;
+                        transaction.query("UPDATE $id SET state = 'ready', updated_at = time::now() WHERE owner_id = $owner AND state = $previous;")
+                            .bind(("id", value(candidate.id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("previous", value(previous.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot promote dependency-ready task: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot promote dependency-ready task: {error}")))?;
+                        let ready_event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                        let mut ready_cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                            .bind(("task", value(candidate.id.clone()))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                        let ready_prior: Vec<RunEventCursor> = ready_cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                        let ready_event = TaskEventRecord {
+                            id: Self::id("task_event", &ready_event_id), record_id: ready_event_id,
+                            owner_id: owner_id.clone(), task_id: candidate.id.clone(),
+                            seq: ready_prior.first().map_or(0, |event| event.seq + 1), kind: "task.ready".into(),
+                            from_state: Some(previous), to_state: Some("ready".into()), worker_id: None,
+                            detail: serde_json::json!({"reason":"dependencies satisfied"}).to_string(), created_at: Datetime::now(),
+                        };
+                        transaction.query("CREATE $id CONTENT $event;").bind(("id", value(ready_event.id.clone()))).bind(("event", value(ready_event))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot journal task readiness: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot journal task readiness: {error}")))?;
+                        from = "ready".into();
+                    }
+                    let lease_until = Datetime::from(chrono::Utc::now() + chrono::Duration::seconds(lease_seconds as i64));
+                    let mut updated_response = transaction.query(
+                        "UPDATE $id SET state = 'running', lease_owner = $worker, lease_expires = $until, attempt += 1, started_at = time::now(), ended_at = NONE, error = NONE, cancel_requested = false, updated_at = time::now() WHERE owner_id = $owner AND state = $from AND attempt < max_attempts RETURN AFTER;"
+                    ).bind(("id", value(candidate.id.clone())))
+                        .bind(("worker", value(worker_id.clone())))
+                        .bind(("until", value(lease_until.clone())))
+                        .bind(("owner", value(owner_id.clone())))
+                        .bind(("from", value(from.clone())))
+                        .await.map_err(|error| SurrealError::Query(format!("cannot claim task: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot claim task: {error}")))?;
+                    let updated: Vec<TaskRecord> = updated_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode claimed task: {error}")))?;
+                    let Some(task) = updated.into_iter().next() else { continue; };
+
+                    let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                    let mut cursor_response = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                        .bind(("task", value(task.id.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                    let event = TaskEventRecord {
+                        id: Self::id("task_event", &event_id), record_id: event_id.clone(), owner_id,
+                        task_id: task.id.clone(), seq: prior.first().map_or(0, |event| event.seq + 1),
+                        kind: "task.claimed".into(), from_state: Some(from), to_state: Some("running".into()),
+                        worker_id: Some(worker_id), detail: serde_json::json!({"lease_expires_at": lease_until.to_string()}).to_string(),
+                        created_at: Datetime::now(),
+                    };
+                    transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone())))
+                        .bind(("event", value(event))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot journal task claim: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot journal task claim: {error}")))?;
+                    return Ok(Some((task, lease_until)));
+                }
+                Ok(None)
+            })
+        }).await
+    }
+
+    /// Extend a task lease only while the worker still owns a live, uncancelled
+    /// claim. A stale worker receives `None` and cannot revive its lease.
+    pub async fn renew_task_lease_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+        lease_seconds: u64,
+    ) -> SurrealResult<Option<Datetime>> {
+        if !(5..=3600).contains(&lease_seconds) || worker_id.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "invalid worker id or lease duration".into(),
+            ));
+        }
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let until = Datetime::from(chrono::Utc::now() + chrono::Duration::seconds(lease_seconds as i64));
+                let mut response = transaction.query(
+                    "UPDATE $id SET lease_expires = $until, updated_at = time::now() WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now() RETURN AFTER;"
+                ).bind(("id", value(task_id))).bind(("until", value(until.clone())))
+                    .bind(("owner", value(owner_id))).bind(("worker", value(worker_id)))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot renew task lease: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot renew task lease: {error}")))?;
+                let updated: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode renewed task lease: {error}")))?;
+                Ok((!updated.is_empty()).then_some(until))
+            })
+        }).await
+    }
+
+    /// Recover every expired running task for one owner. A cancellation request
+    /// wins; otherwise the attempt budget chooses retrying versus failed. Each
+    /// projection update and recovery event is part of one database transaction.
+    pub async fn recover_expired_task_leases_for_owner(
+        &self,
+        owner_id: &str,
+    ) -> SurrealResult<usize> {
+        if owner_id.trim().is_empty() {
+            return Err(SurrealError::Record("owner id is required".into()));
+        }
+        let owner_id = owner_id.to_string();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM task WHERE owner_id = $owner AND state = 'running' AND (lease_expires = NONE OR lease_expires <= time::now());")
+                    .bind(("owner", value(owner_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot find expired task leases: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot find expired task leases: {error}")))?;
+                let expired: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode expired task leases: {error}")))?;
+                let mut recovered = 0usize;
+                for task in expired {
+                    let from = phoenix_core::TaskState::parse(&task.state).ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                    let next = if task.cancel_requested { phoenix_core::TaskState::Cancelled }
+                        else if task.attempt < task.max_attempts { phoenix_core::TaskState::Retrying }
+                        else { phoenix_core::TaskState::Failed };
+                    from.transition_to(next).map_err(|error| SurrealError::Record(error.to_string()))?;
+                    let message = if task.cancel_requested { "cancelled by operator after worker lease expired" } else { "worker lease expired" };
+                    transaction.query("UPDATE $id SET state = $state, error = $message, lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = IF $terminal THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND state = 'running' AND (lease_expires = NONE OR lease_expires <= time::now());")
+                        .bind(("id", value(task.id.clone()))).bind(("owner", value(owner_id.clone())))
+                        .bind(("state", value(next.as_str()))).bind(("message", value(message)))
+                        .bind(("terminal", value(next.is_terminal()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot recover expired task: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot recover expired task: {error}")))?;
+                    let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                    let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                        .bind(("task", value(task.id.clone()))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                    let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                    let event = TaskEventRecord {
+                        id: Self::id("task_event", &event_id), record_id: event_id, owner_id: owner_id.clone(), task_id: task.id.clone(),
+                        seq: prior.first().map_or(0, |event| event.seq + 1), kind: "task.lease_reclaimed".into(),
+                        from_state: Some(from.as_str().into()), to_state: Some(next.as_str().into()), worker_id: None,
+                        detail: serde_json::json!({"attempt":task.attempt,"max_attempts":task.max_attempts,"cancel_requested":task.cancel_requested,"reclaimed_by":"recovery"}).to_string(),
+                        created_at: Datetime::now(),
+                    };
+                    transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot journal lease recovery: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot journal lease recovery: {error}")))?;
+                    recovered += 1;
+                }
+                Ok(recovered)
+            })
+        }).await
+    }
+
+    /// Fail a live task claim. The attempt budget decides whether it returns to
+    /// `retrying` or becomes terminal `failed`; state and event commit together.
+    pub async fn fail_task_claim_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+        reason: &str,
+    ) -> SurrealResult<Option<String>> {
+        if reason.trim().is_empty() || reason.len() > 4096 || worker_id.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "failure reason and worker id must be valid".into(),
+            ));
+        }
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
+        let reason = reason.to_string();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query(
+                    "SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now();"
+                ).bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone())))
+                    .bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot verify task lease: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify task lease: {error}")))?;
+                let rows: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode claimed task: {error}")))?;
+                let Some(task) = rows.into_iter().next() else { return Err(SurrealError::Record("task lease is stale or owned by another worker".into())); };
+                let from = phoenix_core::TaskState::parse(&task.state).ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                let next = if task.attempt < task.max_attempts { phoenix_core::TaskState::Retrying } else { phoenix_core::TaskState::Failed };
+                from.transition_to(next).map_err(|error| SurrealError::Record(error.to_string()))?;
+                transaction.query("UPDATE $id SET state = $state, error = $reason, lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = IF $state = 'failed' THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND lease_owner = $worker;")
+                    .bind(("id", value(task_id.clone()))).bind(("state", value(next.as_str())))
+                    .bind(("reason", value(reason.clone()))).bind(("owner", value(owner_id.clone())))
+                    .bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot persist failed task attempt: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot persist failed task attempt: {error}")))?;
+                let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                    .bind(("task", value(task_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                let event = TaskEventRecord {
+                    id: Self::id("task_event", &event_id), record_id: event_id, owner_id,
+                    task_id, seq: prior.first().map_or(0, |event| event.seq + 1),
+                    kind: "task.attempt_failed".into(), from_state: Some(from.as_str().into()), to_state: Some(next.as_str().into()),
+                    worker_id: Some(worker_id), detail: serde_json::json!({"reason": reason, "attempt": task.attempt, "max_attempts": task.max_attempts}).to_string(), created_at: Datetime::now(),
+                };
+                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event)))
+                    .await.map_err(|error| SurrealError::Query(format!("cannot journal failed task attempt: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot journal failed task attempt: {error}")))?;
+                Ok(Some(next.as_str().to_string()))
+            })
+        }).await
+    }
+
+    /// Park a live task result for independent verification. The result and
+    /// report are retained, the lease is released, and the journal event commits
+    /// with the state change.
+    pub async fn park_task_claim_for_verification_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+        result: &str,
+        report: &serde_json::Value,
+    ) -> SurrealResult<()> {
+        let report_json = serde_json::to_string(report)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        if worker_id.trim().is_empty()
+            || result.trim().is_empty()
+            || result.len() > 64 * 1024
+            || report.is_null()
+            || report_json.len() > 16 * 1024
+        {
+            return Err(SurrealError::Record(
+                "worker, result, or verification report is invalid".into(),
+            ));
+        }
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
+        let result = result.to_string();
+        let report = report.clone();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now();")
+                    .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot verify task lease for verification: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify task lease for verification: {error}")))?;
+                let rows: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task for verification: {error}")))?;
+                let Some(task) = rows.into_iter().next() else { return Err(SurrealError::Record("task lease is stale or owned by another worker".into())); };
+                let from = phoenix_core::TaskState::parse(&task.state).ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                let next = from.transition_to(phoenix_core::TaskState::Verifying).map_err(|error| SurrealError::Record(error.to_string()))?;
+                transaction.query("UPDATE $id SET state = 'verifying', result = $result, error = NONE, lease_owner = NONE, lease_expires = NONE, updated_at = time::now() WHERE owner_id = $owner AND lease_owner = $worker;")
+                    .bind(("id", value(task_id.clone()))).bind(("result", value(result.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot park task for verification: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot park task for verification: {error}")))?;
+                let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                    .bind(("task", value(task_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                let event = TaskEventRecord {
+                    id: Self::id("task_event", &event_id), record_id: event_id, owner_id,
+                    task_id, seq: prior.first().map_or(0, |event| event.seq + 1),
+                    kind: "task.awaiting_verification".into(), from_state: Some(from.as_str().into()), to_state: Some(next.as_str().into()),
+                    worker_id: Some(worker_id), detail: serde_json::json!({"result": result, "verification_report": report}).to_string(), created_at: Datetime::now(),
+                };
+                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot journal verification request: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot journal verification request: {error}")))?;
+                Ok(())
+            })
+        }).await
+    }
+
+    /// Complete a live worker claim with non-empty verification evidence. The
+    /// verifying and completed projections plus both journal records are atomic.
+    pub async fn complete_task_claim_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        worker_id: &str,
+        result: &str,
+        evidence: &serde_json::Value,
+    ) -> SurrealResult<()> {
+        let evidence_json = serde_json::to_string(evidence)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        if worker_id.trim().is_empty()
+            || result.trim().is_empty()
+            || result.len() > 64 * 1024
+            || evidence.is_null()
+            || evidence_json.len() > 16 * 1024
+        {
+            return Err(SurrealError::Record(
+                "worker, result, or verification evidence is invalid".into(),
+            ));
+        }
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        let worker_id = worker_id.to_string();
+        let result = result.to_string();
+        let evidence = evidence.clone();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND lease_owner = $worker AND state = 'running' AND cancel_requested = false AND lease_expires > time::now();")
+                    .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot verify task lease for completion: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot verify task lease for completion: {error}")))?;
+                let rows: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task for completion: {error}")))?;
+                let Some(task) = rows.into_iter().next() else { return Err(SurrealError::Record("task lease is stale or owned by another worker".into())); };
+                let from = phoenix_core::TaskState::parse(&task.state).ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                let verifying = from.transition_to(phoenix_core::TaskState::Verifying).map_err(|error| SurrealError::Record(error.to_string()))?;
+                let completed = verifying.transition_to(phoenix_core::TaskState::Completed).map_err(|error| SurrealError::Record(error.to_string()))?;
+                transaction.query("UPDATE $id SET state = 'verifying', result = $result, error = NONE, updated_at = time::now() WHERE owner_id = $owner AND lease_owner = $worker;")
+                    .bind(("id", value(task_id.clone()))).bind(("result", value(result.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot record verification state: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot record verification state: {error}")))?;
+                let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                    .bind(("task", value(task_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                let first_seq = prior.first().map_or(0, |event| event.seq + 1);
+                let first_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                let first = TaskEventRecord { id: Self::id("task_event", &first_id), record_id: first_id, owner_id: owner_id.clone(), task_id: task_id.clone(), seq: first_seq, kind: "task.verifying".into(), from_state: Some(from.as_str().into()), to_state: Some(verifying.as_str().into()), worker_id: Some(worker_id.clone()), detail: serde_json::json!({"result": result}).to_string(), created_at: Datetime::now() };
+                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(first.id.clone()))).bind(("event", value(first))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot journal verification state: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot journal verification state: {error}")))?;
+                transaction.query("UPDATE $id SET state = 'completed', lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = time::now() WHERE owner_id = $owner AND lease_owner = $worker;")
+                    .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot complete verified task: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot complete verified task: {error}")))?;
+                let second_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                let second = TaskEventRecord { id: Self::id("task_event", &second_id), record_id: second_id, owner_id, task_id, seq: first_seq + 1, kind: "task.completed".into(), from_state: Some(verifying.as_str().into()), to_state: Some(completed.as_str().into()), worker_id: Some(worker_id), detail: serde_json::json!({"result": result, "verification_evidence": evidence}).to_string(), created_at: Datetime::now() };
+                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(second.id.clone()))).bind(("event", value(second))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot journal task completion: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot journal task completion: {error}")))?;
+                Ok(())
+            })
+        }).await
+    }
+
+    /// Resolve a task that is waiting for operator review. This transition is
+    /// separate from a live worker completion because parking releases the lease.
+    pub async fn resolve_task_review_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+        decision: phoenix_storage::TaskReviewDecision,
+        reviewer: &str,
+        reason: &str,
+        evidence: &serde_json::Value,
+    ) -> SurrealResult<phoenix_core::TaskState> {
+        let reviewer = reviewer.trim();
+        let reason = reason.trim();
+        let evidence_json = serde_json::to_string(evidence)
+            .map_err(|error| SurrealError::Record(error.to_string()))?;
+        if reviewer.is_empty()
+            || reviewer.len() > 128
+            || reason.len() > 4096
+            || (decision == phoenix_storage::TaskReviewDecision::Reject && reason.is_empty())
+            || evidence.is_null()
+            || evidence_json.len() > 16 * 1024
+        {
+            return Err(SurrealError::Record(
+                "reviewer, reason, or evidence is invalid".into(),
+            ));
+        }
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        let reviewer = reviewer.to_string();
+        let reason = reason.to_string();
+        let evidence = evidence.clone();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND state = 'verifying';")
+                    .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task for review: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task for review: {error}")))?;
+                let rows: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task for review: {error}")))?;
+                let Some(task) = rows.into_iter().next() else { return Err(SurrealError::Record("task is not awaiting review for owner".into())); };
+                let from = phoenix_core::TaskState::Verifying;
+                let next = match decision {
+                    phoenix_storage::TaskReviewDecision::Accept => from.transition_to(phoenix_core::TaskState::Completed),
+                    phoenix_storage::TaskReviewDecision::Reject if task.cancel_requested => from.transition_to(phoenix_core::TaskState::Cancelled),
+                    phoenix_storage::TaskReviewDecision::Reject if task.attempt < task.max_attempts => from.transition_to(phoenix_core::TaskState::Retrying),
+                    phoenix_storage::TaskReviewDecision::Reject => from.transition_to(phoenix_core::TaskState::Failed),
+                }.map_err(|error| SurrealError::Record(error.to_string()))?;
+                let detail = serde_json::json!({"decision": decision.as_str(), "reviewer": reviewer, "reason": reason, "evidence": evidence}).to_string();
+                transaction.query("UPDATE $id SET state = $state, error = $error, cancel_requested = false, updated_at = time::now(), ended_at = IF $state IN ['completed','failed','cancelled'] THEN time::now() ELSE ended_at END WHERE owner_id = $owner AND state = 'verifying';")
+                    .bind(("id", value(task_id.clone()))).bind(("state", value(next.as_str()))).bind(("owner", value(owner_id.clone())))
+                    .bind(("error", match next { phoenix_core::TaskState::Failed => value(reason.clone()), phoenix_core::TaskState::Retrying => value("review rejected; retry scheduled"), phoenix_core::TaskState::Cancelled => value("cancelled by reviewer"), _ => surrealdb::types::Value::None })).await
+                    .map_err(|error| SurrealError::Query(format!("cannot resolve reviewed task: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot resolve reviewed task: {error}")))?;
+                let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                    .bind(("task", value(task_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                let event = TaskEventRecord { id: Self::id("task_event", &event_id), record_id: event_id, owner_id, task_id: task_id.clone(), seq: prior.first().map_or(0, |event| event.seq + 1), kind: "task.review_resolved".into(), from_state: Some(from.as_str().into()), to_state: Some(next.as_str().into()), worker_id: Some(reviewer), detail, created_at: Datetime::now() };
+                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot journal task review: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot journal task review: {error}")))?;
+                Ok(next)
+            })
+        }).await
+    }
+
+    /// Request cancellation using the Phoenix task lifecycle: running work keeps
+    /// its lease until the executor stops, while queued work is cancelled now.
+    pub async fn request_task_cancellation_for_owner(
+        &self,
+        task_record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<String> {
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string();
+        self.engine.transaction(move |transaction| {
+            Box::pin(async move {
+                let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner;")
+                    .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task for cancellation: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task for cancellation: {error}")))?;
+                let rows: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task for cancellation: {error}")))?;
+                let Some(task) = rows.into_iter().next() else { return Err(SurrealError::Record("task does not exist for owner".into())); };
+                let current = phoenix_core::TaskState::parse(&task.state).ok_or_else(|| SurrealError::Record("invalid persisted task state".into()))?;
+                if current == phoenix_core::TaskState::Cancelled { return Ok("already_cancelled".into()); }
+                if current.is_terminal() { return Err(SurrealError::Record("cannot cancel a terminal task".into())); }
+                if task.cancel_requested { return Ok("requested".into()); }
+                let (next, status, event_kind, detail) = if current == phoenix_core::TaskState::Running {
+                    (current, "requested", "task.cancel_requested", serde_json::json!({"status":"requested"}))
+                } else {
+                    (current.transition_to(phoenix_core::TaskState::Cancelled).map_err(|error| SurrealError::Record(error.to_string()))?, "cancelled", "task.cancelled", serde_json::json!({"status":"cancelled_before_execution"}))
+                };
+                transaction.query("UPDATE $id SET state = $state, cancel_requested = true, error = IF $state = 'cancelled' THEN 'cancelled by operator' ELSE error END, lease_owner = IF $state = 'cancelled' THEN NONE ELSE lease_owner END, lease_expires = IF $state = 'cancelled' THEN NONE ELSE lease_expires END, updated_at = time::now(), ended_at = IF $state = 'cancelled' THEN time::now() ELSE ended_at END WHERE owner_id = $owner;")
+                    .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("state", value(next.as_str()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot persist task cancellation: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot persist task cancellation: {error}")))?;
+                let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+                let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;")
+                    .bind(("task", value(task_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+                let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+                let event = TaskEventRecord { id: Self::id("task_event", &event_id), record_id: event_id, owner_id, task_id, seq: prior.first().map_or(0, |event| event.seq + 1), kind: event_kind.into(), from_state: Some(current.as_str().into()), to_state: Some(next.as_str().into()), worker_id: None, detail: detail.to_string(), created_at: Datetime::now() };
+                transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot journal task cancellation: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot journal task cancellation: {error}")))?;
+                Ok(status.into())
+            })
+        }).await
+    }
+
+    pub async fn task_cancellation_requested_for_owner(&self, task_record_id: &str, owner_id: &str, worker_id: &str, attempt: i64) -> SurrealResult<bool> {
+        let rows: Vec<TaskRecord> = self.engine.query_with(
+            "SELECT * FROM task WHERE record_id = $id AND owner_id = $owner AND state = 'running' AND lease_owner = $worker AND attempt = $attempt LIMIT 1;",
+            vec![("id", value(task_record_id)), ("owner", value(owner_id)), ("worker", value(worker_id)), ("attempt", value(attempt))],
+        ).await?;
+        Ok(rows.first().is_some_and(|task| task.cancel_requested))
+    }
+
+    pub async fn finish_task_cancellation_for_owner(&self, task_record_id: &str, owner_id: &str, worker_id: &str, attempt: i64) -> SurrealResult<()> {
+        let task_id = Self::id("task", task_record_id);
+        let owner_id = owner_id.to_string(); let worker_id = worker_id.to_string();
+        self.engine.transaction(move |transaction| Box::pin(async move {
+            let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND state = 'running' AND lease_owner = $worker AND attempt = $attempt AND cancel_requested = true;")
+                .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).bind(("attempt", value(attempt))).await
+                .map_err(|error| SurrealError::Query(format!("cannot check task cancellation fence: {error}")))?
+                .check().map_err(|error| SurrealError::Query(format!("cannot check task cancellation fence: {error}")))?;
+            let rows: Vec<TaskRecord> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task cancellation fence: {error}")))?;
+            let Some(task) = rows.into_iter().next() else { return Err(SurrealError::Record("task cancellation is stale or owned by another worker".into())); };
+            let from = phoenix_core::TaskState::Running;
+            let next = from.transition_to(phoenix_core::TaskState::Cancelled).map_err(|error| SurrealError::Record(error.to_string()))?;
+            transaction.query("UPDATE $id SET state = 'cancelled', error = 'cancelled by operator', lease_owner = NONE, lease_expires = NONE, updated_at = time::now(), ended_at = time::now() WHERE owner_id = $owner AND lease_owner = $worker AND attempt = $attempt AND cancel_requested = true;")
+                .bind(("id", value(task_id.clone()))).bind(("owner", value(owner_id.clone()))).bind(("worker", value(worker_id.clone()))).bind(("attempt", value(attempt))).await
+                .map_err(|error| SurrealError::Query(format!("cannot finalize task cancellation: {error}")))?
+                .check().map_err(|error| SurrealError::Query(format!("cannot finalize task cancellation: {error}")))?;
+            let event_id = format!("task_event_{}", uuid::Uuid::now_v7());
+            let mut cursor = transaction.query("SELECT seq FROM task_event WHERE task_id = $task ORDER BY seq DESC LIMIT 1;").bind(("task", value(task_id.clone()))).await
+                .map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?
+                .check().map_err(|error| SurrealError::Query(format!("cannot read task event cursor: {error}")))?;
+            let prior: Vec<RunEventCursor> = cursor.take(0).map_err(|error| SurrealError::Query(format!("cannot decode task event cursor: {error}")))?;
+            let event = TaskEventRecord { id: Self::id("task_event", &event_id), record_id: event_id, owner_id, task_id: task.id, seq: prior.first().map_or(0, |event| event.seq + 1), kind: "task.cancelled".into(), from_state: Some(from.as_str().into()), to_state: Some(next.as_str().into()), worker_id: Some(worker_id), detail: serde_json::json!({"status":"executor_stopped"}).to_string(), created_at: Datetime::now() };
+            transaction.query("CREATE $id CONTENT $event;").bind(("id", value(event.id.clone()))).bind(("event", value(event))).await
+                .map_err(|error| SurrealError::Query(format!("cannot journal task cancellation: {error}")))?
+                .check().map_err(|error| SurrealError::Query(format!("cannot journal task cancellation: {error}")))?;
+            Ok(())
+        })).await
     }
 
     // ------------------------------------------------------------------ threads
@@ -1118,6 +1710,69 @@ impl SurrealCoreStore {
         .await
     }
 
+    pub async fn get_goal_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Option<GoalRecord>> {
+        let rows: Vec<GoalRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM goal WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
+                vec![("id", value(record_id)), ("owner", value(owner_id))],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Transition a goal within the owner's scope.
+    pub async fn update_goal_state_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+        state: &str,
+    ) -> SurrealResult<bool> {
+        if !matches!(
+            state,
+            "draft" | "planning" | "active" | "completed" | "cancelled"
+        ) {
+            return Err(SurrealError::Record("invalid goal state".into()));
+        }
+        let id = Self::id("goal", record_id);
+        let updated: Vec<GoalRecord> = self.engine.query_with(
+            "UPDATE $id SET state = $state, updated_at = time::now(), completed_at = IF $state = 'completed' THEN time::now() ELSE completed_at END WHERE owner_id = $owner RETURN AFTER;",
+            vec![("id", value(id)), ("state", value(state)), ("owner", value(owner_id))],
+        ).await?;
+        Ok(!updated.is_empty())
+    }
+
+    pub async fn list_goals_for_owner(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<GoalRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM goal WHERE owner_id = $owner ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                ],
+            )
+            .await
+    }
+
+    pub async fn list_tasks_for_goal_owner(
+        &self,
+        goal_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Vec<TaskRecord>> {
+        self.engine.query_with(
+            "SELECT * FROM task WHERE goal_id = $goal AND owner_id = $owner ORDER BY priority DESC, created_at ASC;",
+            vec![("goal", value(Self::id("goal", goal_id))), ("owner", value(owner_id))],
+        ).await
+    }
+
     // -------------------------------------------------------------------- tasks
 
     /// Create a task.
@@ -1128,6 +1783,163 @@ impl SurrealCoreStore {
         self.upsert(id, body).await
     }
 
+    /// Atomically apply a bounded owner-scoped task plan and its native graph.
+    pub async fn apply_goal_task_plan(
+        &self,
+        owner_id: &str,
+        goal_id: &str,
+        plan_json: &str,
+        tasks: &[TaskRecord],
+        dependencies: &[(String, Vec<String>)],
+        routes: &[(String, String, String)],
+    ) -> SurrealResult<()> {
+        if owner_id.trim().is_empty()
+            || tasks.is_empty()
+            || tasks.len() > 64
+            || plan_json.len() > 64 * 1024
+            || routes.len() > 512
+        {
+            return Err(SurrealError::Record(
+                "task plan exceeds its owner, size, or node limits".into(),
+            ));
+        }
+        let goal_record = Self::id("goal", goal_id);
+        let mut response = self.engine.query_with(
+            "SELECT * FROM $id WHERE owner_id = $owner AND state IN ['draft','planning'] LIMIT 1;",
+            vec![("id", value(goal_record.clone())), ("owner", value(owner_id))],
+        ).await?;
+        let goals: Vec<GoalRecord> = response;
+        if goals.is_empty() {
+            return Err(SurrealError::Record(
+                "goal is missing, foreign-owned, or not planning".into(),
+            ));
+        }
+        let task_ids = tasks
+            .iter()
+            .map(|task| task.record_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        if task_ids.len() != tasks.len()
+            || tasks.iter().any(|task| {
+                task.owner_id != owner_id || task.goal_id.as_ref() != Some(&goal_record)
+            })
+        {
+            return Err(SurrealError::Record(
+                "task plan contains duplicate IDs or a task outside its owner/goal".into(),
+            ));
+        }
+        let mut graph = std::collections::HashMap::<String, Vec<String>>::new();
+        let mut edge_set = std::collections::HashSet::new();
+        for (task, parents) in dependencies {
+            if !task_ids.contains(task) || parents.len() > 50 {
+                return Err(SurrealError::Record(
+                    "task dependency is outside the plan or exceeds its limit".into(),
+                ));
+            }
+            let unique = parents.iter().collect::<std::collections::HashSet<_>>();
+            if unique.len() != parents.len()
+                || parents
+                    .iter()
+                    .any(|parent| !task_ids.contains(parent) || parent == task)
+            {
+                return Err(SurrealError::Record(
+                    "task plan has a duplicate, self, or external dependency".into(),
+                ));
+            }
+            for parent in parents {
+                edge_set.insert((parent.clone(), task.clone()));
+            }
+            graph.insert(task.clone(), parents.clone());
+        }
+        fn visit(
+            node: &str,
+            graph: &std::collections::HashMap<String, Vec<String>>,
+            visiting: &mut std::collections::HashSet<String>,
+            visited: &mut std::collections::HashSet<String>,
+        ) -> bool {
+            if visited.contains(node) {
+                return true;
+            }
+            if !visiting.insert(node.to_string()) {
+                return false;
+            }
+            if graph.get(node).is_some_and(|parents| {
+                parents
+                    .iter()
+                    .any(|parent| !visit(parent, graph, visiting, visited))
+            }) {
+                return false;
+            }
+            visiting.remove(node);
+            visited.insert(node.to_string());
+            true
+        }
+        let mut visiting = std::collections::HashSet::new();
+        let mut visited = std::collections::HashSet::new();
+        if graph
+            .keys()
+            .any(|node| !visit(node, &graph, &mut visiting, &mut visited))
+        {
+            return Err(SurrealError::Record(
+                "task dependency graph contains a cycle".into(),
+            ));
+        }
+        if !routes.is_empty() {
+            let route_edges = routes
+                .iter()
+                .map(|(from, to, _)| (from.clone(), to.clone()))
+                .collect::<std::collections::HashSet<_>>();
+            if route_edges.len() != routes.len() || route_edges != edge_set {
+                return Err(SurrealError::Record(
+                    "conditional route plans must describe each dependency edge exactly once"
+                        .into(),
+                ));
+            }
+        }
+        self.engine.transaction(move |transaction| {
+            let tasks = tasks.to_vec(); let dependencies = dependencies.to_vec(); let routes = routes.to_vec();
+            let owner = owner_id.to_string(); let plan = plan_json.to_string(); let goal_id = goal_record.clone();
+            Box::pin(async move {
+                let mut existing = transaction.query("SELECT count() AS total FROM task WHERE goal_id = $goal GROUP ALL;").bind(("goal", value(goal_id.clone()))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot check existing goal tasks: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot check existing goal tasks: {error}")))?;
+                let counts: Vec<Count> = existing.take(0).map_err(|error| SurrealError::Query(format!("cannot decode existing goal task count: {error}")))?;
+                if counts.first().is_some_and(|count| count.total > 0) { return Err(SurrealError::Record("task plans can only be applied before tasks already exist".into())); }
+                for mut task in tasks {
+                    task.id = Self::id("task", &task.record_id);
+                    if dependencies.iter().any(|(dependent, parents)| dependent == &task.record_id && !parents.is_empty()) { task.state = "waiting_dependency".into(); }
+                    transaction.query("CREATE $id CONTENT $task;").bind(("id", value(task.id.clone()))).bind(("task", value(task))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot create plan task: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot create plan task: {error}")))?;
+                }
+                for (target, parents) in dependencies {
+                    for source in parents {
+                        transaction.query("RELATE $target->task_dep->$source SET kind = 'depends_on', weight = 1, created_at = time::now();")
+                            .bind(("source", value(Self::id("task", &source)))).bind(("target", value(Self::id("task", &target)))).await
+                            .map_err(|error| SurrealError::Query(format!("cannot create task dependency: {error}")))?
+                            .check().map_err(|error| SurrealError::Query(format!("cannot create task dependency: {error}")))?;
+                    }
+                }
+                for (source, target, condition_json) in routes {
+                    let record_id = format!("route_{}_{}", uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+                    let id = Self::id("task_route", &record_id);
+                    let mut body = surrealdb::types::Object::new();
+                    body.insert("record_id", value(record_id)); body.insert("owner_id", value(owner.clone()));
+                    body.insert("goal_id", value(goal_id.clone())); body.insert("source_task_id", value(Self::id("task", &source)));
+                    body.insert("target_task_id", value(Self::id("task", &target))); body.insert("condition_json", value(condition_json));
+                    body.insert("resolved", value(false)); body.insert("taken", surrealdb::types::Value::None); body.insert("evaluated_at", surrealdb::types::Value::None);
+                    transaction.query("CREATE $id CONTENT $body;").bind(("id", value(id))).bind(("body", surrealdb::types::Value::from(body))).await
+                        .map_err(|error| SurrealError::Query(format!("cannot create task route: {error}")))?
+                        .check().map_err(|error| SurrealError::Query(format!("cannot create task route: {error}")))?;
+                }
+                transaction.query("UPDATE $id SET plan = $plan, updated_at = time::now() WHERE owner_id = $owner;")
+                    .bind(("id", value(goal_id))).bind(("plan", value(plan))).bind(("owner", value(owner))).await
+                    .map_err(|error| SurrealError::Query(format!("cannot persist goal plan: {error}")))?
+                    .check().map_err(|error| SurrealError::Query(format!("cannot persist goal plan: {error}")))?;
+                Ok(())
+            })
+        }).await
+    }
+
     /// Read a task.
     pub async fn get_task(&self, record_id: &str) -> SurrealResult<Option<TaskRecord>> {
         self.fetch(
@@ -1135,6 +1947,22 @@ impl SurrealCoreStore {
             vec![("id", value(Self::id("task", record_id)))],
         )
         .await
+    }
+
+    /// Read a task only within its owner scope.
+    pub async fn get_task_for_owner(
+        &self,
+        record_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Option<TaskRecord>> {
+        let rows: Vec<TaskRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM task WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
+                vec![("id", value(record_id)), ("owner", value(owner_id))],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
     }
 
     /// The tasks that are ready to be claimed.

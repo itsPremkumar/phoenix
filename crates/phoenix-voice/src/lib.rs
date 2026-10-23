@@ -268,8 +268,8 @@ impl Transcriber for OpenAiTranscriber {
     }
 
     async fn transcribe(&self, audio: &PathBuf, config: &SttConfig) -> Result<String, VoiceError> {
-        let metadata = std::fs::metadata(audio)
-            .map_err(|error| VoiceError::Io(error.to_string()))?;
+        let metadata =
+            std::fs::metadata(audio).map_err(|error| VoiceError::Io(error.to_string()))?;
         if metadata.len() as usize > MAX_AUDIO_BYTES {
             return Err(VoiceError::TooLarge);
         }
@@ -297,7 +297,10 @@ impl Transcriber for OpenAiTranscriber {
 
         let mut request = self
             .client
-            .post(format!("{}/audio/transcriptions", config.base_url.trim_end_matches('/')))
+            .post(format!(
+                "{}/audio/transcriptions",
+                config.base_url.trim_end_matches('/')
+            ))
             .multipart(form);
         if let Some(key) = &config.api_key {
             if !key.is_empty() {
@@ -484,15 +487,15 @@ impl Synthesizer for OpenAiSynthesizer {
             "input": text,
             "voice": config.voice,
         });
-        if let Some(response_format) = output
-            .extension()
-            .and_then(|value| value.to_str())
-        {
+        if let Some(response_format) = output.extension().and_then(|value| value.to_str()) {
             body["response_format"] = serde_json::Value::String(response_format.to_string());
         }
         let mut request = self
             .client
-            .post(format!("{}/audio/speech", config.base_url.trim_end_matches('/')))
+            .post(format!(
+                "{}/audio/speech",
+                config.base_url.trim_end_matches('/')
+            ))
             .json(&body);
         if let Some(key) = &config.api_key {
             if !key.is_empty() {
@@ -689,10 +692,7 @@ mod tests {
 
     #[test]
     fn the_engines_parse_from_their_names() {
-        assert_eq!(
-            SttEngine::parse("groq"),
-            Some(SttEngine::Groq)
-        );
+        assert_eq!(SttEngine::parse("groq"), Some(SttEngine::Groq));
         assert_eq!(
             SttEngine::parse("local_whisper"),
             Some(SttEngine::LocalWhisper)
@@ -790,7 +790,10 @@ mod tests {
         }
         let mut chain = SttChain::new();
         chain.push(Box::new(Failing), SttConfig::new(SttEngine::Groq));
-        chain.push(Box::new(Working), SttConfig::new(SttEngine::OpenAiCompatible));
+        chain.push(
+            Box::new(Working),
+            SttConfig::new(SttEngine::OpenAiCompatible),
+        );
         let text = chain
             .transcribe(&PathBuf::from("audio.wav"))
             .await

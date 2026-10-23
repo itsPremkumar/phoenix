@@ -189,7 +189,9 @@ impl Browser {
         let response = self
             .client
             .get(url)
-            .timeout(std::time::Duration::from_millis(self.config.command_timeout_ms))
+            .timeout(std::time::Duration::from_millis(
+                self.config.command_timeout_ms,
+            ))
             .send()
             .await
             .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
@@ -234,7 +236,9 @@ impl Browser {
         let response = self
             .client
             .get(url)
-            .timeout(std::time::Duration::from_millis(self.config.command_timeout_ms))
+            .timeout(std::time::Duration::from_millis(
+                self.config.command_timeout_ms,
+            ))
             .send()
             .await
             .map_err(|error| BrowserError::Unreachable(error.to_string()))?;
@@ -245,9 +249,9 @@ impl Browser {
         payload
             .as_array()
             .and_then(|targets| {
-                targets.iter().find(|target| {
-                    target.get("id").and_then(Value::as_str) == Some(target_id)
-                })
+                targets
+                    .iter()
+                    .find(|target| target.get("id").and_then(Value::as_str) == Some(target_id))
             })
             .and_then(|target| target.get("webSocketDebuggerUrl"))
             .and_then(Value::as_str)
@@ -311,9 +315,8 @@ impl Browser {
 
     /// Navigate a page and return where it ended up.
     pub async fn navigate(&self, target_id: &str, url: &str) -> Result<String, BrowserError> {
-        let host = host_of(url).ok_or_else(|| {
-            BrowserError::Protocol(format!("{url:?} is not an absolute URL"))
-        })?;
+        let host = host_of(url)
+            .ok_or_else(|| BrowserError::Protocol(format!("{url:?} is not an absolute URL")))?;
         if !self.config.allows_host(&host) {
             return Err(BrowserError::Protocol(format!(
                 "the host {host:?} is not on the allowed list"
@@ -363,7 +366,11 @@ impl Browser {
     /// A screenshot of the page, as a PNG.
     pub async fn screenshot(&self, target_id: &str) -> Result<Vec<u8>, BrowserError> {
         let result = self
-            .command(target_id, "Page.captureScreenshot", json!({"format": "png"}))
+            .command(
+                target_id,
+                "Page.captureScreenshot",
+                json!({"format": "png"}),
+            )
             .await?;
         let encoded = result
             .get("data")
@@ -481,8 +488,14 @@ mod tests {
 
     #[test]
     fn the_host_of_a_url_is_extracted() {
-        assert_eq!(host_of("https://example.com/path"), Some("example.com".into()));
-        assert_eq!(host_of("http://example.com:8080/"), Some("example.com".into()));
+        assert_eq!(
+            host_of("https://example.com/path"),
+            Some("example.com".into())
+        );
+        assert_eq!(
+            host_of("http://example.com:8080/"),
+            Some("example.com".into())
+        );
         assert_eq!(host_of("not a url"), None);
     }
 

@@ -6,7 +6,7 @@
 
 use phoenix_storage_surrealdb::{
     ApprovalRecord, BotRecord, GoalRecord, MessageRecord, RunEventRecord, RunRecord,
-    SurrealCoreStore, SurrealEngine, SwarmRecord, TaskRecord, ThreadRecord,
+    SurrealCoreStore, SurrealEngine, SwarmRecord, TaskEventRecord, TaskRecord, ThreadRecord,
 };
 
 fn thread(record_id: &str, owner: &str) -> ThreadRecord {
@@ -74,6 +74,362 @@ fn task(record_id: &str, owner: &str, state: &str) -> TaskRecord {
         created_at: surrealdb::types::Datetime::now(),
         updated_at: surrealdb::types::Datetime::now(),
     }
+}
+
+#[tokio::test]
+async fn task_event_journal_is_owner_fenced_and_sequences_atomically() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    core.create_task(&task("task-journal", "owner-a", "ready"))
+        .await
+        .expect("create task");
+    let event = |record_id: &str, owner_id: &str| TaskEventRecord {
+        id: surrealdb::types::RecordId::new("task_event", record_id),
+        record_id: record_id.to_string(),
+        owner_id: owner_id.to_string(),
+        task_id: surrealdb::types::RecordId::new("task", "task-journal"),
+        seq: -1,
+        kind: "task.claimed".to_string(),
+        from_state: Some("ready".to_string()),
+        to_state: Some("running".to_string()),
+        worker_id: Some("worker-a".to_string()),
+        detail: "{}".to_string(),
+        created_at: surrealdb::types::Datetime::now(),
+    };
+    assert_eq!(
+        core.append_task_event_next(&event("task-event-1", "owner-a"))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        core.append_task_event_next(&event("task-event-2", "owner-a"))
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(core
+        .append_task_event_next(&event("task-event-3", "owner-b"))
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn task_claim_checks_active_goal_capacity_and_writes_claim_event() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    core.create_goal(&GoalRecord {
+        id: surrealdb::types::RecordId::new("goal", "goal-claim"),
+        record_id: "goal-claim".into(),
+        owner_id: "owner-claim".into(),
+        title: "active goal".into(),
+        description: None,
+        state: "active".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
+    })
+    .await
+    .unwrap();
+    let mut ready = task("task-claim", "owner-claim", "ready");
+    ready.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-claim"));
+    core.create_task(&ready).await.unwrap();
+    let claimed = core
+        .claim_next_unassigned_task("owner-claim", "worker-claim", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.0.state, "running");
+    assert_eq!(claimed.0.lease_owner.as_deref(), Some("worker-claim"));
+    assert_eq!(claimed.0.attempt, 1);
+    assert!(core
+        .claim_next_unassigned_task("owner-claim", "worker-other", 1, 30)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn task_claim_traverses_dependencies_and_promotes_only_unblocked_work() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    core.create_goal(&GoalRecord {
+        id: surrealdb::types::RecordId::new("goal", "goal-deps"),
+        record_id: "goal-deps".into(),
+        owner_id: "owner-deps".into(),
+        title: "dependency goal".into(),
+        description: None,
+        state: "active".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
+    })
+    .await
+    .unwrap();
+    let mut done = task("dep-done", "owner-deps", "completed");
+    done.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-deps"));
+    core.create_task(&done).await.unwrap();
+    let mut unfinished = task("dep-unfinished", "owner-deps", "running");
+    unfinished.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-deps"));
+    core.create_task(&unfinished).await.unwrap();
+    let mut unblocked = task("task-unblocked", "owner-deps", "pending");
+    unblocked.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-deps"));
+    core.create_task(&unblocked).await.unwrap();
+    let mut blocked = task("task-blocked", "owner-deps", "pending");
+    blocked.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-deps"));
+    core.create_task(&blocked).await.unwrap();
+    core.add_task_dependency("task-unblocked", "dep-done")
+        .await
+        .unwrap();
+    core.add_task_dependency("task-blocked", "dep-unfinished")
+        .await
+        .unwrap();
+
+    let claim = core
+        .claim_next_unassigned_task("owner-deps", "worker-deps", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.0.record_id, "task-unblocked");
+    assert_eq!(claim.0.state, "running");
+    assert_eq!(
+        core.get_task("task-blocked").await.unwrap().unwrap().state,
+        "pending"
+    );
+}
+
+#[tokio::test]
+async fn task_lease_renewal_and_failure_are_fenced_and_retry_bounded() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    core.create_goal(&GoalRecord {
+        id: surrealdb::types::RecordId::new("goal", "goal-retry"),
+        record_id: "goal-retry".into(),
+        owner_id: "owner-retry".into(),
+        title: "retry goal".into(),
+        description: None,
+        state: "active".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
+    })
+    .await
+    .unwrap();
+    let mut ready = task("task-retry", "owner-retry", "ready");
+    ready.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-retry"));
+    ready.max_attempts = 2;
+    core.create_task(&ready).await.unwrap();
+    core.claim_next_unassigned_task("owner-retry", "worker-one", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(core
+        .renew_task_lease_for_owner("task-retry", "owner-retry", "worker-one", 30)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(core
+        .renew_task_lease_for_owner("task-retry", "owner-retry", "worker-stale", 30)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        core.fail_task_claim_for_owner("task-retry", "owner-retry", "worker-one", "transient")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("retrying")
+    );
+    core.claim_next_unassigned_task("owner-retry", "worker-two", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        core.fail_task_claim_for_owner("task-retry", "owner-retry", "worker-two", "final")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("failed")
+    );
+    let stored = core.get_task("task-retry").await.unwrap().unwrap();
+    assert_eq!(stored.state, "failed");
+    assert!(stored.lease_owner.is_none());
+}
+
+#[tokio::test]
+async fn task_verification_parking_and_completion_preserve_evidence_and_events() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    core.create_goal(&GoalRecord {
+        id: surrealdb::types::RecordId::new("goal", "goal-verify"),
+        record_id: "goal-verify".into(),
+        owner_id: "owner-verify".into(),
+        title: "verification goal".into(),
+        description: None,
+        state: "active".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
+    })
+    .await
+    .unwrap();
+    for id in ["task-park", "task-complete"] {
+        let mut row = task(id, "owner-verify", "ready");
+        row.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-verify"));
+        core.create_task(&row).await.unwrap();
+    }
+    let parked_claim = core
+        .claim_next_unassigned_task("owner-verify", "worker-verify", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    core.park_task_claim_for_verification_for_owner(
+        &parked_claim.0.record_id,
+        "owner-verify",
+        "worker-verify",
+        "draft answer",
+        &serde_json::json!({"check":"pending"}),
+    )
+    .await
+    .unwrap();
+    let parked = core
+        .get_task(&parked_claim.0.record_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(parked.state, "verifying");
+    assert!(parked.lease_owner.is_none());
+
+    let completed_claim = core
+        .claim_next_unassigned_task("owner-verify", "worker-finish", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    core.complete_task_claim_for_owner(
+        &completed_claim.0.record_id,
+        "owner-verify",
+        "worker-finish",
+        "verified answer",
+        &serde_json::json!({"checks":["passed"]}),
+    )
+    .await
+    .unwrap();
+    let completed = core
+        .get_task(&completed_claim.0.record_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(completed.state, "completed");
+    assert!(completed.lease_owner.is_none());
+}
+
+#[tokio::test]
+async fn task_cancellation_is_immediate_when_queued_and_requested_when_running() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    core.create_goal(&GoalRecord {
+        id: surrealdb::types::RecordId::new("goal", "goal-cancel"),
+        record_id: "goal-cancel".into(),
+        owner_id: "owner-cancel".into(),
+        title: "cancel goal".into(),
+        description: None,
+        state: "active".into(),
+        plan: None,
+        completed_at: None,
+        budget: None,
+        result: None,
+        created_at: surrealdb::types::Datetime::now(),
+        updated_at: surrealdb::types::Datetime::now(),
+    })
+    .await
+    .unwrap();
+    let mut running = task("task-running-cancel", "owner-cancel", "ready");
+    running.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-cancel"));
+    core.create_task(&running).await.unwrap();
+    let mut queued = task("task-queued-cancel", "owner-cancel", "ready");
+    queued.goal_id = Some(surrealdb::types::RecordId::new("goal", "goal-cancel"));
+    core.create_task(&queued).await.unwrap();
+    assert_eq!(
+        core.request_task_cancellation_for_owner("task-queued-cancel", "owner-cancel")
+            .await
+            .unwrap(),
+        "cancelled"
+    );
+    let claim = core
+        .claim_next_unassigned_task("owner-cancel", "worker-cancel", 1, 30)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        core.request_task_cancellation_for_owner(&claim.0.record_id, "owner-cancel")
+            .await
+            .unwrap(),
+        "requested"
+    );
+    let running_after = core.get_task(&claim.0.record_id).await.unwrap().unwrap();
+    assert!(running_after.cancel_requested);
+    assert_eq!(running_after.state, "running");
+}
+
+#[tokio::test]
+async fn expired_task_lease_recovery_respects_cancel_and_attempt_budget() {
+    let engine = SurrealEngine::open_in_memory().await.expect("open engine");
+    let core = SurrealCoreStore::new(engine);
+    for (id, attempt, max_attempts, cancel_requested) in [
+        ("expired-retry", 1, 3, false),
+        ("expired-fail", 3, 3, false),
+        ("expired-cancel", 1, 3, true),
+    ] {
+        let mut row = task(id, "owner-recovery", "running");
+        row.lease_owner = Some("dead-worker".into());
+        row.lease_expires = Some(surrealdb::types::Datetime::from(
+            chrono::Utc::now() - chrono::Duration::seconds(5),
+        ));
+        row.attempt = attempt;
+        row.max_attempts = max_attempts;
+        row.cancel_requested = cancel_requested;
+        core.create_task(&row).await.unwrap();
+    }
+    assert_eq!(
+        core.recover_expired_task_leases_for_owner("owner-recovery")
+            .await
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        core.get_task("expired-retry").await.unwrap().unwrap().state,
+        "retrying"
+    );
+    assert_eq!(
+        core.get_task("expired-fail").await.unwrap().unwrap().state,
+        "failed"
+    );
+    assert_eq!(
+        core.get_task("expired-cancel")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        "cancelled"
+    );
+    assert!(
+        core.recover_expired_task_leases_for_owner("owner-recovery")
+            .await
+            .unwrap()
+            == 0
+    );
 }
 
 fn bot(record_id: &str, owner: &str) -> BotRecord {

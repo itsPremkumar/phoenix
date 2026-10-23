@@ -621,7 +621,7 @@ impl SurrealMemoryStore {
                 return Err(SurrealError::Record(format!(
                     "memory {} has an incomplete embedding and dimension pair",
                     row.id
-                )))
+                )));
             }
         };
         self.write(&record).await?;
@@ -1834,7 +1834,7 @@ fn memory_record_from_row(
                     return Err(SurrealError::Record(format!(
                         "provenance for {} must be a JSON object or array",
                         row.id
-                    )))
+                    )));
                 }
             }
         }
@@ -2642,6 +2642,17 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
         Ok(rows.into_iter().map(belief_row).collect())
     }
 
+    async fn list_all_beliefs(
+        &self,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<phoenix_storage::BeliefRow>> {
+        let rows: Vec<BeliefRecord> = self.engine.query_with(
+            "SELECT * FROM memory_belief WHERE owner_id = $owner ORDER BY confidence DESC, updated_at DESC LIMIT $limit;",
+            vec![("owner", value(self.repository_owner()?)), ("limit", value(limit.clamp(1, 500) as i64))],
+        ).await?;
+        Ok(rows.into_iter().map(belief_row).collect())
+    }
+
     async fn revise_belief(
         &self,
         id: &str,
@@ -2709,6 +2720,17 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
             "SELECT * FROM memory_experience WHERE owner_id = $owner AND scope = $scope ORDER BY success_count DESC, updated_at DESC LIMIT $limit;",
             vec![("owner", value(self.repository_owner()?)), ("scope", value(scope)),
                 ("limit", value(limit.clamp(1, 500) as i64))],
+        ).await?;
+        Ok(rows.into_iter().map(experience_row).collect())
+    }
+
+    async fn list_all_experiences(
+        &self,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<phoenix_storage::ExperienceRow>> {
+        let rows: Vec<ExperienceRecord> = self.engine.query_with(
+            "SELECT * FROM memory_experience WHERE owner_id = $owner ORDER BY success_count DESC, updated_at DESC LIMIT $limit;",
+            vec![("owner", value(self.repository_owner()?)), ("limit", value(limit.clamp(1, 500) as i64))],
         ).await?;
         Ok(rows.into_iter().map(experience_row).collect())
     }
@@ -2787,6 +2809,20 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
         Ok(())
     }
 
+    async fn delete_episodic(&self, id: &str) -> phoenix_core::Result<bool> {
+        let rows: Vec<EpisodicRecord> = self
+            .engine
+            .query_with(
+                "DELETE memory_episodic WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", value(id)),
+                    ("owner", value(self.repository_owner()?)),
+                ],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
     async fn insert_semantic(
         &self,
         row: &phoenix_storage::SemanticRow,
@@ -2852,6 +2888,20 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
         Ok(true)
     }
 
+    async fn delete_semantic(&self, id: &str) -> phoenix_core::Result<bool> {
+        let rows: Vec<SemanticRecord> = self
+            .engine
+            .query_with(
+                "DELETE memory_semantic WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", value(id)),
+                    ("owner", value(self.repository_owner()?)),
+                ],
+            )
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
     async fn insert_procedural(
         &self,
         row: &phoenix_storage::ProceduralRow,
@@ -2898,6 +2948,17 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
                 SurrealError::Record(format!("cannot store procedural memory: {error}"))
             })?;
         Ok(())
+    }
+
+    async fn delete_procedural(&self, id: &str) -> phoenix_core::Result<bool> {
+        let rows: Vec<ProceduralRecord> = self
+            .engine
+            .query_with(
+                "DELETE memory_procedural WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                vec![("id", value(id)), ("owner", value(self.repository_owner()?))],
+            )
+            .await?;
+        Ok(!rows.is_empty())
     }
 
     async fn set_working(
@@ -3017,6 +3078,35 @@ impl phoenix_storage::MemoryRepository for SurrealMemoryStore {
             vec![("state", value(state)), ("id", value(id)), ("owner", value(self.repository_owner()?))],
         ).await?;
         Ok(!rows.is_empty())
+    }
+
+    async fn journal_consolidation(
+        &self,
+        scope: &str,
+        from_tier: &str,
+        to_tier: &str,
+        moved: usize,
+        identifiers: &[String],
+    ) -> phoenix_core::Result<()> {
+        let id = format!("mcon_{}", phoenix_core::MemoryId::new().simple());
+        self.engine
+            .execute_with(
+                "CREATE memory_consolidation_event SET record_id = $id, owner_id = $owner, scope = $scope, from_tier = $from, to_tier = $to, moved = $moved, detail = $detail, created_at = time::now() RETURN NONE;",
+                vec![
+                    ("id", value(id.as_str())),
+                    ("owner", value(self.repository_owner()?)),
+                    ("scope", value(scope)),
+                    ("from", value(from_tier)),
+                    ("to", value(to_tier)),
+                    ("moved", value(moved as i64)),
+                    (
+                        "detail",
+                        value(serde_json::json!({"identifiers": identifiers})),
+                    ),
+                ],
+            )
+            .await?;
+        Ok(())
     }
 
     async fn list_memory_vectors(

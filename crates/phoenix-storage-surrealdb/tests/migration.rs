@@ -1,7 +1,10 @@
 //! Migration accounting against an actual SQLite source and SurrealDB engine.
 
-use phoenix_storage_surrealdb::{migrate_sqlite, SurrealCoreStore, SurrealEngine};
+use phoenix_storage_surrealdb::{
+    migrate_sqlite, SurrealContextWindowRepository, SurrealCoreStore, SurrealEngine,
+};
 use surrealdb::types::SurrealValue;
+use surrealdb::types::{Datetime, RecordId};
 
 #[tokio::test]
 async fn unmapped_sqlite_rows_are_archived_and_derived_indexes_are_skipped() {
@@ -133,6 +136,210 @@ async fn the_complete_phoenix_sqlite_schema_is_fully_accounted_for() {
         expected_rows += count as usize;
     }
     assert_eq!(report.total(), expected_rows);
+}
+
+#[tokio::test]
+async fn identity_records_migrate_as_native_surreal_records_and_links() {
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct MigratedUser {
+        record_id: String,
+        email_normalized: String,
+        password_hash: String,
+    }
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct MigratedSession {
+        user_id: surrealdb::types::RecordId,
+        token_hash: String,
+    }
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct MigratedPat {
+        user_id: surrealdb::types::RecordId,
+        token_hash: String,
+        scopes: String,
+    }
+
+    let directory = tempfile::tempdir().expect("temporary identity migration directory");
+    let source_path = directory.path().join("identity.sqlite");
+    let source = rusqlite::Connection::open(&source_path).expect("create SQLite source");
+    source
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE users (
+                id TEXT PRIMARY KEY, email TEXT NOT NULL, email_normalized TEXT NOT NULL UNIQUE,
+                display_name TEXT, password_hash TEXT NOT NULL, roles TEXT NOT NULL,
+                status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                last_login_at TEXT
+             );
+             CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+                token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL, revoked_at TEXT, user_agent TEXT, ip TEXT
+             );
+             CREATE TABLE personal_access_tokens (
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+                name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL,
+                created_at TEXT NOT NULL, expires_at TEXT, last_used_at TEXT, revoked_at TEXT
+             );
+             INSERT INTO users VALUES ('user-1', 'User@Example.com', 'user@example.com',
+                'User', '$argon2id$hash', 'owner', 'active',
+                '2026-10-23T10:00:00Z', '2026-10-23T10:00:00Z', NULL);
+             INSERT INTO sessions VALUES ('session-1', 'user-1', 'session-hash',
+                '2026-10-23T10:01:00Z', '2026-10-24T10:01:00Z', NULL, 'test-agent', NULL);
+             INSERT INTO personal_access_tokens VALUES ('pat-1', 'user-1', 'automation',
+                'pat-hash', 'threads:read', '2026-10-23T10:02:00Z', NULL, NULL, NULL);",
+        )
+        .expect("create identity records");
+    drop(source);
+
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("open SurrealDB destination");
+    let report = migrate_sqlite(&source_path, &engine)
+        .await
+        .expect("identity migration succeeds");
+    assert_eq!(report.rows.get("users"), Some(&1));
+    assert_eq!(report.rows.get("sessions"), Some(&1));
+    assert_eq!(report.rows.get("personal_access_tokens"), Some(&1));
+    assert!(!report.archived_rows.contains_key("users"));
+    assert!(!report.archived_rows.contains_key("sessions"));
+    assert!(!report.archived_rows.contains_key("personal_access_tokens"));
+
+    let users: Vec<MigratedUser> = engine.db().select("auth_user").await.expect("read users");
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].record_id, "user-1");
+    assert_eq!(users[0].email_normalized, "user@example.com");
+    assert_eq!(users[0].password_hash, "$argon2id$hash");
+
+    let sessions: Vec<MigratedSession> = engine
+        .db()
+        .select("auth_session")
+        .await
+        .expect("read sessions");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(
+        sessions[0].user_id,
+        surrealdb::types::RecordId::new("auth_user", "user-1")
+    );
+    assert_eq!(sessions[0].token_hash, "session-hash");
+
+    let tokens: Vec<MigratedPat> = engine
+        .db()
+        .select("personal_access_token")
+        .await
+        .expect("read personal access tokens");
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(
+        tokens[0].user_id,
+        surrealdb::types::RecordId::new("auth_user", "user-1")
+    );
+    assert_eq!(tokens[0].token_hash, "pat-hash");
+    assert_eq!(tokens[0].scopes, "threads:read");
+}
+
+#[tokio::test]
+async fn automation_records_migrate_with_typed_booleans_and_job_links() {
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct MigratedAutomation {
+        record_id: String,
+        enabled: bool,
+        keep_after_run: bool,
+        spec_json: Option<String>,
+    }
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct MigratedAutomationRun {
+        job_id: surrealdb::types::RecordId,
+        silent: bool,
+    }
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct MigratedAutomationReceipt {
+        job_id: surrealdb::types::RecordId,
+        occurrence_at: surrealdb::types::Datetime,
+        status: String,
+    }
+
+    let directory = tempfile::tempdir().expect("temporary automation migration directory");
+    let source_path = directory.path().join("automation.sqlite");
+    let source = rusqlite::Connection::open(&source_path).expect("create SQLite source");
+    source
+        .execute_batch(
+            "CREATE TABLE automations (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, schedule_json TEXT NOT NULL,
+                payload_json TEXT NOT NULL, session_target TEXT NOT NULL, thread_id TEXT,
+                enabled INTEGER NOT NULL, keep_after_run INTEGER NOT NULL, tools TEXT NOT NULL,
+                model TEXT, delivery TEXT NOT NULL, delivery_url TEXT, owner_id TEXT,
+                state_json TEXT NOT NULL, pacing_json TEXT, next_run_at TEXT, last_run_at TEXT,
+                last_status TEXT, consecutive_errors INTEGER NOT NULL, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, spec_json TEXT
+             );
+             CREATE TABLE automation_runs (
+                id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES automations(id),
+                status TEXT NOT NULL, trigger TEXT NOT NULL, started_at TEXT NOT NULL,
+                finished_at TEXT, duration_ms INTEGER, output TEXT, error TEXT,
+                silent INTEGER NOT NULL
+             );
+             CREATE TABLE automation_receipts (
+                id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES automations(id),
+                occurrence_at TEXT NOT NULL, status TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+             );
+             INSERT INTO automations VALUES ('job-1', 'nightly', '{}', '{\"prompt\":\"summarize\"}',
+                'main', NULL, 1, 0, '', NULL, 'none', NULL, 'user-1', '{}', NULL,
+                '2026-10-24T02:00:00Z', NULL, NULL, 0,
+                '2026-10-23T10:00:00Z', '2026-10-23T10:00:00Z', '{\"version\":1}');
+             INSERT INTO automation_runs VALUES ('run-1', 'job-1', 'ok', 'scheduled',
+                '2026-10-23T10:01:00Z', NULL, NULL, 'done', NULL, 0);
+             INSERT INTO automation_receipts VALUES ('receipt-1', 'job-1',
+                '2026-10-24T02:00:00Z', 'completed',
+                '2026-10-23T10:01:00Z', '2026-10-23T10:02:00Z');",
+        )
+        .expect("create automation records");
+    drop(source);
+
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("open SurrealDB destination");
+    let report = migrate_sqlite(&source_path, &engine)
+        .await
+        .expect("automation migration succeeds");
+    assert_eq!(report.rows.get("automations"), Some(&1));
+    assert_eq!(report.rows.get("automation_runs"), Some(&1));
+    assert_eq!(report.rows.get("automation_receipts"), Some(&1));
+
+    let jobs: Vec<MigratedAutomation> = engine
+        .db()
+        .select("automation")
+        .await
+        .expect("read automation jobs");
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].record_id, "job-1");
+    assert!(jobs[0].enabled);
+    assert!(!jobs[0].keep_after_run);
+    assert_eq!(jobs[0].spec_json.as_deref(), Some("{\"version\":1}"));
+
+    let runs: Vec<MigratedAutomationRun> = engine
+        .db()
+        .select("automation_run")
+        .await
+        .expect("read automation run history");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        runs[0].job_id,
+        surrealdb::types::RecordId::new("automation", "job-1")
+    );
+    assert!(!runs[0].silent);
+
+    let receipts: Vec<MigratedAutomationReceipt> = engine
+        .db()
+        .select("automation_receipt")
+        .await
+        .expect("read automation receipts");
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(
+        receipts[0].job_id,
+        surrealdb::types::RecordId::new("automation", "job-1")
+    );
+    assert_eq!(receipts[0].status, "completed");
+    assert!(receipts[0].occurrence_at.to_string().contains("2026-10-24"));
 }
 
 #[tokio::test]
@@ -379,6 +586,61 @@ async fn a_mapped_thread_migrates_with_native_datetime_fields() {
         .expect("the thread was moved");
     assert_eq!(migrated.owner_id, "owner-1");
     assert_eq!(migrated.title.as_deref(), Some("Migrated thread"));
+}
+
+#[tokio::test]
+async fn context_window_archive_rows_migrate_with_native_links_types_and_search() {
+    let directory = tempfile::tempdir().expect("temporary migration directory");
+    let source_path = directory.path().join("context-source.sqlite");
+    let source = rusqlite::Connection::open(&source_path).expect("create SQLite source");
+    source.execute_batch(
+        "CREATE TABLE threads (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, title TEXT, workspace TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+         INSERT INTO threads VALUES ('thread-1','owner-1','Thread',NULL,'2026-01-02T03:04:05Z','2026-01-02T03:04:05Z');
+         CREATE TABLE context_windows (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, seq INTEGER NOT NULL, reason TEXT NOT NULL, message_count INTEGER NOT NULL, truncated INTEGER NOT NULL, original_message_count INTEGER NOT NULL, thread_message_count INTEGER NOT NULL, bytes INTEGER NOT NULL, tokens INTEGER NOT NULL, prompt TEXT NOT NULL, summary TEXT NOT NULL, first_message_id TEXT NOT NULL, last_message_id TEXT NOT NULL, created_at TEXT NOT NULL);
+         INSERT INTO context_windows VALUES ('window-1','thread-1',NULL,1,'compaction',1,1,2,8,99,24,'continue','summary','msg-1','msg-2','2026-01-02T03:04:05Z');
+         CREATE TABLE context_window_messages (id TEXT PRIMARY KEY, window_id TEXT NOT NULL, window_seq INTEGER NOT NULL, thread_id TEXT NOT NULL, position INTEGER NOT NULL, message_id TEXT NOT NULL, role TEXT NOT NULL, name TEXT, content TEXT NOT NULL, bytes INTEGER NOT NULL, created_at TEXT NOT NULL);
+         INSERT INTO context_window_messages VALUES ('archive-msg-1','window-1',1,'thread-1',0,'msg-1','assistant',NULL,'distinctive archived phrase',26,'2026-01-02T03:04:05Z');"
+    ).expect("create context archive source records");
+    drop(source);
+
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("open destination");
+    let report = migrate_sqlite(&source_path, &engine)
+        .await
+        .expect("migrate archive tables");
+    assert_eq!(report.rows.get("context_windows"), Some(&1));
+    assert_eq!(report.rows.get("context_window_messages"), Some(&1));
+
+    #[derive(Debug, serde::Deserialize, SurrealValue)]
+    struct Window {
+        thread_id: RecordId,
+        seq: i64,
+        truncated: bool,
+        created_at: Datetime,
+    }
+    let rows: Vec<Window> = engine
+        .db()
+        .select("context_window")
+        .await
+        .expect("read migrated window");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].thread_id, RecordId::new("thread", "thread-1"));
+    assert_eq!(rows[0].seq, 1);
+    assert!(rows[0].truncated);
+    assert_eq!(rows[0].created_at.to_string(), "2026-01-02T03:04:05Z");
+
+    let repo = phoenix_storage_surrealdb::SurrealContextWindowRepository::new(engine);
+    let (hits, _) = phoenix_storage::ContextWindowRepository::search_context_window_messages(
+        &repo,
+        Some("thread-1"),
+        "distinctive archived",
+        10,
+    )
+    .await
+    .expect("search migrated archive");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message_id, "msg-1");
 }
 
 #[tokio::test]

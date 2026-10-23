@@ -67,7 +67,7 @@ async fn list_context_windows(
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let mut windows = match state
-        .store
+        .context_windows()
         .list_context_windows(&id.to_string(), limit)
         .await
     {
@@ -96,7 +96,7 @@ async fn get_context_window(
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
     let window = match state
-        .store
+        .context_windows()
         .get_context_window_at(&id.to_string(), seq)
         .await
     {
@@ -114,7 +114,7 @@ async fn get_context_window(
     let offset = query.offset.unwrap_or(0);
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let messages = match state
-        .store
+        .context_windows()
         .list_context_window_messages(&window.id, offset, limit)
         .await
     {
@@ -124,7 +124,7 @@ async fn get_context_window(
         }
     };
     let total = state
-        .store
+        .context_windows()
         .count_context_window_messages(&window.id)
         .await
         .unwrap_or(window.message_count);
@@ -169,7 +169,7 @@ async fn search_context_windows(
     };
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let (hits, strategy) = match state
-        .store
+        .context_windows()
         .search_context_window_messages(Some(&id.to_string()), term, limit)
         .await
     {

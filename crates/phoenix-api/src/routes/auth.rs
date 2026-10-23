@@ -221,7 +221,12 @@ pub async fn change_password(
 
 /// `GET /api/v1/auth/pats` — list the current user's personal access tokens.
 pub async fn list_tokens(State(state): State<AppState>, principal: Principal) -> Response {
-    match state.store.list_personal_access_tokens(principal.id).await {
+    match state
+        .auth
+        .identity()
+        .list_personal_access_tokens(principal.id)
+        .await
+    {
         Ok(tokens) => {
             let data = tokens
                 .into_iter()
@@ -288,7 +293,7 @@ pub async fn revoke_token(
 
 /// `GET /api/user-profile` — the current user's profile.
 pub async fn get_profile(State(state): State<AppState>, principal: Principal) -> Response {
-    let display_name = match state.store.get_user(principal.id).await {
+    let display_name = match state.auth.identity().get_user(principal.id).await {
         Ok(Some(user)) => user.display_name,
         Ok(None) => principal.display_name,
         Err(error) => return auth_error(error),
@@ -315,7 +320,14 @@ pub async fn update_profile(
     principal: Principal,
     Json(body): Json<UpdateProfileRequest>,
 ) -> Response {
-    let Some(user) = state.store.get_user(principal.id).await.ok().flatten() else {
+    let Some(user) = state
+        .auth
+        .identity()
+        .get_user(principal.id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "user not found");
     };
     let display_name = body.display_name.clone().or(user.display_name.clone());
@@ -379,7 +391,7 @@ pub async fn list_users(State(state): State<AppState>, principal: Principal) -> 
             "only an owner may list the accounts of this installation".into(),
         ));
     }
-    match state.store.list_users().await {
+    match state.auth.identity().list_users().await {
         Ok(users) => {
             let data: Vec<Value> = users
                 .iter()
@@ -449,7 +461,7 @@ pub async fn set_roles(
             }
         }
     }
-    let Some(target) = state.store.get_user(user_id).await.ok().flatten() else {
+    let Some(target) = state.auth.identity().get_user(user_id).await.ok().flatten() else {
         return auth_error(phoenix_core::PhoenixError::NotFound {
             entity: "user",
             id: user_id.to_string(),
@@ -460,7 +472,7 @@ pub async fn set_roles(
     if had_owner && !keeps_owner {
         // Removing the last owner would leave the installation with nobody who can
         // administer it, so the change is refused.
-        let owners = match state.store.list_users().await {
+        let owners = match state.auth.identity().list_users().await {
             Ok(users) => users
                 .iter()
                 .filter(|user| user.roles.iter().any(|role| role == Role::Owner.as_str()))
@@ -474,7 +486,7 @@ pub async fn set_roles(
         }
     }
     let names: Vec<String> = roles.iter().map(|role| role.as_str().to_string()).collect();
-    match state.store.set_user_roles(user_id, &names).await {
+    match state.auth.identity().set_user_roles(user_id, &names).await {
         Ok(()) => Json(json!({
             "id": user_id.to_string(),
             "roles": names,

@@ -20,8 +20,8 @@ pub use parse::{parse_bytes, parse_path, DocumentFormat, ParseError, ParsedDocum
 
 /// The formats the parser reads, as a stable list for the tool description.
 pub const SUPPORTED_INPUTS: &[&str] = &[
-    "txt", "md", "json", "xml", "csv", "tsv", "pdf", "docx", "doc", "xlsx", "xlsm", "xlsb",
-    "xls", "ods", "rs", "py", "js", "ts", "go", "toml", "yaml", "yml", "sh",
+    "txt", "md", "json", "xml", "csv", "tsv", "pdf", "docx", "doc", "xlsx", "xlsm", "xlsb", "xls",
+    "ods", "rs", "py", "js", "ts", "go", "toml", "yaml", "yml", "sh",
 ];
 
 /// The formats the generator writes, as a stable list for the tool description.

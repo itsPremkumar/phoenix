@@ -66,13 +66,10 @@ impl RateGovernor {
     pub fn take(&mut self, channel: &str) -> RateLimit {
         let now = Utc::now();
         let per_second = self.per_minute as f64 / 60.0;
-        let bucket = self
-            .buckets
-            .entry(channel.to_string())
-            .or_insert(Bucket {
-                tokens: self.burst,
-                last_refill: now,
-            });
+        let bucket = self.buckets.entry(channel.to_string()).or_insert(Bucket {
+            tokens: self.burst,
+            last_refill: now,
+        });
 
         let elapsed = now.signed_duration_since(bucket.last_refill);
         let refill = (elapsed.num_milliseconds().max(0) as f64 / 1000.0) * per_second;
@@ -93,7 +90,10 @@ impl RateGovernor {
 
     /// The tokens left for a channel.
     pub fn remaining(&self, channel: &str) -> u32 {
-        self.buckets.get(channel).map(|bucket| bucket.tokens).unwrap_or(0)
+        self.buckets
+            .get(channel)
+            .map(|bucket| bucket.tokens)
+            .unwrap_or(0)
     }
 
     /// Forget every bucket.
@@ -119,10 +119,7 @@ mod tests {
         let mut governor = RateGovernor::new(60, 2);
         assert_eq!(governor.take("telegram"), RateLimit::Allowed);
         assert_eq!(governor.take("telegram"), RateLimit::Allowed);
-        assert!(matches!(
-            governor.take("telegram"),
-            RateLimit::Delayed(_)
-        ));
+        assert!(matches!(governor.take("telegram"), RateLimit::Delayed(_)));
     }
 
     #[test]

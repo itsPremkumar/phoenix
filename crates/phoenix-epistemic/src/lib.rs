@@ -340,10 +340,7 @@ impl EpistemicStore {
             .iter()
             .filter(|(_, belief)| {
                 belief.hits == 0
-                    && now
-                        .signed_duration_since(belief.seen_at())
-                        .num_days()
-                        >= max_age_days
+                    && now.signed_duration_since(belief.seen_at()).num_days() >= max_age_days
             })
             .map(|(key, _)| key.clone())
             .collect();
@@ -507,7 +504,12 @@ mod tests {
     fn a_belief_is_recorded_with_its_source() {
         let mut store = EpistemicStore::new();
         assert_eq!(
-            store.add_belief("project:acme:ip", "10.0.0.1", Confidence::Inferred, "user:test"),
+            store.add_belief(
+                "project:acme:ip",
+                "10.0.0.1",
+                Confidence::Inferred,
+                "user:test"
+            ),
             ContradictionResult::NoContradiction
         );
         let belief = store.get("project:acme:ip").expect("recorded");
@@ -540,7 +542,11 @@ mod tests {
         assert!(archived.key.starts_with("contradicted:"));
         assert_eq!(archived.confidence, Confidence::Contradicted);
         let live = store.list_by_key_prefix("k");
-        assert_eq!(live.len(), 1, "the archive must not match the original prefix");
+        assert_eq!(
+            live.len(),
+            1,
+            "the archive must not match the original prefix"
+        );
     }
 
     #[test]
@@ -648,10 +654,18 @@ Never commit directly to the release branch.
     #[test]
     fn a_backfill_never_overwrites_an_existing_belief() {
         let mut store = EpistemicStore::new();
-        store.add_belief("MEMORY.md##rules", "something else", Confidence::Verified, "user:a");
+        store.add_belief(
+            "MEMORY.md##rules",
+            "something else",
+            Confidence::Verified,
+            "user:a",
+        );
         let added = store.backfill_from_content("## Rules\n\nA long enough body to be indexed.\n");
         assert_eq!(added, 0);
-        assert_eq!(store.get("MEMORY.md##rules").unwrap().confidence, Confidence::Verified);
+        assert_eq!(
+            store.get("MEMORY.md##rules").unwrap().confidence,
+            Confidence::Verified
+        );
     }
 
     #[test]

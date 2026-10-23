@@ -167,10 +167,9 @@ impl crate::Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(
-                        rusqlite::params![limit.clamp(1, 500) as i64],
-                        |row| cron_job_from_row(row),
-                    )
+                    .query_map(rusqlite::params![limit.clamp(1, 500) as i64], |row| {
+                        cron_job_from_row(row)
+                    })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -287,10 +286,7 @@ impl crate::Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let removed = connection
-                    .execute(
-                        "DELETE FROM cron_jobs WHERE id = ?1",
-                        rusqlite::params![id],
-                    )
+                    .execute("DELETE FROM cron_jobs WHERE id = ?1", rusqlite::params![id])
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(removed > 0)
             })
@@ -318,10 +314,9 @@ impl crate::Store {
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let rows = statement
-                    .query_map(
-                        rusqlite::params![now, limit.clamp(1, 500) as i64],
-                        |row| cron_job_from_row(row),
-                    )
+                    .query_map(rusqlite::params![now, limit.clamp(1, 500) as i64], |row| {
+                        cron_job_from_row(row)
+                    })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
@@ -483,7 +478,10 @@ mod tests {
 
         let fetched = store.get_cron_job(&job.id).await.unwrap().unwrap();
         assert_eq!(fetched.expression, "0 3 * * *");
-        assert_eq!(fetched.next_run().unwrap().to_rfc3339(), "2026-10-01T03:00:00+00:00");
+        assert_eq!(
+            fetched.next_run().unwrap().to_rfc3339(),
+            "2026-10-01T03:00:00+00:00"
+        );
     }
 
     #[tokio::test]

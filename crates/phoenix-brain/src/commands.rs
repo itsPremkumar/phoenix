@@ -434,8 +434,8 @@ mod tests {
 
     #[test]
     fn a_command_with_a_path_in_its_name_is_rejected() {
-        let error =
-            CommandCatalog::parse("[[commands]]\nname = \"../evil\"\nprompt = \"p\"\n").unwrap_err();
+        let error = CommandCatalog::parse("[[commands]]\nname = \"../evil\"\nprompt = \"p\"\n")
+            .unwrap_err();
         assert!(matches!(error, CommandError::InvalidName(_)));
     }
 

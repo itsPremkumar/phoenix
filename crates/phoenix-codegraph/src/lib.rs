@@ -230,11 +230,7 @@ impl CodeGraph {
             .flat_map(|file| file.calls.iter())
             .filter(|edge| edge.callee.to_ascii_lowercase() == needle)
             .collect();
-        edges.sort_by(|left, right| {
-            left.path
-                .cmp(&right.path)
-                .then(left.line.cmp(&right.line))
-        });
+        edges.sort_by(|left, right| left.path.cmp(&right.path).then(left.line.cmp(&right.line)));
         edges
     }
 
@@ -247,11 +243,7 @@ impl CodeGraph {
             .flat_map(|file| file.calls.iter())
             .filter(|edge| edge.caller.to_ascii_lowercase() == needle)
             .collect();
-        edges.sort_by(|left, right| {
-            left.path
-                .cmp(&right.path)
-                .then(left.line.cmp(&right.line))
-        });
+        edges.sort_by(|left, right| left.path.cmp(&right.path).then(left.line.cmp(&right.line)));
         edges
     }
 
@@ -361,7 +353,9 @@ fn doc_above(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
             .trim_end_matches(['/', '*', ' '])
             .trim();
         lines.push(trimmed.to_string());
-        let Some(previous) = current.prev_sibling() else { break };
+        let Some(previous) = current.prev_sibling() else {
+            break;
+        };
         if !previous.kind().contains("comment") {
             break;
         }
@@ -379,7 +373,9 @@ fn signature_of(node: tree_sitter::Node<'_>, source: &str) -> String {
     let start = node.start_position().row;
     let end = node.end_position().row;
     let text = if start == end {
-        node.utf8_text(source.as_bytes()).unwrap_or_default().to_string()
+        node.utf8_text(source.as_bytes())
+            .unwrap_or_default()
+            .to_string()
     } else {
         // A multi-line declaration is trimmed to its first line: the full text would
         // blow up the graph for no benefit.
@@ -410,104 +406,102 @@ fn walk(
     let mut name: Option<String> = None;
 
     match language {
-        Language::Rust => {
-            match kind {
-                "function_item" => {
-                    symbol_kind = SymbolKind::Function;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "struct_item" => {
-                    symbol_kind = SymbolKind::Struct;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "enum_item" => {
-                    symbol_kind = SymbolKind::Enum;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "trait_item" => {
-                    symbol_kind = SymbolKind::Trait;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "type_item" => {
-                    symbol_kind = SymbolKind::Type;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "const_item" | "static_item" => {
-                    symbol_kind = SymbolKind::Constant;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "mod_item" => {
-                    symbol_kind = SymbolKind::Module;
-                    name = node
-                        .child_by_field_name("name")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    is_definition = true;
-                }
-                "impl_item" => {
-                    symbol_kind = SymbolKind::Impl;
-                    let type_name = node
-                        .child_by_field_name("type")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .map(|value| value.to_string());
-                    name = type_name.clone();
-                    container = type_name;
-                    is_definition = true;
-                }
-                "use_declaration" => {
-                    let text = node.utf8_text(source.as_bytes()).unwrap_or_default();
-                    let target = text
-                        .trim_start_matches("use ")
-                        .trim_end_matches(';')
-                        .trim()
-                        .to_string();
-                    graph.imports.push(Import {
-                        target,
+        Language::Rust => match kind {
+            "function_item" => {
+                symbol_kind = SymbolKind::Function;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "struct_item" => {
+                symbol_kind = SymbolKind::Struct;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "enum_item" => {
+                symbol_kind = SymbolKind::Enum;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "trait_item" => {
+                symbol_kind = SymbolKind::Trait;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "type_item" => {
+                symbol_kind = SymbolKind::Type;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "const_item" | "static_item" => {
+                symbol_kind = SymbolKind::Constant;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "mod_item" => {
+                symbol_kind = SymbolKind::Module;
+                name = node
+                    .child_by_field_name("name")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                is_definition = true;
+            }
+            "impl_item" => {
+                symbol_kind = SymbolKind::Impl;
+                let type_name = node
+                    .child_by_field_name("type")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .map(|value| value.to_string());
+                name = type_name.clone();
+                container = type_name;
+                is_definition = true;
+            }
+            "use_declaration" => {
+                let text = node.utf8_text(source.as_bytes()).unwrap_or_default();
+                let target = text
+                    .trim_start_matches("use ")
+                    .trim_end_matches(';')
+                    .trim()
+                    .to_string();
+                graph.imports.push(Import {
+                    target,
+                    path: path.to_string(),
+                    line: node.start_position().row + 1,
+                });
+            }
+            "call_expression" => {
+                let callee = node
+                    .child_by_field_name("function")
+                    .and_then(|child| child.utf8_text(source.as_bytes()).ok())
+                    .and_then(callee_name);
+                if let (Some(callee), Some(caller)) = (callee, stack.last()) {
+                    graph.calls.push(CallEdge {
+                        caller: caller.clone(),
+                        callee,
                         path: path.to_string(),
                         line: node.start_position().row + 1,
                     });
                 }
-                "call_expression" => {
-                    let callee = node
-                        .child_by_field_name("function")
-                        .and_then(|child| child.utf8_text(source.as_bytes()).ok())
-                        .and_then(callee_name);
-                    if let (Some(callee), Some(caller)) = (callee, stack.last()) {
-                        graph.calls.push(CallEdge {
-                            caller: caller.clone(),
-                            callee,
-                            path: path.to_string(),
-                            line: node.start_position().row + 1,
-                        });
-                    }
-                }
-                _ => {}
             }
-        }
+            _ => {}
+        },
         Language::Python => match kind {
             "function_definition" => {
                 symbol_kind = SymbolKind::Function;
@@ -689,7 +683,15 @@ fn walk(
             stack.push(name);
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                walk(child, source, path, language, graph, container.as_deref(), stack);
+                walk(
+                    child,
+                    source,
+                    path,
+                    language,
+                    graph,
+                    container.as_deref(),
+                    stack,
+                );
             }
             stack.pop();
             return;
@@ -698,7 +700,15 @@ fn walk(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk(child, source, path, language, graph, container.as_deref(), stack);
+        walk(
+            child,
+            source,
+            path,
+            language,
+            graph,
+            container.as_deref(),
+            stack,
+        );
     }
 }
 
@@ -706,10 +716,7 @@ fn walk(
 ///
 /// A `const foo = () => {}` is a function, and a very common one. The declarator's name
 /// is what the graph records; the value is only used to recognise the shape.
-fn arrow_function_declarator(
-    node: tree_sitter::Node<'_>,
-    source: &str,
-) -> Option<String> {
+fn arrow_function_declarator(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
     // The declarator is a named field in some grammars and an unnamed child in others,
     // so both are tried.
     let declarator = match node.child_by_field_name("declarator") {
@@ -803,10 +810,7 @@ fn index_directory(
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
-    let mut paths: Vec<std::path::PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
+    let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     paths.sort();
     for path in paths {
         if graph.file_count() >= limits.max_files {
@@ -1002,10 +1006,7 @@ fn caller() -> u32 { target() }
 
         let graph = index(&[dir.clone()], IndexLimits::default());
         assert_eq!(graph.file_count(), 1, "the build directory is skipped");
-        assert!(graph
-            .symbols()
-            .iter()
-            .any(|symbol| symbol.name == "helper"));
+        assert!(graph.symbols().iter().any(|symbol| symbol.name == "helper"));
         assert!(graph
             .callers_of("helper")
             .iter()

@@ -687,7 +687,10 @@ mod tests {
             .upsert_peer_identity("fp-1", "neighbour", &[])
             .await
             .unwrap();
-        store.pair_with_peer("fp-1", SCOPE_REPORTS, false).await.unwrap();
+        store
+            .pair_with_peer("fp-1", SCOPE_REPORTS, false)
+            .await
+            .unwrap();
         let receipt = store
             .record_peer_receipt("m1", "fp-1", "sent", None)
             .await

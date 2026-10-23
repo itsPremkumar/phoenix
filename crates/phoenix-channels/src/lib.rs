@@ -87,16 +87,22 @@ pub enum OutboundMessage {
     /// A message that may contain markup.
     Markdown { text: String },
     /// A file to send.
-    File { path: String, caption: Option<String> },
-    /// An image to send.
-    Image { path: String, caption: Option<String> },
-    /// A voice note.
-    Voice { path: String, caption: Option<String> },
-    /// A message with buttons.
-    Actions {
-        text: String,
-        buttons: Vec<Button>,
+    File {
+        path: String,
+        caption: Option<String>,
     },
+    /// An image to send.
+    Image {
+        path: String,
+        caption: Option<String>,
+    },
+    /// A voice note.
+    Voice {
+        path: String,
+        caption: Option<String>,
+    },
+    /// A message with buttons.
+    Actions { text: String, buttons: Vec<Button> },
 }
 
 impl OutboundMessage {

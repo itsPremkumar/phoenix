@@ -153,15 +153,7 @@ impl crate::Store {
                          message, run_id, thread_id, digest, created_at) \
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))",
                         rusqlite::params![
-                            id,
-                            kind,
-                            tool,
-                            success,
-                            error_kind,
-                            message,
-                            run_id,
-                            thread_id,
-                            digest
+                            id, kind, tool, success, error_kind, message, run_id, thread_id, digest
                         ],
                     )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
@@ -242,8 +234,7 @@ impl crate::Store {
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
-                let since = (Utc::now() - chrono::Duration::days(since_days as i64))
-                    .to_rfc3339();
+                let since = (Utc::now() - chrono::Duration::days(since_days as i64)).to_rfc3339();
                 let mut statement = connection
                     .prepare(
                         "SELECT kind, COUNT(*), SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) \
@@ -261,7 +252,8 @@ impl crate::Store {
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let mut stats = FeedbackStats::default();
                 for row in rows {
-                    let (kind, count, failures) = row.map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                    let (kind, count, failures) =
+                        row.map_err(|error| PhoenixError::Storage(error.to_string()))?;
                     match kind.as_str() {
                         "tool_exec" => {
                             stats.tool_executions = count as u64;
@@ -669,7 +661,10 @@ mod tests {
             .await
             .unwrap();
         assert!(store.touch_belief("project:acme").await.unwrap());
-        let beliefs = store.list_stored_beliefs(Some("verified"), 10).await.unwrap();
+        let beliefs = store
+            .list_stored_beliefs(Some("verified"), 10)
+            .await
+            .unwrap();
         assert_eq!(beliefs.len(), 1);
         assert_eq!(beliefs[0].hits, 1);
     }

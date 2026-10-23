@@ -2,10 +2,10 @@ use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
-use phoenix_storage::{RunRepository, Store};
+use phoenix_storage::{BeliefRow, MemoryRepository, RunRepository, Store};
 use phoenix_storage_surrealdb::{
     RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
-    SurrealRunRepository,
+    SurrealRunRepository, SurrealTaskRepository,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -76,6 +76,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
             memory_repository: Some(std::sync::Arc::new(memory)),
             conversation_repository: Some(std::sync::Arc::new(conversations)),
             run_repository: Some(std::sync::Arc::new(runs.clone())),
+            task_repository: None,
             ..Default::default()
         },
     );
@@ -329,4 +330,324 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn frontend_goal_plan_routes_use_injected_surreal_task_repository() {
+    let directory = tempdir().unwrap();
+    let sqlite = Store::new(&directory.path().join("legacy-core.db")).unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let core = SurrealCoreStore::new(engine);
+    let tasks = SurrealTaskRepository::new(core, "local-user");
+    let app = phoenix_api::router_with_extras(
+        sqlite.clone(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            task_repository: Some(std::sync::Arc::new(tasks)),
+            ..Default::default()
+        },
+    );
+    let (status, goal) = request(
+        app.clone(),
+        Request::post("/api/goals")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"title":"Surreal task workflow"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{goal}");
+    let goal_id = goal["id"].as_str().unwrap();
+    let (status, plan) = request(
+        app.clone(),
+        Request::post(format!("/api/goals/{goal_id}/plan"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"summary":"two-step plan","tasks":[
+                    {"key":"first","title":"First","depends_on":[]},
+                    {"key":"second","title":"Second","depends_on":["first"]}
+                ]})
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{plan}");
+    assert_eq!(plan["tasks"].as_array().unwrap().len(), 2);
+    let (status, listed) = request(
+        app,
+        Request::get(format!("/api/goals/{goal_id}/tasks"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["data"].as_array().unwrap().len(), 2);
+    assert_eq!(sqlite.list_goals(20).await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn experience_and_world_routes_use_owner_scoped_surreal_memory() {
+    let directory = tempdir().unwrap();
+    let sqlite = Store::new(&directory.path().join("legacy-memory.db")).unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let engine = SurrealEngine::open_in_memory().await.unwrap();
+    let memory = SurrealMemoryStore::new(engine);
+    let local = memory.scoped_to("local-user");
+    local
+        .insert_belief(&BeliefRow {
+            id: "held-belief".into(),
+            scope: "workspace-a".into(),
+            agent_id: None,
+            proposition: "SurrealDB is the local memory source of truth".into(),
+            subject: Some("storage".into()),
+            confidence: 0.9,
+            status: "held".into(),
+            evidence: vec!["native-adapter".into()],
+            contra_evidence: Vec::new(),
+            reason: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: chrono::Utc::now().to_rfc3339(),
+            revised_at: None,
+        })
+        .await
+        .unwrap();
+    memory
+        .scoped_to("another-user")
+        .insert_belief(&BeliefRow {
+            id: "private-belief".into(),
+            scope: "workspace-a".into(),
+            agent_id: None,
+            proposition: "This belief belongs to another owner".into(),
+            subject: None,
+            confidence: 0.8,
+            status: "held".into(),
+            evidence: Vec::new(),
+            contra_evidence: Vec::new(),
+            reason: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: chrono::Utc::now().to_rfc3339(),
+            revised_at: None,
+        })
+        .await
+        .unwrap();
+
+    let app = phoenix_api::router_with_extras(
+        sqlite.clone(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            memory_repository: Some(std::sync::Arc::new(memory.clone())),
+            ..Default::default()
+        },
+    );
+
+    let (status, created) = request(
+        app.clone(),
+        Request::post("/api/experience")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "scope":"workspace-a",
+                    "situation":"a local database is needed",
+                    "action":"use the embedded SurrealDB engine",
+                    "outcome":"memory remains local",
+                    "min_evidence":1
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let experience_id = created["id"].as_str().unwrap();
+    assert!(sqlite
+        .list_experiences("workspace-a", 10)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let (status, experiences) = request(
+        app.clone(),
+        Request::get("/api/experience").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{experiences}");
+    assert_eq!(experiences["data"][0]["id"], experience_id);
+
+    let (status, outcome) = request(
+        app.clone(),
+        Request::post(format!("/api/experience/{experience_id}/outcome"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"success":true,"evidence":"run-1"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{outcome}");
+
+    let (status, world) =
+        request(app, Request::get("/api/world").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{world}");
+    assert_eq!(world["counts"]["held"], 1);
+    assert_eq!(world["beliefs"]["held"][0]["id"], "held-belief");
+}
+
+#[tokio::test]
+async fn cognitive_memory_routes_use_the_injected_surreal_repository() {
+    let directory = tempdir().unwrap();
+    let sqlite = Store::new(&directory.path().join("legacy-cognitive.db")).unwrap();
+    let config = Config::default();
+    let models = ModelRouter::new(
+        Vec::new(),
+        ModelRegistry::build(&config.models, &config.providers),
+        None,
+        None,
+    );
+    let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+    let memory = SurrealMemoryStore::new(SurrealEngine::open_in_memory().await.unwrap());
+    let app = phoenix_api::router_with_extras(
+        sqlite.clone(),
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            memory_repository: Some(std::sync::Arc::new(memory)),
+            ..Default::default()
+        },
+    );
+
+    let (status, episode) = request(
+        app.clone(),
+        Request::post("/api/memory/cognitive/episodic")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "content":"The embedded database survives process restart",
+                    "strength":0.9,
+                    "scope":"workspace"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{episode}");
+    let episode_id = episode["id"].as_str().unwrap();
+    assert!(sqlite
+        .list_episodic("workspace", 10)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let (status, consolidated) = request(
+        app.clone(),
+        Request::post("/api/memory/cognitive/consolidate")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"scope":"workspace","threshold":0.8}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{consolidated}");
+    assert_eq!(consolidated["moved"], 1);
+    let fact_id = consolidated["facts"][0].as_str().unwrap();
+
+    let (status, facts) = request(
+        app.clone(),
+        Request::get("/api/memory/cognitive/semantic?scope=workspace")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{facts}");
+    assert_eq!(facts["data"][0]["id"], fact_id);
+    assert!(sqlite
+        .list_semantic("workspace", 10)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let (status, deleted_episode) = request(
+        app.clone(),
+        Request::delete(format!("/api/memory/cognitive/episodic/{episode_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted_episode}");
+    let (status, deleted_fact) = request(
+        app.clone(),
+        Request::delete(format!("/api/memory/cognitive/semantic/{fact_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted_fact}");
+
+    let (status, procedure) = request(
+        app.clone(),
+        Request::post("/api/memory/cognitive/procedural")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"skill_id":"local-backup","title":"Back up locally","steps":["export","verify"]})
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{procedure}");
+    let (status, deleted_procedure) = request(
+        app.clone(),
+        Request::delete("/api/memory/cognitive/procedural/local-backup")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{deleted_procedure}");
+
+    let (status, working) = request(
+        app.clone(),
+        Request::post("/api/memory/cognitive/working")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"task_id":"task-1","key":"next","value":"verify restore"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{working}");
+    let (status, cleared) = request(
+        app,
+        Request::delete("/api/memory/cognitive/working?scope=workspace")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["cleared"], 1);
 }

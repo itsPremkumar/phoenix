@@ -339,6 +339,12 @@ pub trait MemoryRepository: Send + Sync {
             stringify!(list_beliefs)
         )))
     }
+    async fn list_all_beliefs(&self, limit: usize) -> Result<Vec<BeliefRow>> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(list_all_beliefs)
+        )))
+    }
     async fn revise_belief(
         &self,
         id: &str,
@@ -363,6 +369,12 @@ pub trait MemoryRepository: Send + Sync {
         Err(PhoenixError::Unavailable(format!(
             "memory repository operation {} is not implemented by this backend",
             stringify!(list_experiences)
+        )))
+    }
+    async fn list_all_experiences(&self, limit: usize) -> Result<Vec<ExperienceRow>> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(list_all_experiences)
         )))
     }
     async fn record_experience_outcome(
@@ -400,6 +412,12 @@ pub trait MemoryRepository: Send + Sync {
             stringify!(insert_episodic)
         )))
     }
+    async fn delete_episodic(&self, id: &str) -> Result<bool> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(delete_episodic)
+        )))
+    }
     async fn insert_semantic(&self, row: &SemanticRow) -> Result<()> {
         Err(PhoenixError::Unavailable(format!(
             "memory repository operation {} is not implemented by this backend",
@@ -423,10 +441,22 @@ pub trait MemoryRepository: Send + Sync {
             stringify!(update_semantic)
         )))
     }
+    async fn delete_semantic(&self, id: &str) -> Result<bool> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(delete_semantic)
+        )))
+    }
     async fn insert_procedural(&self, row: &ProceduralRow) -> Result<()> {
         Err(PhoenixError::Unavailable(format!(
             "memory repository operation {} is not implemented by this backend",
             stringify!(insert_procedural)
+        )))
+    }
+    async fn delete_procedural(&self, id: &str) -> Result<bool> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(delete_procedural)
         )))
     }
     async fn set_working(
@@ -472,6 +502,20 @@ pub trait MemoryRepository: Send + Sync {
             "memory repository operation {} is not implemented by this backend",
             stringify!(resolve_prospective)
         )))
+    }
+    async fn cognitive_overview(&self, scope: &str) -> Result<Vec<(String, usize)>> {
+        let episodic = self.list_episodic(scope, 1000).await?.len();
+        let semantic = self.list_semantic(scope, 1000).await?.len();
+        let procedural = self.list_procedural(scope).await?.len();
+        let working = self.list_working(scope).await?.len();
+        let prospective = self.list_prospective(scope).await?.len();
+        Ok(vec![
+            ("episodic".into(), episodic),
+            ("semantic".into(), semantic),
+            ("procedural".into(), procedural),
+            ("working".into(), working),
+            ("prospective".into(), prospective),
+        ])
     }
     async fn failure_counts(&self) -> Result<Vec<(String, usize)>> {
         Err(PhoenixError::Unavailable(format!(
@@ -573,6 +617,19 @@ pub trait MemoryRepository: Send + Sync {
         Err(PhoenixError::Unavailable(format!(
             "memory repository operation {} is not implemented by this backend",
             stringify!(journal_recall)
+        )))
+    }
+    async fn journal_consolidation(
+        &self,
+        scope: &str,
+        from_tier: &str,
+        to_tier: &str,
+        moved: usize,
+        identifiers: &[String],
+    ) -> Result<()> {
+        Err(PhoenixError::Unavailable(format!(
+            "memory repository operation {} is not implemented by this backend",
+            stringify!(journal_consolidation)
         )))
     }
 }
@@ -778,6 +835,9 @@ impl MemoryRepository for Store {
     ) -> Result<Vec<BeliefRow>> {
         Store::list_beliefs(self, scope, subject, limit).await
     }
+    async fn list_all_beliefs(&self, limit: usize) -> Result<Vec<BeliefRow>> {
+        Store::list_all_beliefs(self, limit).await
+    }
     async fn revise_belief(
         &self,
         id: &str,
@@ -804,6 +864,9 @@ impl MemoryRepository for Store {
     async fn list_experiences(&self, scope: &str, limit: usize) -> Result<Vec<ExperienceRow>> {
         Store::list_experiences(self, scope, limit).await
     }
+    async fn list_all_experiences(&self, limit: usize) -> Result<Vec<ExperienceRow>> {
+        Store::list_all_experiences(self, limit).await
+    }
     async fn record_experience_outcome(
         &self,
         id: &str,
@@ -824,6 +887,9 @@ impl MemoryRepository for Store {
     async fn insert_episodic(&self, row: &EpisodicRow) -> Result<()> {
         Store::insert_episodic(self, row).await
     }
+    async fn delete_episodic(&self, id: &str) -> Result<bool> {
+        Store::delete_episodic(self, id).await
+    }
     async fn insert_semantic(&self, row: &SemanticRow) -> Result<()> {
         Store::insert_semantic(self, row).await
     }
@@ -838,8 +904,14 @@ impl MemoryRepository for Store {
     ) -> Result<bool> {
         Store::update_semantic(self, id, state, confidence).await
     }
+    async fn delete_semantic(&self, id: &str) -> Result<bool> {
+        Store::delete_semantic(self, id).await
+    }
     async fn insert_procedural(&self, row: &ProceduralRow) -> Result<()> {
         Store::insert_procedural(self, row).await
+    }
+    async fn delete_procedural(&self, id: &str) -> Result<bool> {
+        Store::delete_procedural(self, id).await
     }
     async fn set_working(
         &self,
@@ -866,6 +938,9 @@ impl MemoryRepository for Store {
     }
     async fn resolve_prospective(&self, id: &str, state: &str) -> Result<bool> {
         Store::resolve_prospective(self, id, state).await
+    }
+    async fn cognitive_overview(&self, scope: &str) -> Result<Vec<(String, usize)>> {
+        Store::cognitive_overview(self, scope).await
     }
     async fn failure_counts(&self) -> Result<Vec<(String, usize)>> {
         Store::failure_counts(self).await
@@ -918,5 +993,15 @@ impl MemoryRepository for Store {
         hits: &[String],
     ) -> Result<()> {
         Store::journal_recall(self, scope, query, tiers, hits).await
+    }
+    async fn journal_consolidation(
+        &self,
+        scope: &str,
+        from_tier: &str,
+        to_tier: &str,
+        moved: usize,
+        identifiers: &[String],
+    ) -> Result<()> {
+        Store::journal_consolidation(self, scope, from_tier, to_tier, moved, identifiers).await
     }
 }

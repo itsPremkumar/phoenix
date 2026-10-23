@@ -608,7 +608,13 @@ mod tests {
         }
     }
 
-    fn belief_row(id: &str, scope: &str, proposition: &str, confidence: f64, status: &str) -> BeliefRow {
+    fn belief_row(
+        id: &str,
+        scope: &str,
+        proposition: &str,
+        confidence: f64,
+        status: &str,
+    ) -> BeliefRow {
         BeliefRow {
             id: id.to_string(),
             scope: scope.to_string(),
@@ -699,9 +705,36 @@ mod tests {
             .insert_experience(&experience_row("exp-9", "scope-b", 2))
             .await
             .unwrap();
-        assert!(store.insert_belief(&belief_row("bel-1", "scope-a", "the deploy target is staging", 0.9, "held")).await.unwrap());
-        assert!(store.insert_belief(&belief_row("bel-2", "scope-b", "the test ledger is honest", 0.2, "held")).await.unwrap());
-        assert!(store.insert_belief(&belief_row("bel-3", "scope-a", "the night build is green", 0.5, "contested")).await.unwrap());
+        assert!(store
+            .insert_belief(&belief_row(
+                "bel-1",
+                "scope-a",
+                "the deploy target is staging",
+                0.9,
+                "held"
+            ))
+            .await
+            .unwrap());
+        assert!(store
+            .insert_belief(&belief_row(
+                "bel-2",
+                "scope-b",
+                "the test ledger is honest",
+                0.2,
+                "held"
+            ))
+            .await
+            .unwrap());
+        assert!(store
+            .insert_belief(&belief_row(
+                "bel-3",
+                "scope-a",
+                "the night build is green",
+                0.5,
+                "contested"
+            ))
+            .await
+            .unwrap());
 
         let beliefs = store.list_all_beliefs(50).await.unwrap();
         assert_eq!(beliefs.len(), 3, "the world is not one scope");

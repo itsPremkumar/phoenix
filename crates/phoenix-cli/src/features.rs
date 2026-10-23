@@ -288,8 +288,7 @@ pub fn report(config: &Config) -> Vec<Feature> {
         control: "scheduler.max_parallel_jobs",
         note: format!(
             "the scheduler ticks every {}s and runs at most {} job(s) at a time",
-            config.scheduler.tick_seconds,
-            config.scheduler.max_parallel_jobs
+            config.scheduler.tick_seconds, config.scheduler.max_parallel_jobs
         ),
     });
 

@@ -5620,6 +5620,7 @@ dependencies = [
  "chrono",
  "phoenix-config",
  "phoenix-core",
+ "phoenix-identity",
  "phoenix-memory",
  "phoenix-storage",
  "rusqlite",

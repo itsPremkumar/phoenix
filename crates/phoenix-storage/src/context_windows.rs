@@ -17,6 +17,7 @@
 //! thread compacted twice with nothing in between — is two windows, and the second one
 //! says so. The index (`seq`) is what makes the sequence navigable.
 
+use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::{params, OptionalExtension};
 
@@ -138,6 +139,43 @@ pub struct ContextWindowHit {
     pub content: String,
     /// The number of bytes the message held.
     pub bytes: i64,
+}
+
+/// Persistence boundary for archived agent context windows.
+#[async_trait]
+pub trait ContextWindowRepository: Send + Sync {
+    async fn next_context_window_seq(&self, thread_id: &str) -> Result<i64>;
+    async fn count_thread_messages(&self, thread_id: &str) -> Result<i64>;
+    async fn insert_context_window(
+        &self,
+        window: &ContextWindowRow,
+        messages: &[ContextWindowMessageRow],
+    ) -> Result<()>;
+    async fn list_context_windows(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ContextWindowRow>>;
+    async fn get_context_window(&self, id: &str) -> Result<Option<ContextWindowRow>>;
+    async fn get_context_window_at(
+        &self,
+        thread_id: &str,
+        seq: i64,
+    ) -> Result<Option<ContextWindowRow>>;
+    async fn list_context_window_messages(
+        &self,
+        window_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<ContextWindowMessageRow>>;
+    async fn count_context_window_messages(&self, window_id: &str) -> Result<i64>;
+    async fn search_context_window_messages(
+        &self,
+        thread_id: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<(Vec<ContextWindowHit>, &'static str)>;
+    async fn prune_context_windows(&self, thread_id: &str, keep: usize) -> Result<usize>;
 }
 
 impl Store {
@@ -544,6 +582,62 @@ impl Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+}
+
+#[async_trait]
+impl ContextWindowRepository for Store {
+    async fn next_context_window_seq(&self, thread_id: &str) -> Result<i64> {
+        Store::next_context_window_seq(self, thread_id).await
+    }
+    async fn count_thread_messages(&self, thread_id: &str) -> Result<i64> {
+        Store::count_thread_messages(self, thread_id).await
+    }
+    async fn insert_context_window(
+        &self,
+        window: &ContextWindowRow,
+        messages: &[ContextWindowMessageRow],
+    ) -> Result<()> {
+        Store::insert_context_window(self, window, messages).await
+    }
+    async fn list_context_windows(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ContextWindowRow>> {
+        Store::list_context_windows(self, thread_id, limit).await
+    }
+    async fn get_context_window(&self, id: &str) -> Result<Option<ContextWindowRow>> {
+        Store::get_context_window(self, id).await
+    }
+    async fn get_context_window_at(
+        &self,
+        thread_id: &str,
+        seq: i64,
+    ) -> Result<Option<ContextWindowRow>> {
+        Store::get_context_window_at(self, thread_id, seq).await
+    }
+    async fn list_context_window_messages(
+        &self,
+        window_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<ContextWindowMessageRow>> {
+        Store::list_context_window_messages(self, window_id, offset, limit).await
+    }
+    async fn count_context_window_messages(&self, window_id: &str) -> Result<i64> {
+        Store::count_context_window_messages(self, window_id).await
+    }
+    async fn search_context_window_messages(
+        &self,
+        thread_id: Option<&str>,
+        query: &str,
+        limit: usize,
+    ) -> Result<(Vec<ContextWindowHit>, &'static str)> {
+        Store::search_context_window_messages(self, thread_id, query, limit).await
+    }
+    async fn prune_context_windows(&self, thread_id: &str, keep: usize) -> Result<usize> {
+        Store::prune_context_windows(self, thread_id, keep).await
     }
 }
 

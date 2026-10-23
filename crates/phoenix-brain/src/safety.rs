@@ -149,7 +149,11 @@ pub fn write_brain_file(
     }
 
     let backup = if options.backup && previous.is_some() {
-        Some(take_backup(root, file_name, previous.as_deref().unwrap_or_default())?)
+        Some(take_backup(
+            root,
+            file_name,
+            previous.as_deref().unwrap_or_default(),
+        )?)
     } else {
         None
     };
@@ -158,7 +162,12 @@ pub fn write_brain_file(
     std::fs::write(&path, content)?;
 
     if backup.is_some() {
-        rotate_backups(root, file_name, options.max_backups, options.max_backup_age_days)?;
+        rotate_backups(
+            root,
+            file_name,
+            options.max_backups,
+            options.max_backup_age_days,
+        )?;
     }
 
     Ok(WriteOutcome {
@@ -174,11 +183,7 @@ pub fn write_brain_file(
 ///
 /// The backup is named after the file and the moment it was taken, so several backups of
 /// the same file never collide.
-pub fn take_backup(
-    root: &Path,
-    name: &str,
-    content: &str,
-) -> Result<BackupRecord, SafetyError> {
+pub fn take_backup(root: &Path, name: &str, content: &str) -> Result<BackupRecord, SafetyError> {
     let directory = root.join(BACKUP_DIR);
     std::fs::create_dir_all(&directory)?;
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%3f");
@@ -210,8 +215,7 @@ pub fn list_backups(root: &Path, name: &str) -> Vec<BackupRecord> {
                 .split('.')
                 .nth(1)
                 .and_then(|stamp| {
-                    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S%3f")
-                        .ok()
+                    chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S%3f").ok()
                 })
                 .map(|naive| naive.and_utc())
                 .unwrap_or_else(Utc::now);
@@ -330,7 +334,10 @@ mod tests {
         )
         .expect("written");
         assert!(outcome.shrank);
-        assert_eq!(fs::read_to_string(root.join("AGENTS.md")).unwrap(), "short\n");
+        assert_eq!(
+            fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+            "short\n"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -338,9 +345,13 @@ mod tests {
     fn a_growing_write_keeps_the_previous_contents_in_a_backup() {
         let root = temp_root();
         fs::write(root.join("AGENTS.md"), "first\n").unwrap();
-        let outcome =
-            write_brain_file(&root, "AGENTS.md", "first\nsecond\n", WriteOptions::default())
-                .expect("written");
+        let outcome = write_brain_file(
+            &root,
+            "AGENTS.md",
+            "first\nsecond\n",
+            WriteOptions::default(),
+        )
+        .expect("written");
         let backup = outcome.backup.expect("a backup was taken");
         assert_eq!(fs::read_to_string(&backup.path).unwrap(), "first\n");
         let _ = fs::remove_dir_all(&root);

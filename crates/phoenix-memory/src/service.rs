@@ -468,6 +468,14 @@ impl MemoryService {
         }
     }
 
+    /// Return the repository behind this service view.
+    ///
+    /// API routes that expose adjacent memory domains use this accessor so they share the
+    /// same owner-scoped backend as ordinary memory reads and writes.
+    pub fn repository(&self) -> Arc<dyn MemoryRepository> {
+        self.store.clone()
+    }
+
     /// Return a service view whose repository is restricted to one owner.
     ///
     /// Database adapters must enforce the owner at the storage boundary. The API uses

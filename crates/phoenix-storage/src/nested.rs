@@ -421,10 +421,7 @@ mod tests {
             seed_group(&store, id).await;
         }
         seed_group_message(&store, "m1", "a").await;
-        let first = store
-            .relay_group_message("m1", "a", "b", 2)
-            .await
-            .unwrap();
+        let first = store.relay_group_message("m1", "a", "b", 2).await.unwrap();
         assert_eq!(first.hops, 1);
         assert!(first.forwarded_from.is_none());
 

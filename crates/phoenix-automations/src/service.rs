@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use phoenix_core::{AutomationId, PhoenixError, ThreadId};
-use phoenix_storage::{AutomationRow, AutomationRunRow, Store};
+use phoenix_storage::{AutomationRepository, AutomationRow, AutomationRunRow};
 use serde::{Deserialize, Serialize};
 
 use crate::job::{
@@ -182,7 +182,7 @@ pub trait AutomationExecutor: Send + Sync {
 /// The automations service.
 #[derive(Clone)]
 pub struct AutomationService {
-    store: Arc<Store>,
+    store: Arc<dyn AutomationRepository>,
     executor: Option<Arc<dyn AutomationExecutor>>,
     /// The local endpoints checked before a run, if the operator configured any.
     preflight: Arc<Preflight>,
@@ -256,7 +256,7 @@ impl Preflight {
 
 impl AutomationService {
     /// Build a service that only manages jobs; it cannot run them.
-    pub fn new(store: Arc<Store>) -> Self {
+    pub fn new(store: Arc<dyn AutomationRepository>) -> Self {
         Self {
             store,
             executor: None,
@@ -280,7 +280,7 @@ impl AutomationService {
     }
 
     /// The underlying store.
-    pub fn store(&self) -> &Arc<Store> {
+    pub fn store(&self) -> &Arc<dyn AutomationRepository> {
         &self.store
     }
 
@@ -1038,6 +1038,7 @@ fn uuid_like() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use phoenix_storage::Store;
     use std::sync::Mutex;
     use tempfile::tempdir;
 
