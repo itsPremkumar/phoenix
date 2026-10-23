@@ -259,15 +259,21 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
         Pattern::Call { function } => {
             let wanted = function.as_deref().map(|name| name.trim().to_string());
             for (name, start) in identifiers(source, &mask) {
+                // Every call is a call, however it is written into the line: a
+                // method call with a receiver is one too. What the bare
+                // pattern leaves out is a shape an outer call already carries.
                 if let Some(wanted) = &wanted {
-                    if !name_matches(wanted, &name) {
+                    if !name_matches(pattern_head(wanted), &name) {
                         continue;
                     }
                 }
                 if let Some(end) = balanced_call(source, &mask, start + name.len()) {
                     let mut captures = BTreeMap::new();
                     if let Some(wanted) = &wanted {
-                        captures.insert(capture_name(wanted), name.clone());
+                        let name_part = pattern_head(wanted);
+                        if name_part.starts_with('$') {
+                            captures.insert(capture_name(name_part), name.clone());
+                        }
                     }
                     captures.insert("ARGS".to_string(), arguments(source, start, end));
                     matches.push(make_match(source, start, end, captures));
@@ -282,14 +288,17 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
                     continue;
                 }
                 if let Some(wanted) = &wanted {
-                    if !name_matches(wanted, &name) {
+                    if !name_matches(pattern_head(wanted), &name) {
                         continue;
                     }
                 }
                 if let Some(end) = balanced_call(source, &mask, start + name.len()) {
                     let mut captures = BTreeMap::new();
                     if let Some(wanted) = &wanted {
-                        captures.insert(capture_name(wanted), name.clone());
+                        let name_part = pattern_head(wanted);
+                        if name_part.starts_with('$') {
+                            captures.insert(capture_name(name_part), name.clone());
+                        }
                     }
                     captures.insert("ARGS".to_string(), arguments(source, start, end));
                     matches.push(make_match(source, start, end, captures));
@@ -300,14 +309,17 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
             let wanted = name.as_deref().map(|value| value.trim().to_string());
             for (_keyword, (found, start)) in keywords(source, &mask, &["fn ", "def ", "func "]) {
                 if let Some(wanted) = &wanted {
-                    if !name_matches(wanted, &found) {
+                    if !name_matches(pattern_head(wanted), &found) {
                         continue;
                     }
                 }
                 if let Some(end) = balanced_call(source, &mask, start + found.len()) {
                     let mut captures = BTreeMap::new();
                     if let Some(wanted) = &wanted {
-                        captures.insert(capture_name(wanted), found.clone());
+                        let name_part = pattern_head(wanted);
+                        if name_part.starts_with('$') {
+                            captures.insert(capture_name(name_part), found.clone());
+                        }
                     }
                     captures.insert("ARGS".to_string(), arguments(source, start, end));
                     matches.push(make_match(source, start, end, captures));
@@ -331,7 +343,9 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
                 }
                 let mut captures = BTreeMap::new();
                 if let Some(wanted) = &wanted {
-                    captures.insert(capture_name(wanted), text.to_string());
+                    if wanted.starts_with('$') {
+                        captures.insert(capture_name(wanted), text.to_string());
+                    }
                 }
                 matches.push(make_match(source, start, line_end, captures));
             }
@@ -351,7 +365,9 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
                 }
                 let mut captures = BTreeMap::new();
                 if let Some(wanted) = &wanted {
-                    captures.insert(capture_name(wanted), text.to_string());
+                    if wanted.starts_with('$') {
+                        captures.insert(capture_name(wanted), text.to_string());
+                    }
                 }
                 matches.push(make_match(source, start, line_end, captures));
             }
@@ -370,7 +386,9 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
                     .unwrap_or(source.len());
                 let mut captures = BTreeMap::new();
                 if let Some(wanted) = &wanted {
-                    captures.insert(capture_name(wanted), found.clone());
+                    if wanted.starts_with('$') {
+                        captures.insert(capture_name(wanted), found.clone());
+                    }
                 }
                 captures.insert(
                     "VALUE".to_string(),
@@ -381,7 +399,20 @@ pub fn search(source: &str, pattern: &Pattern) -> Vec<StructuralMatch> {
         }
     }
     matches.sort_by_key(|found| (found.start, found.end));
-    matches
+    // The containment rule of the contract: an inner shape rides with the
+    // outer shape that covers it, so each reported shape is one call the
+    // caller acts on, and no two reported shapes overlap.
+    let mut reported: Vec<StructuralMatch> = Vec::new();
+    for found in matches {
+        let carried = reported
+            .last()
+            .map(|outer| found.start >= outer.start && found.end <= outer.end)
+            .unwrap_or(false);
+        if !carried {
+            reported.push(found);
+        }
+    }
+    reported
 }
 
 /// Replace the matched text and report how many places changed.

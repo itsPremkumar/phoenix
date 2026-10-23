@@ -328,18 +328,20 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    async fn group(store: &crate::Store, id: &str) {
+    // The FKs the migration enforces mean a parent link and a relay hang off real
+    // groups and a real message, so the tests seed them through the public APIs.
+    async fn seed_group(store: &crate::Store, id: &str) {
         store
-            .insert_group(&crate::GroupRow {
-                id: id.into(),
-                name: id.into(),
+            .insert_group(&crate::groups::GroupRow {
+                id: id.to_string(),
+                name: format!("group-{id}"),
                 parent_id: None,
                 project_id: None,
                 description: None,
-                state: "active".into(),
-                policy: "{}".into(),
+                state: "active".to_string(),
+                policy: "{}".to_string(),
                 owner_id: None,
-                created_at: "2026-01-01T00:00:00Z".into(),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: None,
                 archived_at: None,
             })
@@ -347,23 +349,23 @@ mod tests {
             .unwrap();
     }
 
-    async fn message(store: &crate::Store, id: &str) {
+    async fn seed_group_message(store: &crate::Store, id: &str, group_id: &str) {
         store
-            .insert_group_message(&crate::GroupMessageRow {
-                id: id.into(),
-                group_id: "a".into(),
-                from_bot: "bot".into(),
+            .insert_group_message(&crate::groups::GroupMessageRow {
+                id: id.to_string(),
+                group_id: group_id.to_string(),
+                from_bot: "bot-a".to_string(),
                 to_bot: None,
-                kind: "note".into(),
-                content: "hello".into(),
-                payload: "{}".into(),
+                kind: "text".to_string(),
+                content: "hello".to_string(),
+                payload: "{}".to_string(),
                 correlation_id: None,
                 reply_to: None,
-                status: "unread".into(),
+                status: "unread".to_string(),
                 pinned: false,
                 read_at: None,
                 acked_at: None,
-                created_at: "2026-01-01T00:00:00Z".into(),
+                created_at: "2026-01-01T00:00:00Z".to_string(),
             })
             .await
             .unwrap();
@@ -373,9 +375,9 @@ mod tests {
     async fn a_group_may_be_visible_in_many_places_but_have_one_authority() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("nested.db")).unwrap();
-        for id in ["child", "p1", "p2"] {
-            group(&store, id).await;
-        }
+        seed_group(&store, "child").await;
+        seed_group(&store, "p1").await;
+        seed_group(&store, "p2").await;
         assert!(store
             .add_group_parent("child", "p1", KIND_VISIBILITY)
             .await
@@ -415,10 +417,10 @@ mod tests {
     async fn a_relay_records_its_provenance_and_the_guard_stops_the_loop() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("nested.db")).unwrap();
-        for id in ["a", "b", "c"] {
-            group(&store, id).await;
+        for id in ["a", "b", "c", "d"] {
+            seed_group(&store, id).await;
         }
-        message(&store, "m1").await;
+        seed_group_message(&store, "m1", "a").await;
         let first = store.relay_group_message("m1", "a", "b", 2).await.unwrap();
         assert_eq!(first.hops, 1);
         assert!(first.forwarded_from.is_none());
