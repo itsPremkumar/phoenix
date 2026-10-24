@@ -149,20 +149,44 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0028_run_failure_class.sql"),
     ),
     (
+        "0028_cron_jobs",
+        include_str!("../../../migrations/0028_cron_jobs.sql"),
+    ),
+    (
         "0029_contracts_jobs_deliveries",
         include_str!("../../../migrations/0029_contracts_jobs_deliveries.sql"),
+    ),
+    (
+        "0029_brain",
+        include_str!("../../../migrations/0029_brain.sql"),
     ),
     (
         "0030_memory_engines",
         include_str!("../../../migrations/0030_memory_engines.sql"),
     ),
     (
+        "0030_feedback_decisions_beliefs",
+        include_str!("../../../migrations/0030_feedback_decisions_beliefs.sql"),
+    ),
+    (
         "0031_automations",
         include_str!("../../../migrations/0031_automations.sql"),
     ),
     (
+        "0031_channels",
+        include_str!("../../../migrations/0031_channels.sql"),
+    ),
+    (
         "0032_audit",
         include_str!("../../../migrations/0032_audit.sql"),
+    ),
+    (
+        "0032_memory_search",
+        include_str!("../../../migrations/0032_memory_search.sql"),
+    ),
+    (
+        "0033_memory_chunks",
+        include_str!("../../../migrations/0033_memory_chunks.sql"),
     ),
     (
         "0033_rsi_predictions",

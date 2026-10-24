@@ -8,6 +8,7 @@
 //! The crate also hosts the other half: [`server`] exposes Phoenix's own tools
 //! to another agent over the same protocol.
 
+pub mod costs;
 pub mod server;
 
 use std::collections::HashMap;
@@ -49,6 +50,20 @@ pub struct McpServerConfig {
     pub env: HashMap<String, String>,
     pub enabled: bool,
     pub allowed_tools: Vec<String>,
+    /// Declared per-tool costs: tool name → a number, a `[low, high]` band, or
+    /// `{credits, note}`. Absent means the server's calls are not metered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_costs: Option<Value>,
+    /// The spend limit one chat may book against this server; 0/absent = none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_limit: Option<f64>,
+    /// The unit the costs and the limit count in (default `credits`, ≤ 32 chars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_unit: Option<String>,
+    /// Whether the client should forward MCP notifications/progress as live
+    /// progress events (the experimental Triggers & Events posture upstream).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,7 +185,27 @@ pub struct McpTool {
 pub struct CallToolParams {
     pub name: String,
     pub arguments: Value,
+    /// The MCP `_meta` block, carrying the `progressToken` when the caller
+    /// listens for progress notifications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
 }
+
+/// One `notifications/progress` message from a server, forwarded while a call
+/// is in flight. The token correlates the event with the request that asked
+/// for progress.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgressEvent {
+    pub progress_token: Value,
+    pub progress: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Where a client forwards progress notifications to.
+pub type ProgressSink = tokio::sync::mpsc::UnboundedSender<ProgressEvent>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CallToolResult {
@@ -210,6 +245,8 @@ pub struct McpClient {
     initialized: Arc<Mutex<bool>>,
     /// Set when the server reported `notifications/tools/list_changed`.
     list_changed: Arc<Mutex<bool>>,
+    /// Where `notifications/progress` are forwarded while a call is in flight.
+    progress: Arc<Mutex<Option<ProgressSink>>>,
     shutdown_tx: std::sync::Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -248,6 +285,8 @@ impl McpClient {
         // re-list the tools the next time they are needed.
         let list_changed = Arc::new(Mutex::new(false));
         let list_changed_clone = list_changed.clone();
+        let progress: Arc<Mutex<Option<ProgressSink>>> = Arc::new(Mutex::new(None));
+        let progress_clone = progress.clone();
         let reader_handle = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             loop {
@@ -259,6 +298,16 @@ impl McpClient {
                                 if let Ok(notification) = serde_json::from_str::<JsonRpcNotification>(&line) {
                                     if notification.method == "notifications/tools/list_changed" {
                                         *list_changed_clone.lock().await = true;
+                                    }
+                                    if notification.method == "notifications/progress" {
+                                        // A progress notification is forwarded to the
+                                        // registered sink, when one is listening; a sink
+                                        // that is closed or absent never fails the tool.
+                                        if let Some(event) = parse_progress(&notification) {
+                                            if let Some(sink) = progress_clone.lock().await.as_ref() {
+                                                let _ = sink.send(event);
+                                            }
+                                        }
                                     }
                                     continue;
                                 }
@@ -294,10 +343,18 @@ impl McpClient {
             next_id,
             initialized,
             list_changed,
+            progress,
             shutdown_tx,
         };
         client.initialize().await?;
         Ok(client)
+    }
+
+    /// Register where `notifications/progress` are forwarded. With a sink set,
+    /// every `tools/call` request carries a `progressToken` so the server can
+    /// report progress while it works.
+    pub async fn set_progress_sink(&self, sink: ProgressSink) {
+        *self.progress.lock().await = Some(sink);
     }
 
     /// Whether the server reported that its tool list changed since it was last listed.
@@ -429,6 +486,13 @@ impl McpClient {
         arguments: Value,
     ) -> Result<CallToolResult, McpError> {
         let id = self.next_id().await;
+        // The progress token is the request id, so an event names the call it
+        // belongs to; it is sent only when a sink is listening.
+        let meta = if self.progress.lock().await.is_some() {
+            Some(serde_json::json!({ "progressToken": id }))
+        } else {
+            None
+        };
         let request = JsonRpcRequest {
             jsonrpc: "2.0".into(),
             id,
@@ -436,6 +500,7 @@ impl McpClient {
             params: Some(serde_json::to_value(CallToolParams {
                 name: name.into(),
                 arguments,
+                meta,
             })?),
         };
         let result = self.send(request).await?;
@@ -456,6 +521,9 @@ impl McpClient {
 pub struct McpRegistry {
     clients: Arc<Mutex<HashMap<String, Arc<McpClient>>>>,
     configs: Arc<Mutex<HashMap<String, McpServerConfig>>>,
+    /// The progress sink applied to every client, present and future. Registering
+    /// it here (rather than per client) keeps servers lazily started.
+    default_progress: Arc<Mutex<Option<ProgressSink>>>,
     /// The cached tool catalog per server.
     ///
     /// Listing a server's tools is a round-trip over stdio, so the catalog is captured once
@@ -471,6 +539,7 @@ impl McpRegistry {
         Self {
             clients: Arc::new(Mutex::new(HashMap::new())),
             configs: Arc::new(Mutex::new(HashMap::new())),
+            default_progress: Arc::new(Mutex::new(None)),
             catalog: Arc::new(Mutex::new(HashMap::new())),
             stale: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -485,6 +554,16 @@ impl McpRegistry {
         self.configs.lock().await.values().cloned().collect()
     }
 
+    /// Register the sink every server's progress notifications are forwarded to.
+    /// Servers that are not running yet pick the sink up when they start, so
+    /// registering it never forces a launch.
+    pub async fn set_default_progress_sink(&self, sink: ProgressSink) {
+        *self.default_progress.lock().await = Some(sink.clone());
+        for client in self.clients.lock().await.values() {
+            client.set_progress_sink(sink.clone()).await;
+        }
+    }
+
     pub async fn start(&self, id: &str) -> Result<Arc<McpClient>, McpError> {
         let mut clients = self.clients.lock().await;
         if let Some(client) = clients.get(id) {
@@ -493,6 +572,9 @@ impl McpRegistry {
         let config = self.configs.lock().await.get(id).cloned();
         let config = config.ok_or_else(|| McpError::NotConfigured(id.into()))?;
         let client = Arc::new(McpClient::spawn(config).await?);
+        if let Some(sink) = self.default_progress.lock().await.clone() {
+            client.set_progress_sink(sink).await;
+        }
         clients.insert(id.into(), client.clone());
         Ok(client)
     }
@@ -597,6 +679,19 @@ impl McpRegistry {
         client.call_tool(tool_name, arguments).await
     }
 
+    /// Start (or reuse) a server's client and register where its progress
+    /// notifications are forwarded. Subsequent `tools/call` requests to this
+    /// server carry a `progressToken`.
+    pub async fn set_progress_sink(
+        &self,
+        server_id: &str,
+        sink: ProgressSink,
+    ) -> Result<(), McpError> {
+        let client = self.start(server_id).await?;
+        client.set_progress_sink(sink).await;
+        Ok(())
+    }
+
     pub async fn list_all_tools(&self) -> HashMap<String, Vec<McpTool>> {
         let mut out = HashMap::new();
         // The config lock is not held while a client starts: a start may wait on the
@@ -640,6 +735,28 @@ impl Drop for McpRegistry {
     }
 }
 
+/// Parse one `notifications/progress` payload. An unreadable shape yields
+/// `None` — a malformed progress notification is dropped, never fatal.
+fn parse_progress(notification: &JsonRpcNotification) -> Option<ProgressEvent> {
+    let params = notification.params.as_ref()?;
+    let progress_token = params.get("progressToken").cloned()?;
+    let progress = params.get("progress").and_then(Value::as_f64)?;
+    let total = params
+        .get("total")
+        .and_then(Value::as_f64)
+        .filter(|total| total.is_finite() && *total > 0.0);
+    let message = params
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some(ProgressEvent {
+        progress_token,
+        progress,
+        total,
+        message,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +771,10 @@ mod tests {
             env: HashMap::new(),
             enabled: true,
             allowed_tools: vec![],
+            tool_costs: None,
+            spend_limit: None,
+            cost_unit: None,
+            events: None,
         };
         // A server that cannot start has no catalog, and the failure is reported.
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -697,6 +818,10 @@ mod tests {
                 env: HashMap::new(),
                 enabled: false,
                 allowed_tools: Vec::new(),
+                tool_costs: None,
+                spend_limit: None,
+                cost_unit: None,
+                events: None,
             })
             .await;
 

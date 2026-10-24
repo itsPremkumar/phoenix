@@ -295,6 +295,35 @@ max_delegation_depth = 2
 # theme = "default"     # default | mono | night
 # keymap = { newline = "alt+enter", toggle_diff = "ctrl+d" }
 
+# Delegation v3: the backend `delegate_task` routes through, the per-backend settings
+# blocks its providers own, and the per-child execution knobs. The shape mirrors the
+# Hermes Agent `delegation` section.
+[delegation]
+# The named backend every delegate_task call routes through. Blank means "default",
+# which routes every child on delegation.model / delegation.provider when set, else
+# on the parent's own route.
+# backend = "default"
+# One settings block per named backend. The shape is owned by that backend's provider;
+# Phoenix stores it and hands it over verbatim.
+# [delegation.backends.advanced]
+# model_map = "gpt-4o-mini"
+# The model/provider a routed child runs on when neither the bot nor the route names one.
+# model = "gpt-4o-mini"
+# provider = "openai-compatible"
+# Providers a routed child falls back to, in order.
+# fallback_providers = ["anthropic"]
+# The reasoning effort routed children use: minimal | low | medium | high | xhigh | max |
+# ultra | none. Blank inherits the parent.
+# reasoning_effort = ""
+max_iterations = 250
+max_summary_chars = 24000
+# Wall-clock budget per child in seconds; 0 disables it, a set value floors at 30.
+# child_timeout_seconds = 0
+max_concurrent_children = 10
+max_spawn_depth = 1
+# Children one delegate_task call may start; 0 is unlimited.
+oneshot_max_children = 2
+
 [[providers]]
 id = "openai-compatible"
 enabled = true
@@ -529,6 +558,13 @@ shell_allowlist = []
 # env = { }
 # Only these tools are exposed; an empty list exposes every tool the server offers.
 # allowed_tools = ["read_file"]
+# Declared per-tool costs, the spend limit one chat may book against this server,
+# and the unit both count in. A call whose cost does not fit the limit is refused
+# with an instruction not to retry; a call that never reaches the server refunds
+# its reservation. A cost is a number, a `[low, high]` band, or `{credits, note}`.
+# tool_costs = { read_file = 1, search = [1, 4] }
+# spend_limit = 100.0
+# cost_unit = "credits"
 
 # Hooks run around tool calls and turns. A hook receives a JSON payload on stdin and may
 # answer `{"decision": "deny", "reason": "..."}` to block a call. A failing hook is
@@ -580,6 +616,10 @@ shell_allowlist = []
 # browser_program = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
 # browser_headless = true
 # browser_timeout_ms = 30000
+# Allow the browser to open private and internal addresses (localhost, the RFC1918
+# ranges, `.lan`/`.internal` names). Off by default; the cloud metadata endpoints
+# stay blocked even when this is on.
+# browser_allow_private_urls = false
 
 # Deep research. Off by default: it reaches the network and spends model calls. The tool
 # runs a staged search (discovery, specific evidence, adversarial contradiction, fact

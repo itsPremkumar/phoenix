@@ -27,6 +27,7 @@ pub mod conversation_repository;
 pub mod cron;
 pub mod cron_repository;
 pub mod cross_session;
+pub mod delegation_repository;
 pub mod effects;
 pub mod engines;
 pub mod epistemic;
@@ -169,6 +170,9 @@ pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, Routing
 pub use routing_repository::RoutingRepository;
 pub use rsi::RecordedPrediction;
 pub use run_repository::RunRepository;
+pub use delegation_repository::{
+    DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
+};
 pub use scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun,
