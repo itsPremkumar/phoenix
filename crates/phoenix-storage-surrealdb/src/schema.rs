@@ -1497,6 +1497,272 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS goal_loop_turn_goal ON TABLE goal_loop_turn FIELDS goal_loop_id, turn;
     "#,
+    // Projects: the tenant unit of collaborative multi-agent work. Every satellite
+    // table references its project with ON DELETE CASCADE, so deleting a project
+    // removes its decisions, locks, handoffs, conflicts and history atomically.
+    r#"
+    DEFINE TABLE IF NOT EXISTS project SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS name ON TABLE project TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS constitution ON TABLE project TYPE string;
+    DEFINE FIELD IF NOT EXISTS phase ON TABLE project TYPE string DEFAULT 'discovery';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project TYPE string DEFAULT 'active';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE project TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS archived_at ON TABLE project TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_name ON TABLE project FIELDS owner_id, name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS project_state ON TABLE project FIELDS owner_id, state;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_decision SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_decision TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_decision TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE project_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS options ON TABLE project_decision TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_decision TYPE string DEFAULT 'open';
+    DEFINE FIELD IF NOT EXISTS author ON TABLE project_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_decision TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS decided_at ON TABLE project_decision TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_decision_project
+        ON TABLE project_decision FIELDS project_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_lock SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_lock TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_lock TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS resource ON TABLE project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS holder ON TABLE project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_lock TYPE string DEFAULT 'held';
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE project_lock TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_lock TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS released_at ON TABLE project_lock TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_lock_resource
+        ON TABLE project_lock FIELDS project_id, resource, state;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_lock_request SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_lock_request TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_lock_request TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS resource ON TABLE project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS requester ON TABLE project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_lock_request TYPE string DEFAULT 'pending';
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE project_lock_request TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_lock_request TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE project_lock_request TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_lock_request_project
+        ON TABLE project_lock_request FIELDS project_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_handoff SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_handoff TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_handoff TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS from_agent ON TABLE project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_agent ON TABLE project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS context ON TABLE project_handoff TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_handoff TYPE string DEFAULT 'offered';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_handoff TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS accepted_at ON TABLE project_handoff TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_handoff_project
+        ON TABLE project_handoff FIELDS project_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_conflict SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_conflict TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_conflict TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE project_conflict TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_conflict TYPE string DEFAULT 'open';
+    DEFINE FIELD IF NOT EXISTS resolution ON TABLE project_conflict TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_conflict TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE project_conflict TYPE option<datetime>;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_conflict_project
+        ON TABLE project_conflict FIELDS project_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_checkpoint SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_checkpoint TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_checkpoint TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS label ON TABLE project_checkpoint TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_checkpoint TYPE string DEFAULT 'active';
+    DEFINE FIELD IF NOT EXISTS diff ON TABLE project_checkpoint TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_checkpoint TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_checkpoint_project
+        ON TABLE project_checkpoint FIELDS project_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_crew SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_crew TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_crew TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS agent ON TABLE project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE project_crew TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_crew TYPE string DEFAULT 'active';
+    DEFINE FIELD IF NOT EXISTS joined_at ON TABLE project_crew TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_crew_member
+        ON TABLE project_crew FIELDS project_id, agent UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_presence SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_presence TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_presence TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS agent ON TABLE project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE project_presence TYPE string DEFAULT 'online';
+    DEFINE FIELD IF NOT EXISTS last_seen_at ON TABLE project_presence TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_presence_member
+        ON TABLE project_presence FIELDS project_id, agent UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_event TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE project_event TYPE number;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE project_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS message ON TABLE project_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE project_event TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_event TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_event_seq
+        ON TABLE project_event FIELDS project_id, seq UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS project_trajectory SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE project_trajectory TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE project_trajectory TYPE record<project>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS goal_id ON TABLE project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS step ON TABLE project_trajectory TYPE number;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE project_trajectory TYPE string DEFAULT 'pending';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE project_trajectory TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS project_trajectory_goal
+        ON TABLE project_trajectory FIELDS project_id, goal_id, step;
+    "#,
+    // The bot prompt revision stream. A revision is immutable once written.
+    r#"
+    DEFINE TABLE IF NOT EXISTS bot_profile_revision SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_profile_revision TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS bot_id ON TABLE bot_profile_revision TYPE record<bot>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS revision ON TABLE bot_profile_revision TYPE number;
+    DEFINE FIELD IF NOT EXISTS soul ON TABLE bot_profile_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE bot_profile_revision TYPE string DEFAULT 'operator';
+    DEFINE FIELD IF NOT EXISTS author ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE bot_profile_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot_profile_revision TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS bot_profile_revision_seq
+        ON TABLE bot_profile_revision FIELDS bot_id, revision UNIQUE;
+    "#,
+    // The agent-to-agent message plane: direct messages, swarm broadcasts, topics.
+    r#"
+    DEFINE TABLE IF NOT EXISTS agent_message SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE agent_message TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS swarm_id ON TABLE agent_message TYPE option<record<swarm>>;
+    DEFINE FIELD IF NOT EXISTS topic ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS from_bot ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_bot ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE agent_message TYPE string DEFAULT 'message';
+    DEFINE FIELD IF NOT EXISTS content ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE agent_message TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS correlation_id ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE agent_message TYPE string DEFAULT 'unread';
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS acked_at ON TABLE agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE agent_message TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS agent_message_inbox
+        ON TABLE agent_message FIELDS to_bot, status, created_at;
+    DEFINE INDEX IF NOT EXISTS agent_message_swarm
+        ON TABLE agent_message FIELDS swarm_id, created_at;
+    "#,
+    // The workforce event stream: state changes across bots, swarms and the fleet.
+    r#"
+    DEFINE TABLE IF NOT EXISTS workforce_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE workforce_event TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS entity_kind ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE workforce_event TYPE number;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_state ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS to_state ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS message ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE workforce_event TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE workforce_event TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS workforce_event_entity
+        ON TABLE workforce_event FIELDS entity_kind, entity_id, seq;
+    "#,
+    // The fleet-wide dispatch freeze. One row, id 'global'.
+    r#"
+    DEFINE TABLE IF NOT EXISTS kill_switch SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE kill_switch TYPE string;
+    DEFINE FIELD IF NOT EXISTS active ON TABLE kill_switch TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE kill_switch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS changed_at ON TABLE kill_switch TYPE option<datetime>;
+    "#,
+    // The exact swarm assignment of a task. An edge rather than a column, so a
+    // task's swarm history survives reassignment and is queryable as a traversal.
+    r#"
+    DEFINE TABLE IF NOT EXISTS task_swarm TYPE RELATION IN swarm OUT task SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE task_swarm TYPE string DEFAULT 'assigned';
+    DEFINE FIELD IF NOT EXISTS assigned_at ON TABLE task_swarm TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS task_swarm_edge ON TABLE task_swarm FIELDS in, out UNIQUE;
+    "#,
     // The lossless envelope holds tables without a Phoenix-native SurrealDB
     // repository until their domain adapters are implemented.
     r#"
