@@ -139,10 +139,13 @@ grew to 1.4 MB — threads, transcripts, runs, memory and goals all live in Surr
    free-tier per-request budget.
 
 **Operator UI relay**: `apps/frontend` dev server compiles and starts (Next 15.5,
-ready in ~33 s) and its relay targets `PHOENIX_API_URL` (default `127.0.0.1:8181`,
-same contract the smoke test validates). Cold-compiling the catch-all API route on
-this 5.9 GB machine under concurrent builds is slow (minutes); the relay's
-`GET /api/threads` contract is verified against the backend directly.
+ready in ~33 s) and its relay targets `PHOENIX_API_URL` (default `127.0.0.1:8181`).
+**Verified live**: `GET http://localhost:3000/api/threads?limit=2` → HTTP 200,
+returning the SurrealDB-resident threads translated into the UI's envelope
+(`{"threads":[{thread_id,title,created_at,updated_at}, …]}`) — the full chain
+browser → relay (server-side Node) → Rust API → SurrealDB is connected. Cold
+compilation of the catch-all route on this 5.9 GB machine took ~11 minutes under
+concurrent builds; warm responses are fast.
 
 **Known Surreal-mode limitations (documented)**:
 - Workforce bots/swarms, session peer registry, routing decisions, projects, boards: still SQLite (`SwarmRepository` has no Surreal adapter; workforce routes have no seam).
