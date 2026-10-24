@@ -87,6 +87,15 @@ This log is updated as work progresses. Newest entries at the bottom.
 - `cargo check` of `phoenix-storage-surrealdb`, `phoenix-api`, `phoenix-cli`: clean after fixing (a) the WIP patch's `updated.event_seq` (field added to `BotRecord`, set to 1 on create, schema default 0), (b) missing `value` import in the approval test module, (c) the `router()` constructor's Extras literal, (d) pre-existing `tests/backup.rs` `ThreadRecord` initializer missing `history_seq`.
 - Test suite run re-attempted after a foreign `rustc` crash (STATUS_STACK_BUFFER_OVERRUN on the windows-gnu toolchain) and target-dir contention with other cargo processes ("crate X required to be available in rlib format" artifacts).
 
+## Phase 3 — Build environment constraints (2026-10-24, ~07:30)
+
+The dev machine has **5.9 GB RAM** and this session shares it with several other
+concurrent agent/build sessions (5+ cargo trees observed). Consequences:
+
+- Concurrent cargo builds on the shared target dir exhaust RAM (0 GB free), swap-thrash, and produce corrupted artifacts ("required to be available in rlib format") and one `rustc` crash (STATUS_STACK_BUFFER_OVERRUN, `tests/migration.rs`).
+- Recovery applied: surgically `cargo clean`-ed the corrupted crate set (`phoenix-storage-surrealdb`, `geo`, `reblessive`, `surrealdb-core`, `surrealdb-runtime`, `surrealdb-syn`, `fastnum`, `aws-lc-rs`, `lindera-dictionary`, `rkyv`, `ntapi`, `half`, `strsim`, `heapless`, `deunicode`, `tower-http` — 686 files / 7.8 GB), killed our own wedged build tree, and switched to strictly sequential, low-parallelism builds (`-j 2`).
+- Operational rule for this machine: **one cargo at a time, `-j 2` max** while other sessions build.
+
 **Known Surreal-mode limitations (documented)**:
 - Workforce bots/swarms, session peer registry, routing decisions, projects, boards: still SQLite (`SwarmRepository` has no Surreal adapter; workforce routes have no seam).
 - Resumable-run detection and the agent-side goal-loop linkage (`active_goal_loop` reads SQLite) are SQLite-path features.
