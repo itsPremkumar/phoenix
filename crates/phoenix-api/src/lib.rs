@@ -46,6 +46,12 @@ pub struct AppState {
     pub(crate) tools: ToolRegistry,
     pub(crate) plugin_statuses: Vec<PluginStatus>,
     pub(crate) memory: MemoryService,
+    /// The outbound-message channel fleet, shared across channel routes and the
+    /// webhook adapter. Behind a lock because adapters reconnect and mutate config.
+    pub(crate) channels:
+        std::sync::Arc<tokio::sync::RwLock<phoenix_channels::ChannelManager>>,
+    pub(crate) a2a_cards: routes::a2a::CardRegistry,
+    pub(crate) council_cases: routes::council::CouncilRegistry,
     /// Whether the memory service is backed by an injected repository.
     pub(crate) memory_repository_injected: bool,
     /// Optional backend for threads and transcripts, shared with the agent runtime.
@@ -507,7 +513,11 @@ pub fn router_with_extras(
             axum::routing::post(stream_message),
         )
         .merge(routes::auth::router())
+        .merge(routes::a2a::router())
+        .merge(routes::brain::router())
         .merge(routes::browser::router())
+        .merge(routes::channels::router())
+        .merge(routes::goal_integrity::router())
         .merge(routes::groups::router())
         .merge(routes::capability_mesh::router())
         .merge(routes::checkpoints::router())
@@ -519,7 +529,10 @@ pub fn router_with_extras(
         .merge(routes::groups_nested::router())
         .merge(routes::apex::router())
         .merge(routes::assistants::router())
+        .merge(routes::commands::router())
+        .merge(routes::council::router())
         .merge(routes::company::router())
+        .merge(routes::cron::router())
         .merge(routes::peers::router())
         .merge(routes::operator::router())
         .merge(routes::contracts::router())
@@ -529,6 +542,7 @@ pub fn router_with_extras(
         .merge(routes::adaptive::router())
         .merge(routes::quality::router())
         .merge(routes::estop::router())
+        .merge(routes::evidence::router())
         .merge(routes::repair::router())
         .merge(routes::lifecycle::router())
         .merge(routes::mods::router())
@@ -550,13 +564,16 @@ pub fn router_with_extras(
         .merge(routes::recipes::router())
         .merge(routes::threads::router())
         .merge(routes::context_windows::router())
+        .merge(routes::teams::router())
         .merge(routes::tool_permissions::router())
+        .merge(routes::usage::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
         .merge(routes::evolution::router())
         .merge(routes::evolution_adaptive::router())
         .merge(routes::world::router())
         .merge(routes::harness::router())
+        .merge(routes::learning::router())
         .merge(routes::letta::router())
         .merge(workforce::router())
         .layer(middleware::from_fn(
@@ -587,6 +604,11 @@ pub fn router_with_extras(
         ))
         .with_state(AppState {
             store: store.clone(),
+            channels: std::sync::Arc::new(tokio::sync::RwLock::new(
+                phoenix_channels::ChannelManager::new(store.clone()),
+            )),
+            a2a_cards: std::sync::Arc::default(),
+            council_cases: std::sync::Arc::default(),
             config: config.clone(),
             agent: {
                 // The stateful-agent layer rides the agent runner, so the agent

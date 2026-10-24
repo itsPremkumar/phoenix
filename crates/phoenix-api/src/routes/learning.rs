@@ -64,9 +64,9 @@ pub struct RecordFeedback {
 /// The query of `GET /api/epistemic/beliefs`.
 #[derive(Debug, Deserialize)]
 pub struct BeliefsQuery {
-    /// `verified`, `inferred`, `uncertain` or `contradicted`.
+    /// The belief subject to filter on, when one is wanted.
     #[serde(default)]
-    pub confidence: Option<String>,
+    pub subject: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -180,8 +180,6 @@ async fn feedback_opportunities(State(state): State<AppState>) -> Response {
 async fn list_decisions(State(state): State<AppState>) -> Response {
     match state.store.list_decisions(200).await {
         Ok(decisions) => Json(json!({
-            "mode": state.config.decisions.mode,
-            "capacity": state.config.decisions.capacity,
             "decisions": decisions.iter().map(|decision| json!({
                 "digest": decision.digest,
                 "tool": decision.tool,
@@ -215,20 +213,21 @@ async fn clear_decisions(State(state): State<AppState>) -> Response {
 async fn list_beliefs(State(state): State<AppState>, Query(query): Query<BeliefsQuery>) -> Response {
     match state
         .store
-        .list_beliefs(query.confidence.as_deref(), query.limit.unwrap_or(200))
+        .list_beliefs("workspace", query.subject.as_deref(), query.limit.unwrap_or(200))
         .await
     {
         Ok(beliefs) => Json(json!({
             "beliefs": beliefs.iter().map(|belief| json!({
-                "key": belief.key,
-                "value": belief.value,
+                "id": belief.id,
+                "scope": belief.scope,
+                "proposition": belief.proposition,
+                "subject": belief.subject,
                 "confidence": belief.confidence,
-                "origin": belief.origin,
-                "recorded_at": belief.recorded_at,
-                "last_verified": belief.last_verified,
-                "hits": belief.hits,
-                "last_used": belief.last_used,
-                "notes": belief.notes,
+                "status": belief.status,
+                "evidence": belief.evidence,
+                "contra_evidence": belief.contra_evidence,
+                "created_at": belief.created_at,
+                "updated_at": belief.updated_at,
             })).collect::<Vec<_>>(),
             "count": beliefs.len(),
         }))
@@ -255,18 +254,27 @@ async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) ->
 
 /// The contradicted beliefs.
 async fn list_contradictions(State(state): State<AppState>) -> Response {
-    let contradicted = Confidence::Contradicted.as_str();
-    match state.store.list_beliefs(Some(contradicted), 200).await {
-        Ok(beliefs) => Json(json!({
-            "contradictions": beliefs.iter().map(|belief| json!({
-                "key": belief.key,
-                "value": belief.value,
-                "origin": belief.origin,
-                "notes": belief.notes,
-            })).collect::<Vec<_>>(),
-            "count": beliefs.len(),
-        }))
-        .into_response(),
+    match state.store.list_beliefs("workspace", None, 200).await {
+        Ok(beliefs) => {
+            let contradicted: Vec<_> = beliefs
+                .iter()
+                .filter(|belief| belief.status == Confidence::Contradicted.as_str())
+                .map(|belief| json!({
+                    "id": belief.id,
+                    "scope": belief.scope,
+                    "proposition": belief.proposition,
+                    "subject": belief.subject,
+                    "confidence": belief.confidence,
+                    "contra_evidence": belief.contra_evidence,
+                    "updated_at": belief.updated_at,
+                }))
+                .collect();
+            Json(json!({
+                "contradictions": contradicted,
+                "count": contradicted.len(),
+            }))
+            .into_response()
+        }
         Err(error) => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
                 .into_response()

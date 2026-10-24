@@ -241,7 +241,81 @@ cannot express in SQLite.
 
 ---
 
-## 5. Remaining work after this branch (tracked, not hidden)
+## 5. Session 2: API-surface parity (deep scan)
+
+A full endpoint inventory of both projects (alpha: 935 endpoints across 76 routers;
+phoenix: 786 across 54 modules) surfaced concrete gaps. This session closes them.
+
+### 6.1 Thirty-five implemented-but-dead endpoints, now served
+Phoenix had six complete route modules that were **never registered** — written against
+older APIs, left uncompiled, invisible at runtime. All six are now wired, merged into
+the router, and adapted to the current APIs:
+
+| Module | Endpoints | Alpha counterpart |
+|---|---|---|
+| `routes/brain.rs` | 9 | brain directive files + proposal review queue |
+| `routes/channels.rs` | 6 | channel status/bindings/health/send + signed webhook |
+| `routes/commands.rs` | 1 | slash-command catalog |
+| `routes/cron.rs` | 9 | cron jobs CRUD, preview, status, runs |
+| `routes/learning.rs` | 8 | feedback events/stats/opportunities, decisions, beliefs, contradictions |
+| `routes/usage.rs` | 1 | usage dashboard (per model/day/category) |
+
+Fixes required to revive them: `phoenix-api` gained `phoenix-brain`, `phoenix-channels`,
+`phoenix-cron`, `phoenix-epistemic`, `phoenix-observability` dependencies;
+`phoenix-storage` re-exports `CronJobRow`/`NewCronJob`/`CronJobUpdate`,
+`NewBrainProposal`, `FeedbackKind`; `learning.rs` was rewritten against the current
+`BeliefRow` (proposition/subject/status/evidence) and `list_beliefs(scope, subject,
+limit)` shapes; the channel webhook secret now resolves from
+`PHOENIX_WEBHOOK_SECRET_<CHANNEL>` / `PHOENIX_WEBHOOK_SECRET` environment variables
+(`AppState` carries a shared `ChannelManager` over the store); the cron status routes
+report the real `SchedulerConfig` fields; the timezone default is UTC.
+
+### 6.2 Alpha routers with no phoenix equivalent — implemented
+| New module | Endpoints | What it serves |
+|---|---|---|
+| `routes/a2a.rs` | 5 | `/api/protocols/a2a/*`: capability cards built from the live bot roster plus explicit registrations, capability-matched delegation, task creation onto the agent-message plane with correlation ids |
+| `routes/teams.rs` | 4 | `/api/teams/*`: specialist roster by role, per-swarm team report, markdown rendering, assigned-member load |
+| `routes/evidence.rs` | 4 | `/api/evidence/*` + `/api/action-ledger/*`: tool invocations as evidence records, pending approvals as candidates, unreconciled side effects as intents, reconciled ones as receipts |
+| `routes/goal_integrity.rs` | 1 | `/api/goal-integrity/audit`: vocabulary-overlap drift audit over a goal's task plan — meta-work detection, exhausted retries, over-decomposition, healthy/watch/drifted verdict |
+| `routes/council.rs` | 4 | `/api/council/cases`: open review cases naming reviewers, submit verdicts, auto-close when all requested reviewers answer |
+
+Served endpoint count: **786 → ~838**.
+
+### 6.3 Alpha's agent middleware pipeline — ported
+Alpha runs 40 production middlewares around its agent loop. Phoenix's
+`AgentMiddleware` framework existed but had no production implementations. New
+`phoenix-agent::middleware_builtins` ports the five that guard the loop itself:
+
+| Middleware | Alpha origin | What it does |
+|---|---|---|
+| `LoopDetectionMiddleware` | `loop_detection_middleware` | denies the Nth consecutive identical `(tool, arguments)` call |
+| `TokenBudgetMiddleware` | `token_budget_middleware` | accumulates provider-reported usage; denies tool calls past the ceiling |
+| `SubagentLimitMiddleware` | `subagent_limit_middleware` | caps in-flight spawner tool calls; releases on result |
+| `InputSanitizationMiddleware` | `input_sanitization_middleware` | strips control characters from message text (keeps `\n`, `\t`) |
+| `SystemMessageCoalescingMiddleware` | `system_message_coalescing_middleware` | merges consecutive system messages into one |
+
+All are synchronous, infallible, denial-only — the same contract as the framework.
+Seven unit tests cover deny thresholds, argument changes resetting the loop window,
+in-flight accounting, and stack composition order.
+
+### 6.4 Verified-present, no action needed
+The remaining endpoint delta is intentional, not a gap:
+- **Alpha's 24 `/api/enterprise/*` + 8 mirrored `/api/gateway/api/commands/*` paths**
+  are double-mounts of the same handlers, not extra functionality.
+- **Alpha's group-chat router (71 endpoints)** maps to phoenix's `groups.rs` (61) +
+  `groups_nested.rs` (5); the remainder are aliases (`presence`/`attendance`/
+  `roll_call` → one handler) and typing indicators.
+- **Bots (51) vs phoenix workforce (97 combined)**: phoenix superset.
+- **Swarms (23) vs phoenix (30 combined)**: phoenix superset.
+- **Projects (54 alpha) vs phoenix (65 combined incl. operator/instructions)**: superset.
+- **APEX**: alpha's 38 endpoints include session parking and per-goal steering;
+  phoenix's 15 cover status/estop/cycle/contract/locks/strategy + enterprise
+  hierarchy/RFC/blackboard/treasury/release. The session-lifecycle split
+  (sessions/{id}/cycle, /steer, /acceptance) remains tracked as future work in §6.
+
+---
+
+## 6. Remaining work (tracked, not hidden)
 
 1. **Serve-path switch**: the API server still boots on SQLite; selecting SurrealDB for
    the whole serve path is gated until the remaining route handlers accept the

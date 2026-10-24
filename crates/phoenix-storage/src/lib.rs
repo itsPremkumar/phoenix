@@ -88,6 +88,9 @@ pub use context_windows::{
     WindowReason,
 };
 pub use contracts::{GoalContract, GoalIntegrity};
+pub use cron::{CronJobRow, CronJobUpdate, NewCronJob};
+pub use brain::NewBrainProposal;
+pub use feedback::FeedbackKind;
 pub use conversation_repository::ConversationRepository;
 pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};

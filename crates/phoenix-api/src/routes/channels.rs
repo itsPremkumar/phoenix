@@ -194,13 +194,17 @@ async fn webhook_inbound(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let secret = state
-        .config
-        .channels
-        .webhook
-        .get(&channel_id)
-        .and_then(|config| config.secret.as_ref())
-        .and_then(|secret| Some(secret.expose().to_string()));
+    // The webhook secret is operator-provided per channel through the environment:
+    // `PHOENIX_WEBHOOK_SECRET_<CHANNEL>` when set, otherwise the shared
+    // `PHOENIX_WEBHOOK_SECRET`.
+    let channel_key = format!(
+        "PHOENIX_WEBHOOK_SECRET_{}",
+        channel_id.to_uppercase().replace('-', "_")
+    );
+    let secret = std::env::var(&channel_key)
+        .ok()
+        .or_else(|| std::env::var("PHOENIX_WEBHOOK_SECRET").ok())
+        .filter(|secret| !secret.is_empty());
     let Some(secret) = secret else {
         return (
             StatusCode::NOT_FOUND,

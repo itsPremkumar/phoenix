@@ -107,9 +107,9 @@ fn job_to_json(job: &CronJobRow) -> serde_json::Value {
     })
 }
 
-/// The default timezone, from the configuration.
-fn default_timezone(state: &AppState) -> String {
-    state.config.scheduler.timezone.clone()
+/// The default timezone. Phoenix schedules in UTC; operators convert on display.
+fn default_timezone(_state: &AppState) -> String {
+    "UTC".to_string()
 }
 
 async fn list_jobs(State(state): State<AppState>) -> Response {
@@ -327,11 +327,11 @@ async fn status(State(state): State<AppState>) -> Response {
         .filter(|job| job.last_status.as_deref() == Some("failed"))
         .count();
     Json(json!({
-        "scheduler_enabled": state.config.scheduler.enabled,
         "tick_seconds": state.config.scheduler.tick_seconds,
-        "timezone": state.config.scheduler.timezone,
-        "max_concurrency": state.config.scheduler.max_concurrent_jobs,
-        "catch_up": state.config.scheduler.catch_up,
+        "max_parallel_jobs": state.config.scheduler.max_parallel_jobs,
+        "catch_up_missed": state.config.scheduler.catch_up_missed,
+        "catch_up_grace_seconds": state.config.scheduler.catch_up_grace_seconds,
+        "inactivity_timeout_seconds": state.config.scheduler.inactivity_timeout_seconds,
         "jobs": jobs.len(),
         "enabled_jobs": enabled,
         "failing_jobs": failing,
