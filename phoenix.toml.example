@@ -40,10 +40,13 @@ owner_role = "owner"
 # The path of the SQLite file. SQLite is the migration source, and the store for the
 # repositories that have not been ported to the primary engine yet.
 url = "phoenix.db"
-# The complete Phoenix runtime currently uses SQLite. SurrealDB's local engine and
-# memory repository are available as a staged integration, but chat, auth, tasks,
-# automations and API memory routes are not yet fully ported. Keep this on sqlite
-# until the SurrealDB migration's parity gates are complete.
+# "sqlite" runs everything on the SQLite compatibility store. "surreal" selects the
+# SurrealDB primary runtime: threads, transcripts, runs, tasks, goals, memory,
+# approvals, identity, usage, audit, automations and scheduled jobs are stored in
+# SurrealDB (configured under [database.surreal] below), while the surfaces whose
+# repositories have not been ported yet (workforce bots/swarms, session peer
+# registry, routing decisions, projects) keep using the SQLite file above. The
+# SQLite file stays the migration source either way.
 engine = "sqlite"
 
 [database.surreal]

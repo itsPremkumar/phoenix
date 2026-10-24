@@ -643,6 +643,10 @@ pub fn router_with_extras(
         .route("/api/runs/{run_id}/children", get(list_child_runs))
         .route("/api/runs/{run_id}/cancel", axum::routing::post(cancel_run))
         .route(
+            "/api/threads/{thread_id}/runs/{run_id}/cancel",
+            axum::routing::post(cancel_thread_run),
+        )
+        .route(
             "/api/runs/{run_id}/resume",
             axum::routing::post(resume_interrupted_run),
         )
@@ -1994,6 +1998,41 @@ async fn cancel_run(
         Ok(()) => (
             StatusCode::ACCEPTED,
             Json(json!({"run_id":id,"cancel_requested":true})),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+/// Cancel a run only when it belongs to the requested, owner-scoped thread.
+async fn cancel_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+) -> Response {
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&memory_owner_for_principal(&principal)),
+        None => std::sync::Arc::new(state.store.clone())
+            as std::sync::Arc<dyn phoenix_storage::RunRepository>,
+    };
+    match repository.get_run(run_id).await {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
+        Ok(Some(_)) => return api_error(StatusCode::NOT_FOUND, "run not found for this thread"),
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return phoenix_error(error),
+    }
+    match state.agent.request_run_cancellation(run_id).await {
+        Ok(()) => (
+            StatusCode::ACCEPTED,
+            Json(json!({"run_id":run_id,"cancel_requested":true})),
         )
             .into_response(),
         Err(error) => phoenix_error(error),

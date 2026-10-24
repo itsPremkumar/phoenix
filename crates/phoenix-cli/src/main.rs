@@ -37,6 +37,7 @@ mod letta;
 mod login;
 mod mcp;
 mod memory;
+mod migrate_surreal;
 mod models;
 mod onboard;
 mod plugins;
@@ -59,8 +60,47 @@ mod watch;
 mod worktree;
 use clap::{CommandFactory, Parser};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// The CLI entry point.
+///
+/// The runtime's worker threads carry a generous stack: debug builds of the
+/// storage engines recurse deeply (the SurrealQL parser once per expression,
+/// the SQLite planner across nested views), far past the small default stack
+/// the operating system hands out. The main future itself runs as a spawned
+/// task so it executes on a worker thread rather than on the process's small
+/// main stack.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    const STACK_BYTES: usize = 32 * 1024 * 1024;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(STACK_BYTES)
+        .build()?;
+    // The command future runs on a dedicated thread with a generous stack: the
+    // storage engines recurse deeply in debug builds (the SurrealQL parser once
+    // per expression), past the small stack the OS gives the process's main
+    // thread. It never leaves this thread, so it does not need to be Send.
+    // The runtime's own worker threads carry the same stack for handler tasks.
+    let handle = runtime.handle().clone();
+    let worker = std::thread::Builder::new()
+        .name("phoenix-command".into())
+        .stack_size(STACK_BYTES)
+        // The error crosses the join boundary as a String: `Box<dyn Error>`
+        // is not `Send`.
+        .spawn(move || handle.block_on(cli_main()).map_err(|error| error.to_string()))?;
+    let result = worker.join();
+    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+    let inner = result.map_err(|panic| -> Box<dyn std::error::Error> {
+        if let Some(message) = panic.downcast_ref::<&str>() {
+            format!("the command worker panicked: {message}").into()
+        } else if let Some(message) = panic.downcast_ref::<String>() {
+            format!("the command worker panicked: {message}").into()
+        } else {
+            "the command worker panicked".into()
+        }
+    })?;
+    inner.map_err(std::convert::Into::into)
+}
+
+async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = cli::Cli::parse();
     init_tracing(&cli);
 
@@ -787,6 +827,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::MigrateSurreal(_)) => match migrate_surreal::run().await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");
