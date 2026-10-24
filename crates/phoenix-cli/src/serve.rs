@@ -330,7 +330,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 health_probe: surreal.as_ref().map(|repositories| {
                     Arc::new(SurrealHealthProbe {
                         engine: repositories.engine.clone(),
-                    })
+                    }) as Arc<dyn phoenix_api::HealthProbe>
                 }),
             },
         ),

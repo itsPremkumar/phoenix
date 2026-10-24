@@ -32,3 +32,6 @@ history.txt
 /goose-reference/
 /letta-reference/
 target-e2e/
+
+# Local E2E runtime data (live datastore, never commit)
+runs/e2e/

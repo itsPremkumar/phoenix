@@ -96,6 +96,54 @@ concurrent agent/build sessions (5+ cargo trees observed). Consequences:
 - Recovery applied: surgically `cargo clean`-ed the corrupted crate set (`phoenix-storage-surrealdb`, `geo`, `reblessive`, `surrealdb-core`, `surrealdb-runtime`, `surrealdb-syn`, `fastnum`, `aws-lc-rs`, `lindera-dictionary`, `rkyv`, `ntapi`, `half`, `strsim`, `heapless`, `deunicode`, `tower-http` — 686 files / 7.8 GB), killed our own wedged build tree, and switched to strictly sequential, low-parallelism builds (`-j 2`).
 - Operational rule for this machine: **one cargo at a time, `-j 2` max** while other sessions build.
 
+## Phase 4 — E2E green (2026-10-24, ~15:45)
+
+**`scripts/e2e-smoke.sh`: 17/17 PASS** against a live server running
+`database.engine = "surreal"` (embedded SurrealKV at `runs/e2e/phoenix.surrealdb`)
+with a real LLM provider (OpenRouter):
+
+- Probes (live/ready — ready includes the SurrealDB `HealthProbe`), model catalog
+- Thread creation; full streamed agent turn (`started` → `context_fragments` →
+  `text_delta`s → `completed`) through the provider
+- Transcript persistence (via the SurrealDB conversation seam), run journal
+- Memory write (SurrealDB memory store), goal + task creation (SurrealDB task seam)
+- Thread-scoped cancel; served workspace UI at `/` + assets
+
+**Data-path proof**: during the run, `runs/e2e/phoenix.db` (SQLite) stayed at its
+startup size with an mtime before any chat, while `runs/e2e/phoenix.surrealdb`
+grew to 1.4 MB — threads, transcripts, runs, memory and goals all live in SurrealDB.
+
+**Bugs found and fixed on the way to green:**
+
+1. **Stack overflow at startup on Windows** (twice): (a) applying the SurrealDB
+   schema overflowed the OS main-thread stack — `SurrealEngine::open` now runs the
+   open+schema sequence on a dedicated 64 MB-stack thread; (b) ordinary SurrealDB
+   queries from the command flow overflowed the main thread as well — the CLI now
+   runs its future on a dedicated 32 MB-stack thread (`phoenix-command`) and sizes
+   the tokio worker threads the same (`thread_stack_size(32 MB)` in a custom
+   multi-thread runtime, replacing `#[tokio::main]`). Debug builds recurse deeply;
+   release builds are much lighter, but the CLI fix applies to both.
+2. **Local unauthenticated mode had no principal** (pre-existing, also affects
+   SQLite): with `[auth] enabled = false` and no static token, requests stayed
+   anonymous, so every route with an explicit RBAC check — `POST
+   /threads/{id}/runs/stream` among them — always answered 403. The middleware now
+   upgrades an unauthenticated principal to the local service principal in that
+   mode (it holds every role, stays resource-owner-less, so memory stays scoped to
+   the single local owner). This is what makes the operator UI's streaming chat
+   work against a default local server.
+3. **Provider base_url contract**: the OpenAI-compatible adapter appends
+   `/v1/chat/completions` to `base_url`, so an OpenRouter entry must be
+   `base_url = "https://openrouter.ai/api"` (no `/v1`). Documented in the config.
+   Also: `openai/gpt-4o-mini` no longer exists on OpenRouter; the E2E config uses
+   `nvidia/nemotron-3.5-lightning:free` with `max_output_tokens = 1024` to fit the
+   free-tier per-request budget.
+
+**Operator UI relay**: `apps/frontend` dev server compiles and starts (Next 15.5,
+ready in ~33 s) and its relay targets `PHOENIX_API_URL` (default `127.0.0.1:8181`,
+same contract the smoke test validates). Cold-compiling the catch-all API route on
+this 5.9 GB machine under concurrent builds is slow (minutes); the relay's
+`GET /api/threads` contract is verified against the backend directly.
+
 **Known Surreal-mode limitations (documented)**:
 - Workforce bots/swarms, session peer registry, routing decisions, projects, boards: still SQLite (`SwarmRepository` has no Surreal adapter; workforce routes have no seam).
 - Resumable-run detection and the agent-side goal-loop linkage (`active_goal_loop` reads SQLite) are SQLite-path features.

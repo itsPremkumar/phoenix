@@ -735,6 +735,17 @@ async fn authenticate(
             return response;
         }
     };
+    // Local single-operator mode: no accounts and no static credential, so an
+    // unauthenticated request IS the local operator. The service principal carries
+    // the operator's grants (it holds every role) while staying resource-owner-less,
+    // which keeps workspace memory scoped to the single local owner. Without this,
+    // every route with an explicit permission check — run streaming among them —
+    // rejects the only user a local installation has.
+    let principal = if !auth_enabled && static_token.is_empty() && !principal.is_authenticated() {
+        phoenix_identity::Principal::service()
+    } else {
+        principal
+    };
 
     if is_api && !is_preflight {
         // The public authentication endpoints must stay reachable before an account exists.
@@ -1787,7 +1798,8 @@ async fn cancel_thread_run(
     };
     let repository = match state.run_repository.as_ref() {
         Some(repository) => repository.scoped_to(&memory_owner_for_principal(&principal)),
-        None => Arc::new(state.store.clone()) as Arc<dyn phoenix_storage::RunRepository>,
+        None => std::sync::Arc::new(state.store.clone())
+            as std::sync::Arc<dyn phoenix_storage::RunRepository>,
     };
     match repository.get_run(run_id).await {
         Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}

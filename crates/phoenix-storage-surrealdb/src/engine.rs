@@ -86,7 +86,39 @@ impl SurrealEngine {
     ///
     /// The schema is applied on every open. Every statement in it is idempotent, so
     /// this is cheap on an existing database and never destroys data.
+    ///
+    /// The open sequence — datastore start, schema definition, marker write — runs
+    /// on a dedicated thread with a generous stack: the SurrealQL parser recurses
+    /// once per expression, and applying the full schema overflows the small stack
+    /// the operating system gives a process's main thread on Windows.
     pub async fn open(config: &SurrealConfig) -> SurrealResult<Self> {
+        const OPEN_STACK_BYTES: usize = 64 * 1024 * 1024;
+        let config = config.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                std::thread::Builder::new()
+                    .name("phoenix-surreal-open".into())
+                    .stack_size(OPEN_STACK_BYTES)
+                    .spawn(move || {
+                        let result = handle.block_on(async move { Self::open_inner(&config).await });
+                        let _ = sender.send(result);
+                    })
+                    .map_err(|error| {
+                        SurrealError::Connect(format!("cannot start the open worker: {error}"))
+                    })?;
+                receiver
+                    .await
+                    .map_err(|error| {
+                        SurrealError::Connect(format!("the open worker stopped: {error}"))
+                    })?
+            }
+            // No runtime to reenter: run on the caller's stack.
+            Err(_) => Self::open_inner(&config).await,
+        }
+    }
+
+    async fn open_inner(config: &SurrealConfig) -> SurrealResult<Self> {
         let engine = Self::open_uninitialized(config).await?;
         engine.apply_schema().await?;
         engine.write_marker().await?;
