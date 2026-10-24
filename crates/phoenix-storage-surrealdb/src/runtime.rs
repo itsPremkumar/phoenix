@@ -20,8 +20,8 @@ use phoenix_storage::{
     GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
     NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
     ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
-    SessionSearchRepository, SkillRepository, StorageHealthRepository, TaskRepository,
-    ToolLedgerRepository, UsageRepository, WorkflowRepository,
+    ScorecardRepository, SessionSearchRepository, SkillRepository, StorageHealthRepository,
+    TaskRepository, ToolLedgerRepository, UsageRepository, WorkflowRepository,
 };
 
 use crate::{
@@ -35,9 +35,9 @@ use crate::{
     SurrealMemoryStore, SurrealManagedSubagentRepository, SurrealModRepository, SurrealNotificationRepository,
     SurrealOperationsRepository, SurrealPeerRepository, SurrealProjectRepository,
     SurrealRepairRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealSkillRepository,
-    SurrealTaskRepository, SurrealToolLedgerRepository, SurrealUsageRepository,
-    SurrealWorkflowRepository,
+    SurrealScheduledJobRepository, SurrealScorecardRepository, SurrealSessionSearchRepository,
+    SurrealSkillRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealUsageRepository, SurrealWorkflowRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -77,6 +77,9 @@ pub struct SurrealRepositories {
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
     pub goals: Arc<dyn GoalRepository>,
+    /// Owner-bound turn scorecards: the self-review verdict and efficacy scores
+    /// the review fork files after each reviewed turn.
+    pub scorecards: Arc<dyn ScorecardRepository>,
     /// Owner-bound goal-integrity persistence.
     pub goal_contracts: Arc<dyn GoalContractRepository>,
     /// Owner-bound tool invocation ledger.
@@ -184,6 +187,10 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             goals: Arc::new(SurrealGoalRepository::new(core.clone(), owner_id.clone())),
+            scorecards: Arc::new(SurrealScorecardRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             goal_contracts: Arc::new(SurrealGoalContractRepository::new(
                 core.clone(),
                 owner_id.clone(),

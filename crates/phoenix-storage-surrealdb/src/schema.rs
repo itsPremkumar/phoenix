@@ -1802,6 +1802,34 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS task_swarm_edge ON TABLE task_swarm FIELDS in, out UNIQUE;
     "#,
+    // The turn scorecards: one self-review row per reviewed turn. The
+    // efficacy signal Hermes's file-shaped telemetry cannot express —
+    // transactional, owner-scoped, queryable per thread and across threads.
+    r#"
+    DEFINE TABLE IF NOT EXISTS review_scorecard SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE review_scorecard TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE review_scorecard TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE review_scorecard TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE review_scorecard TYPE string;
+    DEFINE FIELD IF NOT EXISTS turn ON TABLE review_scorecard TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS verdict ON TABLE review_scorecard TYPE string;
+    DEFINE FIELD IF NOT EXISTS goal_adherence ON TABLE review_scorecard TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS tool_efficiency ON TABLE review_scorecard TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS verification_evidence ON TABLE review_scorecard TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS what_worked ON TABLE review_scorecard TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS what_failed ON TABLE review_scorecard TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS next_turn_improvement ON TABLE review_scorecard TYPE string DEFAULT '';
+    DEFINE FIELD IF NOT EXISTS proposals ON TABLE review_scorecard TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS model ON TABLE review_scorecard TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE review_scorecard TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE review_scorecard TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS review_scorecard_owner_thread ON TABLE review_scorecard FIELDS owner_id, thread_id, created_at;
+    DEFINE INDEX IF NOT EXISTS review_scorecard_owner_recent ON TABLE review_scorecard FIELDS owner_id, created_at;
+    "#,
     // The lossless envelope holds tables without a Phoenix-native SurrealDB
     // repository until their domain adapters are implemented.
     r#"

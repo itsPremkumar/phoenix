@@ -123,8 +123,11 @@ impl DelegationRepository for SurrealDelegationRepository {
         let rows: Vec<RecordIdRow> = self
             .engine
             .query_with(
-                "CREATE delegation_route SET record_id = $record_id, owner_id = $owner, \
-                 run_id = $run, thread_id = $thread, child_run_id = $child, backend = $backend, \
+                // The id is explicit via type::record, so the settle-time
+                // `UPDATE $id` targets exactly the record this CREATE made.
+                "CREATE type::record('delegation_route', $record_id) \
+                 SET record_id = $record_id, owner_id = $owner, run_id = $run, \
+                 thread_id = $thread, child_run_id = $child, backend = $backend, \
                  label = $label, provider = $provider, model = $model, \
                  reasoning_effort = $effort, service_tier = $tier, \
                  fallback_providers = $fallbacks, task = $task, status = $status, \

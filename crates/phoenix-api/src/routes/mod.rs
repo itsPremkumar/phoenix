@@ -47,6 +47,7 @@ pub mod recipes;
 pub mod repair;
 pub mod repo_map;
 pub mod repo_twin;
+pub mod self_status;
 pub mod sessions;
 pub mod skills;
 pub mod threads;

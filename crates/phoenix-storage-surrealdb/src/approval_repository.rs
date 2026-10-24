@@ -226,7 +226,25 @@ mod tests {
             .await
             .expect("repositories open");
 
-        let approval_repo = repositories.core;
+        let approval_repo = repositories.core.clone();
+
+        // The decide path validates that the referenced run exists for the
+        // owner, so the referenced rows are created first — with the exact
+        // record ids the approval links to.
+        repositories
+            .engine
+            .execute(
+                "CREATE type::record('thread', 'test-thread-1') SET record_id = 'test-thread-1', owner_id = 'test-owner', created_at = time::now(), updated_at = time::now();",
+            )
+            .await
+            .expect("thread row");
+        repositories
+            .engine
+            .execute(
+                "CREATE type::record('run', 'test-run-1') SET record_id = 'test-run-1', owner_id = 'test-owner', state = 'awaiting_approval', started_at = time::now(), steps = 0, created_at = time::now();",
+            )
+            .await
+            .expect("run row");
 
         // Test create and get approval
         let approval = ApprovalRecord {
@@ -303,6 +321,13 @@ mod tests {
             .await
             .expect("consume approval");
         assert!(consumed);
+
+        // A second consume is refused: the approval is one-time.
+        let again = approval_repo
+            .consume_tool_approval_for_owner("test-owner", "test-approval-1")
+            .await
+            .expect("second consume");
+        assert!(!again);
 
         // Test expire on non-existent
         let expired = approval_repo

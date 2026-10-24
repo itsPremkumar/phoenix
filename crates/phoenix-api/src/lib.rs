@@ -134,6 +134,9 @@ pub struct AppState {
     /// Health checks for the selected primary database.
     pub(crate) health_repository:
         Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
+    /// Optional persistence for the turn scorecards.
+    pub(crate) scorecard_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -499,6 +502,7 @@ pub fn router_with_automations(
             project_repository: None,
             peer_repository: None,
             health_repository: None,
+            scorecard_repository: None,
         },
     )
 }
@@ -594,6 +598,9 @@ pub struct Extras {
     pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
     pub health_repository: Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
+    /// Optional backend for the turn scorecards. Without one the SQLite store
+    /// facade records them.
+    pub scorecard_repository: Option<std::sync::Arc<dyn phoenix_storage::ScorecardRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -800,6 +807,7 @@ pub fn router_with_extras(
         .merge(routes::recipes::router())
         .merge(routes::threads::router())
         .merge(routes::context_windows::router())
+        .merge(routes::self_status::router())
         .merge(routes::tool_permissions::router())
         .merge(routes::operations::router())
         .merge(routes::workforce::router())
@@ -892,6 +900,13 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_audit_repository(repository),
                     None => runner,
                 };
+                let runner = match extras.scorecard_repository.clone() {
+                    Some(repository) => runner.with_scorecard_repository(repository),
+                    // No SurrealDB scorecard store injected: scorecards are
+                    // judged but not recorded (fail-closed), never rerouted
+                    // to another store.
+                    None => runner,
+                };
                 match extras.letta.clone() {
                     Some(service) => runner.with_letta(service),
                     None => runner,
@@ -938,6 +953,7 @@ pub fn router_with_extras(
             project_repository: extras.project_repository,
             peer_repository: extras.peer_repository,
             health_repository: extras.health_repository,
+            scorecard_repository: extras.scorecard_repository.clone(),
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {

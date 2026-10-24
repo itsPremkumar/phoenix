@@ -29,6 +29,16 @@
 //! * [`memory`] is the agent memory store, with the hybrid retrieval built in.
 //! * [`backup`] writes and verifies a backup, with a checksummed manifest.
 //!
+//! # The storage rule
+//!
+//! **SurrealDB is the database for Phoenix.** Every new subsystem stores its
+//! data here first and only. Phoenix builds its own store (`phoenix-storage`,
+//! SQLite via rusqlite) *only* where SurrealDB genuinely cannot support that
+//! kind of data — and each exception is recorded in
+//! `docs/SELF_IMPROVEMENT_MASTERY_PLAN.md` with its reason. A feature without
+//! its SurrealDB repository stays fail-closed; it is never silently rerouted
+//! to a second store.
+//!
 //! # What this crate does not do yet
 //!
 //! `SurrealRepositories` now composes owner-scoped adapters for conversations,
@@ -78,6 +88,7 @@ pub mod peer_repository;
 pub mod project_repository;
 pub mod repair_repository;
 pub mod routing_repository;
+pub mod scorecard_repository;
 pub mod run_repository;
 pub mod runtime;
 pub mod scheduled_repository;
@@ -132,6 +143,7 @@ pub use peer_repository::SurrealPeerRepository;
 pub use project_repository::SurrealProjectRepository;
 pub use repair_repository::SurrealRepairRepository;
 pub use routing_repository::SurrealRoutingRepository;
+pub use scorecard_repository::SurrealScorecardRepository;
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;
 pub use scheduled_repository::SurrealScheduledJobRepository;
