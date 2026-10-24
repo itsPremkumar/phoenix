@@ -6,16 +6,17 @@
 //! grants tools or permissions.
 
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use phoenix_core::{
-    normalize_bot_name, AgentId, AgentMessageId, AgentMessageKind, BotState, Budget, EventId,
-    GoalId, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId, MAX_MESSAGE_CHARS,
+    AgentId, AgentMessageId, AgentMessageKind, BotState, Budget, EventId, GoalId,
+    MAX_MESSAGE_CHARS, PhoenixError, Result, SpecialistRole, SwarmId, SwarmState, TaskId,
+    normalize_bot_name,
 };
 
-use crate::store::{append_task_event_in_conn, task_from_row, Store, TaskRow};
+use crate::store::{Store, TaskRow, append_task_event_in_conn, task_from_row};
 
 const MAX_SOUL_BYTES: usize = 32 * 1024;
 const MAX_PROFILE_NOTE_BYTES: usize = 8 * 1024;
@@ -290,8 +291,7 @@ fn profile_proposal_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotPro
 }
 
 const PROFILE_REVISION_COLUMNS: &str = "bot_id, revision, soul, source, author, note, created_at";
-const PROFILE_PROPOSAL_COLUMNS: &str =
-    "id, bot_id, base_version, proposed_soul, rationale, evidence, proposer, state, reviewer, review_note, created_at, reviewed_at";
+const PROFILE_PROPOSAL_COLUMNS: &str = "id, bot_id, base_version, proposed_soul, rationale, evidence, proposer, state, reviewer, review_note, created_at, reviewed_at";
 
 fn append_profile_revision_in_conn(
     connection: &Connection,
@@ -3598,24 +3598,26 @@ mod tests {
         );
 
         // Unknown roles are refused.
-        assert!(store
-            .create_bot(
-                "x",
-                None,
-                "wizard",
-                None,
-                None,
-                None,
-                &[],
-                &[],
-                &[],
-                None,
-                1,
-                None,
-                "operator",
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .create_bot(
+                    "x",
+                    None,
+                    "wizard",
+                    None,
+                    None,
+                    None,
+                    &[],
+                    &[],
+                    &[],
+                    None,
+                    1,
+                    None,
+                    "operator",
+                )
+                .await
+                .is_err()
+        );
 
         let patched = store
             .patch_bot(
@@ -3657,10 +3659,12 @@ mod tests {
             .unwrap();
         assert_eq!(archived.state, "archived");
         assert!(archived.archived_at.is_some());
-        assert!(store
-            .transition_bot_state(&bot.id, BotState::Active, "operator", None)
-            .await
-            .is_err());
+        assert!(
+            store
+                .transition_bot_state(&bot.id, BotState::Active, "operator", None)
+                .await
+                .is_err()
+        );
 
         // The audit trail is ordered and complete.
         let events = store.bot_events(&bot.id, 50).await.unwrap();
@@ -3691,11 +3695,13 @@ mod tests {
             .unwrap();
         assert!(switch.active);
         assert!(store.kill_switch_active().await.unwrap());
-        assert!(store
-            .claim_next_task("worker-1", 4, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("worker-1", 4, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         store
             .set_kill_switch(false, None, "operator")
@@ -3830,47 +3836,59 @@ mod tests {
             .transition_swarm_state(&swarm.id, SwarmState::Paused, "operator", Some("hold"))
             .await
             .unwrap();
-        assert!(store
-            .claim_next_task("worker-2", 8, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("worker-2", 8, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         store
             .transition_swarm_state(&swarm.id, SwarmState::Running, "operator", None)
             .await
             .unwrap();
-        assert!(store
-            .claim_next_task("worker-2", 8, 60)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            store
+                .claim_next_task("worker-2", 8, 60)
+                .await
+                .unwrap()
+                .is_some()
+        );
 
         // Pausing the bot blocks its remaining assignments without touching the swarm.
         store.pause_bot(&bot.id, "drill", "operator").await.unwrap();
-        assert!(store
-            .claim_next_task("worker-3", 8, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("worker-3", 8, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
         store.resume_bot(&bot.id, "operator").await.unwrap();
-        assert!(store
-            .claim_next_task("worker-3", 8, 60)
-            .await
-            .unwrap()
-            .is_some());
-        assert!(store
-            .claim_next_task("worker-4", 8, 60)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            store
+                .claim_next_task("worker-3", 8, 60)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            store
+                .claim_next_task("worker-4", 8, 60)
+                .await
+                .unwrap()
+                .is_some()
+        );
 
         // Members cannot be added after start.
         let late = create_bot(&store, "late", "general").await;
-        assert!(store
-            .add_swarm_member(&swarm.id, &late.id, None, "operator")
-            .await
-            .is_err());
+        assert!(
+            store
+                .add_swarm_member(&swarm.id, &late.id, None, "operator")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -3891,17 +3909,21 @@ mod tests {
             .await
             .unwrap();
         store.start_swarm(&swarm.id, "operator").await.unwrap();
-        assert!(store
-            .claim_next_task("worker-1", 8, 60)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            store
+                .claim_next_task("worker-1", 8, 60)
+                .await
+                .unwrap()
+                .is_some()
+        );
         // The running claim saturates the swarm's concurrency of one.
-        assert!(store
-            .claim_next_task("worker-2", 8, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("worker-2", 8, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let blockers = store
             .task_dispatch_blockers(
                 store
@@ -3945,11 +3967,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(store
-            .claim_next_task("worker-2", 8, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("worker-2", 8, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
         store
             .fail_task_claim(
                 first.task.id.parse().unwrap(),
@@ -4151,11 +4175,13 @@ mod tests {
         assert_eq!(result["summary"]["by_state"]["completed"], 2);
         assert_eq!(result["summary"]["tasks_with_result"], 2);
         assert_eq!(result["tasks"].as_array().unwrap().len(), 2);
-        assert!(result["tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|task| task["result"] == "done"));
+        assert!(
+            result["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|task| task["result"] == "done")
+        );
     }
 
     #[tokio::test]
@@ -4285,17 +4311,21 @@ mod tests {
         let inbox = store.bot_inbox(&bob.id, true, 50).await.unwrap();
         assert_eq!(inbox.len(), 1);
         assert_eq!(store.bot_inbox_unread_count(&bob.id).await.unwrap(), 1);
-        assert!(store
-            .bot_inbox(&alice.id, true, 50)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .bot_inbox(&alice.id, true, 50)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         // Only the recipient may read or acknowledge.
-        assert!(store
-            .mark_agent_message_read(&dm.id, &carol.id)
-            .await
-            .is_err());
+        assert!(
+            store
+                .mark_agent_message_read(&dm.id, &carol.id)
+                .await
+                .is_err()
+        );
         let read = store
             .mark_agent_message_read(&dm.id, &bob.id)
             .await
@@ -4307,72 +4337,84 @@ mod tests {
         assert!(acked.acked_at.is_some());
 
         // Validation: unknown kinds, empty and oversized bodies, missing target/swarm.
-        assert!(store
-            .send_agent_message(
-                None,
-                None,
-                &alice.id,
-                Some(&bob.id),
-                Some("gossip"),
-                "hi",
-                None,
-                None
-            )
-            .await
-            .is_err());
-        assert!(store
-            .send_agent_message(
-                None,
-                None,
-                &alice.id,
-                Some(&bob.id),
-                None,
-                "   ",
-                None,
-                None
-            )
-            .await
-            .is_err());
-        assert!(store
-            .send_agent_message(
-                None,
-                None,
-                &alice.id,
-                Some(&bob.id),
-                None,
-                &"x".repeat(MAX_MESSAGE_CHARS + 1),
-                None,
-                None,
-            )
-            .await
-            .is_err());
-        assert!(store
-            .send_agent_message(None, None, &alice.id, None, None, "hi", None, None)
-            .await
-            .is_err());
-        assert!(store
-            .send_agent_message(
-                None,
-                Some("status"),
-                &alice.id,
-                None,
-                None,
-                "hi",
-                None,
-                None,
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .send_agent_message(
+                    None,
+                    None,
+                    &alice.id,
+                    Some(&bob.id),
+                    Some("gossip"),
+                    "hi",
+                    None,
+                    None
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .send_agent_message(
+                    None,
+                    None,
+                    &alice.id,
+                    Some(&bob.id),
+                    None,
+                    "   ",
+                    None,
+                    None
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .send_agent_message(
+                    None,
+                    None,
+                    &alice.id,
+                    Some(&bob.id),
+                    None,
+                    &"x".repeat(MAX_MESSAGE_CHARS + 1),
+                    None,
+                    None,
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .send_agent_message(None, None, &alice.id, None, None, "hi", None, None)
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .send_agent_message(
+                    None,
+                    Some("status"),
+                    &alice.id,
+                    None,
+                    None,
+                    "hi",
+                    None,
+                    None,
+                )
+                .await
+                .is_err()
+        );
 
         // Suspended recipients are refused.
         store
             .transition_bot_state(&bob.id, BotState::Suspended, "operator", Some("leave"))
             .await
             .unwrap();
-        assert!(store
-            .send_agent_message(None, None, &alice.id, Some(&bob.id), None, "hi", None, None)
-            .await
-            .is_err());
+        assert!(
+            store
+                .send_agent_message(None, None, &alice.id, Some(&bob.id), None, "hi", None, None)
+                .await
+                .is_err()
+        );
         store
             .transition_bot_state(&bob.id, BotState::Active, "operator", None)
             .await
@@ -4412,19 +4454,21 @@ mod tests {
         assert!(!alice_inbox.iter().any(|message| message.id == post.id));
         assert!(store.ack_agent_message(&post.id, &bob.id).await.is_ok());
         assert!(store.ack_agent_message(&post.id, &carol.id).await.is_err());
-        assert!(store
-            .send_agent_message(
-                Some(&swarm.id),
-                None,
-                &carol.id,
-                None,
-                None,
-                "not a member",
-                None,
-                None,
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .send_agent_message(
+                    Some(&swarm.id),
+                    None,
+                    &carol.id,
+                    None,
+                    None,
+                    "not a member",
+                    None,
+                    None,
+                )
+                .await
+                .is_err()
+        );
 
         let feed = store
             .list_agent_messages(Some(&swarm.id), None, 50)

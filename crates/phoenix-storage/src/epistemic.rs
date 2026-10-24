@@ -14,8 +14,8 @@
 //! it has enough supporting evidence, so one lucky run does not become a rule.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::params;
 use rusqlite::OptionalExtension;
+use rusqlite::params;
 
 use crate::store::Store;
 
@@ -645,22 +645,28 @@ mod tests {
         assert!(!experience_is_applicable(&listed[0]));
 
         // Two good runs: still short of the three the gate asks for.
-        store
-            .record_experience_outcome("exp-1", true, Some("run-1"))
-            .await
-            .unwrap();
-        store
-            .record_experience_outcome("exp-1", true, Some("run-2"))
-            .await
-            .unwrap();
+        assert!(
+            store
+                .record_experience_outcome("exp-1", true, Some("run-1"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .record_experience_outcome("exp-1", true, Some("run-2"))
+                .await
+                .unwrap()
+        );
         let listed = store.list_all_experiences(50).await.unwrap();
         assert!(!experience_is_applicable(&listed[0]));
 
         // A third good run meets the gate.
-        store
-            .record_experience_outcome("exp-1", true, Some("run-3"))
-            .await
-            .unwrap();
+        assert!(
+            store
+                .record_experience_outcome("exp-1", true, Some("run-3"))
+                .await
+                .unwrap()
+        );
         let listed = store.list_all_experiences(50).await.unwrap();
         assert!(experience_is_applicable(&listed[0]));
         assert!(listed[0].last_used_at.is_some());
@@ -675,18 +681,24 @@ mod tests {
             .insert_experience(&experience_row("exp-2", "scope-r", 2))
             .await
             .unwrap();
-        store
-            .record_experience_outcome("exp-2", true, None)
-            .await
-            .unwrap();
-        store
-            .record_experience_outcome("exp-2", false, None)
-            .await
-            .unwrap();
-        store
-            .record_experience_outcome("exp-2", false, None)
-            .await
-            .unwrap();
+        assert!(
+            store
+                .record_experience_outcome("exp-2", true, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .record_experience_outcome("exp-2", false, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .record_experience_outcome("exp-2", false, None)
+                .await
+                .unwrap()
+        );
 
         // One success under a gate that asks for two, and two failures above it:
         // it stops being advice.
@@ -711,7 +723,7 @@ mod tests {
                 "scope-a",
                 "the deploy target is staging",
                 0.9,
-                "held"
+                "held",
             ))
             .await
             .unwrap();
@@ -721,7 +733,7 @@ mod tests {
                 "scope-b",
                 "the test ledger is honest",
                 0.2,
-                "held"
+                "held",
             ))
             .await
             .unwrap();
@@ -731,7 +743,7 @@ mod tests {
                 "scope-a",
                 "the night build is green",
                 0.5,
-                "contested"
+                "contested",
             ))
             .await
             .unwrap();

@@ -23,7 +23,7 @@ use serde_json::json;
 use sha2::Digest as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
@@ -42,8 +42,8 @@ pub mod personality;
 pub mod presets;
 pub mod recipes;
 pub use approvals::{
-    approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
-    ReviewDecision,
+    ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer, ReviewDecision, approval_keys,
+    parse_review_answer,
 };
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
 pub use middleware_builtins::{
@@ -270,14 +270,26 @@ pub struct AgentRunner {
     store: Store,
     /// Optional backend for the conversation and transcript source of truth.
     conversation_repository: Option<Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional backend for session presence and cross-session messages.
+    cross_session_repository: Option<Arc<dyn phoenix_storage::CrossSessionRepository>>,
     /// Optional archive backend for context windows, shared with the API.
     context_window_repository: Option<Arc<dyn phoenix_storage::ContextWindowRepository>>,
     /// Optional run status/journal backend for task attempts and lifecycle reads.
     run_repository: Option<Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional backend for durable model-routing decisions.
+    routing_repository: Option<Arc<dyn phoenix_storage::RoutingRepository>>,
+    /// Optional backend for agent profile and delegation target reads.
+    bot_repository: Option<Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional task backend for lease-fenced run linkage and retry context.
     task_repository: Option<Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional durable backend for agentic goal loops and turn judgements.
+    goal_repository: Option<Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional write-ahead ledger for tool invocations.
     tool_ledger_repository: Option<Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    /// Optional durable approval lifecycle backend.
+    approval_repository: Option<Arc<dyn phoenix_storage::ApprovalRepository>>,
+    /// Optional emergency-stop source of truth shared with the selected database.
+    estop_repository: Option<Arc<dyn phoenix_storage::EstopRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -341,10 +353,16 @@ impl AgentRunner {
         Self {
             store,
             conversation_repository: None,
+            cross_session_repository: None,
             context_window_repository: None,
             run_repository: None,
+            routing_repository: None,
+            bot_repository: None,
             task_repository: None,
+            goal_repository: None,
             tool_ledger_repository: None,
+            approval_repository: None,
+            estop_repository: None,
             config,
             models,
             tools,
@@ -398,21 +416,42 @@ impl AgentRunner {
     pub fn with_memory_owner(self, owner_id: &str) -> Self {
         let repository = self.memory.store().scoped_to(owner_id);
         let mut runner = self.with_memory_repository(repository);
+        runner.tools = runner.tools.scoped_session_search_to(owner_id);
         let conversations = runner
             .conversation_repository
             .clone()
             .unwrap_or_else(|| Arc::new(runner.store.clone()));
         runner.conversation_repository = Some(conversations.scoped_to(owner_id));
+        runner.cross_session_repository = runner
+            .cross_session_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
         runner.run_repository = runner
             .run_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.routing_repository = runner
+            .routing_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.bot_repository = runner
+            .bot_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.task_repository = runner
             .task_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
+        runner.goal_repository = runner
+            .goal_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
         runner.tool_ledger_repository = runner
             .tool_ledger_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.approval_repository = runner
+            .approval_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.audit = runner.audit.scoped_to(owner_id);
@@ -437,6 +476,15 @@ impl AgentRunner {
         repository: Arc<dyn phoenix_storage::ConversationRepository>,
     ) -> Self {
         self.conversation_repository = Some(repository);
+        self
+    }
+
+    /// Route session registration and messaging through the selected database.
+    pub fn with_cross_session_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::CrossSessionRepository>,
+    ) -> Self {
+        self.cross_session_repository = Some(repository);
         self
     }
 
@@ -465,6 +513,24 @@ impl AgentRunner {
         self
     }
 
+    /// Route model-routing decisions through the selected database.
+    pub fn with_routing_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::RoutingRepository>,
+    ) -> Self {
+        self.routing_repository = Some(repository);
+        self
+    }
+
+    /// Route bot profile reads through the selected database.
+    pub fn with_bot_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::BotRepository>,
+    ) -> Self {
+        self.bot_repository = Some(repository);
+        self
+    }
+
     /// Route task lease and attempt linkage through a backend-neutral repository.
     pub fn with_task_repository(
         mut self,
@@ -474,6 +540,21 @@ impl AgentRunner {
         self
     }
 
+    /// Route goal loop reads and turn judgements through the selected database.
+    pub fn with_goal_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::GoalRepository>,
+    ) -> Self {
+        self.goal_repository = Some(repository);
+        self
+    }
+
+    fn goals(&self) -> Arc<dyn phoenix_storage::GoalRepository> {
+        self.goal_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
     /// Route write-ahead tool invocation journaling through a backend-neutral
     /// repository. Callers that have not injected one keep the SQLite ledger.
     pub fn with_tool_ledger_repository(
@@ -481,6 +562,25 @@ impl AgentRunner {
         repository: Arc<dyn phoenix_storage::ToolLedgerRepository>,
     ) -> Self {
         self.tool_ledger_repository = Some(repository);
+        self
+    }
+
+    /// Route approval creation, decisions, expiry, and one-time consumption through
+    /// the selected durable database.
+    pub fn with_approval_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ApprovalRepository>,
+    ) -> Self {
+        self.approval_repository = Some(repository);
+        self
+    }
+
+    /// Route the run-start emergency-stop check through the selected persistence engine.
+    pub fn with_estop_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::EstopRepository>,
+    ) -> Self {
+        self.estop_repository = Some(repository);
         self
     }
 
@@ -500,6 +600,50 @@ impl AgentRunner {
         self.tool_ledger_repository
             .clone()
             .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    fn approval_repository(&self) -> Arc<dyn phoenix_storage::ApprovalRepository> {
+        self.approval_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    async fn persist_tool_approval(
+        &self,
+        id: ApprovalId,
+        run_id: RunId,
+        thread_id: ThreadId,
+        call_id: &str,
+        tool: &str,
+        args_json: &str,
+        argument_digest: &str,
+        risk: &str,
+        reason: &str,
+        expires_at: &str,
+        checkpoint_json: &str,
+    ) -> Result<()> {
+        let approval = phoenix_storage::ApprovalRow {
+            id: id.to_string(),
+            run_id: run_id.to_string(),
+            thread_id: Some(thread_id.to_string()),
+            call_id: Some(call_id.to_string()),
+            tool: tool.to_string(),
+            args_json: Some(args_json.to_string()),
+            argument_digest: Some(argument_digest.to_string()),
+            risk: risk.to_string(),
+            reason: Some(reason.to_string()),
+            state: "pending".into(),
+            decision_scope: None,
+            created_at: Some(chrono::Utc::now().to_rfc3339()),
+            expires_at: Some(expires_at.to_string()),
+            decided_at: None,
+            actor: None,
+            consumed_at: None,
+            note: None,
+        };
+        self.approval_repository()
+            .create_tool_approval(&approval, checkpoint_json)
+            .await
     }
 
     /// Record where this runner's calls come from.
@@ -950,7 +1094,7 @@ impl AgentRunner {
                 Some(value) => match value.as_str().and_then(DelegationMode::parse) {
                     Some(mode) => mode,
                     None => {
-                        return failure("`mode` must be `delegate`, `transfer` or `spawn`".into())
+                        return failure("`mode` must be `delegate`, `transfer` or `spawn`".into());
                     }
                 },
             };
@@ -1035,7 +1179,7 @@ impl AgentRunner {
                             "could not verify whether this tool call was already attempted: {}",
                             error.public_message()
                         ),
-                    )
+                    );
                 }
             };
             if let Some(prior) = prior {
@@ -1062,7 +1206,10 @@ impl AgentRunner {
                     {
                         return tool_ledger_error_outcome(
                             call,
-                            format!("the guarded retry was refused, but its ledger result could not be persisted: {}", error.public_message()),
+                            format!(
+                                "the guarded retry was refused, but its ledger result could not be persisted: {}",
+                                error.public_message()
+                            ),
                         );
                     }
                     return ToolOutcome {
@@ -1105,7 +1252,10 @@ impl AgentRunner {
         {
             return tool_ledger_error_outcome(
                 call,
-                format!("tool execution finished, but its result could not be persisted; inspect current state before retrying: {}", error.public_message()),
+                format!(
+                    "tool execution finished, but its result could not be persisted; inspect current state before retrying: {}",
+                    error.public_message()
+                ),
             );
         }
         outcome
@@ -1500,8 +1650,11 @@ impl AgentRunner {
         thread_id: ThreadId,
         run_id: RunId,
     ) -> Vec<phoenix_storage::SessionMessageRow> {
-        let messages = match self
-            .store
+        let repository = self
+            .cross_session_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()));
+        let messages = match repository
             .list_unread_session_messages(&thread_id.to_string())
             .await
         {
@@ -1513,8 +1666,7 @@ impl AgentRunner {
         };
         let mut taken = Vec::new();
         for message in messages {
-            if self
-                .store
+            if repository
                 .mark_session_message_read(&message.id)
                 .await
                 .unwrap_or(false)
@@ -1578,7 +1730,7 @@ impl AgentRunner {
         thread_id: ThreadId,
         mode: phoenix_tools::SessionMode,
     ) {
-        let Ok(Some(name)) = self.store.thread_session_name(&thread_id.to_string()).await else {
+        let Ok(Some(name)) = self.conversations().thread_session_name(thread_id).await else {
             return;
         };
         if name.trim().is_empty() {
@@ -1601,7 +1753,11 @@ impl AgentRunner {
             last_seen_at: String::new(),
             created_at: String::new(),
         };
-        if let Err(error) = self.store.register_session_peer(&peer).await {
+        let result = match self.cross_session_repository.as_ref() {
+            Some(repository) => repository.register_session_peer(&peer).await,
+            None => self.store.register_session_peer(&peer).await,
+        };
+        if let Err(error) = result {
             tracing::warn!(%error, "the session could not register itself as a peer");
         }
     }
@@ -1613,8 +1769,8 @@ impl AgentRunner {
     /// `default` too, because an unknown posture must not be a permissive one.
     async fn session_mode(&self, thread_id: ThreadId) -> phoenix_tools::SessionMode {
         let raw = self
-            .store
-            .thread_mode(&thread_id.to_string())
+            .conversations()
+            .thread_mode(thread_id)
             .await
             .unwrap_or_else(|_| "default".to_string());
         phoenix_tools::SessionMode::parse(&raw).unwrap_or(phoenix_tools::SessionMode::Default)
@@ -1688,21 +1844,20 @@ impl AgentRunner {
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                "privileged",
-                &reason,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            "privileged",
+            &reason,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -1738,8 +1893,8 @@ impl AgentRunner {
         let previous = *mode;
         *mode = next;
         if let Err(error) = self
-            .store
-            .set_thread_mode(&thread_id.to_string(), next.as_str())
+            .conversations()
+            .set_thread_mode(thread_id, next.as_str())
             .await
         {
             return mode_switch_outcome(
@@ -2024,7 +2179,11 @@ impl AgentRunner {
                     .and_then(|parent| parent.parse::<RunId>().ok());
             }
         }
-        if let Err(error) = self.store.record_routing_decision(decision).await {
+        let repository = self
+            .routing_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()));
+        if let Err(error) = repository.record_routing_decision(decision).await {
             tracing::warn!(error = %error, "routing decision could not be recorded");
         }
     }
@@ -2159,7 +2318,7 @@ impl AgentRunner {
         let note = phoenix_security::Redactor::new()
             .with_secrets(&configured_secrets)
             .redact(note);
-        match self.store.append_agent_progress(run_id, &note).await {
+        match self.runs().append_agent_progress(run_id, &note).await {
             Ok(true) => finish(ToolOutput::ok("Progress recorded.")),
             Ok(false) => finish(ToolOutput::ok(
                 "Progress was rate limited or the run note limit was reached.",
@@ -2469,10 +2628,14 @@ impl AgentRunner {
             _ => return finish(ToolOutput::error("evidence must be a string")),
         };
         let bot_id = identity.agent_id.to_string();
-        let bot = match self.store.get_bot(&bot_id).await {
+        let repository = self
+            .bot_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()));
+        let bot = match repository.get_bot(&bot_id).await {
             Ok(Some(bot)) => bot,
             Ok(None) => {
-                return finish(ToolOutput::error("identified bot profile no longer exists"))
+                return finish(ToolOutput::error("identified bot profile no longer exists"));
             }
             Err(error) => return finish(ToolOutput::error(error.public_message())),
         };
@@ -2766,7 +2929,7 @@ impl AgentRunner {
         {
             return finish(ToolOutput::error("list_subagents accepts no arguments"));
         }
-        match self.store.list_child_run_activity(parent_run_id, 32).await {
+        match self.runs().list_child_run_activity(parent_run_id, 32).await {
             Ok(children) => {
                 let data = children.into_iter().map(|activity| {
                     let run = activity.run;
@@ -2830,7 +2993,7 @@ impl AgentRunner {
                 None => {
                     return finish(ToolOutput::error(
                         "wait_ms must be an integer from 0 to 30000",
-                    ))
+                    ));
                 }
             },
         };
@@ -2845,7 +3008,7 @@ impl AgentRunner {
                 Ok(Some(_)) | Ok(None) => {
                     return finish(ToolOutput::error(
                         "run is not a direct child of this parent run",
-                    ))
+                    ));
                 }
                 Err(error) => return finish(ToolOutput::error(error.public_message())),
             };
@@ -2858,7 +3021,7 @@ impl AgentRunner {
                         run.state,
                         run.error
                             .unwrap_or_else(|| "no failure detail was recorded".into())
-                    )))
+                    )));
                 }
                 _ => {}
             }
@@ -3259,21 +3422,20 @@ impl AgentRunner {
                     .await;
             }
         }
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                risk,
-                &reason,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            risk,
+            &reason,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -3318,7 +3480,11 @@ impl AgentRunner {
         }
         // The question is already answered: the run was resumed after the operator
         // decided, and the answer is the note on the decision.
-        if let Some(approval) = self.store.get_approval_for_call(&run_id, &call.id).await? {
+        if let Some(approval) = self
+            .approval_repository()
+            .get_approval_for_call(&run_id.to_string(), &call.id)
+            .await?
+        {
             if approval.state == "approved" {
                 let answer = approval.note.unwrap_or_default();
                 return Ok(CallResolution::Outcome(ToolOutcome {
@@ -3350,21 +3516,20 @@ impl AgentRunner {
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                "read_only",
-                &question,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            "read_only",
+            &question,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -3679,7 +3844,11 @@ impl AgentRunner {
             let text = extract_message_text(&answer.parts).unwrap_or_default();
             self.maybe_review_completed_turn(thread_id, content.clone(), Some(text.clone()));
             last = Some(answer);
-            let Some(goal) = self.store.active_goal_loop(&thread_id.to_string()).await? else {
+            let Some(goal) = self
+                .goals()
+                .active_goal_loop(&thread_id.to_string())
+                .await?
+            else {
                 break;
             };
             let judgement = self.judge_goal(&goal, &text).await;
@@ -3688,7 +3857,7 @@ impl AgentRunner {
             let (acceptance_met, _unmet) =
                 phoenix_storage::goals::check_acceptance(&goal.acceptance, &[]);
             let state = self
-                .store
+                .goals()
                 .record_goal_turn(
                     &goal.id,
                     goal.turns_used.saturating_add(1),
@@ -4375,14 +4544,14 @@ impl AgentRunner {
         approval_id: ApprovalId,
         events: Option<mpsc::Sender<AgentStreamEvent>>,
     ) -> Result<MessageRow> {
-        let approval =
-            self.store
-                .get_approval(approval_id)
-                .await?
-                .ok_or_else(|| PhoenixError::NotFound {
-                    entity: "approval",
-                    id: approval_id.to_string(),
-                })?;
+        let approval = self
+            .approval_repository()
+            .get_approval(&approval_id.to_string())
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "approval",
+                id: approval_id.to_string(),
+            })?;
         if !matches!(approval.state.as_str(), "approved" | "denied")
             || approval.call_id.is_none()
             || approval.thread_id.is_none()
@@ -4398,7 +4567,11 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        if self.store.expire_tool_approval(approval_id).await? {
+        if self
+            .approval_repository()
+            .expire_tool_approval(&approval_id.to_string())
+            .await?
+        {
             return Err(PhoenixError::PermissionDenied(
                 "approval expired before the call could resume".into(),
             ));
@@ -4438,8 +4611,11 @@ impl AgentRunner {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 if approval.state == "approved" {
-                    self.store
-                        .revoke_tool_approval(approval_id, "resource-budget checkpoint is invalid")
+                    self.approval_repository()
+                        .revoke_tool_approval(
+                            &approval_id.to_string(),
+                            "resource-budget checkpoint is invalid",
+                        )
                         .await?;
                 } else {
                     self.store
@@ -4459,8 +4635,8 @@ impl AgentRunner {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
         let Some(created_at) = created_at else {
             if approval.state == "approved" {
-                self.store
-                    .revoke_tool_approval(approval_id, "approval timestamp is invalid")
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), "approval timestamp is invalid")
                     .await?;
             } else {
                 self.store
@@ -4485,8 +4661,11 @@ impl AgentRunner {
             ("approved", Some(raw)) => match serde_json::from_str(raw) {
                 Ok(args) => args,
                 Err(error) => {
-                    self.store
-                        .revoke_tool_approval(approval_id, "approved arguments are malformed")
+                    self.approval_repository()
+                        .revoke_tool_approval(
+                            &approval_id.to_string(),
+                            "approved arguments are malformed",
+                        )
                         .await?;
                     return Err(error.into());
                 }
@@ -4495,16 +4674,16 @@ impl AgentRunner {
             _ => {
                 return Err(PhoenixError::PermissionDenied(
                     "approval has no resumable arguments".into(),
-                ))
+                ));
             }
         };
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&args)?));
         if approval.state == "approved"
             && approval.argument_digest.as_deref() != Some(digest.as_str())
         {
-            self.store
+            self.approval_repository()
                 .revoke_tool_approval(
-                    approval_id,
+                    &approval_id.to_string(),
                     "approved arguments failed integrity validation",
                 )
                 .await?;
@@ -4524,8 +4703,8 @@ impl AgentRunner {
                 budget_snapshot,
             );
             if let Err(error) = restored_budget.check_wall_clock() {
-                self.store
-                    .revoke_tool_approval(approval_id, &error.public_message())
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), &error.public_message())
                     .await?;
                 return Err(error);
             }
@@ -4539,9 +4718,9 @@ impl AgentRunner {
                 {
                     phoenix_core::ToolDecision::Allow | phoenix_core::ToolDecision::Ask { .. } => {}
                     phoenix_core::ToolDecision::Deny { reason } => {
-                        self.store
+                        self.approval_repository()
                             .revoke_tool_approval(
-                                approval_id,
+                                &approval_id.to_string(),
                                 &format!("current policy denies this tool call: {reason}"),
                             )
                             .await?;
@@ -4551,9 +4730,9 @@ impl AgentRunner {
                     }
                 }
                 if let Err(reason) = self.tools.validate_arguments(&call.name, &args) {
-                    self.store
+                    self.approval_repository()
                         .revoke_tool_approval(
-                            approval_id,
+                            &approval_id.to_string(),
                             &format!("approved arguments no longer validate: {reason}"),
                         )
                         .await?;
@@ -4566,7 +4745,10 @@ impl AgentRunner {
         if run.cancel_requested {
             return Err(PhoenixError::Cancelled);
         }
-        let consumed = self.store.consume_tool_approval(approval_id).await?;
+        let consumed = self
+            .approval_repository()
+            .consume_tool_approval(&approval_id.to_string())
+            .await?;
         let consumed_args: serde_json::Value = if approval.state == "denied" {
             json!({})
         } else {
@@ -5154,7 +5336,11 @@ impl AgentRunner {
         // The emergency stop is checked before the run is created. A sentinel has to stop
         // the work that has not started, not only the work that is already in flight, and
         // the run must not exist if the turn was refused.
-        if let Some(estop) = self.store.global_estop().await? {
+        let estop = match self.estop_repository.as_ref() {
+            Some(repository) => repository.global_estop().await?,
+            None => self.store.global_estop().await?,
+        };
+        if let Some(estop) = estop {
             return Err(PhoenixError::Unavailable(format!(
                 "the emergency stop is holding: {}",
                 estop.reason
@@ -5656,7 +5842,9 @@ impl AgentRunner {
                     String::new()
                 }
                 Err(_) => {
-                    tracing::warn!("memory retrieval exceeded the 1500 ms turn budget; continuing without retrieved context");
+                    tracing::warn!(
+                        "memory retrieval exceeded the 1500 ms turn budget; continuing without retrieved context"
+                    );
                     String::new()
                 }
             }
@@ -5733,7 +5921,11 @@ impl AgentRunner {
         if self.config.orchestrator.enable_subagents
             && self.delegation_depth < self.config.orchestrator.max_delegation_depth
         {
-            let bots = self.store.list_bots(Some("active"), None, 32).await?;
+            let repository = self
+                .bot_repository
+                .clone()
+                .unwrap_or_else(|| Arc::new(self.store.clone()));
+            let bots = repository.list_bots(Some("active"), None, 32).await?;
             let mut agent_names: Vec<String> = Vec::new();
             for bot in bots.iter() {
                 if self
@@ -6856,8 +7048,8 @@ fn parse_delegation_tasks(
                         > MAX_OUTPUT_SCHEMA_BYTES
                     {
                         return Err(format!(
-                        "delegation `output_schema` must be at most {MAX_OUTPUT_SCHEMA_BYTES} bytes"
-                    ));
+                            "delegation `output_schema` must be at most {MAX_OUTPUT_SCHEMA_BYTES} bytes"
+                        ));
                     }
                     Ok(Some(value.clone()))
                 }
@@ -7039,7 +7231,7 @@ fn validate_against_schema(answer: &str, schema: &serde_json::Value) -> (bool, V
             return (
                 false,
                 vec![format!("the answer is not a JSON value: {error}")],
-            )
+            );
         }
     };
     match phoenix_tools::validate_json_schema(schema, &parsed) {
@@ -8067,8 +8259,8 @@ mod tests {
     use phoenix_config::Config;
     use phoenix_core::{FinishReason, GoalId, GoalState, ProviderKind, TaskState, Usage};
     use phoenix_models::{
-        build_router, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
-        UpstreamModel,
+        ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry, UpstreamModel,
+        build_router,
     };
     use phoenix_plugins::PhoenixTool;
     use phoenix_storage::{GoalRow, TaskRow};
@@ -8929,10 +9121,12 @@ mod tests {
             })
             .expect("unresolved call must receive an indeterminate result");
         let parts: Vec<ContentPart> = serde_json::from_str(&unresolved_result.parts).unwrap();
-        assert!(parts[0]
-            .as_text()
-            .unwrap()
-            .contains("not repeated automatically"));
+        assert!(
+            parts[0]
+                .as_text()
+                .unwrap()
+                .contains("not repeated automatically")
+        );
         let resumed_request = requests.lock().unwrap();
         assert!(resumed_request[0].messages.iter().any(|message| {
             message.role == Role::Tool
@@ -9282,14 +9476,18 @@ mod tests {
         assert!(answer.parts.contains("done"));
         assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), 0);
         let requests = requests.lock().unwrap();
-        assert!(!requests[0]
-            .tools
-            .iter()
-            .any(|tool| tool.name == "network_probe"));
+        assert!(
+            !requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "network_probe")
+        );
         let messages = store.list_messages(thread, 20).await.unwrap();
-        assert!(messages
-            .iter()
-            .any(|message| message.role == "tool" && message.parts.contains("toolsets")));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.role == "tool" && message.parts.contains("toolsets"))
+        );
     }
 
     struct SafeSideEffect(Arc<std::sync::atomic::AtomicUsize>);
@@ -9514,9 +9712,10 @@ mod tests {
             0
         );
         let transcript = store.list_messages(thread, 50).await.unwrap();
-        assert!(transcript.iter().any(|row| row
-            .parts
-            .contains("auto-review denied the call: touches secrets")));
+        assert!(transcript.iter().any(|row| {
+            row.parts
+                .contains("auto-review denied the call: touches secrets")
+        }));
     }
 
     #[tokio::test]
@@ -10082,9 +10281,11 @@ mod tests {
             .execute_turn(thread, "Research this topic")
             .await
             .unwrap();
-        assert!(extract_message_text(&parent_answer.parts)
-            .unwrap()
-            .contains("Specialist result: verified facts."));
+        assert!(
+            extract_message_text(&parent_answer.parts)
+                .unwrap()
+                .contains("Specialist result: verified facts.")
+        );
         assert_eq!(
             requests.lock().unwrap().len(),
             2,
@@ -10203,14 +10404,18 @@ mod tests {
             .execute_turn(thread, "Review the database query code for vulnerabilities")
             .await
             .unwrap();
-        assert!(extract_message_text(&response.parts)
-            .unwrap()
-            .contains("Security review complete"));
+        assert!(
+            extract_message_text(&response.parts)
+                .unwrap()
+                .contains("Security review complete")
+        );
         let requests = requests.lock().unwrap();
-        assert!(requests[0]
-            .tools
-            .iter()
-            .any(|tool| tool.name == "route_to_best_agent"));
+        assert!(
+            requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "route_to_best_agent")
+        );
         drop(requests);
 
         let parent_run: RunId = response.run_id.as_deref().unwrap().parse().unwrap();
@@ -10428,9 +10633,11 @@ mod tests {
             .execute_turn(thread, "Classify an astrolabe calibration protocol")
             .await
             .unwrap();
-        assert!(extract_message_text(&response.parts)
-            .unwrap()
-            .contains("Routed to the arbitrated specialist"));
+        assert!(
+            extract_message_text(&response.parts)
+                .unwrap()
+                .contains("Routed to the arbitrated specialist")
+        );
 
         // The arbitration request offered exactly the capability-filtered candidates.
         let requests = requests.lock().unwrap();
@@ -10957,9 +11164,11 @@ mod tests {
             .execute_turn(thread, "Analyze the question")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Parent synthesis"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Parent synthesis")
+        );
         assert_eq!(requests.lock().unwrap().len(), 4);
         let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
         let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
@@ -10977,9 +11186,11 @@ mod tests {
         assert!(!progress.payload.contains("sk-abcdefghijklmnop"));
         assert!(!progress.payload.contains("phoenix-private-secret-123"));
         let parent_messages = store.list_messages(thread, 20).await.unwrap();
-        assert!(parent_messages
-            .iter()
-            .any(|message| message.role == "tool" && message.parts.contains("Subagent analysis")));
+        assert!(
+            parent_messages.iter().any(
+                |message| message.role == "tool" && message.parts.contains("Subagent analysis")
+            )
+        );
     }
 
     #[tokio::test]
@@ -11087,9 +11298,11 @@ mod tests {
             .execute_turn(thread, "Analyze the question")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Parent synthesis"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Parent synthesis")
+        );
         let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
         let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
         assert_eq!(children.len(), 1);
@@ -11150,9 +11363,11 @@ mod tests {
             .execute_turn(thread, "Analyze the question")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Parent synthesis"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Parent synthesis")
+        );
         let requests = requests.lock().unwrap();
         // The parent keeps its model; only the child switches. A request carries the
         // upstream model name, after the configured model id has been resolved.
@@ -11465,16 +11680,20 @@ mod tests {
             .execute_turn(thread, "Complete this investigation")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Final result"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Final result")
+        );
 
         {
             let requests = requests.lock().unwrap();
-            assert!(requests[1]
-                .tools
-                .iter()
-                .any(|tool| tool.name == delegation_tool_name("delegate_to_", &second)));
+            assert!(
+                requests[1]
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == delegation_tool_name("delegate_to_", &second))
+            );
             assert!(!requests[2].tools.iter().any(|tool| {
                 tool.name.starts_with("delegate_to_") || tool.name.starts_with("transfer_to_")
             }));
@@ -11966,12 +12185,17 @@ mod tests {
         assert_eq!(run.state, "cancelled");
         assert!(run.cancel_requested);
         let events = store.list_events(run_id, 20).await.unwrap();
-        assert!(events
-            .iter()
-            .any(|event| event.kind == "run.cancel_requested"));
-        assert!(events
-            .iter()
-            .any(|event| event.kind == "run.state_changed" && event.payload.contains("cancelled")));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "run.cancel_requested")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "run.state_changed"
+                    && event.payload.contains("cancelled"))
+        );
     }
 
     #[tokio::test]
@@ -12137,14 +12361,18 @@ mod tests {
 
         let assistant = runner.execute_turn(thread, "Read note.txt").await.unwrap();
         assert_eq!(assistant.role, "assistant");
-        assert!(assistant
-            .parts
-            .contains("The project fact is project fact."));
+        assert!(
+            assistant
+                .parts
+                .contains("The project fact is project fact.")
+        );
         let messages = store.list_messages(thread, 10).await.unwrap();
         assert_eq!(messages.len(), 4);
-        assert!(messages
-            .iter()
-            .any(|message| message.role == "tool" && message.parts.contains("project fact")));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.role == "tool" && message.parts.contains("project fact"))
+        );
         let run_id = assistant
             .run_id
             .as_deref()
@@ -12230,9 +12458,11 @@ mod tests {
             .unwrap();
         assert!(task_result.parts.contains("Task output recorded."));
         let task_events = store.list_task_events(task_id, 10).await.unwrap();
-        assert!(task_events
-            .iter()
-            .any(|event| event.kind == "task.run_linked"));
+        assert!(
+            task_events
+                .iter()
+                .any(|event| event.kind == "task.run_linked")
+        );
         let linked_run = task_events
             .iter()
             .find(|event| event.kind == "task.run_linked")
@@ -12675,11 +12905,13 @@ mod tests {
         let memory = phoenix_memory::MemoryService::new(Arc::new(store));
         let pending = memory.pending_proposals().await.unwrap();
         assert_eq!(pending.len(), 1);
-        assert!(memory
-            .search("concise updates", None, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            memory
+                .search("concise updates", None, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             pending[0].reason,
             "The user explicitly stated a durable preference."
@@ -12748,11 +12980,13 @@ mod tests {
         );
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].content, "The user prefers concise updates.");
-        assert!(memory
-            .search("concise updates", None, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            memory
+                .search("concise updates", None, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -13627,15 +13861,19 @@ mod tests {
             .await
             .unwrap();
         let window = vec![message.clone()];
-        assert!(runner
-            .archive_context_window(thread, run_id, &window, "summary", &settings)
-            .await
-            .is_some());
+        assert!(
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .is_some()
+        );
         // The conversation has not moved on, so the same window is not archived twice.
-        assert!(runner
-            .archive_context_window(thread, run_id, &window, "summary", &settings)
-            .await
-            .is_none());
+        assert!(
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .is_none()
+        );
         let windows = store
             .list_context_windows(&thread.to_string(), 10)
             .await
@@ -13749,16 +13987,18 @@ mod tests {
         let mut config = Config::default();
         config.agent.context_archive.enabled = false;
         let runner = runner(store.clone(), config);
-        assert!(runner
-            .archive_context_window(
-                thread,
-                RunId::new(),
-                &[Message::user("hello")],
-                "summary",
-                &settings
-            )
-            .await
-            .is_some());
+        assert!(
+            runner
+                .archive_context_window(
+                    thread,
+                    RunId::new(),
+                    &[Message::user("hello")],
+                    "summary",
+                    &settings
+                )
+                .await
+                .is_some()
+        );
         // The archive is off, so the model may not read it back.
         let outcome = runner
             .resolve_context_archive(&ToolCall::new("context_history", json!({})), thread)

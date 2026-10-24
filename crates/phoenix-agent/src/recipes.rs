@@ -346,7 +346,7 @@ impl RecipeRunner {
                         output: last_output,
                         succeeded: true,
                         error: None,
-                    })
+                    });
                 }
                 Err(error) => {
                     last_error = Some(error);
@@ -435,7 +435,7 @@ impl RecipeRunner {
                         error: Some(format!(
                             "the sub-recipe `{child_name}` could not be loaded: {error}"
                         )),
-                    })
+                    });
                 }
             };
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, SseParser, RunProjection, observeRun } from "./browser-client.mjs";
+import { ApiError, SseParser, RunProjection, observeRun } from "./public/assets/browser-client.mjs";
 
 test("SSE handles split CRLF, comments, multiline data and incomplete EOF", () => {
   const frames = [];

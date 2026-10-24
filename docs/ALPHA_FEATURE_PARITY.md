@@ -81,7 +81,7 @@ feature that only exists in a test or a migration is not evidence of a working c
 | Subagents | PARTIAL | `delegate_to_*`, `spawn_subagent_to_*`, `list_subagents` and `collect_subagent` exist with a depth cap; the durable batch submission (`batch_task`/`batch_status`/`cancel_batch`) does not. |
 | File uploads | PARTIAL | The API accepts uploads into thread-scoped paths; the all-or-nothing staging with `.upload-*.part` and sandbox sync is not. |
 | Thread management | IMPLEMENTED | Branch, fork, resume, review, archive, unarchive, delete and owner isolation. |
-| Peer network | PARTIAL | `crates/phoenix-storage/src/peers.rs` and `routes/peers.rs` carry cross-installation identity, single-use expiring invites (the code is the secret, the QR payload is the code verbatim), pairing with a scope and a state machine that refuses to run backwards, and delivery receipts `sent`/`delivered`/`read`/`failed` with a detail. The transport reports itself `unavailable` until a real adapter is wired, and DM bridging into local chats does not exist. |
+| Peer network | PARTIAL | `crates/phoenix-storage/src/peers.rs` and `routes/peers.rs` carry cross-installation identity, single-use expiring invites (the code is the secret, the QR payload is the code verbatim), pairing with a scope and a state machine that refuses to run backwards, and delivery receipts `sent`/`delivered`/`read`/`failed` with a detail. The routes now accept an owner-scoped `PeerRepository`, with SurrealDB persistence and atomic invite acceptance; SurrealDB binds this installation-wide network to `NETWORK_OWNER`. The served CLI still uses SQLite while its SurrealDB startup gate remains, the transport reports itself `unavailable` until a real adapter is wired, and DM bridging into local chats does not exist. |
 | Plan mode | IMPLEMENTED | The `update_plan` tool keeps the plan visible to the model and the operator. |
 | Scheduled tasks | PARTIAL | `ThreadScheduledTaskRow` and the cron surface exist; the pre-flight wake gate, incident tracking and auto-pause do not. |
 | Side effects | IMPLEMENTED | See the effect journal above: the pending effects of a recovered run are marked unknown and wait for a human verdict. |
@@ -363,7 +363,7 @@ the operative surface; the TUI's `/` commands are a convenience over it.
 | Scheduled tasks | PARTIAL | See section 3. |
 | Side effects | IMPLEMENTED | The journal records a call before it runs, accounts for it when it returns, and marks it unknown when the process died in between. phoenix effects {list,reconcile} and /api/side-effects record and read the verdicts. |
 | System monitor | IMPLEMENTED | The system vitals surface. |
-| Peer network | PARTIAL | Cross-installation identity, invites, pairing and receipts exist (`crates/phoenix-storage/src/peers.rs`); the transport reports `unavailable` and DM bridging does not exist. |
+| Peer network | PARTIAL | Cross-installation identity, invites, pairing and receipts exist (`crates/phoenix-storage/src/peers.rs`), with an injectable SurrealDB repository; the served CLI still uses SQLite behind the SurrealDB startup gate, the transport reports `unavailable`, and DM bridging does not exist. |
 | Self-healing Windows startup | PARTIAL | See section 9. The supervisor owns the watchdog and the OS restart (`crates/phoenix-supervisor/`); the tray remains. |
 | Guarded GitHub source auto-update | NOT_STARTED | Phoenix does not update itself from a published release; the git shadow checkpoints record the tree, they do not advance it. |
 

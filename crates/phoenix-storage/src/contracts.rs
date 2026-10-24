@@ -11,7 +11,7 @@
 //!   twice is idempotent: the receipt is written once and the second write says so.
 
 use phoenix_core::{GoalId, PhoenixError, Result, RunId, ThreadId};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 /// One goal contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -589,14 +589,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(job.state, "pending");
-        assert!(store
-            .update_job_state(&job.id, "running", None)
-            .await
-            .unwrap());
-        assert!(store
-            .update_job_state(&job.id, "completed", None)
-            .await
-            .unwrap());
+        assert!(
+            store
+                .update_job_state(&job.id, "running", None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .update_job_state(&job.id, "completed", None)
+                .await
+                .unwrap()
+        );
         let jobs = store.list_jobs(Some("completed"), 10).await.unwrap();
         assert_eq!(jobs.len(), 1);
         assert!(jobs[0].started_at.is_some());

@@ -5,7 +5,7 @@
 //! ledger is what the chain decided.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 /// The action a rule takes.
 pub const ACTION_HOLD: &str = "hold";
@@ -566,11 +566,13 @@ mod tests {
             .unwrap()
             .expect("the hold is there to act on");
         assert_eq!(resolved.state, HOLD_APPROVED);
-        assert!(store
-            .list_mod_holds(Some(HOLD_HELD), 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_mod_holds(Some(HOLD_HELD), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -599,9 +601,11 @@ mod tests {
     async fn an_unknown_action_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("mods.db")).unwrap();
-        assert!(store
-            .upsert_mod_rule("r1", "one", "mod", 1, "*", None, "explode", "why")
-            .await
-            .is_err());
+        assert!(
+            store
+                .upsert_mod_rule("r1", "one", "mod", 1, "*", None, "explode", "why")
+                .await
+                .is_err()
+        );
     }
 }

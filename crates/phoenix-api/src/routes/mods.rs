@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_orchestrator::mods as kernel;
 use phoenix_orchestrator::mods::ModDecision;
-use phoenix_storage::mods::{ModAuditEntry, ModHold, ModRule, HOLD_APPROVED, HOLD_HELD};
+use phoenix_storage::mods::{HOLD_APPROVED, HOLD_HELD, ModAuditEntry, ModHold, ModRule};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -121,19 +121,20 @@ fn audit_json(entry: &ModAuditEntry) -> serde_json::Value {
 /// The console: the chain, the hold queue and the ledger, read end to end.
 async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let rules = match state.store.list_mod_rules(false).await {
+    let mods = state.mods();
+    let rules = match mods.list_rules(false).await {
         Ok(rules) => rules,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
-    let holds = match state.store.list_mod_holds(Some(HOLD_HELD), limit).await {
+    let holds = match mods.list_holds(Some(HOLD_HELD), limit).await {
         Ok(holds) => holds,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
         }
     };
-    let audit = match state.store.list_mod_audit(limit).await {
+    let audit = match mods.list_audit(limit).await {
         Ok(audit) => audit,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
@@ -152,7 +153,7 @@ async fn read_chain(State(state): State<AppState>, Query(query): Query<ConsoleQu
 /// The audit ledger on its own.
 async fn read_audit(State(state): State<AppState>, Query(query): Query<ConsoleQuery>) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    match state.store.list_mod_audit(limit).await {
+    match state.mods().list_audit(limit).await {
         Ok(audit) => Json(json!({
             "data": audit.iter().map(audit_json).collect::<Vec<_>>(),
         }))
@@ -164,7 +165,7 @@ async fn read_audit(State(state): State<AppState>, Query(query): Query<ConsoleQu
 /// The hold queue.
 async fn read_holds(State(state): State<AppState>, Query(query): Query<ConsoleQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    match state.store.list_mod_holds(Some(HOLD_HELD), limit).await {
+    match state.mods().list_holds(Some(HOLD_HELD), limit).await {
         Ok(holds) => Json(json!({
             "data": holds.iter().map(hold_json).collect::<Vec<_>>(),
         }))
@@ -182,17 +183,16 @@ async fn create_hold(
     let actor = principal.id.to_string();
     let arguments = body.arguments.unwrap_or_default();
     let rule_id = body.rule_id.unwrap_or_else(|| "operator".to_string());
-    let hold = match state
-        .store
-        .enqueue_mod_hold(&body.command, &arguments, &rule_id, &body.reason)
+    let mods = state.mods();
+    let hold = match mods
+        .enqueue_hold(&body.command, &arguments, &rule_id, &body.reason)
         .await
     {
         Ok(hold) => hold,
         Err(error) => return crate::api_error(StatusCode::BAD_REQUEST, &error.public_message()),
     };
-    let _ = state
-        .store
-        .record_mod_audit(
+    let _ = mods
+        .record_audit(
             &hold.command,
             ModDecision::Hold.as_str(),
             Some(&hold.rule_id),
@@ -221,15 +221,14 @@ async fn resolve_hold(
             "a hold is either approved or released",
         );
     }
-    match state
-        .store
-        .resolve_mod_hold(&id, &actor, decision, body.note.as_deref())
+    let mods = state.mods();
+    match mods
+        .resolve_hold(&id, &actor, decision, body.note.as_deref())
         .await
     {
         Ok(Some(hold)) => {
-            let _ = state
-                .store
-                .record_mod_audit(
+            let _ = mods
+                .record_audit(
                     &hold.command,
                     decision,
                     Some(&hold.rule_id),
@@ -251,7 +250,7 @@ async fn resolve_hold(
 ///
 /// The preview applies nothing: it reads the chain and reports the trace.
 async fn preview(State(state): State<AppState>, Json(body): Json<PreviewRequest>) -> Response {
-    let rules = match state.store.list_mod_rules(true).await {
+    let rules = match state.mods().list_rules(true).await {
         Ok(rules) => rules,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());

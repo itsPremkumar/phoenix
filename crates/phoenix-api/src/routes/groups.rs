@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{
     GroupActivityRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow, GroupMessageRow,
@@ -290,14 +290,14 @@ async fn list_groups(
 ) -> Response {
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
     let parent = match query.parent.as_deref() {
-        Some(name) if !name.is_empty() => match state.store.get_group_by_name(name).await {
+        Some(name) if !name.is_empty() => match state.groups().get_group_by_name(name).await {
             Ok(Some(group)) => Some(group.id),
             Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
             Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },
         _ => None,
     };
-    match state.store.list_groups(parent.as_deref(), limit).await {
+    match state.groups().list_groups(parent.as_deref(), limit).await {
         Ok(groups) => {
             Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
         }
@@ -314,7 +314,7 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
         );
     }
     let parent_id = match body.parent.as_deref() {
-        Some(parent) if !parent.is_empty() => match state.store.get_group_by_name(parent).await {
+        Some(parent) if !parent.is_empty() => match state.groups().get_group_by_name(parent).await {
             Ok(Some(group)) => Some(group.id),
             Ok(None) => return api_error(StatusCode::NOT_FOUND, "parent group not found"),
             Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -334,7 +334,7 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
         updated_at: None,
         archived_at: None,
     };
-    if let Err(error) = state.store.insert_group(&group).await {
+    if let Err(error) = state.groups().insert_group(&group).await {
         let message = error.to_string();
         let status = if message.contains("already exists") {
             StatusCode::CONFLICT
@@ -344,7 +344,7 @@ async fn create_group(State(state): State<AppState>, Json(body): Json<CreateGrou
         return api_error(status, &message);
     }
     for member in &body.members {
-        if let Err(error) = state.store.add_group_member(&group.id, member, None).await {
+        if let Err(error) = state.groups().add_group_member(&group.id, member, None).await {
             tracing::warn!(%error, bot = member, "failed to add a group member");
         }
     }
@@ -363,7 +363,7 @@ async fn delete_group(State(state): State<AppState>, Path(name): Path<String>) -
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.delete_group(&group.id).await {
+    match state.groups().delete_group(&group.id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -371,7 +371,7 @@ async fn delete_group(State(state): State<AppState>, Path(name): Path<String>) -
 }
 
 async fn group_tree(State(state): State<AppState>) -> Response {
-    match state.store.list_groups(None, 1000).await {
+    match state.groups().list_groups(None, 1000).await {
         Ok(groups) => {
             let mut nodes = Vec::new();
             for group in &groups {
@@ -389,7 +389,7 @@ async fn list_by_project(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
 ) -> Response {
-    match state.store.list_groups_by_project(&project_id).await {
+    match state.groups().list_groups_by_project(&project_id).await {
         Ok(groups) => {
             Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
         }
@@ -413,8 +413,7 @@ async fn update_lifecycle(
             "state must be active, paused or archived",
         );
     }
-    match state
-        .store
+    match state.groups()
         .update_group(&group.id, None, None, None, Some(requested))
         .await
     {
@@ -429,8 +428,7 @@ async fn get_profile(State(state): State<AppState>, Path(name): Path<String>) ->
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .store
+    let members = state.groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
@@ -458,8 +456,7 @@ async fn update_profile(
     };
     let new_name = body.get("name").and_then(Value::as_str);
     let description = body.get("description").and_then(Value::as_str);
-    match state
-        .store
+    match state.groups()
         .update_group(&group.id, new_name, description, None, None)
         .await
     {
@@ -474,13 +471,11 @@ async fn get_roster(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .store
+    let members = state.groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state
-        .store
+    let presence = state.groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -509,7 +504,7 @@ async fn list_members(State(state): State<AppState>, Path(name): Path<String>) -
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_members(&group.id).await {
+    match state.groups().list_group_members(&group.id).await {
         Ok(members) => Json(json!({"data": members.iter().map(member_json).collect::<Vec<_>>()}))
             .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -528,8 +523,7 @@ async fn add_member(
     if body.bot_name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the bot name must not be empty");
     }
-    match state
-        .store
+    match state.groups()
         .add_group_member(&group.id, body.bot_name.trim(), body.role.as_deref())
         .await
     {
@@ -546,7 +540,7 @@ async fn remove_member(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.remove_group_member(&group.id, &bot_name).await {
+    match state.groups().remove_group_member(&group.id, &bot_name).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -561,7 +555,7 @@ async fn exclude_member(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.exclude_group_member(&group.id, &bot_name).await {
+    match state.groups().exclude_group_member(&group.id, &bot_name).await {
         Ok(true) => Json(json!({"excluded": bot_name})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -578,7 +572,7 @@ async fn list_messages(
         Err(response) => return response,
     };
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
-    match state.store.list_group_messages(&group.id, limit).await {
+    match state.groups().list_group_messages(&group.id, limit).await {
         Ok(messages) => {
             Json(json!({"data": messages.iter().map(message_json).collect::<Vec<_>>()}))
                 .into_response()
@@ -605,8 +599,7 @@ async fn post_message(
     }
     let from_bot = body.from_bot.clone().unwrap_or_else(|| "operator".into());
     if let Some(to_bot) = body.to_bot.as_deref() {
-        if !state
-            .store
+        if !state.groups()
             .is_group_member(&group.id, to_bot)
             .await
             .unwrap_or(false)
@@ -633,11 +626,10 @@ async fn post_message(
         acked_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_group_message(&message).await {
+    if let Err(error) = state.groups().insert_group_message(&message).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state
-        .store
+    let _ = state.groups()
         .append_group_event(&GroupEventRow {
             id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
             group_id: group.id.clone(),
@@ -660,9 +652,9 @@ async fn delete_message(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.get_group_message(&message_id).await {
+    match state.groups().get_group_message(&message_id).await {
         Ok(Some(message)) if message.group_id == group.id => {
-            match state.store.delete_group_message(&message_id).await {
+            match state.groups().delete_group_message(&message_id).await {
                 Ok(true) => (StatusCode::NO_CONTENT).into_response(),
                 Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
                 Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -682,14 +674,13 @@ async fn add_reaction(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.get_group_message(&message_id).await {
+    match state.groups().get_group_message(&message_id).await {
         Ok(Some(message)) if message.group_id == group.id => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
-    if let Err(error) = state
-        .store
+    if let Err(error) = state.groups()
         .react_to_group_message(&message_id, &bot_name, body.reaction.trim())
         .await
     {
@@ -717,13 +708,12 @@ async fn set_pinned(state: &AppState, name: &str, message_id: &str, pinned: bool
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.get_group_message(message_id).await {
+    match state.groups().get_group_message(message_id).await {
         Ok(Some(message)) if message.group_id == group.id => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
-    match state
-        .store
+    match state.groups()
         .update_group_message(message_id, None, Some(pinned), None)
         .await
     {
@@ -741,21 +731,19 @@ async fn mark_read(
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.get_group_message(&message_id).await {
+    match state.groups().get_group_message(&message_id).await {
         Ok(Some(message)) if message.group_id == group.id => {}
         Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
     let now = chrono::Utc::now().to_rfc3339();
-    if let Err(error) = state
-        .store
+    if let Err(error) = state.groups()
         .update_group_message(&message_id, Some("read"), None, Some(Some(now.clone())))
         .await
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state
-        .store
+    let _ = state.groups()
         .mark_group_message_read(&message_id, "operator")
         .await;
     Json(json!({"read": true, "at": now})).into_response()
@@ -769,12 +757,12 @@ async fn message_readers(
         Ok(group) => group,
         Err(response) => return response,
     };
-    if let Ok(Some(message)) = state.store.get_group_message(&message_id).await {
+    if let Ok(Some(message)) = state.groups().get_group_message(&message_id).await {
         if message.group_id != group.id {
             return api_error(StatusCode::NOT_FOUND, "message not found");
         }
     }
-    match state.store.group_message_readers(&message_id).await {
+    match state.groups().group_message_readers(&message_id).await {
         Ok(readers) => Json(json!({"data": readers})).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -788,8 +776,7 @@ async fn message_thread(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let messages = state
-        .store
+    let messages = state.groups()
         .list_group_messages(&group.id, 1000)
         .await
         .unwrap_or_default();
@@ -815,8 +802,7 @@ async fn forward_message(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let Some(original) = state
-        .store
+    let Some(original) = state.groups()
         .get_group_message(&message_id)
         .await
         .ok()
@@ -851,11 +837,11 @@ async fn forward_message(
         acked_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_group_message(&forwarded).await {
+    if let Err(error) = state.groups().insert_group_message(&forwarded).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if let Some(target_name) = target {
-        if let Ok(Some(target_group)) = state.store.get_group_by_name(&target_name).await {
+        if let Ok(Some(target_group)) = state.groups().get_group_by_name(&target_name).await {
             let copy = GroupMessageRow {
                 id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
                 group_id: target_group.id.clone(),
@@ -872,7 +858,7 @@ async fn forward_message(
                 acked_at: None,
                 created_at: chrono::Utc::now().to_rfc3339(),
             };
-            let _ = state.store.insert_group_message(&copy).await;
+            let _ = state.groups().insert_group_message(&copy).await;
         }
     }
     (StatusCode::CREATED, Json(message_json(&forwarded))).into_response()
@@ -883,8 +869,7 @@ async fn pinned_messages(State(state): State<AppState>, Path(name): Path<String>
         Ok(group) => group,
         Err(response) => return response,
     };
-    let messages = state
-        .store
+    let messages = state.groups()
         .list_group_messages(&group.id, 1000)
         .await
         .unwrap_or_default();
@@ -901,8 +886,7 @@ async fn unread_count(State(state): State<AppState>, Path(name): Path<String>) -
         Ok(group) => group,
         Err(response) => return response,
     };
-    let count = state
-        .store
+    let count = state.groups()
         .count_group_unread(&group.id, "operator")
         .await
         .unwrap_or(0);
@@ -914,7 +898,7 @@ async fn list_presence(State(state): State<AppState>, Path(name): Path<String>) 
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_presence(&group.id).await {
+    match state.groups().list_group_presence(&group.id).await {
         Ok(presence) => {
             Json(json!({"data": presence.iter().map(presence_json).collect::<Vec<_>>()}))
                 .into_response()
@@ -933,8 +917,7 @@ async fn list_activity(
         Err(response) => return response,
     };
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    match state
-        .store
+    match state.groups()
         .list_group_activity(&group.id, query.bot.as_deref(), limit)
         .await
     {
@@ -955,8 +938,7 @@ async fn activity_for_bot(
         Err(response) => return response,
     };
     let limit = 100usize;
-    match state
-        .store
+    match state.groups()
         .list_group_activity(&group.id, Some(&bot_name), limit)
         .await
     {
@@ -979,15 +961,13 @@ async fn heartbeat(
     };
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
     let status = body.status.clone().unwrap_or_else(|| "online".into());
-    if let Err(error) = state
-        .store
+    if let Err(error) = state.groups()
         .set_group_presence(&group.id, &bot_name, &status, body.note.as_deref())
         .await
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state
-        .store
+    let _ = state.groups()
         .insert_group_activity(&GroupActivityRow {
             id: format!("gact_{}", uuid::Uuid::now_v7().simple()),
             group_id: group.id.clone(),
@@ -1006,13 +986,11 @@ async fn reconcile(State(state): State<AppState>, Path(name): Path<String>) -> R
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .store
+    let members = state.groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state
-        .store
+    let presence = state.groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -1033,13 +1011,11 @@ async fn attendance(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .store
+    let members = state.groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state
-        .store
+    let presence = state.groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -1064,13 +1040,11 @@ async fn roll_call(State(state): State<AppState>, Path(name): Path<String>) -> R
         Ok(group) => group,
         Err(response) => return response,
     };
-    let members = state
-        .store
+    let members = state.groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default();
-    let presence = state
-        .store
+    let presence = state.groups()
         .list_group_presence(&group.id)
         .await
         .unwrap_or_default();
@@ -1096,7 +1070,7 @@ async fn list_claims(State(state): State<AppState>, Path(name): Path<String>) ->
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_claims(&group.id).await {
+    match state.groups().list_group_claims(&group.id).await {
         Ok(claims) => {
             Json(json!({"data": claims.iter().map(claim_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1118,8 +1092,7 @@ async fn claim_resource(
     }
     let bot_name = body.bot_name.clone().unwrap_or_else(|| "operator".into());
     let id = format!("gclm_{}", uuid::Uuid::now_v7().simple());
-    if let Err(error) = state
-        .store
+    if let Err(error) = state.groups()
         .claim_group_resource(
             &id,
             &group.id,
@@ -1146,16 +1119,14 @@ async fn release_claim(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let claims = state
-        .store
+    let claims = state.groups()
         .list_group_claims(&group.id)
         .await
         .unwrap_or_default();
     let Some(claim) = claims.into_iter().find(|claim| claim.id == claim_id) else {
         return api_error(StatusCode::NOT_FOUND, "claim not found");
     };
-    match state
-        .store
+    match state.groups()
         .release_group_claim(&group.id, &claim.resource)
         .await
     {
@@ -1185,7 +1156,7 @@ async fn list_rules(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_rules(&group.id).await {
+    match state.groups().list_group_rules(&group.id).await {
         Ok(rules) => {
             Json(json!({"data": rules.iter().map(rule_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1214,7 +1185,7 @@ async fn create_rule(
         enabled: body.enabled,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_group_rule(&rule).await {
+    if let Err(error) = state.groups().insert_group_rule(&rule).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(rule_json(&rule))).into_response()
@@ -1225,8 +1196,7 @@ async fn preview_rules(State(state): State<AppState>, Path(name): Path<String>) 
         Ok(group) => group,
         Err(response) => return response,
     };
-    let rules = state
-        .store
+    let rules = state.groups()
         .list_group_rules(&group.id)
         .await
         .unwrap_or_default();
@@ -1253,15 +1223,14 @@ async fn delete_rule(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let rules = state
-        .store
+    let rules = state.groups()
         .list_group_rules(&group.id)
         .await
         .unwrap_or_default();
     if !rules.iter().any(|rule| rule.id == rule_id) {
         return api_error(StatusCode::NOT_FOUND, "rule not found");
     }
-    match state.store.delete_group_rule(&rule_id).await {
+    match state.groups().delete_group_rule(&rule_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "rule not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1273,7 +1242,7 @@ async fn list_links(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_links(&group.id).await {
+    match state.groups().list_group_links(&group.id).await {
         Ok(links) => {
             Json(json!({"data": links.iter().map(link_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1290,8 +1259,7 @@ async fn create_link(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let Some(target) = state
-        .store
+    let Some(target) = state.groups()
         .get_group_by_name(body.target.trim())
         .await
         .ok()
@@ -1310,7 +1278,7 @@ async fn create_link(
         position: 0,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_group_link(&link).await {
+    if let Err(error) = state.groups().insert_group_link(&link).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(link_json(&link))).into_response()
@@ -1324,15 +1292,14 @@ async fn delete_link(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let links = state
-        .store
+    let links = state.groups()
         .list_group_links(&group.id)
         .await
         .unwrap_or_default();
     if !links.iter().any(|link| link.id == link_id) {
         return api_error(StatusCode::NOT_FOUND, "link not found");
     }
-    match state.store.delete_group_link(&link_id).await {
+    match state.groups().delete_group_link(&link_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "link not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1344,7 +1311,7 @@ async fn list_goals(State(state): State<AppState>, Path(name): Path<String>) -> 
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_goals(&group.id).await {
+    match state.groups().list_group_goals(&group.id).await {
         Ok(goals) => {
             Json(json!({"data": goals.iter().map(goal_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1374,7 +1341,7 @@ async fn create_goal(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_group_goal(&goal).await {
+    if let Err(error) = state.groups().insert_group_goal(&goal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
@@ -1389,8 +1356,7 @@ async fn update_goal_state(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let goals = state
-        .store
+    let goals = state.groups()
         .list_group_goals(&group.id)
         .await
         .unwrap_or_default();
@@ -1404,8 +1370,7 @@ async fn update_goal_state(
             "state must be draft, active, completed or cancelled",
         );
     }
-    match state
-        .store
+    match state.groups()
         .update_group_goal_state(&goal_id, requested)
         .await
     {
@@ -1420,7 +1385,7 @@ async fn children(State(state): State<AppState>, Path(name): Path<String>) -> Re
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_groups(Some(&group.id), 1000).await {
+    match state.groups().list_groups(Some(&group.id), 1000).await {
         Ok(groups) => {
             Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1433,7 +1398,7 @@ async fn descendants(State(state): State<AppState>, Path(name): Path<String>) ->
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.group_descendants(&group.id).await {
+    match state.groups().group_descendants(&group.id).await {
         Ok(groups) => {
             Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1446,7 +1411,7 @@ async fn ancestors(State(state): State<AppState>, Path(name): Path<String>) -> R
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.group_ancestors(&group.id).await {
+    match state.groups().group_ancestors(&group.id).await {
         Ok(groups) => {
             Json(json!({"data": groups.iter().map(group_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1481,17 +1446,15 @@ async fn clone_group(
         updated_at: None,
         archived_at: None,
     };
-    if let Err(error) = state.store.insert_group(&clone).await {
+    if let Err(error) = state.groups().insert_group(&clone).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    for member in state
-        .store
+    for member in state.groups()
         .list_group_members(&group.id)
         .await
         .unwrap_or_default()
     {
-        let _ = state
-            .store
+        let _ = state.groups()
             .add_group_member(&clone.id, &member.bot_name, member.role.as_deref())
             .await;
     }
@@ -1513,7 +1476,7 @@ async fn move_group(
         .map(str::to_string);
     let parent_id = match parent.as_deref() {
         Some(parent_name) if !parent_name.is_empty() => {
-            match state.store.get_group_by_name(parent_name).await {
+            match state.groups().get_group_by_name(parent_name).await {
                 Ok(Some(parent)) => Some(parent.id),
                 Ok(None) => return api_error(StatusCode::NOT_FOUND, "the parent group not found"),
                 Err(error) => {
@@ -1523,8 +1486,7 @@ async fn move_group(
         }
         _ => None,
     };
-    match state
-        .store
+    match state.groups()
         .move_group(&group.id, parent_id.as_deref())
         .await
     {
@@ -1547,8 +1509,7 @@ async fn promote_group(
     if bot_name.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "bot_name is required");
     }
-    if !state
-        .store
+    if !state.groups()
         .is_group_member(&group.id, bot_name)
         .await
         .unwrap_or(false)
@@ -1558,8 +1519,7 @@ async fn promote_group(
             "only a member can be promoted to group lead",
         );
     }
-    match state
-        .store
+    match state.groups()
         .add_group_member(&group.id, bot_name, Some("lead"))
         .await
     {
@@ -1594,7 +1554,7 @@ async fn create_subgroup(
         updated_at: None,
         archived_at: None,
     };
-    if let Err(error) = state.store.insert_group(&child).await {
+    if let Err(error) = state.groups().insert_group(&child).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(group_json(&child))).into_response()
@@ -1622,8 +1582,7 @@ async fn set_policy(
     if policy.len() > 16 * 1024 {
         return api_error(StatusCode::BAD_REQUEST, "the policy must be at most 16 KiB");
     }
-    match state
-        .store
+    match state.groups()
         .update_group(&group.id, None, None, Some(&policy), None)
         .await
     {
@@ -1652,8 +1611,7 @@ async fn set_project_link(
     };
     let project_id = body.get("project_id").and_then(Value::as_str).unwrap_or("");
     // The project binding is stored through the group's own column.
-    match state
-        .store
+    match state.groups()
         .set_group_project(&group.id, Some(project_id))
         .await
     {
@@ -1668,7 +1626,7 @@ async fn clear_project_link(State(state): State<AppState>, Path(name): Path<Stri
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.set_group_project(&group.id, None).await {
+    match state.groups().set_group_project(&group.id, None).await {
         Ok(true) => Json(json!({"project_id": Value::Null})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "group not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1680,7 +1638,7 @@ async fn list_events(State(state): State<AppState>, Path(name): Path<String>) ->
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.list_group_events(&group.id, 500).await {
+    match state.groups().list_group_events(&group.id, 500).await {
         Ok(events) => {
             Json(json!({"data": events.iter().map(event_json).collect::<Vec<_>>()})).into_response()
         }
@@ -1702,8 +1660,7 @@ async fn search(
         return Json(json!({"data": []})).into_response();
     }
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let messages = state
-        .store
+    let messages = state.groups()
         .list_group_messages(&group.id, 1000)
         .await
         .unwrap_or_default();
@@ -1724,8 +1681,7 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
         if candidate.is_empty() {
             continue;
         }
-        if state
-            .store
+        if state.groups()
             .list_groups(None, 1000)
             .await
             .unwrap_or_default()
@@ -1740,7 +1696,7 @@ async fn preview_mentions(State(state): State<AppState>, Json(body): Json<Value>
 
 /// Resolve a group by name.
 async fn resolve(state: &AppState, name: &str) -> Result<GroupRow, Response> {
-    match state.store.get_group_by_name(name).await {
+    match state.groups().get_group_by_name(name).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "group not found")),
         Err(error) => Err(api_error(
@@ -1751,16 +1707,17 @@ async fn resolve(state: &AppState, name: &str) -> Result<GroupRow, Response> {
 }
 
 async fn node_json(state: &AppState, group: &GroupRow) -> Value {
-    let children = state
-        .store
+    let children = state.groups()
         .list_groups(Some(&group.id), 1000)
         .await
         .unwrap_or_default();
     let mut node = group_json(&group);
-    node["children"] = json!(children
-        .iter()
-        .map(|child| group_json(child))
-        .collect::<Vec<_>>());
+    node["children"] = json!(
+        children
+            .iter()
+            .map(|child| group_json(child))
+            .collect::<Vec<_>>()
+    );
     node
 }
 

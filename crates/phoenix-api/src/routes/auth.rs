@@ -4,12 +4,12 @@
 //! [`AuthService`] owns the rules; these handlers only translate between JSON and the service.
 
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_identity::{Action, Permission, Principal, Resource, Role};
 

@@ -1,20 +1,10 @@
 //! Backend-neutral persistence contract for approvals.
 
 use async_trait::async_trait;
-use phoenix_core::{ApprovalId, PhoenixError, Result, RunId};
+use phoenix_core::{ApprovalId, PhoenixError, Result, RunId, ThreadId};
 use std::sync::Arc;
 
 use crate::{ApprovalRow, Store};
-
-fn parse_approval_id(id: &str) -> Result<ApprovalId> {
-    id.parse()
-        .map_err(|error: phoenix_core::ids::IdParseError| PhoenixError::Invalid(error.to_string()))
-}
-
-fn parse_run_id(id: &str) -> Result<RunId> {
-    id.parse()
-        .map_err(|error: phoenix_core::ids::IdParseError| PhoenixError::Invalid(error.to_string()))
-}
 
 #[async_trait]
 pub trait ApprovalRepository: Send + Sync {
@@ -22,11 +12,30 @@ pub trait ApprovalRepository: Send + Sync {
 
     async fn create_approval(&self, approval: &ApprovalRow) -> Result<()>;
     async fn get_approval(&self, id: &str) -> Result<Option<ApprovalRow>>;
-    async fn get_approval_for_call(&self, run_id: &str, call_id: &str) -> Result<Option<ApprovalRow>>;
+    async fn get_approval_for_call(
+        &self,
+        run_id: &str,
+        call_id: &str,
+    ) -> Result<Option<ApprovalRow>>;
     async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>>;
-    async fn consume_tool_approval(&self, approval_id: &str) -> Result<bool>;
+    /// Decide a pending approval and persist the run transition and audit event.
+    async fn decide_tool_approval(
+        &self,
+        approval_id: &str,
+        allow: bool,
+        actor: &str,
+        note: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<ApprovalRow>;
+    /// Atomically consume a resolved approval once and return its exact approved payload.
+    async fn consume_tool_approval(&self, approval_id: &str) -> Result<ApprovalRow>;
     async fn expire_tool_approval(&self, approval_id: &str) -> Result<bool>;
-    async fn create_tool_approval(&self, approval: &ApprovalRow) -> Result<()>;
+    async fn revoke_tool_approval(&self, approval_id: &str, reason: &str) -> Result<()>;
+    async fn create_tool_approval(
+        &self,
+        approval: &ApprovalRow,
+        checkpoint_json: &str,
+    ) -> Result<()>;
 }
 
 #[async_trait]
@@ -39,56 +48,96 @@ impl ApprovalRepository for Store {
     }
 
     async fn create_approval(&self, approval: &ApprovalRow) -> Result<()> {
-        Store::insert_approval(self, approval).await
+        Store::create_approval(self, approval).await
     }
 
     async fn get_approval(&self, id: &str) -> Result<Option<ApprovalRow>> {
-        Store::get_approval(self, parse_approval_id(id)?).await
+        Store::get_approval(
+            self,
+            id.parse()
+                .map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Invalid(error.to_string())
+                })?,
+        )
+        .await
     }
 
-    async fn get_approval_for_call(&self, run_id: &str, call_id: &str) -> Result<Option<ApprovalRow>> {
-        Store::get_approval_for_call(self, &parse_run_id(run_id)?, call_id).await
+    async fn get_approval_for_call(
+        &self,
+        run_id: &str,
+        call_id: &str,
+    ) -> Result<Option<ApprovalRow>> {
+        Store::get_approval_for_call(
+            self,
+            &run_id
+                .parse()
+                .map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Invalid(error.to_string())
+                })?,
+            call_id,
+        )
+        .await
     }
 
     async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
         Store::list_pending_approvals(self, limit).await
     }
 
-    async fn consume_tool_approval(&self, approval_id: &str) -> Result<bool> {
-        Store::consume_tool_approval(self, parse_approval_id(approval_id)?)
-            .await
-            .map(|_| true)
-    }
-
-    async fn expire_tool_approval(&self, approval_id: &str) -> Result<bool> {
-        Store::expire_tool_approval(self, parse_approval_id(approval_id)?).await
-    }
-
-    async fn create_tool_approval(&self, approval: &ApprovalRow) -> Result<()> {
-        let thread_id: phoenix_core::ThreadId = approval
-            .thread_id
-            .as_deref()
-            .unwrap_or_default()
+    async fn decide_tool_approval(
+        &self,
+        approval_id: &str,
+        allow: bool,
+        actor: &str,
+        note: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<ApprovalRow> {
+        let id = approval_id
             .parse()
             .map_err(|error: phoenix_core::ids::IdParseError| {
                 PhoenixError::Invalid(error.to_string())
             })?;
-        Store::create_tool_approval(
+        Store::decide_tool_approval(self, id, allow, actor, note, scope).await
+    }
+
+    async fn consume_tool_approval(&self, approval_id: &str) -> Result<ApprovalRow> {
+        Store::consume_tool_approval(
             self,
-            parse_approval_id(&approval.id)?,
-            parse_run_id(&approval.run_id)?,
-            thread_id,
-            approval.call_id.as_deref().unwrap_or_default(),
-            &approval.tool,
-            approval.args_json.as_deref().unwrap_or("{}"),
-            approval.argument_digest.as_deref().unwrap_or_default(),
-            &approval.risk,
-            approval.reason.as_deref().unwrap_or_default(),
-            approval.expires_at.as_deref().unwrap_or_default(),
-            "",
+            approval_id
+                .parse()
+                .map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Invalid(error.to_string())
+                })?,
         )
         .await
-        .map(|_| ())
+    }
+
+    async fn expire_tool_approval(&self, approval_id: &str) -> Result<bool> {
+        Store::expire_tool_approval(
+            self,
+            approval_id
+                .parse()
+                .map_err(|error: phoenix_core::ids::IdParseError| {
+                    PhoenixError::Invalid(error.to_string())
+                })?,
+        )
+        .await
+    }
+
+    async fn revoke_tool_approval(&self, approval_id: &str, reason: &str) -> Result<()> {
+        let id = approval_id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
+        Store::revoke_tool_approval(self, id, reason).await
+    }
+
+    async fn create_tool_approval(
+        &self,
+        approval: &ApprovalRow,
+        checkpoint_json: &str,
+    ) -> Result<()> {
+        create_tool_approval(self, approval, checkpoint_json).await
     }
 }
 
@@ -99,7 +148,11 @@ struct ScopedSqliteApprovalRepository {
 
 impl ScopedSqliteApprovalRepository {
     async fn ensure_owned(&self, run_id: &str) -> Result<()> {
-        match self.store.resource_owner(crate::OwnedResource::Runs, run_id).await? {
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Runs, run_id)
+            .await?
+        {
             Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => Ok(()),
             Some(_) | None => Err(PhoenixError::NotFound {
                 entity: "run",
@@ -120,28 +173,42 @@ impl ApprovalRepository for ScopedSqliteApprovalRepository {
 
     async fn create_approval(&self, approval: &ApprovalRow) -> Result<()> {
         self.ensure_owned(&approval.run_id).await?;
-        self.store.insert_approval(approval).await
+        self.store.create_approval(approval).await
     }
 
     async fn get_approval(&self, id: &str) -> Result<Option<ApprovalRow>> {
-        let approval = self.store.get_approval(parse_approval_id(id)?).await?;
-        if let Some(ref a) = approval {
-            match self.store.resource_owner(crate::OwnedResource::Runs, &a.run_id).await? {
-                Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => {
-                    Ok(approval)
-                }
-                _ => Ok(None),
+        let id = id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
+        let Some(approval) = self.store.get_approval(id).await? else {
+            return Ok(None);
+        };
+        match self
+            .store
+            .resource_owner(crate::OwnedResource::Runs, &approval.run_id)
+            .await?
+        {
+            Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id => {
+                Ok(Some(approval))
             }
-        } else {
-            Ok(None)
+            _ => Ok(None),
         }
     }
 
-    async fn get_approval_for_call(&self, run_id: &str, call_id: &str) -> Result<Option<ApprovalRow>> {
+    async fn get_approval_for_call(
+        &self,
+        run_id: &str,
+        call_id: &str,
+    ) -> Result<Option<ApprovalRow>> {
         self.ensure_owned(run_id).await?;
-        self.store
-            .get_approval_for_call(&parse_run_id(run_id)?, call_id)
-            .await
+        let run_id = run_id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
+        self.store.get_approval_for_call(&run_id, call_id).await
     }
 
     async fn list_pending_approvals(&self, limit: usize) -> Result<Vec<ApprovalRow>> {
@@ -149,9 +216,7 @@ impl ApprovalRepository for ScopedSqliteApprovalRepository {
         let mut result = Vec::new();
         for a in all {
             if matches!(
-                self.store
-                    .resource_owner(crate::OwnedResource::Runs, &a.run_id)
-                    .await?,
+                self.store.resource_owner(crate::OwnedResource::Runs, &a.run_id).await?,
                 Some(owner) if owner == crate::LEGACY_OWNER || owner == self.owner_id
             ) {
                 result.push(a);
@@ -163,29 +228,130 @@ impl ApprovalRepository for ScopedSqliteApprovalRepository {
         Ok(result)
     }
 
-    async fn consume_tool_approval(&self, approval_id: &str) -> Result<bool> {
-        let approval = self.store.get_approval(parse_approval_id(approval_id)?).await?;
-        if let Some(a) = approval {
-            self.ensure_owned(&a.run_id).await?;
-        }
+    async fn decide_tool_approval(
+        &self,
+        approval_id: &str,
+        allow: bool,
+        actor: &str,
+        note: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<ApprovalRow> {
+        let approval =
+            self.get_approval(approval_id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "approval",
+                    id: approval_id.to_string(),
+                })?;
+        self.ensure_owned(&approval.run_id).await?;
+        let id = approval_id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
         self.store
-            .consume_tool_approval(parse_approval_id(approval_id)?)
+            .decide_tool_approval(id, allow, actor, note, scope)
             .await
-            .map(|_| true)
+    }
+
+    async fn consume_tool_approval(&self, approval_id: &str) -> Result<ApprovalRow> {
+        let id = approval_id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
+        let approval =
+            self.store
+                .get_approval(id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "approval",
+                    id: approval_id.to_string(),
+                })?;
+        self.ensure_owned(&approval.run_id).await?;
+        self.store.consume_tool_approval(id).await
     }
 
     async fn expire_tool_approval(&self, approval_id: &str) -> Result<bool> {
-        let approval = self.store.get_approval(parse_approval_id(approval_id)?).await?;
-        if let Some(a) = approval {
-            self.ensure_owned(&a.run_id).await?;
-        }
-        self.store
-            .expire_tool_approval(parse_approval_id(approval_id)?)
-            .await
+        let id = approval_id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
+        let approval =
+            self.store
+                .get_approval(id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "approval",
+                    id: approval_id.to_string(),
+                })?;
+        self.ensure_owned(&approval.run_id).await?;
+        self.store.expire_tool_approval(id).await
     }
 
-    async fn create_tool_approval(&self, approval: &ApprovalRow) -> Result<()> {
+    async fn revoke_tool_approval(&self, approval_id: &str, reason: &str) -> Result<()> {
+        let approval =
+            self.get_approval(approval_id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "approval",
+                    id: approval_id.to_string(),
+                })?;
         self.ensure_owned(&approval.run_id).await?;
-        ApprovalRepository::create_tool_approval(&self.store, approval).await
+        let id = approval_id
+            .parse()
+            .map_err(|error: phoenix_core::ids::IdParseError| {
+                PhoenixError::Invalid(error.to_string())
+            })?;
+        self.store.revoke_tool_approval(id, reason).await
     }
+
+    async fn create_tool_approval(
+        &self,
+        approval: &ApprovalRow,
+        checkpoint_json: &str,
+    ) -> Result<()> {
+        self.ensure_owned(&approval.run_id).await?;
+        create_tool_approval(&self.store, approval, checkpoint_json).await
+    }
+}
+
+async fn create_tool_approval(
+    store: &Store,
+    approval: &ApprovalRow,
+    checkpoint_json: &str,
+) -> Result<()> {
+    let parse_error =
+        |error: phoenix_core::ids::IdParseError| PhoenixError::Invalid(error.to_string());
+    let id: ApprovalId = approval.id.parse().map_err(parse_error)?;
+    let run_id: RunId = approval.run_id.parse().map_err(parse_error)?;
+    let thread_id: ThreadId = approval
+        .thread_id
+        .as_deref()
+        .ok_or_else(|| PhoenixError::Invalid("approval thread id is required".into()))?
+        .parse()
+        .map_err(parse_error)?;
+    store
+        .create_tool_approval(
+            id,
+            run_id,
+            thread_id,
+            approval
+                .call_id
+                .as_deref()
+                .ok_or_else(|| PhoenixError::Invalid("approval call id is required".into()))?,
+            &approval.tool,
+            approval.args_json.as_deref().unwrap_or("{}"),
+            approval.argument_digest.as_deref().unwrap_or_default(),
+            &approval.risk,
+            approval.reason.as_deref().unwrap_or_default(),
+            approval
+                .expires_at
+                .as_deref()
+                .ok_or_else(|| PhoenixError::Invalid("approval expiry is required".into()))?,
+            checkpoint_json,
+        )
+        .await
+        .map(|_| ())
 }

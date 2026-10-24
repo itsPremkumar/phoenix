@@ -34,7 +34,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
-use crate::engine::{optional, value, SurrealEngine};
+use crate::engine::{SurrealEngine, optional, value};
 use crate::error::{SurrealError, SurrealResult};
 use crate::schema::{
     MEMORY_CONFLICT_TABLE, MEMORY_CONSOLIDATION_TABLE, MEMORY_RELATION_TABLE, MEMORY_TABLE,

@@ -15,9 +15,22 @@ use serde::Deserialize;
 use serde_json::json;
 
 use phoenix_cron::CronSchedule;
-use phoenix_storage::{CronJobRow, CronJobUpdate, NewCronJob};
+use phoenix_storage::{CronJobRow, CronJobUpdate, CronRepository, NewCronJob, StoreCronRepository};
 
-use crate::AppState;
+use crate::{AppState, Principal, memory_owner_for_principal};
+
+fn cron_repository(state: &AppState, principal: &Principal) -> std::sync::Arc<dyn CronRepository> {
+    state
+        .cron_repository
+        .clone()
+        .unwrap_or_else(|| {
+            std::sync::Arc::new(StoreCronRepository::new(
+                state.store.clone(),
+                memory_owner_for_principal(principal),
+            ))
+        })
+        .scoped_to(&memory_owner_for_principal(principal))
+}
 
 /// The scheduled-job routes.
 pub fn router() -> Router<AppState> {
@@ -112,12 +125,16 @@ fn default_timezone(_state: &AppState) -> String {
     "UTC".to_string()
 }
 
-async fn list_jobs(State(state): State<AppState>) -> Response {
-    let jobs = match state.store.list_cron_jobs(500).await {
+async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Response {
+    let repository = cron_repository(&state, &principal);
+    let jobs = match repository.list_cron_jobs(500).await {
         Ok(jobs) => jobs,
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     Json(json!({
@@ -127,19 +144,34 @@ async fn list_jobs(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn get_job(State(state): State<AppState>, Path(job_id): Path<String>) -> Response {
-    match state.store.get_cron_job(&job_id).await {
+async fn get_job(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    match cron_repository(&state, &principal)
+        .get_cron_job(&job_id)
+        .await
+    {
         Ok(Some(job)) => Json(job_to_json(&job)).into_response(),
-        Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "no such scheduled job"})))
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no such scheduled job"})),
+        )
             .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
-async fn create_job(State(state): State<AppState>, Json(body): Json<CreateJob>) -> Response {
+async fn create_job(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<CreateJob>,
+) -> Response {
     let timezone = body
         .timezone
         .clone()
@@ -158,8 +190,7 @@ async fn create_job(State(state): State<AppState>, Json(body): Json<CreateJob>) 
     let upcoming = schedule.upcoming_local(Utc::now(), count);
     let next_run_at = schedule.next_after(Utc::now()).map(|at| at.to_rfc3339());
 
-    let job = match state
-        .store
+    let job = match cron_repository(&state, &principal)
         .create_cron_job(NewCronJob {
             name: body.name.trim().to_string(),
             expression: body.expression.trim().to_string(),
@@ -175,8 +206,11 @@ async fn create_job(State(state): State<AppState>, Json(body): Json<CreateJob>) 
     {
         Ok(job) => job,
         Err(error) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     (
@@ -188,18 +222,26 @@ async fn create_job(State(state): State<AppState>, Json(body): Json<CreateJob>) 
 
 async fn update_job(
     State(state): State<AppState>,
+    principal: Principal,
     Path(job_id): Path<String>,
     Json(body): Json<UpdateJob>,
 ) -> Response {
-    let existing = match state.store.get_cron_job(&job_id).await {
+    let repository = cron_repository(&state, &principal);
+    let existing = match repository.get_cron_job(&job_id).await {
         Ok(Some(job)) => job,
         Ok(None) => {
-            return (StatusCode::NOT_FOUND, Json(json!({"error": "no such scheduled job"})))
-                .into_response()
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "no such scheduled job"})),
+            )
+                .into_response();
         }
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     let mut update = CronJobUpdate {
@@ -223,7 +265,8 @@ async fn update_job(
             .unwrap_or_else(|| existing.timezone.clone());
         match CronSchedule::parse(expression, &timezone) {
             Ok(schedule) => {
-                update.next_run_at = Some(schedule.next_after(Utc::now()).map(|at| at.to_rfc3339()));
+                update.next_run_at =
+                    Some(schedule.next_after(Utc::now()).map(|at| at.to_rfc3339()));
             }
             Err(error) => {
                 let mut payload = json!({"error": error.to_string()});
@@ -234,46 +277,68 @@ async fn update_job(
             }
         }
     }
-    match state.store.update_cron_job(&job_id, update).await {
+    match repository.update_cron_job(&job_id, update).await {
         Ok(job) => Json(json!({"job": job_to_json(&job)})).into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
-async fn delete_job(State(state): State<AppState>, Path(job_id): Path<String>) -> Response {
-    match state.store.delete_cron_job(&job_id).await {
+async fn delete_job(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    match cron_repository(&state, &principal)
+        .delete_cron_job(&job_id)
+        .await
+    {
         Ok(true) => Json(json!({"deleted": job_id})).into_response(),
-        Ok(false) => (StatusCode::NOT_FOUND, Json(json!({"error": "no such scheduled job"})))
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no such scheduled job"})),
+        )
             .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
 /// Mark a job so the scheduler runs it on its next tick.
-async fn run_now(State(state): State<AppState>, Path(job_id): Path<String>) -> Response {
-    let job = match state.store.get_cron_job(&job_id).await {
+async fn run_now(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    let repository = cron_repository(&state, &principal);
+    let job = match repository.get_cron_job(&job_id).await {
         Ok(Some(job)) => job,
         Ok(None) => {
-            return (StatusCode::NOT_FOUND, Json(json!({"error": "no such scheduled job"})))
-                .into_response()
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error": "no such scheduled job"})),
+            )
+                .into_response();
         }
         Err(error) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error.to_string()})),
+            )
+                .into_response();
         }
     };
     let next = CronSchedule::parse(&job.expression, &job.timezone)
         .ok()
         .and_then(|schedule| schedule.next_after(Utc::now()))
         .map(|at| at.to_rfc3339());
-    match state
-        .store
+    match repository
         .update_cron_job(
             &job_id,
             CronJobUpdate {
@@ -288,15 +353,23 @@ async fn run_now(State(state): State<AppState>, Path(job_id): Path<String>) -> R
             "note": "the scheduler runs the job on its next tick",
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
-async fn list_runs(State(state): State<AppState>, Path(job_id): Path<String>) -> Response {
-    match state.store.list_cron_runs(&job_id, 100).await {
+async fn list_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+) -> Response {
+    match cron_repository(&state, &principal)
+        .list_cron_runs(&job_id, 100)
+        .await
+    {
         Ok(runs) => Json(json!({
             "runs": runs.iter().map(|run| json!({
                 "id": run.id,
@@ -311,16 +384,20 @@ async fn list_runs(State(state): State<AppState>, Path(job_id): Path<String>) ->
             "count": runs.len(),
         }))
         .into_response(),
-        Err(error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
-                .into_response()
-        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response(),
     }
 }
 
 /// Report what the scheduler is doing.
-async fn status(State(state): State<AppState>) -> Response {
-    let jobs = state.store.list_cron_jobs(500).await.unwrap_or_default();
+async fn status(State(state): State<AppState>, principal: Principal) -> Response {
+    let jobs = cron_repository(&state, &principal)
+        .list_cron_jobs(500)
+        .await
+        .unwrap_or_default();
     let enabled = jobs.iter().filter(|job| job.enabled).count();
     let failing = jobs
         .iter()

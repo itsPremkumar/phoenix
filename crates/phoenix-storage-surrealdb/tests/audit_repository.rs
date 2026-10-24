@@ -37,7 +37,10 @@ async fn append_is_complete_idempotent_owner_checked_and_cursor_ordered() {
     assert_eq!(repository.append("owner-1", &second).await.unwrap(), 2);
     assert_eq!(repository.latest_cursor().await.unwrap(), 2);
 
-    let rows = repository.list_after(0, 10, Some(AuditKind::ToolAction)).await.unwrap();
+    let rows = repository
+        .list_after(0, 10, Some(AuditKind::ToolAction))
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].seq, 1);
     assert_eq!(rows[0].id, "audit-full-1");
@@ -49,7 +52,10 @@ async fn append_is_complete_idempotent_owner_checked_and_cursor_ordered() {
     let recent = repository.list_recent(2).await.unwrap();
     assert_eq!(recent[0].seq, 2);
     assert_eq!(recent[1].seq, 1);
-    assert_eq!(repository.get("audit-full-2").await.unwrap().unwrap().seq, 2);
+    assert_eq!(
+        repository.get("audit-full-2").await.unwrap().unwrap().seq,
+        2
+    );
 }
 
 #[tokio::test]

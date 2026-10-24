@@ -1,6 +1,6 @@
 //! `phoenix doctor` — bounded, read-mostly diagnostics for the local environment.
 //!
-//! The command inspects the configuration, the SQLite database, workspace roots (through the
+//! The command inspects the configuration, the configured database, workspace roots (through the
 //! same `PathJail` the tools use), model wiring, and the server bind address. It never starts
 //! the server, never runs model requests, and never repairs anything: failures are reported and
 //! change the process exit code so scripts can gate on them. `--json` emits the same report in a
@@ -110,7 +110,7 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
     let checks = vec![
         check_config(config_result),
         check_workspace(config, cwd),
-        check_storage(config, cwd),
+        check_storage(config, cwd).await,
         check_models(config),
         check_server(config),
         check_identity(config, cwd).await,
@@ -266,7 +266,48 @@ fn check_workspace(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
     }
 }
 
-fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
+async fn check_storage(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
+    if let Some(config) = config {
+        if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
+            let surreal = match phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
+                &config.database,
+            ) {
+                Ok(surreal) => surreal,
+                Err(error) => {
+                    return DoctorCheck::new(
+                        "storage.open",
+                        "storage",
+                        CheckStatus::Fail,
+                        "SurrealDB configuration is invalid",
+                    )
+                    .detail(error);
+                }
+            };
+            return match phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await {
+                Ok(_) => DoctorCheck::new(
+                    "storage.open",
+                    "storage",
+                    CheckStatus::Ok,
+                    "SurrealDB connected and Phoenix schema is current",
+                )
+                .detail(format!("endpoint: {}", surreal.endpoint.as_url()))
+                .detail(format!(
+                    "namespace/database: {}/{}",
+                    surreal.namespace, surreal.database
+                )),
+                Err(error) => DoctorCheck::new(
+                    "storage.open",
+                    "storage",
+                    CheckStatus::Fail,
+                    "SurrealDB could not be opened",
+                )
+                .detail(error.to_string())
+                .remediation(
+                    "Check the local datastore path or SurrealDB endpoint and credentials.",
+                ),
+            };
+        }
+    }
     let configured = config
         .map(|config| config.database.url.clone())
         .unwrap_or_else(|| "phoenix.db".to_string());
@@ -344,6 +385,48 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
             "authentication is disabled; every API caller is treated as the operator",
         );
     }
+    if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
+        let surreal =
+            match phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+            {
+                Ok(surreal) => surreal,
+                Err(error) => {
+                    return DoctorCheck::new(
+                        "identity.accounts",
+                        "identity",
+                        CheckStatus::Fail,
+                        "SurrealDB configuration is invalid",
+                    )
+                    .detail(error);
+                }
+            };
+        let repositories =
+            match phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await {
+                Ok(repositories) => repositories,
+                Err(error) => {
+                    return DoctorCheck::new(
+                        "identity.accounts",
+                        "identity",
+                        CheckStatus::Fail,
+                        "the identity store could not be opened",
+                    )
+                    .detail(error.to_string());
+                }
+            };
+        let users = match repositories.identity.list_users().await {
+            Ok(users) => users,
+            Err(error) => {
+                return DoctorCheck::new(
+                    "identity.accounts",
+                    "identity",
+                    CheckStatus::Fail,
+                    "the account list could not be read",
+                )
+                .detail(error.to_string());
+            }
+        };
+        return identity_accounts_result(check, users);
+    }
     let configured = config.database.url.clone();
     let path = PathBuf::from(&configured);
     let path = if path.is_absolute() {
@@ -365,7 +448,7 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 CheckStatus::Fail,
                 "the identity store could not be opened",
             )
-            .detail(error.to_string())
+            .detail(error.to_string());
         }
     };
     let users = match store.list_users().await {
@@ -377,9 +460,16 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 CheckStatus::Fail,
                 "the account list could not be read",
             )
-            .detail(error.to_string())
+            .detail(error.to_string());
         }
     };
+    identity_accounts_result(check, users)
+}
+
+fn identity_accounts_result(
+    check: DoctorCheck,
+    users: Vec<phoenix_storage::UserRow>,
+) -> DoctorCheck {
     if users.is_empty() {
         return check
             .with_status(CheckStatus::Fail)
@@ -458,6 +548,52 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
             .with_status(CheckStatus::Warning)
             .with_summary("the automation scheduler is disabled; scheduled work will not run");
     }
+    if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
+        let surreal =
+            match phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+            {
+                Ok(surreal) => surreal,
+                Err(error) => {
+                    return DoctorCheck::new(
+                        "automations.scheduler",
+                        "automations",
+                        CheckStatus::Fail,
+                        "SurrealDB configuration is invalid",
+                    )
+                    .detail(error);
+                }
+            };
+        let repositories =
+            match phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await {
+                Ok(repositories) => repositories,
+                Err(error) => {
+                    return DoctorCheck::new(
+                        "automations.scheduler",
+                        "automations",
+                        CheckStatus::Fail,
+                        "the automation store could not be opened",
+                    )
+                    .detail(error.to_string());
+                }
+            };
+        let jobs = match repositories
+            .automations
+            .list_automations(None, true, 500)
+            .await
+        {
+            Ok(jobs) => jobs,
+            Err(error) => {
+                return DoctorCheck::new(
+                    "automations.scheduler",
+                    "automations",
+                    CheckStatus::Fail,
+                    "the scheduled automations could not be read",
+                )
+                .detail(error.to_string());
+            }
+        };
+        return automation_check_result(check, jobs);
+    }
     let configured = config.database.url.clone();
     let path = PathBuf::from(&configured);
     let path = if path.is_absolute() {
@@ -477,7 +613,7 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 CheckStatus::Fail,
                 "the automation store could not be opened",
             )
-            .detail(error.to_string())
+            .detail(error.to_string());
         }
     };
     let jobs = match store.list_automations(None, true, 500).await {
@@ -489,9 +625,16 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 CheckStatus::Fail,
                 "the scheduled automations could not be read",
             )
-            .detail(error.to_string())
+            .detail(error.to_string());
         }
     };
+    automation_check_result(check, jobs)
+}
+
+fn automation_check_result(
+    check: DoctorCheck,
+    jobs: Vec<phoenix_storage::AutomationRow>,
+) -> DoctorCheck {
     let enabled = jobs.iter().filter(|job| job.enabled).count();
     let auto_disabled = jobs
         .iter()
@@ -527,7 +670,7 @@ fn check_plugin_registry() -> DoctorCheck {
                 "the plugin registry could not be read",
             )
             .detail(error.to_string())
-            .remediation("Check that the registry directory and its state file are readable.")
+            .remediation("Check that the registry directory and its state file are readable.");
         }
     };
     let enabled = packages.iter().filter(|package| package.enabled).count();

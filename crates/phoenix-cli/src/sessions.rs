@@ -5,13 +5,32 @@
 //! a message that is waiting.
 
 use anyhow::Result;
-use phoenix_config::Config;
+use phoenix_config::{Config, DatabaseEngine};
+use phoenix_storage::CrossSessionRepository;
+use std::sync::Arc;
+
+async fn repository(config: &Config) -> Result<Arc<dyn CrossSessionRepository>> {
+    match config.database.engine {
+        DatabaseEngine::Sqlite => {
+            let (store, _) = crate::exec::open_store(config, false)?;
+            Ok(Arc::new(store))
+        }
+        DatabaseEngine::Surreal => {
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                    .map_err(anyhow::Error::msg)?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            Ok(Arc::clone(&repositories.cross_session))
+        }
+    }
+}
 
 /// Run `phoenix sessions list`: the sessions this runtime can reach.
 pub async fn list(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
-    let peers = store.list_session_peers(false).await?;
+    let repository = repository(&config).await?;
+    let peers = repository.list_session_peers(false).await?;
     if json {
         let payload: Vec<_> = peers
             .iter()
@@ -58,10 +77,14 @@ pub async fn list(json: bool) -> Result<()> {
 /// Run `phoenix sessions messages`: the notes that travelled between sessions.
 pub async fn messages(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let repository = repository(&config).await?;
     let mut messages = Vec::new();
-    for peer in store.list_session_peers(false).await? {
-        messages.extend(store.list_session_messages(&peer.session_id, 50).await?);
+    for peer in repository.list_session_peers(false).await? {
+        messages.extend(
+            repository
+                .list_session_messages(&peer.session_id, 50)
+                .await?,
+        );
     }
     messages.sort_by(|left, right| right.created_at.cmp(&left.created_at));
     if json {

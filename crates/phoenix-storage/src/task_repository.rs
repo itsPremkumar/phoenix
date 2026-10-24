@@ -61,6 +61,8 @@ pub trait TaskRepository: Send + Sync {
     ) -> Result<Vec<TaskRouteRow>>;
 
     async fn get_task(&self, id: TaskId) -> Result<Option<TaskRow>>;
+    /// Find the task linked to a run, if the caller may read that task.
+    async fn task_for_run(&self, run_id: RunId) -> Result<Option<TaskRow>>;
     async fn insert_task(&self, task: &TaskRow) -> Result<()>;
     async fn replace_task_dependencies(
         &self,
@@ -226,6 +228,9 @@ impl TaskRepository for Store {
 
     async fn get_task(&self, id: TaskId) -> Result<Option<TaskRow>> {
         Store::get_task(self, id).await
+    }
+    async fn task_for_run(&self, run_id: RunId) -> Result<Option<TaskRow>> {
+        Store::task_for_run(self, run_id).await
     }
     async fn insert_task(&self, task: &TaskRow) -> Result<()> {
         Store::insert_task(self, task).await

@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use phoenix_storage::Store;
+use phoenix_storage::EvolutionRepository;
 
 use crate::candidate::{Candidate, CandidateState};
 use crate::config::{EvolutionTarget, TargetKind};
@@ -72,17 +72,17 @@ pub struct DecisionRecord {
 /// Stores candidates, experiments and version history.
 #[derive(Clone)]
 pub struct CandidateRegistry {
-    store: Arc<Store>,
+    store: Arc<dyn EvolutionRepository>,
 }
 
 impl CandidateRegistry {
     /// Build a registry over a store.
-    pub fn new(store: Arc<Store>) -> Self {
+    pub fn new(store: Arc<dyn EvolutionRepository>) -> Self {
         Self { store }
     }
 
     /// The underlying store.
-    pub fn store(&self) -> &Arc<Store> {
+    pub fn store(&self) -> &Arc<dyn EvolutionRepository> {
         &self.store
     }
 

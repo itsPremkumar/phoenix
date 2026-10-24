@@ -5,14 +5,34 @@
 //! This command is that handoff from the terminal.
 
 use anyhow::Result;
-use phoenix_config::Config;
+use phoenix_config::{Config, DatabaseEngine};
 use phoenix_orchestrator::repair;
+use phoenix_storage::RepairRepository;
+use std::sync::Arc;
+
+async fn repository(config: &Config) -> Result<Arc<dyn RepairRepository>> {
+    match config.database.engine {
+        DatabaseEngine::Sqlite => {
+            let (store, _) = crate::exec::open_store(config, false)?;
+            Ok(Arc::new(store))
+        }
+        DatabaseEngine::Surreal => {
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            Ok(repositories.repair)
+        }
+    }
+}
 
 /// The handoffs waiting for a human.
 pub async fn queue(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
-    let handoffs = store.list_repair_handoffs(Some("open"), 100).await?;
+    let handoffs = repository(&config)
+        .await?
+        .list_handoffs(Some("open"), 100)
+        .await?;
     if json {
         for handoff in &handoffs {
             println!(
@@ -47,13 +67,13 @@ pub async fn queue(json: bool) -> Result<()> {
 /// Close a handoff somebody has picked up.
 pub async fn resolve(id: &str, resolution: &str) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let repository = repository(&config).await?;
     let owner = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .ok()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "operator".to_string());
-    match store.resolve_repair_handoff(id, &owner, resolution).await? {
+    match repository.resolve_handoff(id, &owner, resolution).await? {
         Some(handoff) => {
             println!("closed {} ({})", handoff.id, handoff.reason);
             Ok(())

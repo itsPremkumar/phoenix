@@ -19,7 +19,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 use crate::store::Store;
 

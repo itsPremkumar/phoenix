@@ -1,141 +1,17 @@
-//! The workforce bot repository over SurrealDB.
-//!
-//! Bots, their prompt revision stream, their usage attribution, their inbox and
-//! the fleet kill switch all live in the same engine as the rest of the
-//! transactional core, so a workforce query never crosses a database boundary.
+//! Owner-scoped workforce bot persistence on SurrealDB.
 
 use async_trait::async_trait;
-use phoenix_core::{BotState, EventId, PhoenixError, Result};
+use phoenix_core::{Budget, PhoenixError, Result, SpecialistRole, normalize_bot_name};
 use phoenix_storage::{
     BotPatch, BotProfileRevisionRow, BotRepository, BotRow, BotUsageTotals, KillSwitchRow,
     WorkforceEventRow,
 };
-use serde::Deserialize;
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
-use crate::{engine::value, BotRecord, SurrealCoreStore, SurrealEngine, SurrealResult};
+use crate::{BotRecord, SurrealCoreStore, SurrealError, engine::value};
 
-const LEGACY_OWNER: &str = "__legacy__";
-const MAX_LIST_LIMIT: i64 = 500;
-
-fn storage(error: impl std::fmt::Display) -> PhoenixError {
-    PhoenixError::Storage(error.to_string())
-}
-
-fn parse_datetime(raw: &str, field: &str) -> SurrealResult<Datetime> {
-    raw.parse::<Datetime>().map_err(|error| {
-        SurrealError::Record(format!("invalid RFC3339 {field} datetime: {error}"))
-    })
-}
-
-fn optional_datetime(raw: Option<&str>, field: &str) -> SurrealResult<Option<Datetime>> {
-    match raw {
-        Some(raw) => parse_datetime(raw, field).map(Some),
-        None => Ok(None),
-    }
-}
-
-fn string_list(raw: &str) -> Vec<String> {
-    serde_json::from_str(raw).unwrap_or_default()
-}
-
-fn record_key(id: &RecordId) -> String {
-    match &id.key {
-        RecordIdKey::String(value) => value.clone(),
-        RecordIdKey::Uuid(value) => value.to_string(),
-        RecordIdKey::Number(value) => value.to_string(),
-        other => serde_json::to_string(other).unwrap_or_default(),
-    }
-}
-
-fn optional_record_key(id: &Option<RecordId>) -> Option<String> {
-    id.as_ref().map(record_key)
-}
-
-fn bot_row(record: BotRecord) -> BotRow {
-    BotRow {
-        id: record.record_id,
-        name: record.name,
-        display_name: record.display_name,
-        role: record.role.unwrap_or_default(),
-        state: record.state,
-        model: record.model,
-        soul: record.soul,
-        department: record.department,
-        capabilities: serde_json::to_string(&record.capabilities).unwrap_or_default(),
-        toolsets: serde_json::to_string(&record.toolsets).unwrap_or_default(),
-        skills: serde_json::to_string(&record.skills).unwrap_or_default(),
-        budget: record.budget,
-        max_concurrency: record.max_concurrency,
-        paused_reason: record.paused_reason,
-        paused_at: record.paused_at.map(|time| time.to_string()),
-        last_heartbeat_at: record.heartbeat_at.map(|time| time.to_string()),
-        heartbeat_task_id: optional_record_key(&record.heartbeat_task_id),
-        heartbeat_details: record.heartbeat_details,
-        version: record.version,
-        metadata: record
-            .metadata
-            .as_ref()
-            .and_then(|meta| serde_json::to_string(meta).ok()),
-        created_at: record.created_at.to_string(),
-        updated_at: Some(record.updated_at.to_string()),
-        archived_at: record.archived_at.map(|time| time.to_string()),
-    }
-}
-
-fn bot_record(row: &BotRow, owner_id: &str) -> SurrealResult<BotRecord> {
-    Ok(BotRecord {
-        id: RecordId::new("bot", row.id.as_str()),
-        record_id: row.id.clone(),
-        owner_id: owner_id.to_string(),
-        name: row.name.clone(),
-        display_name: row.display_name.clone(),
-        role: Some(row.role.clone()),
-        model: row.model.clone(),
-        soul: row.soul.clone(),
-        department: row.department.clone(),
-        capabilities: string_list(&row.capabilities),
-        toolsets: string_list(&row.toolsets),
-        skills: string_list(&row.skills),
-        budget: row.budget.clone(),
-        max_concurrency: row.max_concurrency,
-        paused_reason: row.paused_reason.clone(),
-        paused_at: optional_datetime(row.paused_at.as_deref(), "paused_at")?,
-        state: row.state.clone(),
-        heartbeat_at: optional_datetime(row.last_heartbeat_at.as_deref(), "heartbeat_at")?,
-        heartbeat_task_id: row
-            .heartbeat_task_id
-            .as_deref()
-            .map(|task| RecordId::new("task", task)),
-        heartbeat_details: row.heartbeat_details.clone(),
-        version: row.version,
-        metadata: row
-            .metadata
-            .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok()),
-        created_at: parse_datetime(&row.created_at, "created_at")?,
-        updated_at: optional_datetime(row.updated_at.as_deref(), "updated_at")?
-            .unwrap_or_else(Datetime::now),
-        archived_at: optional_datetime(row.archived_at.as_deref(), "archived_at")?,
-    })
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct BotProfileRevisionRecord {
-    id: RecordId,
-    record_id: String,
-    owner_id: String,
-    bot_id: RecordId,
-    revision: i64,
-    soul: Option<String>,
-    source: String,
-    author: String,
-    note: Option<String>,
-    created_at: Datetime,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, SurrealValue)]
 struct WorkforceEventRecord {
     id: RecordId,
     record_id: String,
@@ -152,365 +28,638 @@ struct WorkforceEventRecord {
     created_at: Datetime,
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, SurrealValue)]
+struct ProfileRevisionRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    bot_id: RecordId,
+    revision: i64,
+    soul: Option<String>,
+    source: String,
+    author: String,
+    note: Option<String>,
+    created_at: Datetime,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
 struct KillSwitchRecord {
+    id: RecordId,
     record_id: String,
     active: bool,
     reason: Option<String>,
-    changed_at: Option<Datetime>,
+    actor: Option<String>,
+    event_seq: i64,
+    changed_at: Datetime,
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
-struct Total {
+#[derive(Debug, Clone, SurrealValue)]
+struct CountRecord {
     total: i64,
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
-struct RunUsage {
-    tokens_in: i64,
-    tokens_out: i64,
+#[derive(Debug, Clone, SurrealValue)]
+struct BotUsageTotalsRecord {
+    runs: i64,
+    input_tokens: i64,
+    output_tokens: i64,
     cost_micros: i64,
 }
 
-use serde::Serialize;
-
-use crate::SurrealError;
-
-/// The SurrealDB workforce bot repository, bound to one owner.
 #[derive(Clone)]
 pub struct SurrealBotRepository {
-    engine: SurrealEngine,
     core: SurrealCoreStore,
     owner_id: String,
 }
 
 impl SurrealBotRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
+    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
         Self {
-            core: SurrealCoreStore::new(engine.clone()),
-            engine,
+            core,
             owner_id: owner_id.into(),
         }
     }
 
-    fn visible(record_owner: &str, owner_id: &str) -> bool {
-        record_owner == LEGACY_OWNER || record_owner == owner_id
+    fn storage_error(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
     }
 
-    async fn append_workforce_event(
-        &self,
-        entity_kind: &str,
-        entity_id: &str,
-        kind: &str,
-        from_state: Option<&str>,
-        to_state: Option<&str>,
-        actor: Option<&str>,
-        message: Option<&str>,
-        payload: &serde_json::Value,
-    ) -> SurrealResult<()> {
-        let seq = {
-            let rows: Vec<Total> = self
-                .engine
-                .query_with(
-                    "SELECT count() AS total FROM workforce_event WHERE entity_kind = $kind AND entity_id = $entity;",
-                    vec![
-                        ("kind", value(entity_kind.to_string())),
-                        ("entity", value(entity_id.to_string())),
-                    ],
-                )
-                .await?;
-            rows.first().map(|row| row.total).unwrap_or(0) + 1
-        };
-        let record = WorkforceEventRecord {
-            id: RecordId::new("workforce_event", EventId::new().to_string().as_str()),
-            record_id: EventId::new().to_string(),
-            owner_id: self.owner_id.clone(),
-            entity_kind: entity_kind.to_string(),
-            entity_id: entity_id.to_string(),
-            seq,
-            kind: kind.to_string(),
-            from_state: from_state.map(str::to_string),
-            to_state: to_state.map(str::to_string),
-            actor: actor.map(str::to_string),
-            message: message.map(str::to_string),
-            payload: serde_json::to_string(payload).unwrap_or_else(|_| "{}".into()),
-            created_at: Datetime::now(),
-        };
-        let id = record.id.clone();
-        self.engine
-            .db()
-            .upsert::<Option<WorkforceEventRecord>>(id)
-            .content(record)
-            .await
-            .map_err(|error| SurrealError::Record(format!("cannot write workforce event: {error}")))?;
+    fn validate_text(value: Option<&str>, field: &str, max_bytes: usize) -> Result<()> {
+        if value.is_some_and(|value| value.len() > max_bytes) {
+            return Err(PhoenixError::Invalid(format!(
+                "{field} must be at most {max_bytes} bytes"
+            )));
+        }
         Ok(())
     }
 
-    async fn write_bot(&self, record: &BotRecord) -> SurrealResult<()> {
-        self.core.upsert_bot(record).await
+    fn validate_role(role: &str) -> Result<String> {
+        SpecialistRole::parse(role)
+            .map(|role| role.as_str().to_string())
+            .ok_or_else(|| {
+                PhoenixError::Invalid(format!(
+                    "unknown specialist role `{role}`; query /api/agents for available roles"
+                ))
+            })
+    }
+
+    fn validate_department(department: &str) -> Result<String> {
+        let department = department.trim().to_ascii_lowercase();
+        if department.is_empty()
+            || department.len() > 64
+            || !department
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        {
+            return Err(PhoenixError::Invalid(
+                "department must be 1 to 64 characters and contain only a-z, 0-9, `_` or `-`"
+                    .into(),
+            ));
+        }
+        Ok(department)
+    }
+
+    fn validate_declared(items: &[String], field: &str) -> Result<()> {
+        if items.len() > 32
+            || items
+                .iter()
+                .any(|value| value.trim().is_empty() || value.len() > 64)
+        {
+            return Err(PhoenixError::Invalid(format!(
+                "{field} may contain at most 32 entries, each 1 to 64 characters"
+            )));
+        }
+        Ok(())
+    }
+
+    fn id(record: &str) -> RecordId {
+        RecordId::new("bot", record)
+    }
+
+    fn key(id: &RecordId) -> String {
+        match &id.key {
+            RecordIdKey::String(value) => value.clone(),
+            RecordIdKey::Uuid(value) => value.to_string(),
+            RecordIdKey::Number(value) => value.to_string(),
+            other => serde_json::to_string(other).unwrap_or_default(),
+        }
+    }
+
+    fn row(bot: BotRecord) -> BotRow {
+        BotRow {
+            id: bot.record_id,
+            name: bot.name,
+            display_name: bot.display_name,
+            role: bot.role.unwrap_or_default(),
+            state: bot.state,
+            model: bot.model,
+            soul: bot.soul,
+            department: bot.department,
+            capabilities: serde_json::to_string(&bot.capabilities).unwrap_or_else(|_| "[]".into()),
+            toolsets: serde_json::to_string(&bot.toolsets).unwrap_or_else(|_| "[]".into()),
+            skills: serde_json::to_string(&bot.skills).unwrap_or_else(|_| "[]".into()),
+            budget: bot.budget,
+            max_concurrency: bot.max_concurrency,
+            paused_reason: bot.paused_reason,
+            paused_at: bot.paused_at.map(|value| value.to_string()),
+            last_heartbeat_at: bot.heartbeat_at.map(|value| value.to_string()),
+            heartbeat_task_id: bot.heartbeat_task_id.as_ref().map(Self::key),
+            heartbeat_details: bot.heartbeat_details,
+            version: bot.version,
+            metadata: bot
+                .metadata
+                .map(|value| value.into_json_value().to_string()),
+            created_at: bot.created_at.to_string(),
+            updated_at: Some(bot.updated_at.to_string()),
+            archived_at: bot.archived_at.map(|value| value.to_string()),
+        }
+    }
+
+    fn event_row(event: WorkforceEventRecord) -> WorkforceEventRow {
+        WorkforceEventRow {
+            id: event.record_id,
+            entity_kind: event.entity_kind,
+            entity_id: event.entity_id,
+            seq: event.seq,
+            kind: event.kind,
+            from_state: event.from_state,
+            to_state: event.to_state,
+            actor: event.actor,
+            message: event.message,
+            payload: event.payload,
+            created_at: event.created_at.to_string(),
+        }
+    }
+
+    fn revision_row(revision: ProfileRevisionRecord) -> BotProfileRevisionRow {
+        BotProfileRevisionRow {
+            bot_id: Self::key(&revision.bot_id),
+            revision: revision.revision,
+            soul: revision.soul,
+            source: revision.source,
+            author: revision.author,
+            note: revision.note,
+            created_at: revision.created_at.to_string(),
+        }
+    }
+
+    async fn get_record(&self, id: &str) -> Result<Option<BotRecord>> {
+        let rows = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
+                vec![
+                    ("id", value(Self::id(id))),
+                    ("owner", value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().next())
     }
 }
 
 #[async_trait]
 impl BotRepository for SurrealBotRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn BotRepository> {
-        Arc::new(Self::new(self.engine.clone(), owner_id))
+        Arc::new(Self::new(self.core.clone(), owner_id))
     }
 
-    async fn create_bot(&self, bot: &BotRow) -> Result<()> {
-        let existing: Vec<BotRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM bot WHERE name = $name LIMIT 1;",
-                vec![("name", value(bot.name.clone()))],
-            )
-            .await
-            .map_err(storage)?;
-        if existing.first().is_some() {
-            return Err(PhoenixError::Invalid(format!(
-                "bot name `{}` already exists",
-                bot.name
-            )));
+    async fn create_bot(
+        &self,
+        name: &str,
+        display_name: Option<&str>,
+        role: &str,
+        soul: Option<&str>,
+        model: Option<&str>,
+        department: Option<&str>,
+        capabilities: &[String],
+        toolsets: &[String],
+        skills: &[String],
+        budget: Option<Budget>,
+        max_concurrency: u32,
+        metadata: Option<&serde_json::Value>,
+        actor: &str,
+    ) -> Result<BotRow> {
+        let name = normalize_bot_name(name)?;
+        let role = Self::validate_role(role)?;
+        let department = Self::validate_department(department.unwrap_or("engineering"))?;
+        Self::validate_text(display_name, "display_name", 128)?;
+        Self::validate_text(soul, "soul", 32 * 1024)?;
+        Self::validate_text(model, "model", 256)?;
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid("actor must be non-empty".into()));
         }
-        let record = bot_record(bot, &self.owner_id).map_err(storage)?;
-        self.write_bot(&record).await.map_err(storage)?;
-        self.append_workforce_event(
-            "bot",
-            &bot.id,
-            "bot.created",
-            None,
-            Some(&bot.state),
-            None,
-            None,
-            &serde_json::json!({"name": bot.name}),
-        )
-        .await
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn get_bot(&self, id: &str) -> Result<Option<BotRow>> {
-        let record = self.core.get_bot(id).await.map_err(storage)?;
-        Ok(record
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
-            .map(bot_row))
-    }
-
-    async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>> {
-        let records: Vec<BotRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM bot WHERE name = $name ORDER BY id LIMIT 1;",
-                vec![("name", value(name.to_string()))],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(records
-            .into_iter()
-            .next()
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
-            .map(bot_row))
-    }
-
-    async fn list_bots(&self, state: Option<&str>, limit: usize) -> Result<Vec<BotRow>> {
-        let limit = limit.clamp(1, MAX_LIST_LIMIT as usize) as i64;
-        let records: Vec<BotRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM bot WHERE (owner_id = $owner OR owner_id = $legacy) \
-                 AND ($state = NONE OR state = $state) \
-                 ORDER BY created_at DESC LIMIT $limit;",
+        if !(1..=8).contains(&max_concurrency) {
+            return Err(PhoenixError::Invalid(
+                "bot max_concurrency must be 1..8".into(),
+            ));
+        }
+        Self::validate_declared(capabilities, "capabilities")?;
+        Self::validate_declared(toolsets, "toolsets")?;
+        Self::validate_declared(skills, "skills")?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = Datetime::now();
+        let budget = budget
+            .filter(|budget| !budget.is_unlimited())
+            .map(|value| serde_json::to_string(&value))
+            .transpose()
+            .map_err(Self::storage_error)?;
+        if budget.as_ref().is_some_and(|value| value.len() > 8 * 1024) {
+            return Err(PhoenixError::Invalid(
+                "budget must be at most 8192 bytes".into(),
+            ));
+        }
+        if metadata.is_some_and(|value| value.to_string().len() > 8 * 1024) {
+            return Err(PhoenixError::Invalid(
+                "metadata must be at most 8192 bytes".into(),
+            ));
+        }
+        let metadata = metadata
+            .filter(|value| !value.is_null())
+            .map(|value| Value::from_t(value.clone()));
+        let record = BotRecord {
+            id: Self::id(&id),
+            record_id: id.clone(),
+            owner_id: self.owner_id.clone(),
+            name,
+            display_name: display_name.map(str::to_string),
+            role: Some(role),
+            model: model.map(str::to_string),
+            soul: soul.map(str::to_string),
+            department,
+            capabilities: capabilities.to_vec(),
+            toolsets: toolsets.to_vec(),
+            skills: skills.to_vec(),
+            budget,
+            max_concurrency: i64::from(max_concurrency),
+            paused_reason: None,
+            paused_at: None,
+            state: "active".into(),
+            heartbeat_at: None,
+            heartbeat_task_id: None,
+            heartbeat_details: None,
+            version: 1,
+            event_seq: Some(1),
+            metadata,
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+        };
+        let event_id = uuid::Uuid::new_v4().to_string();
+        let revision_id = uuid::Uuid::new_v4().to_string();
+        let query = r#"
+            BEGIN TRANSACTION;
+            CREATE $id CONTENT $bot;
+            CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: 1, kind: 'bot.created', from_state: NONE, to_state: 'active', actor: $actor, message: NONE, payload: '{}', created_at: time::now() };
+            CREATE type::record('bot_profile_revision', $revision_id) CONTENT { record_id: $revision_id, owner_id: $owner, bot_id: $id, revision: 1, soul: $soul, source: 'created', author: $actor, note: NONE, created_at: time::now() };
+            COMMIT TRANSACTION;
+        "#;
+        self.core
+            .engine()
+            .execute_with(
+                query,
                 vec![
+                    ("id", value(Self::id(&id))),
+                    ("bot", value(record.clone())),
                     ("owner", value(self.owner_id.clone())),
-                    ("legacy", value(LEGACY_OWNER.to_string())),
-                    ("state", value(state.map(str::to_string))),
-                    ("limit", value(limit)),
+                    ("bot_id", value(id.clone())),
+                    ("event_id", value(event_id)),
+                    ("revision_id", value(revision_id)),
+                    ("soul", value(record.soul.clone())),
+                    ("actor", value(actor.to_string())),
                 ],
             )
             .await
-            .map_err(storage)?;
-        Ok(records.into_iter().map(bot_row).collect())
+            .map_err(Self::storage_error)?;
+        Ok(Self::row(record))
     }
 
-    async fn patch_bot(&self, id: &str, patch: &BotPatch, actor: &str) -> Result<()> {
-        let record = self
+    async fn get_bot(&self, id: &str) -> Result<Option<BotRow>> {
+        self.get_record(id).await.map(|row| row.map(Self::row))
+    }
+
+    async fn get_bot_by_name(&self, name: &str) -> Result<Option<BotRow>> {
+        let name = normalize_bot_name(name)?;
+        let records: Vec<BotRecord> = self
             .core
-            .get_bot(id)
+            .engine()
+            .query_with(
+                "SELECT * FROM bot WHERE owner_id = $owner AND name = $name LIMIT 1;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("name", value(name)),
+                ],
+            )
             .await
-            .map_err(storage)?
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
+            .map_err(Self::storage_error)?;
+        Ok(records.into_iter().next().map(Self::row))
+    }
+
+    async fn list_bots(
+        &self,
+        state: Option<&str>,
+        department: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotRow>> {
+        let limit = limit.clamp(1, 500) as i64;
+        let records: Vec<BotRecord> = self.core.engine().query_with(
+            "SELECT * FROM bot WHERE owner_id = $owner AND ($state = NONE OR state = $state) AND ($department = NONE OR department = $department) ORDER BY name ASC LIMIT $limit;",
+            vec![("owner", value(self.owner_id.clone())), ("state", value(state.map(str::to_string))), ("department", value(department.map(str::to_string))), ("limit", value(limit))],
+        ).await.map_err(Self::storage_error)?;
+        Ok(records.into_iter().map(Self::row).collect())
+    }
+
+    async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow> {
+        let current = self
+            .get_record(id)
+            .await?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "bot",
                 id: id.to_string(),
             })?;
-
-        let mut next = record.clone();
-        if let Some(display_name) = &patch.display_name {
-            next.display_name = Some(display_name.clone());
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid("actor must be non-empty".into()));
         }
-        if let Some(role) = &patch.role {
-            next.role = Some(role.clone());
+        let mut assignments = vec![
+            "version += 1",
+            "updated_at = time::now()",
+            "event_seq = (event_seq ?? 0) + 1",
+        ];
+        let mut params = vec![
+            ("id", value(Self::id(id))),
+            ("owner", value(self.owner_id.clone())),
+        ];
+        let mut values = Vec::new();
+        macro_rules! set {
+            ($field:literal, $name:literal, $value:expr) => {{
+                assignments.push(concat!($field, " = $", $name));
+                params.push(($name, value($value)));
+                values.push($field);
+            }};
         }
-        if let Some(soul) = &patch.soul {
-            next.soul = if soul.trim().is_empty() {
+        if let Some(v) = patch.display_name {
+            Self::validate_text(Some(&v), "display_name", 128)?;
+            let v = if v.trim().is_empty() { None } else { Some(v) };
+            if current.display_name != v {
+                set!("display_name", "display_name", v);
+            }
+        }
+        if let Some(v) = patch.role {
+            let v = Self::validate_role(&v)?;
+            if current.role.as_deref() != Some(v.as_str()) {
+                set!("role", "role", Some(v));
+            }
+        }
+        if let Some(v) = patch.soul {
+            Self::validate_text(Some(&v), "soul", 32 * 1024)?;
+            let v = if v.is_empty() { None } else { Some(v) };
+            if current.soul != v {
+                set!("soul", "soul", v);
+            }
+        }
+        if let Some(v) = patch.model {
+            Self::validate_text(Some(&v), "model", 256)?;
+            let v = if v.is_empty() { None } else { Some(v) };
+            if current.model != v {
+                set!("model", "model", v);
+            }
+        }
+        if let Some(v) = patch.department {
+            let v = Self::validate_department(&v)?;
+            if current.department != v {
+                set!("department", "department", v);
+            }
+        }
+        if let Some(v) = patch.capabilities {
+            Self::validate_declared(&v, "capabilities")?;
+            if current.capabilities != v {
+                set!("capabilities", "capabilities", v);
+            }
+        }
+        if let Some(v) = patch.toolsets {
+            Self::validate_declared(&v, "toolsets")?;
+            if current.toolsets != v {
+                set!("toolsets", "toolsets", v);
+            }
+        }
+        if let Some(v) = patch.skills {
+            Self::validate_declared(&v, "skills")?;
+            if current.skills != v {
+                set!("skills", "skills", v);
+            }
+        }
+        if let Some(v) = patch.budget {
+            let budget = if v.is_unlimited() {
                 None
             } else {
-                Some(soul.clone())
+                Some(serde_json::to_string(&v).map_err(Self::storage_error)?)
             };
+            Self::validate_text(budget.as_deref(), "budget", 8 * 1024)?;
+            if current.budget != budget {
+                set!("budget", "budget", budget);
+            }
         }
-        if let Some(model) = &patch.model {
-            next.model = if model.trim().is_empty() {
-                None
-            } else {
-                Some(model.clone())
-            };
+        if let Some(v) = patch.max_concurrency {
+            if !(1..=8).contains(&v) {
+                return Err(PhoenixError::Invalid(
+                    "bot max_concurrency must be 1..8".into(),
+                ));
+            }
+            if current.max_concurrency != i64::from(v) {
+                set!("max_concurrency", "max_concurrency", i64::from(v));
+            }
         }
-        if let Some(department) = &patch.department {
-            next.department = department.clone();
+        if let Some(v) = patch.metadata {
+            if v.to_string().len() > 8 * 1024 {
+                return Err(PhoenixError::Invalid(
+                    "metadata must be at most 8192 bytes".into(),
+                ));
+            }
+            if v.is_null() {
+                if current.metadata.is_some() {
+                    set!("metadata", "metadata", Option::<Value>::None);
+                }
+            } else if current
+                .metadata
+                .as_ref()
+                .map(|meta| meta.clone().into_json_value().to_string())
+                != Some(v.to_string())
+            {
+                set!("metadata", "metadata", Value::from_t(v));
+            }
         }
-        if let Some(capabilities) = &patch.capabilities {
-            next.capabilities = capabilities.clone();
+        if values.is_empty() {
+            return Ok(Self::row(current));
         }
-        if let Some(toolsets) = &patch.toolsets {
-            next.toolsets = toolsets.clone();
-        }
-        if let Some(skills) = &patch.skills {
-            next.skills = skills.clone();
-        }
-        if let Some(budget) = &patch.budget {
-            next.budget = if budget.is_unlimited() {
-                None
-            } else {
-                serde_json::to_string(budget).ok()
-            };
-        }
-        if let Some(max_concurrency) = patch.max_concurrency {
-            next.max_concurrency = max_concurrency as i64;
-        }
-        if let Some(metadata) = &patch.metadata {
-            next.metadata = serde_json::from_value(metadata.clone()).ok();
-        }
-        next.version = record.version + 1;
-        next.updated_at = Datetime::now();
+        let soul_changed = values.contains(&"soul");
+        let event_id = uuid::Uuid::new_v4().to_string();
+        let assignments = assignments.join(", ");
+        let update_sql =
+            format!("UPDATE $id SET {assignments} WHERE owner_id = $owner RETURN AFTER;");
+        let event_record_id = RecordId::new("workforce_event", event_id);
+        let revision_record_id =
+            RecordId::new("bot_profile_revision", uuid::Uuid::new_v4().to_string());
+        let owner_id = self.owner_id.clone();
+        let bot_id = id.to_string();
+        let actor = actor.to_string();
+        let payload = serde_json::to_string(&serde_json::json!({"changed": values}))
+            .map_err(Self::storage_error)?;
+        let updated = self
+            .core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut query = transaction.query(&update_sql);
+                    for (key, parameter) in params {
+                        query = query.bind((key, parameter));
+                    }
+                    let mut response = query
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot patch bot: {error}")))?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot patch bot: {error}"))
+                        })?;
+                    let mut rows: Vec<BotRecord> = response.take(0).map_err(|error| {
+                        SurrealError::Query(format!("cannot decode patched bot: {error}"))
+                    })?;
+                    let updated = rows.pop().ok_or_else(|| {
+                        SurrealError::Record("bot does not exist for owner".into())
+                    })?;
 
-        self.write_bot(&next).await.map_err(storage)?;
+                    let event = WorkforceEventRecord {
+                        id: event_record_id.clone(),
+                        record_id: Self::key(&event_record_id),
+                        owner_id: owner_id.clone(),
+                        entity_kind: "bot".into(),
+                        entity_id: bot_id,
+                        seq: updated.event_seq.unwrap_or(1),
+                        kind: "bot.updated".into(),
+                        from_state: None,
+                        to_state: None,
+                        actor: Some(actor.clone()),
+                        message: None,
+                        payload,
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(event.id.clone())))
+                        .bind(("event", value(event)))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot append bot event: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot append bot event: {error}"))
+                        })?;
 
-        if patch.soul.is_some() && record.soul != next.soul {
-            let revision = BotProfileRevisionRecord {
-                id: RecordId::new(
-                    "bot_profile_revision",
-                    format!("{}_{}", next.record_id, next.version).as_str(),
-                ),
-                record_id: EventId::new().to_string(),
-                owner_id: self.owner_id.clone(),
-                bot_id: RecordId::new("bot", next.record_id.as_str()),
-                revision: next.version,
-                soul: next.soul.clone(),
-                source: "operator".to_string(),
-                author: actor.to_string(),
-                note: None,
-                created_at: Datetime::now(),
-            };
-            let revision_id = revision.id.clone();
-            self.engine
-                .db()
-                .upsert::<Option<BotProfileRevisionRecord>>(revision_id)
-                .content(revision)
-                .await
-                .map_err(|error| {
-                    SurrealError::Record(format!("cannot write profile revision: {error}"))
+                    if soul_changed {
+                        let revision = ProfileRevisionRecord {
+                            id: revision_record_id.clone(),
+                            record_id: Self::key(&revision_record_id),
+                            owner_id,
+                            bot_id: updated.id.clone(),
+                            revision: updated.version,
+                            soul: updated.soul.clone(),
+                            source: "operator".into(),
+                            author: actor,
+                            note: None,
+                            created_at: Datetime::now(),
+                        };
+                        transaction
+                            .query("CREATE $id CONTENT $revision;")
+                            .bind(("id", value(revision.id.clone())))
+                            .bind(("revision", value(revision)))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot append bot profile revision: {error}"
+                                ))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot append bot profile revision: {error}"
+                                ))
+                            })?;
+                    }
+
+                    Ok(updated)
                 })
-                .map_err(storage)?;
-        }
-
-        self.append_workforce_event(
-            "bot",
-            id,
-            "bot.patched",
-            None,
-            None,
-            Some(actor),
-            None,
-            &serde_json::json!({"version": next.version}),
-        )
-        .await
-        .map_err(storage)?;
-        Ok(())
+            })
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(Self::row(updated))
     }
 
-    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<()> {
-        let record = self
-            .core
-            .get_bot(id)
-            .await
-            .map_err(storage)?
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
+    async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
+        Self::validate_text(Some(reason), "reason", 8 * 1024)?;
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if reason.trim().is_empty() || actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid(
+                "reason and actor must be non-empty".into(),
+            ));
+        }
+        let current = self
+            .get_record(id)
+            .await?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "bot",
                 id: id.to_string(),
             })?;
-        let state = BotState::parse(&record.state).ok_or_else(|| {
-            PhoenixError::Storage(format!("invalid persisted bot state: {}", record.state))
-        })?;
-        if state.is_terminal() {
+        if current.state == "archived" {
             return Err(PhoenixError::Invalid(
                 "an archived bot cannot be paused".into(),
             ));
         }
-        if record.paused_at.is_some() {
-            return Ok(());
+        if current.paused_at.is_some() {
+            return Ok(Self::row(current));
         }
-        self.engine
-            .execute_with(
-                "UPDATE $id SET paused_reason = $reason, paused_at = time::now(), \
-                 updated_at = time::now();",
-                vec![
-                    ("id", value(RecordId::new("bot", id))),
-                    ("reason", value(reason.to_string())),
-                ],
-            )
-            .await
-            .map_err(storage)?;
-        self.append_workforce_event("bot", id, "bot.paused", None, None, Some(actor), Some(reason), &serde_json::json!({}))
-            .await
-            .map_err(storage)?;
-        Ok(())
+        self.core.engine().execute_with(
+            "BEGIN TRANSACTION; LET $updated = UPDATE $id SET paused_reason = $reason, paused_at = time::now(), updated_at = time::now(), event_seq = (event_seq ?? 0) + 1 WHERE owner_id = $owner AND paused_at = NONE RETURN AFTER; IF array::len($updated) > 0 { CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $updated[0].event_seq, kind: 'bot.paused', from_state: NONE, to_state: NONE, actor: $actor, message: $reason, payload: '{}', created_at: time::now() }; }; COMMIT TRANSACTION;",
+            vec![("id", value(Self::id(id))), ("owner", value(self.owner_id.clone())), ("reason", value(reason.to_string())), ("event_id", value(uuid::Uuid::new_v4().to_string())), ("bot_id", value(id.to_string())), ("actor", value(actor.to_string()))]
+        ).await.map_err(Self::storage_error)?;
+        self.get_record(id)
+            .await?
+            .map(Self::row)
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })
     }
 
-    async fn resume_bot(&self, id: &str, actor: &str) -> Result<()> {
-        let record = self
-            .core
-            .get_bot(id)
-            .await
-            .map_err(storage)?
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
+    async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow> {
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid("actor must be non-empty".into()));
+        }
+        let current = self
+            .get_record(id)
+            .await?
             .ok_or_else(|| PhoenixError::NotFound {
                 entity: "bot",
                 id: id.to_string(),
             })?;
-        if record.paused_at.is_none() {
-            return Ok(());
+        if current.paused_at.is_none() {
+            return Ok(Self::row(current));
         }
-        self.engine
-            .execute_with(
-                "UPDATE $id SET paused_reason = NONE, paused_at = NONE, updated_at = time::now();",
-                vec![("id", value(RecordId::new("bot", id)))],
-            )
-            .await
-            .map_err(storage)?;
-        self.append_workforce_event(
-            "bot",
-            id,
-            "bot.resumed",
-            None,
-            None,
-            Some(actor),
-            None,
-            &serde_json::json!({}),
-        )
-        .await
-        .map_err(storage)?;
-        Ok(())
+        self.core.engine().execute_with(
+            "BEGIN TRANSACTION; LET $updated = UPDATE $id SET paused_reason = NONE, paused_at = NONE, updated_at = time::now(), event_seq = (event_seq ?? 0) + 1 WHERE owner_id = $owner AND paused_at != NONE RETURN AFTER; IF array::len($updated) > 0 { CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $updated[0].event_seq, kind: 'bot.resumed', from_state: NONE, to_state: NONE, actor: $actor, message: NONE, payload: '{}', created_at: time::now() }; }; COMMIT TRANSACTION;",
+            vec![("id", value(Self::id(id))), ("owner", value(self.owner_id.clone())), ("event_id", value(uuid::Uuid::new_v4().to_string())), ("bot_id", value(id.to_string())), ("actor", value(actor.to_string()))]
+        ).await.map_err(Self::storage_error)?;
+        self.get_record(id)
+            .await?
+            .map(Self::row)
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })
     }
 
     async fn list_bot_profile_revisions(
@@ -518,229 +667,210 @@ impl BotRepository for SurrealBotRepository {
         bot_id: &str,
         limit: usize,
     ) -> Result<Vec<BotProfileRevisionRow>> {
-        let limit = limit.clamp(1, 100) as i64;
-        let records: Vec<BotProfileRevisionRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM bot_profile_revision WHERE bot_id = $bot \
-                 ORDER BY revision DESC LIMIT $limit;",
-                vec![
-                    ("bot", value(RecordId::new("bot", bot_id))),
-                    ("limit", value(limit)),
-                ],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(records
-            .into_iter()
-            .map(|record| BotProfileRevisionRow {
-                bot_id: bot_id.to_string(),
-                revision: record.revision,
-                soul: record.soul,
-                source: record.source,
-                author: record.author,
-                note: record.note,
-                created_at: record.created_at.to_string(),
-            })
-            .collect())
+        if self.get_record(bot_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "bot",
+                id: bot_id.to_string(),
+            });
+        }
+        let rows: Vec<ProfileRevisionRecord> = self.core.engine().query_with(
+            "SELECT * FROM bot_profile_revision WHERE owner_id = $owner AND bot_id = $id ORDER BY revision DESC LIMIT $limit;",
+            vec![("owner", value(self.owner_id.clone())), ("id", value(Self::id(bot_id))), ("limit", value(limit.clamp(1, 500) as i64))],
+        ).await.map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::revision_row).collect())
     }
 
-    async fn bot_usage_totals(&self, bot_id: &str) -> Result<Option<BotUsageTotals>> {
-        let runs: Vec<RunUsage> = self
-            .engine
-            .query_with(
-                "SELECT tokens_in, tokens_out, cost_micros FROM run WHERE agent_id = $bot;",
-                vec![("bot", value(bot_id.to_string()))],
-            )
-            .await
-            .map_err(storage)?;
-        let mut totals = BotUsageTotals::default();
-        totals.runs = runs.len() as i64;
-        for run in runs {
-            totals.input_tokens += run.tokens_in;
-            totals.output_tokens += run.tokens_out;
-            totals.cost_micros += run.cost_micros;
+    async fn bot_usage_totals(&self, bot_id: &str) -> Result<BotUsageTotals> {
+        if self.get_record(bot_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "bot",
+                id: bot_id.to_string(),
+            });
         }
-        Ok(Some(totals))
+        let rows: Vec<BotUsageTotalsRecord> = self.core.engine().query_with(
+            "SELECT count() AS runs, math::sum(tokens_in) AS input_tokens, math::sum(tokens_out) AS output_tokens, math::sum(cost_micros) AS cost_micros FROM usage_record WHERE owner_id = $owner AND run_id IN (SELECT VALUE record_id FROM run WHERE owner_id = $owner AND agent_id = $bot_id) GROUP ALL;",
+            vec![("owner", value(self.owner_id.clone())), ("bot_id", value(bot_id.to_string()))],
+        ).await.map_err(Self::storage_error)?;
+        let totals = rows.into_iter().next();
+        Ok(totals
+            .map(|row| BotUsageTotals {
+                runs: row.runs,
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                cost_micros: row.cost_micros,
+            })
+            .unwrap_or_default())
     }
 
     async fn bot_inbox_unread_count(&self, bot_id: &str) -> Result<u64> {
-        let swarms: Vec<RecordId> = self
-            .engine
-            .query_with(
-                "SELECT VALUE in FROM swarm_member WHERE out = $bot;",
-                vec![("bot", value(RecordId::new("bot", bot_id)))],
-            )
-            .await
-            .map_err(storage)?;
-        let totals: Vec<Total> = self
-            .engine
-            .query_with(
-                "SELECT count() AS total FROM agent_message \
-                 WHERE from_bot != $bot AND status = 'unread' \
-                 AND (to_bot = $bot OR (to_bot = NONE AND swarm_id IN $swarms));",
-                vec![
-                    ("bot", value(bot_id.to_string())),
-                    ("swarms", value(swarms)),
-                ],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(totals
-            .first()
-            .map(|total| total.total.max(0) as u64)
+        if self.get_record(bot_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "bot",
+                id: bot_id.to_string(),
+            });
+        }
+        let bot = Self::id(bot_id);
+        let rows: Vec<CountRecord> = self.core.engine().query_with(
+            "SELECT count() AS total FROM agent_message WHERE owner_id = $owner AND from_bot != $bot AND status = 'unread' AND (to_bot = $bot OR (to_bot = NONE AND swarm_id IN (SELECT VALUE in FROM swarm_member WHERE out = $bot AND in.owner_id = $owner))) GROUP ALL;",
+            vec![("owner", value(self.owner_id.clone())), ("bot", value(bot))],
+        ).await.map_err(Self::storage_error)?;
+        Ok(rows
+            .into_iter()
+            .next()
+            .map(|row| row.total.max(0) as u64)
             .unwrap_or(0))
     }
 
     async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>> {
-        let limit = limit.clamp(1, MAX_LIST_LIMIT as usize) as i64;
-        let records: Vec<WorkforceEventRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM workforce_event WHERE entity_kind = 'bot' AND entity_id = $bot \
-                 ORDER BY seq DESC LIMIT $limit;",
-                vec![
-                    ("bot", value(bot_id.to_string())),
-                    ("limit", value(limit)),
-                ],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(records
-            .into_iter()
-            .map(|record| WorkforceEventRow {
-                id: record.record_id,
-                entity_kind: record.entity_kind,
-                entity_id: record.entity_id,
-                seq: record.seq,
-                kind: record.kind,
-                from_state: record.from_state,
-                to_state: record.to_state,
-                actor: record.actor,
-                message: record.message,
-                payload: record.payload,
-                created_at: record.created_at.to_string(),
-            })
-            .collect())
+        if self.get_record(bot_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "bot",
+                id: bot_id.to_string(),
+            });
+        }
+        let rows: Vec<WorkforceEventRecord> = self.core.engine().query_with(
+            "SELECT * FROM workforce_event WHERE owner_id = $owner AND entity_kind = 'bot' AND entity_id = $id ORDER BY seq DESC LIMIT $limit;",
+            vec![("owner", value(self.owner_id.clone())), ("id", value(bot_id.to_string())), ("limit", value(limit.clamp(1, 500) as i64))],
+        ).await.map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::event_row).collect())
     }
 
-    async fn get_kill_switch(&self) -> Result<Option<KillSwitchRow>> {
-        let records: Vec<KillSwitchRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM kill_switch WHERE record_id = 'global';",
-                vec![],
-            )
+    async fn get_kill_switch(&self) -> Result<KillSwitchRow> {
+        let rows: Vec<KillSwitchRecord> = self
+            .core
+            .engine()
+            .query_with("SELECT * FROM kill_switch:global LIMIT 1;", vec![])
             .await
-            .map_err(storage)?;
-        // An absent row means the switch has never been engaged: report it as
-        // disengaged, exactly as the SQLite store does.
-        Ok(Some(
-            records.into_iter().next().map_or_else(
-                || KillSwitchRow {
-                    active: false,
-                    reason: None,
-                    changed_at: None,
-                },
-                |record| KillSwitchRow {
-                    active: record.active,
-                    reason: record.reason,
-                    changed_at: record.changed_at.map(|time| time.to_string()),
-                },
-            ),
-        ))
+            .map_err(Self::storage_error)?;
+        Ok(rows
+            .into_iter()
+            .next()
+            .map(|row| KillSwitchRow {
+                active: row.active,
+                reason: row.reason,
+                changed_at: Some(row.changed_at.to_string()),
+            })
+            .unwrap_or(KillSwitchRow {
+                active: false,
+                reason: None,
+                changed_at: None,
+            }))
+    }
+
+    async fn set_kill_switch(
+        &self,
+        active: bool,
+        reason: Option<&str>,
+        actor: &str,
+    ) -> Result<KillSwitchRow> {
+        Self::validate_text(reason, "reason", 8 * 1024)?;
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid("actor must be non-empty".into()));
+        }
+        if active && reason.map_or(true, |text| text.trim().is_empty()) {
+            return Err(PhoenixError::Invalid(
+                "engaging the kill switch requires a reason".into(),
+            ));
+        }
+        let record: KillSwitchRecord = KillSwitchRecord {
+            id: RecordId::new("kill_switch", "global"),
+            record_id: "global".into(),
+            active,
+            reason: reason.map(str::to_string),
+            actor: Some(actor.to_string()),
+            event_seq: 0,
+            changed_at: Datetime::now(),
+        };
+        let event_id = uuid::Uuid::new_v4().to_string();
+        self.core.engine().execute_with(
+            "BEGIN TRANSACTION; LET $switch = UPSERT kill_switch:global SET record_id = 'global', active = $active, reason = $reason, actor = $actor, changed_at = time::now(), event_seq += 1 RETURN AFTER; CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'kill_switch', entity_id: 'global', seq: $switch[0].event_seq, kind: IF $active { 'kill_switch.engaged' } ELSE { 'kill_switch.disengaged' }, from_state: NONE, to_state: IF $active { 'active' } ELSE { 'inactive' }, actor: $actor, message: $reason, payload: '{}', created_at: time::now() }; COMMIT TRANSACTION;",
+            vec![("active", value(active)), ("reason", value(reason.map(str::to_string))), ("actor", value(actor.to_string())), ("owner", value(self.owner_id.clone())), ("event_id", value(event_id))],
+        ).await.map_err(Self::storage_error)?;
+        Ok(KillSwitchRow {
+            active,
+            reason: record.reason,
+            changed_at: Some(record.changed_at.to_string()),
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::SurrealRepositories;
 
     #[tokio::test]
-    async fn bots_round_trip_with_pause_resume_and_inbox() {
-        let repository = SurrealBotRepository::new(
-            SurrealEngine::open_in_memory().await.expect("engine opens"),
-            "owner-a",
-        );
-
-        let bot = BotRow {
-            id: "bot_test_1".into(),
-            name: "TestBot".into(),
-            display_name: Some("Test Bot".into()),
-            role: "engineer".into(),
-            state: "active".into(),
-            model: Some("test-model".into()),
-            soul: Some("be helpful".into()),
-            department: "engineering".into(),
-            capabilities: "[\"rust\"]".into(),
-            toolsets: "[\"shell\"]".into(),
-            skills: "[\"testing\"]".into(),
-            budget: None,
-            max_concurrency: 2,
-            paused_reason: None,
-            paused_at: None,
-            last_heartbeat_at: None,
-            heartbeat_task_id: None,
-            heartbeat_details: None,
-            version: 1,
-            metadata: None,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: None,
-            archived_at: None,
-        };
-        repository.create_bot(&bot).await.expect("bot is created");
-
-        let fetched = repository
-            .get_bot("bot_test_1")
+    async fn bot_repository_is_owner_scoped_and_keeps_revision_events_and_kill_switch() {
+        let repositories = SurrealRepositories::open_in_memory("bot-owner-a")
             .await
-            .expect("bot is readable")
-            .expect("bot exists");
-        assert_eq!(fetched.name, "TestBot");
-        assert_eq!(fetched.capabilities, "[\"rust\"]");
-
-        let duplicate = repository.create_bot(&bot).await;
-        assert!(duplicate.is_err(), "duplicate names are refused");
-
-        repository
-            .pause_bot("bot_test_1", "maintenance", "operator")
+            .unwrap();
+        let core = repositories.core.clone();
+        let owner = SurrealBotRepository::new(core.clone(), "bot-owner-a");
+        let other = SurrealBotRepository::new(core, "bot-owner-b");
+        let bot = owner
+            .create_bot(
+                "  coder-one ",
+                None,
+                "coder",
+                Some("first"),
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
             .await
-            .expect("bot pauses");
-        let paused = repository
-            .get_bot("bot_test_1")
-            .await
-            .expect("paused bot is readable")
-            .expect("bot exists");
-        assert!(paused.paused_at.is_some());
-
-        repository
-            .resume_bot("bot_test_1", "operator")
-            .await
-            .expect("bot resumes");
-        let resumed = repository
-            .get_bot("bot_test_1")
-            .await
-            .expect("resumed bot is readable")
-            .expect("bot exists");
-        assert!(resumed.paused_at.is_none());
-
-        let events = repository
-            .bot_events("bot_test_1", 10)
-            .await
-            .expect("events are readable");
-        assert!(events.iter().any(|event| event.kind == "bot.paused"));
-        assert!(events.iter().any(|event| event.kind == "bot.resumed"));
+            .unwrap();
 
         assert_eq!(
-            repository
-                .bot_inbox_unread_count("bot_test_1")
-                .await
-                .expect("inbox count works"),
-            0
+            owner.get_bot(&bot.id).await.unwrap().unwrap().name,
+            "coder-one"
         );
-        let kill_switch = repository
-            .get_kill_switch()
+        assert!(other.get_bot(&bot.id).await.unwrap().is_none());
+        assert!(other.get_bot_by_name("coder-one").await.unwrap().is_none());
+        assert!(other.list_bots(None, None, 50).await.unwrap().is_empty());
+
+        let patched = owner
+            .patch_bot(
+                &bot.id,
+                BotPatch {
+                    soul: Some("second".into()),
+                    ..BotPatch::default()
+                },
+                "operator",
+            )
             .await
-            .expect("kill switch is readable");
-        assert!(!kill_switch.expect("kill switch row").active);
+            .unwrap();
+        assert_eq!(patched.soul.as_deref(), Some("second"));
+        let revisions = owner.list_bot_profile_revisions(&bot.id, 10).await.unwrap();
+        assert_eq!(revisions.len(), 2);
+        assert!(other.list_bot_profile_revisions(&bot.id, 10).await.is_err());
+
+        owner
+            .pause_bot(&bot.id, "maintenance", "operator")
+            .await
+            .unwrap();
+        owner.resume_bot(&bot.id, "operator").await.unwrap();
+        let events = owner.bot_events(&bot.id, 20).await.unwrap();
+        assert!(events.iter().any(|event| event.kind == "bot.paused"));
+        assert!(events.iter().any(|event| event.kind == "bot.resumed"));
+        assert!(other.bot_events(&bot.id, 20).await.is_err());
+
+        owner
+            .set_kill_switch(true, Some("maintenance drill"), "operator")
+            .await
+            .unwrap();
+        assert!(owner.get_kill_switch().await.unwrap().active);
+        // The kill switch is intentionally fleet-wide, matching the existing SQLite API.
+        assert!(other.get_kill_switch().await.unwrap().active);
+        owner
+            .set_kill_switch(false, None, "operator")
+            .await
+            .unwrap();
     }
 }

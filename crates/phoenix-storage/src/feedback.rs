@@ -613,10 +613,12 @@ mod tests {
                 .unwrap();
         }
         let opportunities = store.feedback_opportunities(30).await.unwrap();
-        assert!(opportunities
-            .iter()
-            .any(|opportunity| opportunity.kind == "tool_failure_rate"
-                && opportunity.subject == "fs_read"));
+        assert!(
+            opportunities
+                .iter()
+                .any(|opportunity| opportunity.kind == "tool_failure_rate"
+                    && opportunity.subject == "fs_read")
+        );
     }
 
     #[tokio::test]

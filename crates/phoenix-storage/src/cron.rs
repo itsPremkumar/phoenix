@@ -179,6 +179,41 @@ impl crate::Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// List jobs for one owner before applying the result limit.
+    ///
+    /// The legacy HTTP adapter uses this query so another owner's jobs cannot
+    /// consume the caller's page before the in-process ownership filter runs.
+    pub async fn list_cron_jobs_for_owner(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> Result<Vec<CronJobRow>> {
+        let pool = self.pool.clone();
+        let owner_id = owner_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT id, owner_id, name, expression, timezone, prompt, session_mode, \
+                     thread_id, model_id, deliver_to, enabled, next_run_at, last_run_at, \
+                     last_status, last_error, run_count, created_at, updated_at \
+                     FROM cron_jobs WHERE owner_id = ?1 ORDER BY created_at ASC, id ASC LIMIT ?2",
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(
+                        rusqlite::params![owner_id, limit.clamp(1, 500) as i64],
+                        cron_job_from_row,
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     /// One scheduled job.
     pub async fn get_cron_job(&self, id: &str) -> Result<Option<CronJobRow>> {
         let pool = self.pool.clone();
@@ -318,6 +353,37 @@ impl crate::Store {
                         cron_job_from_row(row)
                     })
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
+    /// The due jobs for one owner.
+    pub async fn due_cron_jobs_for_owner(
+        &self,
+        owner_id: &str,
+        now: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<CronJobRow>> {
+        let pool = self.pool.clone();
+        let owner_id = owner_id.to_owned();
+        let now = now.to_rfc3339();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT id, owner_id, name, expression, timezone, prompt, session_mode, \
+                     thread_id, model_id, deliver_to, enabled, next_run_at, last_run_at, \
+                     last_status, last_error, run_count, created_at, updated_at \
+                     FROM cron_jobs WHERE owner_id = ?1 AND enabled = 1 AND next_run_at IS NOT NULL \
+                     AND next_run_at <= ?2 ORDER BY next_run_at ASC LIMIT ?3",
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement.query_map(
+                    rusqlite::params![owner_id, now, limit.clamp(1, 500) as i64],
+                    cron_job_from_row,
+                ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))
             })

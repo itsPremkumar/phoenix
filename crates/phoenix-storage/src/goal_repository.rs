@@ -45,7 +45,8 @@ impl GoalRepository for crate::Store {
         max_turns: u32,
         owner_id: Option<&str>,
     ) -> Result<String> {
-        crate::Store::create_goal_loop(self, thread_id, objective, acceptance, max_turns, owner_id).await
+        crate::Store::create_goal_loop(self, thread_id, objective, acceptance, max_turns, owner_id)
+            .await
     }
 
     async fn active_goal_loop(&self, thread_id: &str) -> Result<Option<GoalLoop>> {

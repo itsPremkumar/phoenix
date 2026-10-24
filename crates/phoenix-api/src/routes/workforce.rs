@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow};
 
@@ -196,7 +196,7 @@ pub struct LimitQuery {
 // ---- bot configuration ----------------------------------------------------
 
 async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -215,7 +215,7 @@ async fn set_bot_capabilities(
     Path(bot_id): Path<String>,
     Json(body): Json<Capabilities>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let patch = phoenix_storage::BotPatch {
@@ -224,7 +224,7 @@ async fn set_bot_capabilities(
         skills: Some(body.skills.clone()),
         ..Default::default()
     };
-    match state.store.patch_bot(&bot_id, patch, "operator").await {
+    match state.bots().patch_bot(&bot_id, patch, "operator").await {
         Ok(_) => Json(json!({
             "bot_id": bot_id,
             "capabilities": body.capabilities,
@@ -238,8 +238,8 @@ async fn set_bot_capabilities(
 
 async fn bot_model_config(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     match state
-        .store
-        .get_bot_model_config(&bot_id)
+        .bot_config()
+        .get_model_config(&bot_id)
         .await
         .ok()
         .flatten()
@@ -268,7 +268,7 @@ async fn set_bot_model_config(
             .unwrap_or_else(|| "{}".into()),
         updated_at: chrono::Utc::now().to_rfc3339(),
     };
-    match state.store.set_bot_model_config(&config).await {
+    match state.bot_config().set_model_config(&config).await {
         Ok(()) => Json(model_config_json(&config)).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -278,7 +278,7 @@ async fn clear_bot_model_config(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
 ) -> Response {
-    match state.store.delete_bot_model_config(&bot_id).await {
+    match state.bot_config().delete_model_config(&bot_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "model configuration not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -306,8 +306,8 @@ async fn preview_bot_model_config(
 
 async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     let routines = state
-        .store
-        .list_bot_routines(&bot_id)
+        .bot_config()
+        .list_routines(&bot_id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -342,7 +342,7 @@ async fn create_bot_routine(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_bot_routine(&routine).await {
+    if let Err(error) = state.bot_config().insert_routine(&routine).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(routine_json(&routine))).into_response()
@@ -352,7 +352,11 @@ async fn delete_bot_routine(
     State(state): State<AppState>,
     Path((bot_id, routine_name)): Path<(String, String)>,
 ) -> Response {
-    match state.store.delete_bot_routine(&bot_id, &routine_name).await {
+    match state
+        .bot_config()
+        .delete_routine(&bot_id, &routine_name)
+        .await
+    {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "routine not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -360,7 +364,7 @@ async fn delete_bot_routine(
 }
 
 async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -383,10 +387,10 @@ async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
 }
 
 async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let usage = state.store.bot_usage_totals(&bot_id).await.ok();
+    let usage = state.bots().bot_usage_totals(&bot_id).await.ok();
     let routines = state
-        .store
-        .list_bot_routines(&bot_id)
+        .bot_config()
+        .list_routines(&bot_id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -419,7 +423,7 @@ async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -
 }
 
 async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -433,7 +437,7 @@ async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) 
 }
 
 async fn bot_smoke(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     // A smoke check reports what the bot is configured to do; it never runs the bot.
@@ -458,7 +462,7 @@ async fn bot_escalate(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
@@ -466,7 +470,7 @@ async fn bot_escalate(
         return api_error(StatusCode::BAD_REQUEST, "the reason is required");
     }
     // An escalation pauses the bot and records the reason; it never grants a capability.
-    let _ = state.store.pause_bot(&bot_id, reason, "operator").await;
+    let _ = state.bots().pause_bot(&bot_id, reason, "operator").await;
     Json(json!({"bot_id": bot_id, "escalated": true, "reason": reason})).into_response()
 }
 
@@ -475,7 +479,7 @@ async fn bot_evolve(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     // Evolution proposes a new soul; it does not change the active one.
@@ -493,7 +497,7 @@ async fn bot_evolve(
 }
 
 async fn bot_ensure(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    match state.store.get_bot(&bot_id).await {
+    match state.bots().get_bot(&bot_id).await {
         Ok(Some(bot)) => {
             Json(json!({"bot_id": bot.id, "exists": true, "state": bot.state})).into_response()
         }
@@ -507,7 +511,7 @@ async fn clone_bot(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let name = body
@@ -570,7 +574,7 @@ async fn clone_bot_engine(
     Json(body): Json<Value>,
 ) -> Response {
     // The clone engine reports what a clone would carry, without creating one.
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let count = body
@@ -628,7 +632,7 @@ async fn bot_route_task(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let role = body.get("role").and_then(Value::as_str).unwrap_or("");
@@ -645,7 +649,7 @@ async fn bot_record_task(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let title = body.get("title").and_then(Value::as_str).unwrap_or("");
@@ -660,7 +664,7 @@ async fn bot_workflow(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let steps = body
@@ -672,7 +676,7 @@ async fn bot_workflow(
 }
 
 async fn bot_soul_backfill(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let has_soul = bot
@@ -692,7 +696,7 @@ async fn bot_handoff(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let to_bot = body.get("to_bot").and_then(Value::as_str).unwrap_or("");
@@ -703,7 +707,7 @@ async fn bot_handoff(
 }
 
 async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -863,7 +867,7 @@ async fn bot_quality_gate_verify(
     Json(body): Json<Value>,
 ) -> Response {
     let bot_id = body.get("bot_id").and_then(Value::as_str).unwrap_or("");
-    let Some(bot) = state.store.get_bot(bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let checks = vec![
@@ -1157,8 +1161,8 @@ async fn swarm_task_complete(
 
 async fn list_subagents(State(state): State<AppState>) -> Response {
     let subagents = state
-        .store
-        .list_managed_subagents()
+        .managed_subagents()
+        .list()
         .await
         .unwrap_or_default();
     Json(json!({
@@ -1190,14 +1194,14 @@ async fn create_subagent(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    match state.store.upsert_managed_subagent(&subagent).await {
+    match state.managed_subagents().upsert(&subagent).await {
         Ok(()) => (StatusCode::CREATED, Json(subagent_json(&subagent))).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
 async fn get_subagent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    match state.store.get_managed_subagent(&name).await {
+    match state.managed_subagents().get(&name).await {
         Ok(Some(subagent)) => Json(subagent_json(&subagent)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "subagent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1209,7 +1213,7 @@ async fn update_subagent(
     Path(name): Path<String>,
     Json(body): Json<UpdateSubagent>,
 ) -> Response {
-    let Some(mut subagent) = state.store.get_managed_subagent(&name).await.ok().flatten() else {
+    let Some(mut subagent) = state.managed_subagents().get(&name).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     if let Some(role) = body.role {
@@ -1218,13 +1222,13 @@ async fn update_subagent(
     if let Some(bot_name) = body.bot_name {
         subagent.bot_name = Some(bot_name);
     }
-    if let Err(error) = state.store.upsert_managed_subagent(&subagent).await {
+    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if let Some(new_state) = body.state {
         let _ = state
-            .store
-            .set_managed_subagent_state(&name, &new_state)
+            .managed_subagents()
+            .set_state(&name, &new_state)
             .await;
     }
     Json(subagent_json(&subagent)).into_response()
@@ -1232,8 +1236,8 @@ async fn update_subagent(
 
 async fn delete_subagent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     match state
-        .store
-        .set_managed_subagent_state(&name, "cancelled")
+        .managed_subagents()
+        .set_state(&name, "cancelled")
         .await
     {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
@@ -1259,8 +1263,8 @@ async fn plan_subagents(State(_state): State<AppState>, Json(body): Json<Value>)
 
 async fn subagent_control(State(state): State<AppState>) -> Response {
     let subagents = state
-        .store
-        .list_managed_subagents()
+        .managed_subagents()
+        .list()
         .await
         .unwrap_or_default();
     let active = subagents.iter().filter(|s| s.state == "active").count();
@@ -1277,11 +1281,11 @@ async fn adopt_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
     if name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the subagent name is required");
     }
-    let Some(mut subagent) = state.store.get_managed_subagent(name).await.ok().flatten() else {
+    let Some(mut subagent) = state.managed_subagents().get(name).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     subagent.state = "active".into();
-    if let Err(error) = state.store.upsert_managed_subagent(&subagent).await {
+    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
@@ -1289,7 +1293,7 @@ async fn adopt_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
 
 async fn promote_subagent(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let name = body.get("name").and_then(Value::as_str).unwrap_or("");
-    let Some(mut subagent) = state.store.get_managed_subagent(name).await.ok().flatten() else {
+    let Some(mut subagent) = state.managed_subagents().get(name).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     // Promotion changes the role; it never grants a tool or a permission.
@@ -1298,7 +1302,7 @@ async fn promote_subagent(State(state): State<AppState>, Json(body): Json<Value>
         .and_then(Value::as_str)
         .unwrap_or(&subagent.role)
         .to_string();
-    if let Err(error) = state.store.upsert_managed_subagent(&subagent).await {
+    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
@@ -1332,7 +1336,7 @@ async fn spawn_subagent(State(state): State<AppState>, Json(body): Json<Value>) 
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.upsert_managed_subagent(&subagent).await {
+    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(subagent_json(&subagent))).into_response()
@@ -1343,8 +1347,8 @@ async fn cancel_subagent(
     Path(subagent_id): Path<String>,
 ) -> Response {
     match state
-        .store
-        .set_managed_subagent_state(&subagent_id, "cancelled")
+        .managed_subagents()
+        .set_state(&subagent_id, "cancelled")
         .await
     {
         Ok(true) => Json(json!({"id": subagent_id, "state": "cancelled"})).into_response(),
@@ -1360,8 +1364,8 @@ async fn checkpoint_subagent(
 ) -> Response {
     let checkpoint = body.to_string();
     match state
-        .store
-        .set_managed_subagent_checkpoint(&subagent_id, &checkpoint)
+        .managed_subagents()
+        .set_checkpoint(&subagent_id, &checkpoint)
         .await
     {
         Ok(true) => Json(json!({"id": subagent_id, "checkpointed": true})).into_response(),
@@ -1375,8 +1379,8 @@ async fn heartbeat_subagent(
     Path(subagent_id): Path<String>,
 ) -> Response {
     let Some(mut subagent) = state
-        .store
-        .get_managed_subagent(&subagent_id)
+        .managed_subagents()
+        .get(&subagent_id)
         .await
         .ok()
         .flatten()
@@ -1384,7 +1388,7 @@ async fn heartbeat_subagent(
         return api_error(StatusCode::NOT_FOUND, "subagent not found");
     };
     subagent.last_heartbeat_at = Some(chrono::Utc::now().to_rfc3339());
-    if let Err(error) = state.store.upsert_managed_subagent(&subagent).await {
+    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(json!({"id": subagent_id, "heartbeat": true})).into_response()
@@ -1396,8 +1400,8 @@ async fn replace_subagent(
     Json(body): Json<Value>,
 ) -> Response {
     let Some(mut subagent) = state
-        .store
-        .get_managed_subagent(&subagent_id)
+        .managed_subagents()
+        .get(&subagent_id)
         .await
         .ok()
         .flatten()
@@ -1407,7 +1411,7 @@ async fn replace_subagent(
     if let Some(bot_name) = body.get("bot_name").and_then(Value::as_str) {
         subagent.bot_name = Some(bot_name.to_string());
     }
-    if let Err(error) = state.store.upsert_managed_subagent(&subagent).await {
+    if let Err(error) = state.managed_subagents().upsert(&subagent).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(subagent_json(&subagent)).into_response()
@@ -1417,7 +1421,7 @@ async fn subagent_result(
     State(state): State<AppState>,
     Path(subagent_id): Path<String>,
 ) -> Response {
-    match state.store.get_managed_subagent(&subagent_id).await {
+    match state.managed_subagents().get(&subagent_id).await {
         Ok(Some(subagent)) => Json(json!({
             "id": subagent.id,
             "state": subagent.state,

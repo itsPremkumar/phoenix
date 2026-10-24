@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::store::Store;
-use crate::{MessageRow, ThreadRow};
+use crate::{ConversationRepository, MessageRow, RunRepository, ThreadRow};
 use phoenix_core::{PhoenixError, Result, ThreadId};
 
 /// The maximum number of messages one export may carry.
@@ -178,16 +178,41 @@ pub async fn export_thread(
     })
 }
 
+/// Export a thread through backend-neutral repositories.
+pub async fn export_thread_from_repositories(
+    conversations: &dyn ConversationRepository,
+    runs: &dyn RunRepository,
+    thread_id: ThreadId,
+    format: ExportFormat,
+) -> Result<String> {
+    let export = build_export_from_repositories(conversations, runs, thread_id).await?;
+    Ok(match format {
+        ExportFormat::Json => serde_json::to_string_pretty(&export).map_err(PhoenixError::Serde)?,
+        ExportFormat::Markdown => render_markdown(&export),
+        ExportFormat::Html => render_html(&export),
+    })
+}
+
 /// Build the structured export of a thread.
 pub async fn build_export(store: &Store, thread_id: ThreadId) -> Result<ThreadExport> {
-    let thread = store
-        .get_thread(thread_id)
-        .await?
-        .ok_or_else(|| PhoenixError::NotFound {
-            entity: "thread",
-            id: thread_id.to_string(),
-        })?;
-    let rows = store
+    build_export_from_repositories(store, store, thread_id).await
+}
+
+/// Build a portable export from conversation and run repositories.
+pub async fn build_export_from_repositories(
+    conversations: &dyn ConversationRepository,
+    runs_repository: &dyn RunRepository,
+    thread_id: ThreadId,
+) -> Result<ThreadExport> {
+    let thread =
+        conversations
+            .get_thread(thread_id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.to_string(),
+            })?;
+    let rows = conversations
         .list_messages(thread_id, MAX_EXPORT_MESSAGES + 1)
         .await?;
     let truncated = rows.len() > MAX_EXPORT_MESSAGES;
@@ -195,7 +220,7 @@ pub async fn build_export(store: &Store, thread_id: ThreadId) -> Result<ThreadEx
     let messages = rows.iter().map(export_message).collect();
     // The run lineage travels with the transcript: a reader can see which runs produced
     // which turns, what they cost and how they ended.
-    let runs = store
+    let runs = runs_repository
         .list_runs_for_thread(thread_id, MAX_EXPORT_RUNS)
         .await?
         .iter()
@@ -462,18 +487,26 @@ fn escape_html(text: &str) -> String {
 /// and never overwrites anything else. A message that cannot be read is skipped and
 /// counted, so the import reports what it lost.
 pub async fn import_thread(store: &Store, export: &ThreadExport) -> Result<(ThreadId, usize)> {
+    import_thread_from_repository(store, export).await
+}
+
+/// Import a portable transcript through a backend-neutral conversation repository.
+pub async fn import_thread_from_repository(
+    conversations: &dyn ConversationRepository,
+    export: &ThreadExport,
+) -> Result<(ThreadId, usize)> {
     let thread_id = ThreadId::new();
     let title = export
         .title
         .clone()
         .map(|title| format!("{title} (imported)"));
-    store
+    conversations
         .create_thread(thread_id, title.as_deref(), export.workspace.as_deref())
         .await?;
     let mut imported = 0usize;
     for message in &export.messages {
         let parts = serde_json::json!([{ "type": "text", "text": message.text }]);
-        store
+        conversations
             .insert_message(&MessageRow {
                 id: phoenix_core::MessageId::new().to_string(),
                 thread_id: thread_id.to_string(),

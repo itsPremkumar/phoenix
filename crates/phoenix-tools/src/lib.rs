@@ -25,6 +25,7 @@ pub mod spill;
 pub mod syntax_guard;
 pub mod tool_search;
 pub mod toolsets;
+pub mod url_policy;
 pub mod utility;
 pub mod vision;
 pub mod web;
@@ -237,6 +238,9 @@ pub struct ToolPolicyConfig {
     pub browser_headless: Option<bool>,
     /// How long a browser launch or command may take. Zero means 30 seconds.
     pub browser_timeout_ms: u64,
+    /// Allow the browser to open private and internal addresses. The cloud
+    /// metadata endpoints stay blocked regardless.
+    pub browser_allow_private_urls: bool,
     /// The toolsets the model may see. `None` means every toolset is active.
     pub enabled_toolsets: Option<Vec<String>>,
     /// Toolsets that are inactive even when `enabled_toolsets` is unset.
@@ -387,6 +391,7 @@ fn browser_config(config: &ToolPolicyConfig) -> browser::BrowserConfig {
         } else {
             std::time::Duration::from_millis(config.browser_timeout_ms.clamp(1_000, 300_000))
         },
+        allow_private_urls: config.browser_allow_private_urls,
     }
 }
 
@@ -449,6 +454,35 @@ fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_we
     }
     let options = config.web.to_web_options();
     crate::web::live_web(&options).ok().map(std::sync::Arc::new)
+}
+
+/// Parse every server's declared cost policy. A malformed table never reaches
+/// here: `Config::validate` refuses it at load time, so this layer only skips
+/// the servers that are simply not metered.
+fn mcp_cost_policies(
+    servers: &[phoenix_mcp::McpServerConfig],
+) -> std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>> {
+    let mut policies = std::collections::HashMap::new();
+    for server in servers {
+        match phoenix_mcp::costs::CostPolicy::parse(
+            server.tool_costs.as_ref(),
+            server.spend_limit,
+            server.cost_unit.as_deref(),
+        ) {
+            Ok(Some(policy)) => {
+                policies.insert(server.id.clone(), std::sync::Arc::new(policy));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    server = %server.id,
+                    %error,
+                    "an MCP cost policy failed to parse after validation; the server is not metered"
+                );
+            }
+        }
+    }
+    policies
 }
 
 /// Translate operator configuration into an execution policy. Shell execution requires explicit
@@ -662,6 +696,14 @@ pub struct ToolRegistry {
     mcp: std::sync::Arc<phoenix_mcp::McpRegistry>,
     /// The configured MCP servers.
     mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
+    /// The parsed cost policy per metered MCP server.
+    mcp_policies:
+        std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>>,
+    /// The per-(server, session) spend tally shared by every clone of this registry.
+    mcp_costs: std::sync::Arc<phoenix_mcp::costs::SpendLedger>,
+    /// The chat the spend tally keys on. Updated at run start so every call in a
+    /// conversation books against the same budget.
+    mcp_session: std::sync::Arc<std::sync::RwLock<String>>,
     /// Hooks executed around tool calls and turns.
     hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
@@ -673,6 +715,10 @@ pub struct ToolRegistry {
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// Backend-neutral transcript search used by the agent `session_search` tool.
+    session_search_repository: Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
+    cross_session_repository: Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
+    conversation_repository: Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
     /// The scheduler used by the `cronjob_manage` tool.
     scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The environment the shell tools run in. `None` means the local machine.
@@ -759,6 +805,54 @@ impl ToolRegistry {
         self.store.as_ref()
     }
 
+    pub fn with_session_repositories(
+        mut self,
+        cross_session: Arc<dyn phoenix_storage::CrossSessionRepository>,
+        conversations: Arc<dyn phoenix_storage::ConversationRepository>,
+    ) -> Self {
+        self.cross_session_repository = Some(cross_session);
+        self.conversation_repository = Some(conversations);
+        self
+    }
+
+    /// Use the selected database for transcript search instead of the SQLite store.
+    pub fn with_session_search_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::SessionSearchRepository>,
+    ) -> Self {
+        self.session_search_repository = Some(repository);
+        self
+    }
+
+    /// Return a clone of this registry whose transcript search is restricted to one owner.
+    pub fn scoped_session_search_to(&self, owner_id: &str) -> Self {
+        let mut scoped = self.clone();
+        if let Some(repository) = &self.session_search_repository {
+            scoped.session_search_repository = Some(repository.scoped_to(owner_id));
+        }
+        scoped
+    }
+
+    pub fn cross_session_repository(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage::CrossSessionRepository>> {
+        self.cross_session_repository.clone().or_else(|| {
+            self.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::CrossSessionRepository>
+            })
+        })
+    }
+
+    pub fn conversation_repository(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage::ConversationRepository>> {
+        self.conversation_repository.clone().or_else(|| {
+            self.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::ConversationRepository>
+            })
+        })
+    }
+
     /// The cross-session messaging policy.
     pub fn messaging(&self) -> &phoenix_trust::MessagingPolicy {
         &self.messaging
@@ -775,8 +869,9 @@ impl ToolRegistry {
     /// trust layer does not recognise is treated as `default` too, because an unknown
     /// posture must not be a permissive one.
     pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_trust::SessionMode> {
-        let store = self.store.as_ref()?;
-        let raw = store.thread_mode(session_id).await.ok()?;
+        let repository = self.conversation_repository()?;
+        let thread_id = session_id.parse().ok()?;
+        let raw = repository.thread_mode(thread_id).await.ok()?;
         Some(phoenix_trust::SessionMode::parse(&raw).unwrap_or(phoenix_trust::SessionMode::Default))
     }
 
@@ -814,11 +909,21 @@ impl ToolRegistry {
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
+            mcp_policies: mcp_cost_policies(&config.mcp_servers),
+            mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
+            mcp_session: std::sync::Arc::new(std::sync::RwLock::new(
+                "default".to_string(),
+            )),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
+            session_search_repository: config.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
+            }),
+            cross_session_repository: None,
+            conversation_repository: None,
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
             external_plugins: config.external_plugins.clone(),
@@ -1289,11 +1394,21 @@ impl ToolRegistry {
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
+            mcp_policies: mcp_cost_policies(&config.mcp_servers),
+            mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
+            mcp_session: std::sync::Arc::new(std::sync::RwLock::new(
+                "default".to_string(),
+            )),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
+            session_search_repository: config.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
+            }),
+            cross_session_repository: None,
+            conversation_repository: None,
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
             external_plugins: config.external_plugins.clone(),
@@ -1391,6 +1506,39 @@ impl ToolRegistry {
         warnings
     }
 
+    /// Point the MCP spend tally at this conversation. Every metered call in
+    /// the chat then books against the same budget.
+    pub fn set_mcp_session(&self, session: impl Into<String>) {
+        *self.mcp_session.write().expect("mcp session lock poisoned") = session.into();
+    }
+
+    /// What one session has booked against one server's spend limit, with the
+    /// policy's limit and unit. `None` when the server is not metered. Beyond
+    /// the upstream parity surface: the tally is observable, not just enforced.
+    pub fn mcp_spend(
+        &self,
+        server: &str,
+        session: &str,
+    ) -> Option<(f64, f64, String)> {
+        let policy = self.mcp_policies.get(server)?;
+        Some((
+            self.mcp_costs.spent(server, session),
+            policy.limit,
+            policy.unit.clone(),
+        ))
+    }
+
+    /// Forward every MCP server's progress notifications to the returned
+    /// receiver. Servers that are not running pick the sink up when they start,
+    /// so enabling the relay never forces a launch.
+    pub async fn enable_mcp_progress(
+        &self,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<phoenix_mcp::ProgressEvent> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.mcp.set_default_progress_sink(tx).await;
+        rx
+    }
+
     /// Call an MCP tool through its server.
     pub async fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<String, String> {
         let mut parts = name.splitn(3, '.');
@@ -1400,11 +1548,47 @@ impl ToolRegistry {
         if prefix != "mcp" || server.is_empty() || tool.is_empty() {
             return Err(format!("`{name}` is not an MCP tool name"));
         }
-        let result = self
-            .mcp
-            .call(server, tool, arguments.clone())
-            .await
-            .map_err(|error| error.to_string())?;
+        // Metered MCP: a server with a cost table gates the call before it
+        // reaches the server — the cost high is reserved against the chat's
+        // tally, and a reservation that does not fit inside the spend limit is
+        // refused with an instruction not to retry. A call that fails to reach
+        // the server refunds its reservation.
+        let policy = self.mcp_policies.get(server).cloned();
+        let charge = policy.and_then(|policy| {
+            let session = self
+                .mcp_session
+                .read()
+                .expect("mcp session lock poisoned")
+                .clone();
+            self.mcp_costs.charge(&policy, server, tool, &session)
+        });
+        let charge = match charge {
+            Some(charge) => {
+                let (booked, spent) = self.mcp_costs.reserve_within_limit(&charge);
+                if !booked {
+                    tracing::warn!(
+                        server = %server,
+                        tool = %tool,
+                        spent = spent,
+                        limit = charge.policy.limit,
+                        "the MCP spend limit refused a call"
+                    );
+                    return Err(charge.refusal(spent));
+                }
+                Some(charge)
+            }
+            None => None,
+        };
+        let result = match self.mcp.call(server, tool, arguments.clone()).await {
+            Ok(result) => result,
+            // The call never reached the server: the reservation goes back.
+            Err(error) => {
+                if let Some(charge) = &charge {
+                    self.mcp_costs.refund(charge);
+                }
+                return Err(error.to_string());
+            }
+        };
         let mut text = String::new();
         for content in &result.content {
             if !text.is_empty() {
@@ -2479,10 +2663,10 @@ impl ToolRegistry {
                 {
                     Ok(Ok(result)) => result,
                     Ok(Err(error)) => {
-                        return ToolOutput::error(format!("could not list directory: {error}"))
+                        return ToolOutput::error(format!("could not list directory: {error}"));
                     }
                     Err(error) => {
-                        return ToolOutput::error(format!("filesystem worker failed: {error}"))
+                        return ToolOutput::error(format!("filesystem worker failed: {error}"));
                     }
                 };
                 let rows = entries
@@ -2575,7 +2759,7 @@ impl ToolRegistry {
             _ => {
                 return ToolOutput::error(
                     "`path` must name a PNG, JPEG, GIF, WebP or BMP image".to_string(),
-                )
+                );
             }
         };
         let bytes = match std::fs::read(&resolved) {
@@ -2631,7 +2815,7 @@ impl ToolRegistry {
                 _ => {
                     return ToolOutput::error(
                         "every plan step needs a `status` of pending, in_progress or completed",
-                    )
+                    );
                 }
             };
             rendered.push(format!("[{status}] {text}"));
@@ -3749,7 +3933,7 @@ impl ToolRegistry {
                 None => {
                     return ToolOutput::error(format!(
                         "`{name}` is not a known memory type; use `memory_read` without a type to search every type"
-                    ))
+                    ));
                 }
             },
             None => Vec::new(),
@@ -3931,7 +4115,7 @@ impl ToolRegistry {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
-        let Some(store) = &self.store else {
+        let Some(repository) = self.session_search_repository.as_ref() else {
             return ToolOutput::error("session search is not configured for this run");
         };
         let request = phoenix_storage::SearchQuery {
@@ -3964,7 +4148,7 @@ impl ToolRegistry {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         };
-        let results = match store.search_sessions(&request).await {
+        let results = match repository.search_sessions(&request).await {
             Ok(results) => results,
             Err(error) => return ToolOutput::error(format!("session search failed: {error}")),
         };
@@ -4132,7 +4316,7 @@ impl ToolRegistry {
                 None => {
                     return ToolOutput::error(format!(
                         "`{name}` is not a known memory type; omit `type` for a plain note"
-                    ))
+                    ));
                 }
             },
             None => phoenix_memory::MemoryType::Note,
@@ -4557,7 +4741,7 @@ impl ToolRegistry {
                         None => {
                             return ToolOutput::error(format!(
                                 "`{name}` is not a known sensitivity; use public, normal, private or secret"
-                            ))
+                            ));
                         }
                     },
                     None => phoenix_memory::Sensitivity::Normal,
@@ -4587,7 +4771,7 @@ impl ToolRegistry {
                 let applicable = match preferences.applicable(&scope).await {
                     Ok(preferences) => preferences,
                     Err(error) => {
-                        return ToolOutput::error(format!("cannot read the preferences: {error}"))
+                        return ToolOutput::error(format!("cannot read the preferences: {error}"));
                     }
                 };
                 if applicable.is_empty() {
@@ -5042,7 +5226,7 @@ impl ToolRegistry {
                 Err(error) => {
                     return ToolOutput::error(format!(
                         "sandbox refused to run `{program}`: {error}"
-                    ))
+                    ));
                 }
             },
         };
@@ -5555,7 +5739,7 @@ async fn run_allowlisted_command(
         Some(runtime) => match runtime.wrap(program, args) {
             Ok((wrapped_program, wrapped_args, env)) => (wrapped_program, wrapped_args, env),
             Err(error) => {
-                return ToolOutput::error(format!("sandbox refused to run `{program}`: {error}"))
+                return ToolOutput::error(format!("sandbox refused to run `{program}`: {error}"));
             }
         },
     };
@@ -5912,7 +6096,10 @@ impl PhoenixTool for SkillManageTool {
                 .map(|skills| serde_json::to_value(skills).unwrap_or(Value::Null)),
             "create" => {
                 let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
-                let content = arguments.get("content").and_then(Value::as_str).unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 let project = arguments
                     .get("project")
                     .and_then(Value::as_bool)
@@ -5923,7 +6110,10 @@ impl PhoenixTool for SkillManageTool {
             }
             "update" => {
                 let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
-                let content = arguments.get("content").and_then(Value::as_str).unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 let hash = arguments
                     .get("expected_sha256")
                     .and_then(Value::as_str)
@@ -5951,7 +6141,10 @@ impl PhoenixTool for SkillManageTool {
                     .map(|id| json!({"name":name,"archive_id":id,"recoverable":true}))
             }
             "restore" => {
-                let id = arguments.get("archive_id").and_then(Value::as_str).unwrap_or("");
+                let id = arguments
+                    .get("archive_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 library
                     .restore(id)
                     .map(|name| json!({"name":name,"restored":true}))
@@ -5971,7 +6164,7 @@ impl PhoenixTool for SkillManageTool {
             _ => {
                 return ToolOutput::error(
                     "action must be list, create, update, adopt, pin, unpin, archive, restore, or curate",
-                )
+                );
             }
         };
         match result {
@@ -8766,6 +8959,47 @@ mod tests {
     }
 
     // --- Session search ---
+
+    #[derive(Clone)]
+    struct OwnerEchoSearchRepository(String);
+
+    #[async_trait]
+    impl phoenix_storage::SessionSearchRepository for OwnerEchoSearchRepository {
+        fn scoped_to(&self, owner_id: &str) -> Arc<dyn phoenix_storage::SessionSearchRepository> {
+            Arc::new(Self(owner_id.to_string()))
+        }
+
+        async fn search_sessions(
+            &self,
+            _request: &phoenix_storage::SearchQuery,
+        ) -> phoenix_core::Result<phoenix_storage::SearchResults> {
+            Err(phoenix_core::PhoenixError::Storage(format!(
+                "repository owner: {}",
+                self.0
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn session_search_uses_injected_owner_scoped_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            store: Some(Arc::new(store)),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_session_search_repository(Arc::new(OwnerEchoSearchRepository("global".into())))
+        .scoped_session_search_to("owner-42");
+
+        let output = registry
+            .execute("session_search", &json!({"query": "private context"}))
+            .await;
+        assert!(output.is_error);
+        assert!(output.content.contains("owner-42"), "{}", output.content);
+        assert!(!output.content.contains("global"), "{}", output.content);
+    }
 
     #[tokio::test]
     async fn session_search_is_advertised_only_when_a_store_is_configured() {

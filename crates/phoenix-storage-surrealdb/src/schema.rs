@@ -78,6 +78,26 @@ pub const MEMORY_CONFLICT_TABLE: &str = "memory_conflict";
 pub const MEMORY_CONSOLIDATION_TABLE: &str = "memory_consolidation";
 /// The table holding engine and schema metadata.
 pub const META_TABLE: &str = "phoenix_meta";
+/// The cross-session presence registry.
+pub const SESSION_PEER_TABLE: &str = "session_peer";
+/// Durable messages exchanged between Phoenix sessions.
+pub const SESSION_MESSAGE_TABLE: &str = "session_message";
+/// User-owned Phoenix projects.
+pub const PROJECT_TABLE: &str = "phoenix_project";
+/// Owner-scoped installation identities participating in the peer network.
+pub const PEER_IDENTITY_TABLE: &str = "phoenix_peer_identity";
+/// Owner-scoped single-use peer invitations.
+pub const PEER_INVITE_TABLE: &str = "phoenix_peer_invite";
+/// Owner-scoped peer pairing state.
+pub const PEER_PAIRING_TABLE: &str = "phoenix_peer_pairing";
+/// Owner-scoped message delivery receipts.
+pub const PEER_RECEIPT_TABLE: &str = "phoenix_peer_receipt";
+/// Durable feedback evidence collected by the learning endpoints.
+pub const LEARNING_FEEDBACK_TABLE: &str = "learning_feedback";
+/// Deterministic tool decision cache.
+pub const LEARNING_DECISION_TABLE: &str = "learning_decision";
+/// Legacy key/value beliefs exposed by the learning endpoints.
+pub const LEARNING_BELIEF_TABLE: &str = "learning_belief";
 
 /// The analyzer used by the memory and session full-text indexes.
 ///
@@ -102,6 +122,96 @@ pub const SCHEMA: &[&str] = &[
     DEFINE TABLE IF NOT EXISTS phoenix_meta SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS key ON TABLE phoenix_meta TYPE string;
     DEFINE FIELD IF NOT EXISTS value ON TABLE phoenix_meta TYPE option<string>;
+    "#,
+    // ---------------------------------------------- cross-session messaging
+    r#"
+    DEFINE TABLE IF NOT EXISTS session_peer SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS session_id ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS working_directory ON TABLE session_peer TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS machine_id ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS mode ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS inbox_bound ON TABLE session_peer TYPE bool;
+    DEFINE FIELD IF NOT EXISTS last_seen_at ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE session_peer TYPE string;
+    DEFINE INDEX IF NOT EXISTS session_peer_name ON TABLE session_peer COLUMNS name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS session_peer_session ON TABLE session_peer COLUMNS session_id;
+    DEFINE TABLE IF NOT EXISTS session_message SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_session_id ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_session_id ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_name ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_name ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE session_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS sender_machine ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE session_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE session_message TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS session_message_inbox ON TABLE session_message COLUMNS to_session_id, created_at;
+    DEFINE INDEX IF NOT EXISTS session_message_status ON TABLE session_message COLUMNS to_session_id, status;
+    "#,
+    // ------------------------------------------------------------- projects
+    r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_project SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS constitution ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS phase ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS archived_at ON TABLE phoenix_project TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_owner_name ON TABLE phoenix_project COLUMNS owner_id, name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_owner_created ON TABLE phoenix_project COLUMNS owner_id, created_at;
+    "#,
+    // -------------------------------------------------------------- peer network
+    r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_identity SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS addresses ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS transport_state ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_peer_identity TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_identity_owner_id ON TABLE phoenix_peer_identity COLUMNS owner_id, record_id UNIQUE;
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_invite SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS code ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS suggested_name ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_by ON TABLE phoenix_peer_invite TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS accepted_by ON TABLE phoenix_peer_invite TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS accepted_at ON TABLE phoenix_peer_invite TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_invite_owner_code ON TABLE phoenix_peer_invite COLUMNS owner_id, code UNIQUE;
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_pairing SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS hide_from_ui ON TABLE phoenix_peer_pairing TYPE bool;
+    DEFINE FIELD IF NOT EXISTS paired_at ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS revoked_at ON TABLE phoenix_peer_pairing TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_pairing_owner_peer ON TABLE phoenix_peer_pairing COLUMNS owner_id, record_id UNIQUE;
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_receipt SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS message_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_peer_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE phoenix_peer_receipt TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_peer_receipt TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_receipt_owner_message_peer ON TABLE phoenix_peer_receipt COLUMNS owner_id, message_id, to_peer_id UNIQUE;
     "#,
     // ---------------------------------------------------------- memory records
     r#"
@@ -508,8 +618,135 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS bot_id ON TABLE thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS chat_scope ON TABLE thread TYPE string DEFAULT 'chat';
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;
+    UPDATE thread SET history_seq = 0 WHERE history_seq IS NONE;
+    UPDATE thread SET mode = 'default' WHERE mode IS NONE;
+    DEFINE INDEX IF NOT EXISTS thread_session_name ON TABLE thread FIELDS session_name UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_state SCHEMAFULL CHANGEFEED 7d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_state TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS key ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS value ON TABLE thread_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread_state TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_state_owner_key ON TABLE thread_state FIELDS owner_id, thread_id, key UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_history SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_history TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE thread_history TYPE int;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE thread_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS previous_message_id ON TABLE thread_history TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_history TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_history_owner_seq ON TABLE thread_history FIELDS owner_id, thread_id, seq UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_branch SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_branch TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_branch TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_branch TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE thread_branch TYPE string;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE thread_branch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE thread_branch TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_branch TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_branch_owner_thread ON TABLE thread_branch FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_artifact SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_artifact TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_artifact TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_artifact TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE thread_artifact TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE thread_artifact TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_artifact TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS bytes ON TABLE thread_artifact TYPE int;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_artifact TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_artifact_owner_thread ON TABLE thread_artifact FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_feedback SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_feedback TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE thread_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS category ON TABLE thread_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS rating ON TABLE thread_feedback TYPE int;
+    DEFINE FIELD IF NOT EXISTS comment ON TABLE thread_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_feedback TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_feedback_owner_thread ON TABLE thread_feedback FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_upload SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_upload TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS filename ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS bytes ON TABLE thread_upload TYPE int;
+    DEFINE FIELD IF NOT EXISTS content_type ON TABLE thread_upload TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_upload TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_upload_owner_thread ON TABLE thread_upload FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_agent_message SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_agent_message TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS from_agent ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_agent ON TABLE thread_agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE thread_agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS acked_at ON TABLE thread_agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_agent_message TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_agent_message_owner_thread ON TABLE thread_agent_message FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_suggestion SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_suggestion TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS text ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS used ON TABLE thread_suggestion TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_suggestion TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_suggestion_owner_thread ON TABLE thread_suggestion FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_scheduled_task SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_scheduled_task TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS spec ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE thread_scheduled_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_run_at ON TABLE thread_scheduled_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_scheduled_task TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_scheduled_task_owner_thread ON TABLE thread_scheduled_task FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_agent_roster SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_agent_roster TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS agent_name ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE thread_agent_roster TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread_agent_roster TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_agent_roster_owner_agent ON TABLE thread_agent_roster FIELDS owner_id, thread_id, agent_name UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS automation SCHEMAFULL
@@ -601,6 +838,43 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE scheduled_job TYPE datetime;
     DEFINE INDEX IF NOT EXISTS scheduled_job_due ON TABLE scheduled_job FIELDS state, next_run_at;
     DEFINE INDEX IF NOT EXISTS scheduled_job_owner ON TABLE scheduled_job FIELDS owner_id;
+    "#,
+    // Cron API jobs are distinct from the unattended scheduled-job task table.
+    // Both tables are owner scoped, and their run ledgers are deleted with the job.
+    r#"
+    DEFINE TABLE IF NOT EXISTS cron_job SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS expression ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS timezone ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS prompt ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS session_mode ON TABLE cron_job TYPE string DEFAULT 'new';
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model_id ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS deliver_to ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE cron_job TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS next_run_at ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_run_at ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_status ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_error ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_count ON TABLE cron_job TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE cron_job TYPE string;
+    DEFINE INDEX IF NOT EXISTS cron_job_owner_record ON TABLE cron_job FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS cron_job_due ON TABLE cron_job FIELDS owner_id, enabled, next_run_at;
+    DEFINE TABLE IF NOT EXISTS cron_job_run SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS job_id ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE cron_job_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE cron_job_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE cron_job_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS ended_at ON TABLE cron_job_run TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS cron_job_run_owner_job_started ON TABLE cron_job_run FIELDS owner_id, job_id, started_at;
+    DEFINE INDEX IF NOT EXISTS cron_job_run_owner_record ON TABLE cron_job_run FIELDS owner_id, record_id UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS scheduled_run SCHEMAFULL
@@ -942,10 +1216,110 @@ pub const CORE_SCHEMA: &[&str] = &[
         REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS heartbeat_details ON TABLE bot TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS version ON TABLE bot TYPE number DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS event_seq ON TABLE bot TYPE number DEFAULT 0;
     DEFINE FIELD IF NOT EXISTS metadata ON TABLE bot TYPE option<object> FLEXIBLE;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot TYPE datetime;
     DEFINE FIELD IF NOT EXISTS archived_at ON TABLE bot TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS bot_owner_name ON TABLE bot FIELDS owner_id, name UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS bot_profile_revision SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_id ON TABLE bot_profile_revision TYPE record<bot> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS revision ON TABLE bot_profile_revision TYPE number;
+    DEFINE FIELD IF NOT EXISTS soul ON TABLE bot_profile_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS author ON TABLE bot_profile_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE bot_profile_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot_profile_revision TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS bot_profile_revision_version ON TABLE bot_profile_revision FIELDS owner_id, bot_id, revision UNIQUE;
+    DEFINE INDEX IF NOT EXISTS bot_profile_revision_history ON TABLE bot_profile_revision FIELDS owner_id, bot_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS workforce_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_kind ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS entity_id ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE workforce_event TYPE number;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_state ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS to_state ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS message ON TABLE workforce_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE workforce_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE workforce_event TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS workforce_event_seq ON TABLE workforce_event FIELDS owner_id, entity_kind, entity_id, seq UNIQUE;
+    DEFINE INDEX IF NOT EXISTS workforce_event_history ON TABLE workforce_event FIELDS owner_id, entity_kind, entity_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS kill_switch SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE kill_switch TYPE string;
+    DEFINE FIELD IF NOT EXISTS active ON TABLE kill_switch TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE kill_switch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE kill_switch TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS event_seq ON TABLE kill_switch TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS changed_at ON TABLE kill_switch TYPE datetime;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS agent_message SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS swarm_id ON TABLE agent_message TYPE option<record<swarm>> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS topic ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS from_bot ON TABLE agent_message TYPE record<bot> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS to_bot ON TABLE agent_message TYPE option<record<bot>> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE agent_message TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS correlation_id ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE agent_message TYPE string DEFAULT 'unread';
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS acked_at ON TABLE agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE agent_message TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS agent_message_inbox ON TABLE agent_message FIELDS owner_id, to_bot, status, created_at;
+    DEFINE INDEX IF NOT EXISTS agent_message_swarm ON TABLE agent_message FIELDS owner_id, swarm_id, status, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS bot_model_config SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE bot_model_config TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS params ON TABLE bot_model_config TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot_model_config TYPE string;
+    DEFINE INDEX IF NOT EXISTS bot_model_config_owner_bot ON TABLE bot_model_config FIELDS owner_id, bot_name UNIQUE;
+    DEFINE TABLE IF NOT EXISTS bot_routine SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE bot_routine TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS trigger ON TABLE bot_routine TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE bot_routine TYPE string DEFAULT 'active';
+    DEFINE FIELD IF NOT EXISTS runs ON TABLE bot_routine TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot_routine TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS bot_routine_owner_name ON TABLE bot_routine FIELDS owner_id, bot_name, name UNIQUE;
+    DEFINE TABLE IF NOT EXISTS managed_subagent SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE managed_subagent TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE managed_subagent TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS checkpoint ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS result ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS last_heartbeat_at ON TABLE managed_subagent TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE managed_subagent TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS managed_subagent_owner_name ON TABLE managed_subagent FIELDS owner_id, name UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS swarm SCHEMAFULL
@@ -1094,6 +1468,8 @@ pub const CORE_SCHEMA: &[&str] = &[
         FIELDS owner_id, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS usage_record_owner_run ON TABLE usage_record
         FIELDS owner_id, run_id;
+    DEFINE INDEX IF NOT EXISTS usage_record_owner_created ON TABLE usage_record
+        FIELDS owner_id, created_at;
     "#,
     // Routing decisions for operator review.
     r#"
@@ -1442,6 +1818,114 @@ pub const CORE_SCHEMA: &[&str] = &[
     r#"
     DEFINE INDEX IF NOT EXISTS legacy_row_source ON TABLE legacy_row FIELDS source_table, source_digest;
     "#,
+    // Operator notifications and preferences are scoped by authenticated owner.
+    r#"
+    DEFINE TABLE IF NOT EXISTS ops_notification SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE ops_notification TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE ops_notification TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE ops_notification TYPE string
+        ASSERT $value IN ['unread', 'read'];
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE ops_notification TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE ops_notification TYPE string;
+    DEFINE INDEX IF NOT EXISTS ops_notification_owner_record ON TABLE ops_notification
+        FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS ops_notification_owner_state_created ON TABLE ops_notification
+        FIELDS owner_id, state, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS ops_notification_preference SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE ops_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE ops_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE ops_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE ops_notification_preference TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS channel ON TABLE ops_notification_preference TYPE string DEFAULT 'inapp';
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE ops_notification_preference TYPE string;
+    DEFINE INDEX IF NOT EXISTS ops_notification_preference_owner_kind ON TABLE ops_notification_preference
+        FIELDS owner_id, kind UNIQUE;
+    "#,
+    // Installation-level operator records. Credential values never enter this schema;
+    // only requests and their lifecycle are persisted here.
+    r#"
+    DEFINE TABLE IF NOT EXISTS benchmark_result SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE benchmark_result TYPE string;
+    DEFINE FIELD IF NOT EXISTS suite ON TABLE benchmark_result TYPE string;
+    DEFINE FIELD IF NOT EXISTS score ON TABLE benchmark_result TYPE float ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS cases ON TABLE benchmark_result TYPE string;
+    DEFINE FIELD IF NOT EXISTS passed ON TABLE benchmark_result TYPE int;
+    DEFINE FIELD IF NOT EXISTS failed ON TABLE benchmark_result TYPE int;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE benchmark_result TYPE string;
+    DEFINE INDEX IF NOT EXISTS benchmark_result_record_id ON TABLE benchmark_result FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS benchmark_result_suite_created ON TABLE benchmark_result FIELDS suite, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS credential_request SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE credential_request TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE credential_request TYPE string ASSERT $value IN ['pending', 'supplied', 'cleared'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE credential_request TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS credential_request_record_id ON TABLE credential_request FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS credential_request_state_created ON TABLE credential_request FIELDS state, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS rsi_prediction SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE rsi_prediction TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicted ON TABLE rsi_prediction TYPE float ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE rsi_prediction TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE rsi_prediction TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE rsi_prediction TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE rsi_prediction TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS rsi_prediction_record_id ON TABLE rsi_prediction FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS rsi_prediction_created ON TABLE rsi_prediction FIELDS created_at;
+    DEFINE TABLE IF NOT EXISTS repair_attempt SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS loop_id ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS iteration ON TABLE repair_attempt TYPE int ASSERT $value >= 1;
+    DEFINE FIELD IF NOT EXISTS command ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE repair_attempt TYPE string ASSERT $value IN ['passed', 'failed', 'error'];
+    DEFINE FIELD IF NOT EXISTS failure_class ON TABLE repair_attempt TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE repair_attempt TYPE string;
+    DEFINE INDEX IF NOT EXISTS repair_attempt_record_id ON TABLE repair_attempt FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS repair_attempt_loop_iteration ON TABLE repair_attempt FIELDS loop_id, iteration;
+    DEFINE TABLE IF NOT EXISTS repair_handoff SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS loop_id ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS attempts ON TABLE repair_handoff TYPE int;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE repair_handoff TYPE string ASSERT $value IN ['open', 'resolved'];
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE repair_handoff TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE repair_handoff TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS resolution ON TABLE repair_handoff TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS repair_handoff_record_id ON TABLE repair_handoff FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS repair_handoff_state_created ON TABLE repair_handoff FIELDS state, created_at;
+    DEFINE TABLE IF NOT EXISTS phoenix_estop SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_estop TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE phoenix_estop TYPE string ASSERT $value IN ['global', 'owner'];
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE phoenix_estop TYPE string ASSERT string::len($value) > 0 AND string::len($value) <= 2000;
+    DEFINE FIELD IF NOT EXISTS raised_by ON TABLE phoenix_estop TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_estop TYPE string ASSERT $value IN ['active', 'cleared'];
+    DEFINE FIELD IF NOT EXISTS active_scope ON TABLE phoenix_estop TYPE option<string> VALUE IF state = 'active' { scope } ELSE { NONE };
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_estop TYPE string;
+    DEFINE FIELD IF NOT EXISTS cleared_at ON TABLE phoenix_estop TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS cleared_by ON TABLE phoenix_estop TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE phoenix_estop TYPE option<string> ASSERT $value = NONE OR string::len($value) <= 2000;
+    DEFINE INDEX IF NOT EXISTS phoenix_estop_record_id ON TABLE phoenix_estop FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_estop_active_scope ON TABLE phoenix_estop FIELDS active_scope UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_estop_created ON TABLE phoenix_estop FIELDS created_at;
+    "#,
 ];
 
 /// The statements that create the event triggers.
@@ -1486,11 +1970,646 @@ pub const EVENT_SCHEMA: &[&str] = &[
     "#,
 ];
 
+/// Mod policy rules, review holds and immutable decision history.
+pub const MOD_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS mod_rule SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE mod_rule TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE mod_rule TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS origin ON TABLE mod_rule TYPE string;
+    DEFINE FIELD IF NOT EXISTS position ON TABLE mod_rule TYPE int;
+    DEFINE FIELD IF NOT EXISTS command_pattern ON TABLE mod_rule TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS argument_contains ON TABLE mod_rule TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS action ON TABLE mod_rule TYPE string ASSERT $value IN ['hold', 'deny', 'note'];
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE mod_rule TYPE string;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE mod_rule TYPE bool;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE mod_rule TYPE string;
+    DEFINE INDEX IF NOT EXISTS mod_rule_record_id ON TABLE mod_rule FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS mod_rule_order ON TABLE mod_rule FIELDS position, created_at;
+
+    DEFINE TABLE IF NOT EXISTS mod_hold SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE mod_hold TYPE string;
+    DEFINE FIELD IF NOT EXISTS command ON TABLE mod_hold TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS arguments ON TABLE mod_hold TYPE string;
+    DEFINE FIELD IF NOT EXISTS rule_id ON TABLE mod_hold TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE mod_hold TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE mod_hold TYPE string ASSERT $value IN ['held', 'released', 'approved'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE mod_hold TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE mod_hold TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS resolved_by ON TABLE mod_hold TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE mod_hold TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS mod_hold_record_id ON TABLE mod_hold FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS mod_hold_state_created ON TABLE mod_hold FIELDS state, created_at;
+
+    DEFINE TABLE IF NOT EXISTS mod_audit SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE mod_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS command ON TABLE mod_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS decision ON TABLE mod_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS rule_id ON TABLE mod_audit TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE mod_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS actor ON TABLE mod_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE mod_audit TYPE string;
+    DEFINE INDEX IF NOT EXISTS mod_audit_record_id ON TABLE mod_audit FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS mod_audit_created ON TABLE mod_audit FIELDS created_at;
+"#];
+
+/// Installed skill records and their curation lifecycle.
+pub const SKILL_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS skill SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE skill TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE skill TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE skill TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS manifest ON TABLE skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE skill TYPE bool;
+    DEFINE FIELD IF NOT EXISTS installed_at ON TABLE skill TYPE string;
+    DEFINE FIELD IF NOT EXISTS checksum ON TABLE skill TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS skill_name ON TABLE skill FIELDS name UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS skill_tier SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS skill_name ON TABLE skill_tier TYPE string;
+    DEFINE FIELD IF NOT EXISTS tier ON TABLE skill_tier TYPE string ASSERT $value IN ['observed', 'candidate', 'loadable', 'graduated', 'quarantined'];
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE skill_tier TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS promoted_at ON TABLE skill_tier TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE skill_tier TYPE string;
+    DEFINE INDEX IF NOT EXISTS skill_tier_name ON TABLE skill_tier FIELDS skill_name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS skill_tier_tier ON TABLE skill_tier FIELDS tier, skill_name;
+
+    DEFINE TABLE IF NOT EXISTS skill_proposal SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS skill_name ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS rationale ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS evidence ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE skill_proposal TYPE string ASSERT $value IN ['proposed', 'evaluated', 'approved', 'rejected'];
+    DEFINE FIELD IF NOT EXISTS author ON TABLE skill_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE skill_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS reviewed_at ON TABLE skill_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS reviewed_by ON TABLE skill_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS review_note ON TABLE skill_proposal TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS skill_proposal_record_id ON TABLE skill_proposal FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS skill_proposal_skill_state_created ON TABLE skill_proposal FIELDS skill_name, state, created_at;
+
+    DEFINE TABLE IF NOT EXISTS skill_usage SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS skill_name ON TABLE skill_usage TYPE string;
+    DEFINE FIELD IF NOT EXISTS count ON TABLE skill_usage TYPE int DEFAULT 0 ASSERT $value >= 0;
+    DEFINE FIELD IF NOT EXISTS last_used_at ON TABLE skill_usage TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE skill_usage TYPE string;
+    DEFINE INDEX IF NOT EXISTS skill_usage_name ON TABLE skill_usage FIELDS skill_name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS skill_usage_count ON TABLE skill_usage FIELDS count;
+
+    DEFINE TABLE IF NOT EXISTS skill_pin SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS skill_name ON TABLE skill_pin TYPE string;
+    DEFINE FIELD IF NOT EXISTS pinned_at ON TABLE skill_pin TYPE string;
+    DEFINE INDEX IF NOT EXISTS skill_pin_name ON TABLE skill_pin FIELDS skill_name UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS skill_revision SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE skill_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS skill_name ON TABLE skill_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE skill_revision TYPE int ASSERT $value > 0;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE skill_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS checksum ON TABLE skill_revision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE skill_revision TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE skill_revision TYPE string;
+    DEFINE INDEX IF NOT EXISTS skill_revision_record_id ON TABLE skill_revision FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS skill_revision_version ON TABLE skill_revision FIELDS skill_name, version UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS skill_graph SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS from_skill ON TABLE skill_graph TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_skill ON TABLE skill_graph TYPE string;
+    DEFINE FIELD IF NOT EXISTS relation ON TABLE skill_graph TYPE string ASSERT $value IN ['requires', 'complements', 'supersedes', 'conflicts'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE skill_graph TYPE string;
+    DEFINE INDEX IF NOT EXISTS skill_graph_edge ON TABLE skill_graph FIELDS from_skill, to_skill, relation UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS skill_curator SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE skill_curator TYPE string;
+    DEFINE FIELD IF NOT EXISTS action ON TABLE skill_curator TYPE string;
+    DEFINE FIELD IF NOT EXISTS skill_name ON TABLE skill_curator TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE skill_curator TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE skill_curator TYPE string;
+    DEFINE INDEX IF NOT EXISTS skill_curator_record_id ON TABLE skill_curator FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS skill_curator_created ON TABLE skill_curator FIELDS created_at;
+"#];
+
+/// Capability profiles, observations and named team compositions.
+pub const CAPABILITY_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS capability_profile SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE capability_profile TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS capabilities ON TABLE capability_profile TYPE string;
+    DEFINE FIELD IF NOT EXISTS calibration ON TABLE capability_profile TYPE string;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE capability_profile TYPE int DEFAULT 1 ASSERT $value > 0;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE capability_profile TYPE string;
+    DEFINE INDEX IF NOT EXISTS capability_profile_bot ON TABLE capability_profile FIELDS bot_name UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS capability_record SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE capability_record TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE capability_record TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS capability ON TABLE capability_record TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE capability_record TYPE string ASSERT $value IN ['observed', 'assigned', 'shadowed', 'retired'];
+    DEFINE FIELD IF NOT EXISTS score ON TABLE capability_record TYPE float ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS samples ON TABLE capability_record TYPE int ASSERT $value >= 0;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE capability_record TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE capability_record TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE capability_record TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS capability_record_id ON TABLE capability_record FIELDS id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS capability_record_bot_capability ON TABLE capability_record FIELDS bot_name, capability UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS capability_composition SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE capability_composition TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE capability_composition TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS members ON TABLE capability_composition TYPE string;
+    DEFINE FIELD IF NOT EXISTS intent ON TABLE capability_composition TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE capability_composition TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE capability_composition TYPE string;
+    DEFINE INDEX IF NOT EXISTS capability_composition_id ON TABLE capability_composition FIELDS id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS capability_composition_name ON TABLE capability_composition FIELDS name UNIQUE;
+"#];
+
+/// Durable plans, run snapshots, ordered run events, triggers and recovery records.
+pub const WORKFLOW_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_id ON TABLE phoenix_workflow FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_name ON TABLE phoenix_workflow FIELDS name UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow_plan SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow_plan TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow_plan TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow_plan TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow_plan TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow_plan TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow_plan TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_plan_id ON TABLE phoenix_workflow_plan FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_plan_version ON TABLE phoenix_workflow_plan FIELDS workflow_id, version UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow_run SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow_run TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow_run TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow_run TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow_run TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_run_id ON TABLE phoenix_workflow_run FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_run_created ON TABLE phoenix_workflow_run FIELDS workflow_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow_event SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow_event TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow_event TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow_event TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow_event TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_event_id ON TABLE phoenix_workflow_event FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_event_seq ON TABLE phoenix_workflow_event FIELDS run_id, seq UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow_trigger SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow_trigger TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow_trigger TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow_trigger TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow_trigger TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow_trigger TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow_trigger TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_trigger_id ON TABLE phoenix_workflow_trigger FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_trigger_due ON TABLE phoenix_workflow_trigger FIELDS enabled, due_at;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow_quarantine SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow_quarantine TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow_quarantine TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow_quarantine TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow_quarantine TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow_quarantine TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow_quarantine TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_quarantine_id ON TABLE phoenix_workflow_quarantine FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_quarantine_created ON TABLE phoenix_workflow_quarantine FIELDS created_at;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_workflow_worktree SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_workflow_worktree TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_workflow_worktree TYPE string;
+    DEFINE FIELD IF NOT EXISTS workflow_id ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE phoenix_workflow_worktree TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS seq ON TABLE phoenix_workflow_worktree TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE phoenix_workflow_worktree TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS node ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE phoenix_workflow_worktree TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_worktree_id ON TABLE phoenix_workflow_worktree FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_workflow_worktree_run ON TABLE phoenix_workflow_worktree FIELDS run_id, created_at;
+"#];
+
+/// OpenAI-compatible assistant/thread/run id mappings over native Phoenix records.
+pub const ASSISTANT_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS assistant_compat SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_id ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS instructions ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE assistant_compat TYPE string ASSERT $value IN ['active', 'deleted'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE assistant_compat TYPE string;
+    DEFINE FIELD IF NOT EXISTS deleted_at ON TABLE assistant_compat TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS assistant_compat_record_id ON TABLE assistant_compat FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_compat_owner_id ON TABLE assistant_compat FIELDS owner_id, id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_compat_owner_state_created ON TABLE assistant_compat FIELDS owner_id, state, created_at;
+
+    DEFINE TABLE IF NOT EXISTS assistant_thread SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE assistant_thread TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE assistant_thread TYPE string;
+    DEFINE FIELD IF NOT EXISTS compat_id ON TABLE assistant_thread TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE assistant_thread TYPE string;
+    DEFINE FIELD IF NOT EXISTS assistant_id ON TABLE assistant_thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE assistant_thread TYPE string;
+    DEFINE INDEX IF NOT EXISTS assistant_thread_record_id ON TABLE assistant_thread FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_thread_owner_compat ON TABLE assistant_thread FIELDS owner_id, compat_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_thread_owner_thread ON TABLE assistant_thread FIELDS owner_id, thread_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_thread_owner_created ON TABLE assistant_thread FIELDS owner_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS assistant_run SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE assistant_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE assistant_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS compat_id ON TABLE assistant_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE assistant_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE assistant_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS assistant_id ON TABLE assistant_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE assistant_run TYPE string;
+    DEFINE INDEX IF NOT EXISTS assistant_run_record_id ON TABLE assistant_run FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_run_owner_compat ON TABLE assistant_run FIELDS owner_id, compat_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_run_owner_native ON TABLE assistant_run FIELDS owner_id, run_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS assistant_run_owner_thread_created ON TABLE assistant_run FIELDS owner_id, thread_id, created_at;
+"#];
+
+/// Self-evolution experiments, candidate provenance, evaluation, trace and promotion history.
+pub const EVOLUTION_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS evolution_experiment SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS target_kind ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS target_name ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS stage ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS iteration ON TABLE evolution_experiment TYPE int;
+    DEFINE FIELD IF NOT EXISTS config_json ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS dataset_source ON TABLE evolution_experiment TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS baseline_score ON TABLE evolution_experiment TYPE option<float>;
+    DEFINE FIELD IF NOT EXISTS best_score ON TABLE evolution_experiment TYPE option<float>;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_experiment TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE evolution_experiment TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_experiment TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE evolution_experiment TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_experiment_record_id ON TABLE evolution_experiment FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_experiment_target ON TABLE evolution_experiment FIELDS target_kind, target_name, created_at;
+    DEFINE INDEX IF NOT EXISTS evolution_experiment_owner ON TABLE evolution_experiment FIELDS owner_id, created_at;
+    DEFINE INDEX IF NOT EXISTS evolution_experiment_owner_status ON TABLE evolution_experiment FIELDS owner_id, status, created_at;
+
+    DEFINE TABLE IF NOT EXISTS evolution_candidate SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS experiment_id ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS iteration ON TABLE evolution_candidate TYPE int;
+    DEFINE FIELD IF NOT EXISTS target_kind ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS target_name ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE evolution_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS score_json ON TABLE evolution_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS composite ON TABLE evolution_candidate TYPE option<float>;
+    DEFINE FIELD IF NOT EXISTS constraints_json ON TABLE evolution_candidate TYPE string;
+    DEFINE FIELD IF NOT EXISTS rejection_reason ON TABLE evolution_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS rationale ON TABLE evolution_candidate TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_candidate TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_candidate_record_id ON TABLE evolution_candidate FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_candidate_experiment ON TABLE evolution_candidate FIELDS experiment_id, iteration, created_at;
+    DEFINE INDEX IF NOT EXISTS evolution_candidate_owner_experiment ON TABLE evolution_candidate FIELDS owner_id, experiment_id, iteration, created_at;
+
+    DEFINE TABLE IF NOT EXISTS evolution_evaluation SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_evaluation TYPE string;
+    DEFINE FIELD IF NOT EXISTS experiment_id ON TABLE evolution_evaluation TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_evaluation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE evolution_evaluation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS dataset_name ON TABLE evolution_evaluation TYPE string;
+    DEFINE FIELD IF NOT EXISTS split ON TABLE evolution_evaluation TYPE string;
+    DEFINE FIELD IF NOT EXISTS examples ON TABLE evolution_evaluation TYPE int;
+    DEFINE FIELD IF NOT EXISTS score ON TABLE evolution_evaluation TYPE float;
+    DEFINE FIELD IF NOT EXISTS metrics_json ON TABLE evolution_evaluation TYPE string;
+    DEFINE FIELD IF NOT EXISTS report_json ON TABLE evolution_evaluation TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_evaluation TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_evaluation_record_id ON TABLE evolution_evaluation FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_evaluation_experiment ON TABLE evolution_evaluation FIELDS experiment_id, created_at;
+    DEFINE INDEX IF NOT EXISTS evolution_evaluation_owner_experiment ON TABLE evolution_evaluation FIELDS owner_id, experiment_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS evolution_example SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS experiment_id ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_example TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS dataset_name ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS split ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS source ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS task_input ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS expected_behavior ON TABLE evolution_example TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_example TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_example_record_id ON TABLE evolution_example FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_example_experiment ON TABLE evolution_example FIELDS experiment_id, split;
+    DEFINE INDEX IF NOT EXISTS evolution_example_owner_experiment ON TABLE evolution_example FIELDS owner_id, experiment_id, split;
+
+    DEFINE TABLE IF NOT EXISTS evolution_trace SCHEMAFULL CHANGEFEED 90d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS experiment_id ON TABLE evolution_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_trace TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE evolution_trace TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS example_id ON TABLE evolution_trace TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS success ON TABLE evolution_trace TYPE bool;
+    DEFINE FIELD IF NOT EXISTS score ON TABLE evolution_trace TYPE float;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE evolution_trace TYPE int;
+    DEFINE FIELD IF NOT EXISTS retries ON TABLE evolution_trace TYPE int;
+    DEFINE FIELD IF NOT EXISTS trace_json ON TABLE evolution_trace TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_trace TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_trace_experiment ON TABLE evolution_trace FIELDS experiment_id, created_at;
+    DEFINE INDEX IF NOT EXISTS evolution_trace_owner_experiment ON TABLE evolution_trace FIELDS owner_id, experiment_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS evolution_version SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_version TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_version TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS target_kind ON TABLE evolution_version TYPE string;
+    DEFINE FIELD IF NOT EXISTS target_name ON TABLE evolution_version TYPE string;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE evolution_version TYPE int;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE evolution_version TYPE string;
+    DEFINE FIELD IF NOT EXISTS live ON TABLE evolution_version TYPE bool;
+    DEFINE FIELD IF NOT EXISTS source_candidate_id ON TABLE evolution_version TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS note ON TABLE evolution_version TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_version TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_version_record_id ON TABLE evolution_version FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_version_unique ON TABLE evolution_version FIELDS owner_id, target_kind, target_name, version UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_version_history ON TABLE evolution_version FIELDS owner_id, target_kind, target_name, version;
+
+    DEFINE TABLE IF NOT EXISTS evolution_decision SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE evolution_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS experiment_id ON TABLE evolution_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE evolution_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS candidate_id ON TABLE evolution_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS decision ON TABLE evolution_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE evolution_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS decided_by ON TABLE evolution_decision TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_decision TYPE string;
+    DEFINE INDEX IF NOT EXISTS evolution_decision_record_id ON TABLE evolution_decision FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS evolution_decision_experiment ON TABLE evolution_decision FIELDS experiment_id, created_at;
+    DEFINE INDEX IF NOT EXISTS evolution_decision_owner_experiment ON TABLE evolution_decision FIELDS owner_id, experiment_id, created_at;
+"#];
+
 /// Every statement, in the order they must be applied.
+/// Persisted feedback, decision-cache, and legacy belief records.
+pub const LEARNING_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS learning_feedback SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE learning_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE learning_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE learning_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS tool ON TABLE learning_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS success ON TABLE learning_feedback TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS error_kind ON TABLE learning_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS message ON TABLE learning_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE learning_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE learning_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS digest ON TABLE learning_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE learning_feedback TYPE string;
+    DEFINE INDEX IF NOT EXISTS learning_feedback_id ON TABLE learning_feedback FIELDS id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS learning_feedback_kind_created ON TABLE learning_feedback FIELDS kind, created_at;
+
+    DEFINE TABLE IF NOT EXISTS learning_decision SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE learning_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS digest ON TABLE learning_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS tool ON TABLE learning_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS canonical ON TABLE learning_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS output ON TABLE learning_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS is_error ON TABLE learning_decision TYPE bool;
+    DEFINE FIELD IF NOT EXISTS saved_tokens ON TABLE learning_decision TYPE int;
+    DEFINE FIELD IF NOT EXISTS recorded_at ON TABLE learning_decision TYPE string;
+    DEFINE INDEX IF NOT EXISTS learning_decision_digest ON TABLE learning_decision FIELDS digest UNIQUE;
+    DEFINE INDEX IF NOT EXISTS learning_decision_recorded ON TABLE learning_decision FIELDS recorded_at;
+
+    DEFINE TABLE IF NOT EXISTS learning_belief SCHEMAFULL CHANGEFEED 365d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS key ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS value ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS confidence ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS origin ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS recorded_at ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS last_verified ON TABLE learning_belief TYPE string;
+    DEFINE FIELD IF NOT EXISTS hits ON TABLE learning_belief TYPE int;
+    DEFINE FIELD IF NOT EXISTS last_used ON TABLE learning_belief TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS notes ON TABLE learning_belief TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS learning_belief_key ON TABLE learning_belief FIELDS key UNIQUE;
+    DEFINE INDEX IF NOT EXISTS learning_belief_confidence_key ON TABLE learning_belief FIELDS confidence, key;
+"#];
+
+/// Nested group hierarchy edges and bounded message-relay provenance.
+pub const GROUP_GRAPH_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_group SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_group TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_group TYPE string;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE phoenix_group TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_group TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE phoenix_group TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_group TYPE string;
+    DEFINE FIELD IF NOT EXISTS policy ON TABLE phoenix_group TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_group TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_group TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_group TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS archived_at ON TABLE phoenix_group TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_record_id ON TABLE phoenix_group FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_name ON TABLE phoenix_group FIELDS name UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_group_parent SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS group_id ON TABLE phoenix_group_parent TYPE string;
+    DEFINE FIELD IF NOT EXISTS parent_id ON TABLE phoenix_group_parent TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE phoenix_group_parent TYPE string;
+    DEFINE FIELD IF NOT EXISTS authority_scope ON TABLE phoenix_group_parent TYPE option<string> VALUE IF kind = 'authority' { group_id } ELSE { NONE };
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_group_parent TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_parent_unique ON TABLE phoenix_group_parent FIELDS group_id, parent_id, kind UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_parent_authority ON TABLE phoenix_group_parent FIELDS authority_scope UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_parent_list ON TABLE phoenix_group_parent FIELDS group_id, kind, created_at;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_group_relay SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_group_relay TYPE string;
+    DEFINE FIELD IF NOT EXISTS message_id ON TABLE phoenix_group_relay TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_group_id ON TABLE phoenix_group_relay TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_group_id ON TABLE phoenix_group_relay TYPE string;
+    DEFINE FIELD IF NOT EXISTS forwarded_from ON TABLE phoenix_group_relay TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS hops ON TABLE phoenix_group_relay TYPE int;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_group_relay TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_relay_record_id ON TABLE phoenix_group_relay FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_relay_hop ON TABLE phoenix_group_relay FIELDS message_id, hops UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_group_document SCHEMALESS CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_group_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS domain ON TABLE phoenix_group_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS group_id ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS key1 ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS key2 ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS key3 ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS order_num ON TABLE phoenix_group_document TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_group_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_group_document TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_record ON TABLE phoenix_group_document FIELDS domain, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_group ON TABLE phoenix_group_document FIELDS domain, group_id, created_at;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_key1 ON TABLE phoenix_group_document FIELDS domain, group_id, key1;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_order ON TABLE phoenix_group_document FIELDS domain, group_id, order_num;
+"#];
+
+/// Project domain rows that use the legacy project schema's structured fields.
+/// Payload remains the serialized typed row while owner/project ids stay queryable.
+pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_project_decision SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_lock SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_lock_request SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_handoff SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_conflict SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_checkpoint SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_claim SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_evidence SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_approval SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_crew SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_presence SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_event SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_goal SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_trajectory SCHEMALESS CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_decision_scope ON TABLE phoenix_project_decision COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_lock_scope ON TABLE phoenix_project_lock COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_lock_request_scope ON TABLE phoenix_project_lock_request COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_handoff_scope ON TABLE phoenix_project_handoff COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_conflict_scope ON TABLE phoenix_project_conflict COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_checkpoint_scope ON TABLE phoenix_project_checkpoint COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_claim_scope ON TABLE phoenix_project_claim COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_evidence_scope ON TABLE phoenix_project_evidence COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_approval_scope ON TABLE phoenix_project_approval COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_crew_scope ON TABLE phoenix_project_crew COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_presence_scope ON TABLE phoenix_project_presence COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_event_scope ON TABLE phoenix_project_event COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_goal_scope ON TABLE phoenix_project_goal COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
+"#];
+
 pub fn all_statements() -> Vec<&'static str> {
     let mut out = Vec::new();
     out.extend_from_slice(SCHEMA);
     out.extend_from_slice(CORE_SCHEMA);
+    out.extend_from_slice(MOD_SCHEMA);
+    out.extend_from_slice(SKILL_SCHEMA);
+    out.extend_from_slice(EVOLUTION_SCHEMA);
+    out.extend_from_slice(CAPABILITY_SCHEMA);
+    out.extend_from_slice(WORKFLOW_SCHEMA);
+    out.extend_from_slice(ASSISTANT_SCHEMA);
+    out.extend_from_slice(LEARNING_SCHEMA);
+    out.extend_from_slice(GROUP_GRAPH_SCHEMA);
+    out.extend_from_slice(PROJECT_DOMAIN_SCHEMA);
     out.extend_from_slice(EVENT_SCHEMA);
     out
 }

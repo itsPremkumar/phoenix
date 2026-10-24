@@ -116,73 +116,358 @@ macro_rules! source {
 /// The curated catalogue.
 pub const CATALOG: &[SourceFunction] = &[
     // Academic.
-    source!("arxiv", Academic, "arXiv", "https://export.arxiv.org/api/query?search_query=all:"),
-    source!("semantic_scholar", Academic, "Semantic Scholar", "https://api.semanticscholar.org/graph/v1/paper/search?query="),
-    source!("crossref", Academic, "Crossref", "https://api.crossref.org/works?query="),
-    source!("openalex", Academic, "OpenAlex", "https://api.openalex.org/works?search="),
-    source!("pubmed", Academic, "PubMed", "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term="),
-    source!("europepmc", Academic, "Europe PMC", "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query="),
-    source!("doaj", Academic, "DOAJ", "https://doaj.org/api/search/articles/"),
-    source!("unpaywall", Academic, "Unpaywall", "https://api.unpaywall.org/v2/search?query="),
-    source!("core", Academic, "CORE", "https://api.core.ac.uk/v3/search/works?q="),
-    source!("base", Academic, "BASE", "https://api.base-search.net/cgi-bin/BaseHttpSearchInterface.fcgi?func=PerformSearch&query="),
+    source!(
+        "arxiv",
+        Academic,
+        "arXiv",
+        "https://export.arxiv.org/api/query?search_query=all:"
+    ),
+    source!(
+        "semantic_scholar",
+        Academic,
+        "Semantic Scholar",
+        "https://api.semanticscholar.org/graph/v1/paper/search?query="
+    ),
+    source!(
+        "crossref",
+        Academic,
+        "Crossref",
+        "https://api.crossref.org/works?query="
+    ),
+    source!(
+        "openalex",
+        Academic,
+        "OpenAlex",
+        "https://api.openalex.org/works?search="
+    ),
+    source!(
+        "pubmed",
+        Academic,
+        "PubMed",
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term="
+    ),
+    source!(
+        "europepmc",
+        Academic,
+        "Europe PMC",
+        "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query="
+    ),
+    source!(
+        "doaj",
+        Academic,
+        "DOAJ",
+        "https://doaj.org/api/search/articles/"
+    ),
+    source!(
+        "unpaywall",
+        Academic,
+        "Unpaywall",
+        "https://api.unpaywall.org/v2/search?query="
+    ),
+    source!(
+        "core",
+        Academic,
+        "CORE",
+        "https://api.core.ac.uk/v3/search/works?q="
+    ),
+    source!(
+        "base",
+        Academic,
+        "BASE",
+        "https://api.base-search.net/cgi-bin/BaseHttpSearchInterface.fcgi?func=PerformSearch&query="
+    ),
     // Developer.
-    source!("github_code", Developer, "GitHub code", "https://api.github.com/search/code?q="),
-    source!("github_repos", Developer, "GitHub repositories", "https://api.github.com/search/repositories?q="),
-    source!("gitlab", Developer, "GitLab", "https://gitlab.com/api/v4/projects?search="),
-    source!("stackoverflow", Developer, "Stack Overflow", "https://api.stackexchange.com/2.3/search/advanced?site=stackoverflow&q="),
-    source!("sourcegraph", Developer, "Sourcegraph", "https://sourcegraph.com/.api/search/stream?q="),
-    source!("grep_app", Developer, "grep.app", "https://grep.app/api/search?q="),
-    source!("mdn", Developer, "MDN", "https://developer.mozilla.org/api/v1/search?q="),
-    source!("libraries_io", Developer, "Libraries.io", "https://libraries.io/api/search?q="),
-    source!("schema_store", Developer, "SchemaStore", "https://www.schemastore.org/api/jsonp?query="),
-    source!("openapi_index", Developer, "OpenAPI index", "https://api.apis.guru/v2/apis?search="),
+    source!(
+        "github_code",
+        Developer,
+        "GitHub code",
+        "https://api.github.com/search/code?q="
+    ),
+    source!(
+        "github_repos",
+        Developer,
+        "GitHub repositories",
+        "https://api.github.com/search/repositories?q="
+    ),
+    source!(
+        "gitlab",
+        Developer,
+        "GitLab",
+        "https://gitlab.com/api/v4/projects?search="
+    ),
+    source!(
+        "stackoverflow",
+        Developer,
+        "Stack Overflow",
+        "https://api.stackexchange.com/2.3/search/advanced?site=stackoverflow&q="
+    ),
+    source!(
+        "sourcegraph",
+        Developer,
+        "Sourcegraph",
+        "https://sourcegraph.com/.api/search/stream?q="
+    ),
+    source!(
+        "grep_app",
+        Developer,
+        "grep.app",
+        "https://grep.app/api/search?q="
+    ),
+    source!(
+        "mdn",
+        Developer,
+        "MDN",
+        "https://developer.mozilla.org/api/v1/search?q="
+    ),
+    source!(
+        "libraries_io",
+        Developer,
+        "Libraries.io",
+        "https://libraries.io/api/search?q="
+    ),
+    source!(
+        "schema_store",
+        Developer,
+        "SchemaStore",
+        "https://www.schemastore.org/api/jsonp?query="
+    ),
+    source!(
+        "openapi_index",
+        Developer,
+        "OpenAPI index",
+        "https://api.apis.guru/v2/apis?search="
+    ),
     // Package.
-    source!("npm", Package, "npm", "https://registry.npmjs.org/-/v1/search?text="),
-    source!("crates_io", Package, "crates.io", "https://crates.io/api/v1/crates?q="),
+    source!(
+        "npm",
+        Package,
+        "npm",
+        "https://registry.npmjs.org/-/v1/search?text="
+    ),
+    source!(
+        "crates_io",
+        Package,
+        "crates.io",
+        "https://crates.io/api/v1/crates?q="
+    ),
     source!("pypi", Package, "PyPI", "https://pypi.org/search/?q="),
-    source!("rubygems", Package, "RubyGems", "https://rubygems.org/api/v1/search.json?query="),
-    source!("packagist", Package, "Packagist", "https://packagist.org/search.json?q="),
-    source!("maven", Package, "Maven Central", "https://search.maven.org/solrsearch/select?q="),
-    source!("nuget", Package, "NuGet", "https://azuresearch-usnc.nuget.org/query?q="),
+    source!(
+        "rubygems",
+        Package,
+        "RubyGems",
+        "https://rubygems.org/api/v1/search.json?query="
+    ),
+    source!(
+        "packagist",
+        Package,
+        "Packagist",
+        "https://packagist.org/search.json?q="
+    ),
+    source!(
+        "maven",
+        Package,
+        "Maven Central",
+        "https://search.maven.org/solrsearch/select?q="
+    ),
+    source!(
+        "nuget",
+        Package,
+        "NuGet",
+        "https://azuresearch-usnc.nuget.org/query?q="
+    ),
     source!("hex", Package, "Hex", "https://hex.pm/api/packages?search="),
     // Government.
-    source!("data_gov", Government, "Data.gov", "https://catalog.data.gov/api/3/action/package_search?q="),
-    source!("world_bank", Government, "World Bank", "https://api.worldbank.org/v2/search?format=json&qterm="),
-    source!("imf", Government, "IMF", "https://www.imf.org/external/datamapper/api/v1/search?q="),
-    source!("oecd", Government, "OECD", "https://sdmx.oecd.org/public/rest/data?query="),
-    source!("eurostat", Government, "Eurostat", "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"),
-    source!("uspto", Government, "USPTO", "https://developer.uspto.gov/ibd-api/v1/application/publications?searchText="),
-    source!("govinfo", Government, "govinfo", "https://api.govinfo.gov/search?query="),
-    source!("ecdc", Government, "ECDC", "https://www.ecdc.europa.eu/en/search?s="),
+    source!(
+        "data_gov",
+        Government,
+        "Data.gov",
+        "https://catalog.data.gov/api/3/action/package_search?q="
+    ),
+    source!(
+        "world_bank",
+        Government,
+        "World Bank",
+        "https://api.worldbank.org/v2/search?format=json&qterm="
+    ),
+    source!(
+        "imf",
+        Government,
+        "IMF",
+        "https://www.imf.org/external/datamapper/api/v1/search?q="
+    ),
+    source!(
+        "oecd",
+        Government,
+        "OECD",
+        "https://sdmx.oecd.org/public/rest/data?query="
+    ),
+    source!(
+        "eurostat",
+        Government,
+        "Eurostat",
+        "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/"
+    ),
+    source!(
+        "uspto",
+        Government,
+        "USPTO",
+        "https://developer.uspto.gov/ibd-api/v1/application/publications?searchText="
+    ),
+    source!(
+        "govinfo",
+        Government,
+        "govinfo",
+        "https://api.govinfo.gov/search?query="
+    ),
+    source!(
+        "ecdc",
+        Government,
+        "ECDC",
+        "https://www.ecdc.europa.eu/en/search?s="
+    ),
     // Scientific.
-    source!("nasa", Scientific, "NASA", "https://images-api.nasa.gov/search?q="),
-    source!("zenodo", Scientific, "Zenodo", "https://zenodo.org/api/records?q="),
-    source!("figshare", Scientific, "figshare", "https://api.figshare.com/v2/articles/search?search_for="),
-    source!("dryad", Scientific, "Dryad", "https://datadryad.org/api/v2/search?q="),
-    source!("biorxiv", Scientific, "bioRxiv", "https://api.biorxiv.org/details/biorxiv/"),
-    source!("medrxiv", Scientific, "medRxiv", "https://api.medrxiv.org/details/medrxiv/"),
-    source!("datacite", Scientific, "DataCite", "https://api.datacite.org/dois?query="),
-    source!("ctdb", Scientific, "Chemical Translator", "https://opsin.ncl.ac.uk/opsin/search?q="),
+    source!(
+        "nasa",
+        Scientific,
+        "NASA",
+        "https://images-api.nasa.gov/search?q="
+    ),
+    source!(
+        "zenodo",
+        Scientific,
+        "Zenodo",
+        "https://zenodo.org/api/records?q="
+    ),
+    source!(
+        "figshare",
+        Scientific,
+        "figshare",
+        "https://api.figshare.com/v2/articles/search?search_for="
+    ),
+    source!(
+        "dryad",
+        Scientific,
+        "Dryad",
+        "https://datadryad.org/api/v2/search?q="
+    ),
+    source!(
+        "biorxiv",
+        Scientific,
+        "bioRxiv",
+        "https://api.biorxiv.org/details/biorxiv/"
+    ),
+    source!(
+        "medrxiv",
+        Scientific,
+        "medRxiv",
+        "https://api.medrxiv.org/details/medrxiv/"
+    ),
+    source!(
+        "datacite",
+        Scientific,
+        "DataCite",
+        "https://api.datacite.org/dois?query="
+    ),
+    source!(
+        "ctdb",
+        Scientific,
+        "Chemical Translator",
+        "https://opsin.ncl.ac.uk/opsin/search?q="
+    ),
     // Knowledge.
-    source!("wikipedia", Knowledge, "Wikipedia", "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch="),
-    source!("wikidata", Knowledge, "Wikidata", "https://www.wikidata.org/w/api.php?action=wbsearchentities&search="),
-    source!("gutenberg", Knowledge, "Project Gutenberg", "https://gutendex.com/books/?search="),
-    source!("openlibrary", Knowledge, "Open Library", "https://openlibrary.org/search.json?q="),
-    source!("archive_org", Knowledge, "Internet Archive", "https://archive.org/advancedsearch.php?q="),
-    source!("wikisource", Knowledge, "Wikisource", "https://en.wikisource.org/w/api.php?action=query&list=search&srsearch="),
+    source!(
+        "wikipedia",
+        Knowledge,
+        "Wikipedia",
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch="
+    ),
+    source!(
+        "wikidata",
+        Knowledge,
+        "Wikidata",
+        "https://www.wikidata.org/w/api.php?action=wbsearchentities&search="
+    ),
+    source!(
+        "gutenberg",
+        Knowledge,
+        "Project Gutenberg",
+        "https://gutendex.com/books/?search="
+    ),
+    source!(
+        "openlibrary",
+        Knowledge,
+        "Open Library",
+        "https://openlibrary.org/search.json?q="
+    ),
+    source!(
+        "archive_org",
+        Knowledge,
+        "Internet Archive",
+        "https://archive.org/advancedsearch.php?q="
+    ),
+    source!(
+        "wikisource",
+        Knowledge,
+        "Wikisource",
+        "https://en.wikisource.org/w/api.php?action=query&list=search&srsearch="
+    ),
     // Media.
-    source!("commons", Media, "Wikimedia Commons", "https://commons.wikimedia.org/w/api.php?action=query&list=search&srsearch="),
-    source!("youtube", Media, "YouTube", "https://www.googleapis.com/youtube/v3/search?part=snippet&q="),
-    source!("vimeo", Media, "Vimeo", "https://api.vimeo.com/videos?query="),
-    source!("flickr", Media, "Flickr", "https://api.flickr.com/services/feeds/photos_public.gne?tags="),
-    source!("unsplash", Media, "Unsplash", "https://unsplash.com/napi/search/photos?query="),
+    source!(
+        "commons",
+        Media,
+        "Wikimedia Commons",
+        "https://commons.wikimedia.org/w/api.php?action=query&list=search&srsearch="
+    ),
+    source!(
+        "youtube",
+        Media,
+        "YouTube",
+        "https://www.googleapis.com/youtube/v3/search?part=snippet&q="
+    ),
+    source!(
+        "vimeo",
+        Media,
+        "Vimeo",
+        "https://api.vimeo.com/videos?query="
+    ),
+    source!(
+        "flickr",
+        Media,
+        "Flickr",
+        "https://api.flickr.com/services/feeds/photos_public.gne?tags="
+    ),
+    source!(
+        "unsplash",
+        Media,
+        "Unsplash",
+        "https://unsplash.com/napi/search/photos?query="
+    ),
     source!("ted", Media, "TED", "https://ted.com/search?q="),
     // Social.
-    source!("reddit", Social, "Reddit", "https://www.reddit.com/search.json?q="),
-    source!("hackernews", Social, "Hacker News", "https://hn.algolia.com/api/v1/search?query="),
-    source!("mastodon", Social, "Mastodon", "https://mastodon.social/api/v2/search?q="),
-    source!("bluesky", Social, "Bluesky", "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q="),
+    source!(
+        "reddit",
+        Social,
+        "Reddit",
+        "https://www.reddit.com/search.json?q="
+    ),
+    source!(
+        "hackernews",
+        Social,
+        "Hacker News",
+        "https://hn.algolia.com/api/v1/search?query="
+    ),
+    source!(
+        "mastodon",
+        Social,
+        "Mastodon",
+        "https://mastodon.social/api/v2/search?q="
+    ),
+    source!(
+        "bluesky",
+        Social,
+        "Bluesky",
+        "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts?q="
+    ),
 ];
 
 /// The configuration of the plane.

@@ -440,6 +440,14 @@ impl TaskRepository for SurrealTaskRepository {
             .map(|row| row.map(Self::row))
     }
 
+    async fn task_for_run(&self, run_id: RunId) -> Result<Option<TaskRow>> {
+        self.core
+            .task_for_run_for_owner(&run_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|row| row.map(Self::row))
+    }
+
     async fn insert_task(&self, task: &TaskRow) -> Result<()> {
         let record = TaskRecord {
             id: RecordId::new("task", task.id.as_str()),

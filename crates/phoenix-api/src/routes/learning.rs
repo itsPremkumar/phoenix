@@ -64,9 +64,9 @@ pub struct RecordFeedback {
 /// The query of `GET /api/epistemic/beliefs`.
 #[derive(Debug, Deserialize)]
 pub struct BeliefsQuery {
-    /// The belief subject to filter on, when one is wanted.
+    /// `verified`, `inferred`, `uncertain` or `contradicted`.
     #[serde(default)]
-    pub subject: Option<String>,
+    pub confidence: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -74,7 +74,7 @@ pub struct BeliefsQuery {
 /// The ledger.
 async fn list_feedback(State(state): State<AppState>, Query(query): Query<FeedbackQuery>) -> Response {
     let events = match state
-        .store
+        .learning()
         .list_feedback(query.kind.as_deref(), query.limit.unwrap_or(200))
         .await
     {
@@ -114,7 +114,7 @@ async fn record_feedback(
             .into_response();
     };
     match state
-        .store
+        .learning()
         .record_feedback(
             kind,
             body.tool.as_deref(),
@@ -137,7 +137,7 @@ async fn record_feedback(
 
 /// The counts.
 async fn feedback_stats(State(state): State<AppState>) -> Response {
-    match state.store.feedback_stats(30).await {
+    match state.learning().feedback_stats(30).await {
         Ok(stats) => Json(json!({
             "window_days": 30,
             "tool_executions": stats.tool_executions,
@@ -157,7 +157,7 @@ async fn feedback_stats(State(state): State<AppState>) -> Response {
 
 /// The patterns the evolution subsystem should look at.
 async fn feedback_opportunities(State(state): State<AppState>) -> Response {
-    match state.store.feedback_opportunities(30).await {
+    match state.learning().feedback_opportunities(30).await {
         Ok(opportunities) => Json(json!({
             "opportunities": opportunities.iter().map(|opportunity| json!({
                 "kind": opportunity.kind,
@@ -178,8 +178,10 @@ async fn feedback_opportunities(State(state): State<AppState>) -> Response {
 
 /// The stored decisions.
 async fn list_decisions(State(state): State<AppState>) -> Response {
-    match state.store.list_decisions(200).await {
+    match state.learning().list_decisions(200).await {
         Ok(decisions) => Json(json!({
+            "mode": state.config.decisions.mode,
+            "capacity": state.config.decisions.capacity,
             "decisions": decisions.iter().map(|decision| json!({
                 "digest": decision.digest,
                 "tool": decision.tool,
@@ -200,7 +202,7 @@ async fn list_decisions(State(state): State<AppState>) -> Response {
 
 /// Forget the stored decisions.
 async fn clear_decisions(State(state): State<AppState>) -> Response {
-    match state.store.clear_decisions().await {
+    match state.learning().clear_decisions().await {
         Ok(removed) => Json(json!({"removed": removed})).into_response(),
         Err(error) => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
@@ -212,22 +214,21 @@ async fn clear_decisions(State(state): State<AppState>) -> Response {
 /// The beliefs.
 async fn list_beliefs(State(state): State<AppState>, Query(query): Query<BeliefsQuery>) -> Response {
     match state
-        .store
-        .list_beliefs("workspace", query.subject.as_deref(), query.limit.unwrap_or(200))
+        .learning()
+        .list_stored_beliefs(query.confidence.as_deref(), query.limit.unwrap_or(200))
         .await
     {
         Ok(beliefs) => Json(json!({
             "beliefs": beliefs.iter().map(|belief| json!({
-                "id": belief.id,
-                "scope": belief.scope,
-                "proposition": belief.proposition,
-                "subject": belief.subject,
+                "key": belief.key,
+                "value": belief.value,
                 "confidence": belief.confidence,
-                "status": belief.status,
-                "evidence": belief.evidence,
-                "contra_evidence": belief.contra_evidence,
-                "created_at": belief.created_at,
-                "updated_at": belief.updated_at,
+                "origin": belief.origin,
+                "recorded_at": belief.recorded_at,
+                "last_verified": belief.last_verified,
+                "hits": belief.hits,
+                "last_used": belief.last_used,
+                "notes": belief.notes,
             })).collect::<Vec<_>>(),
             "count": beliefs.len(),
         }))
@@ -241,7 +242,7 @@ async fn list_beliefs(State(state): State<AppState>, Query(query): Query<Beliefs
 
 /// Record that a belief was recalled.
 async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) -> Response {
-    match state.store.touch_belief(&key).await {
+    match state.learning().touch_belief(&key).await {
         Ok(true) => Json(json!({"key": key, "touched": true})).into_response(),
         Ok(false) => (StatusCode::NOT_FOUND, Json(json!({"error": "no such belief"})))
             .into_response(),
@@ -254,27 +255,18 @@ async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) ->
 
 /// The contradicted beliefs.
 async fn list_contradictions(State(state): State<AppState>) -> Response {
-    match state.store.list_beliefs("workspace", None, 200).await {
-        Ok(beliefs) => {
-            let contradicted: Vec<_> = beliefs
-                .iter()
-                .filter(|belief| belief.status == Confidence::Contradicted.as_str())
-                .map(|belief| json!({
-                    "id": belief.id,
-                    "scope": belief.scope,
-                    "proposition": belief.proposition,
-                    "subject": belief.subject,
-                    "confidence": belief.confidence,
-                    "contra_evidence": belief.contra_evidence,
-                    "updated_at": belief.updated_at,
-                }))
-                .collect();
-            Json(json!({
-                "contradictions": contradicted,
-                "count": contradicted.len(),
-            }))
-            .into_response()
-        }
+    let contradicted = Confidence::Contradicted.as_str();
+    match state.learning().list_stored_beliefs(Some(contradicted), 200).await {
+        Ok(beliefs) => Json(json!({
+            "contradictions": beliefs.iter().map(|belief| json!({
+                "key": belief.key,
+                "value": belief.value,
+                "origin": belief.origin,
+                "notes": belief.notes,
+            })).collect::<Vec<_>>(),
+            "count": beliefs.len(),
+        }))
+        .into_response(),
         Err(error) => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
                 .into_response()

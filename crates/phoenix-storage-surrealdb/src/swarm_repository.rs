@@ -1,146 +1,55 @@
-//! The swarm repository over SurrealDB.
-//!
-//! Swarm lifecycle, membership (a record relation), explicit task assignment
-//! (another relation) and the settling rules that decide when a running swarm
-//! has finished its goal — all on the same engine as the task graph they read.
+//! Owner-scoped swarm records, membership, transitions, and assigned-task reads.
 
 use async_trait::async_trait;
-use phoenix_core::{BotState, EventId, PhoenixError, Result, SwarmState};
-use phoenix_storage::{SwarmMemberRow, SwarmRepository, SwarmRow, SwarmTaskRow, TaskRow};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::sync::Arc;
+use phoenix_core::{GoalId, PhoenixError, Result, SwarmId, SwarmState, TaskId};
+use phoenix_storage::{
+    SwarmBudget, SwarmMemberRow, SwarmRepository, SwarmRow, SwarmStrategy, SwarmTaskRow,
+    TaskRepository, WorkforceEventRow,
+};
+use std::{collections::HashSet, str::FromStr, sync::Arc};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::{
-    engine::value, SurrealCoreStore, SurrealEngine, SurrealError, SurrealResult, SwarmRecord,
-    TaskRecord,
-};
+use crate::{SurrealCoreStore, engine::value};
 
-const LEGACY_OWNER: &str = "__legacy__";
-const MAX_LIST_LIMIT: i64 = 500;
-
-fn storage(error: impl std::fmt::Display) -> PhoenixError {
-    PhoenixError::Storage(error.to_string())
+#[derive(Debug, Clone, SurrealValue)]
+struct SwarmRecord {
+    record_id: String,
+    owner_id: String,
+    goal_id: Option<RecordId>,
+    name: Option<String>,
+    state: String,
+    strategy: String,
+    max_concurrency: i64,
+    budget: Option<String>,
+    plan_summary: Option<String>,
+    result: Option<String>,
+    error: Option<String>,
+    terminal_reason: Option<String>,
+    event_seq: i64,
+    created_at: Datetime,
+    updated_at: Datetime,
+    started_at: Option<Datetime>,
+    ended_at: Option<Datetime>,
 }
-
-fn parse_datetime(raw: &str, field: &str) -> SurrealResult<Datetime> {
-    raw.parse::<Datetime>().map_err(|error| {
-        SurrealError::Record(format!("invalid RFC3339 {field} datetime: {error}"))
-    })
-}
-
-fn optional_datetime(raw: Option<&str>, field: &str) -> SurrealResult<Option<Datetime>> {
-    match raw {
-        Some(raw) => parse_datetime(raw, field).map(Some),
-        None => Ok(None),
-    }
-}
-
-fn record_key(id: &RecordId) -> String {
-    match &id.key {
-        RecordIdKey::String(value) => value.clone(),
-        RecordIdKey::Uuid(value) => value.to_string(),
-        RecordIdKey::Number(value) => value.to_string(),
-        other => serde_json::to_string(other).unwrap_or_default(),
-    }
-}
-
-fn swarm_row(record: SwarmRecord) -> SwarmRow {
-    SwarmRow {
-        id: record.record_id,
-        goal_id: record
-            .goal_id
-            .as_ref()
-            .map(record_key)
-            .unwrap_or_default(),
-        name: record.name,
-        state: record.state,
-        strategy: record.strategy,
-        max_concurrency: record.max_concurrency,
-        budget: record.budget,
-        plan_summary: record.plan_summary,
-        result: record.result,
-        error: record.error,
-        terminal_reason: record.terminal_reason,
-        created_at: record.created_at.to_string(),
-        updated_at: Some(record.updated_at.to_string()),
-        started_at: record.started_at.map(|time| time.to_string()),
-        ended_at: record.ended_at.map(|time| time.to_string()),
-    }
-}
-
-fn swarm_record(row: &SwarmRow, owner_id: &str) -> SurrealResult<SwarmRecord> {
-    Ok(SwarmRecord {
-        id: RecordId::new("swarm", row.id.as_str()),
-        record_id: row.id.clone(),
-        owner_id: owner_id.to_string(),
-        goal_id: (!row.goal_id.is_empty()).then(|| RecordId::new("goal", row.goal_id.as_str())),
-        name: row.name.clone(),
-        state: row.state.clone(),
-        strategy: row.strategy.clone(),
-        max_concurrency: row.max_concurrency,
-        budget: row.budget.clone(),
-        plan_summary: row.plan_summary.clone(),
-        result: row.result.clone(),
-        error: row.error.clone(),
-        terminal_reason: row.terminal_reason.clone(),
-        created_at: parse_datetime(&row.created_at, "created_at")?,
-        updated_at: optional_datetime(row.updated_at.as_deref(), "updated_at")?
-            .unwrap_or_else(Datetime::now),
-        started_at: optional_datetime(row.started_at.as_deref(), "started_at")?,
-        ended_at: optional_datetime(row.ended_at.as_deref(), "ended_at")?,
-    })
-}
-
-fn task_row(record: TaskRecord) -> TaskRow {
-    TaskRow {
-        id: record.record_id,
-        goal_id: record
-            .goal_id
-            .as_ref()
-            .map(|id| record_key(id))
-            .unwrap_or_default(),
-        parent_id: record.parent_id.as_ref().map(|id| record_key(id)),
-        title: record.title,
-        description: record.description,
-        role: record.role,
-        state: record.state,
-        priority: record.priority,
-        acceptance: record.acceptance,
-        result: record.result,
-        error: record.error,
-        attempts: record.attempt,
-        max_attempts: record.max_attempts,
-        model: record.model,
-        created_at: record.created_at.to_string(),
-        updated_at: Some(record.updated_at.to_string()),
-        started_at: record.started_at.map(|time| time.to_string()),
-        ended_at: record.ended_at.map(|time| time.to_string()),
-        tokens_in: record.tokens_in,
-        tokens_out: record.tokens_out,
-        cost_micros: record.cost_micros,
-        owner_agent: record.lease_owner,
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct SwarmMemberEdge {
-    id: RecordId,
-    #[serde(rename = "in")]
-    swarm: RecordId,
-    #[serde(rename = "out")]
-    bot: RecordId,
+#[derive(Debug, Clone, SurrealValue)]
+struct MemberRecord {
+    swarm_id: String,
+    bot_id: String,
     role: Option<String>,
     state: String,
     joined_at: Datetime,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct WorkforceEventRecord {
-    id: RecordId,
+#[derive(Debug, Clone, SurrealValue)]
+struct AssignmentRecord {
+    task_id: String,
+}
+#[derive(Debug, Clone, SurrealValue)]
+struct ExistsRecord {
     record_id: String,
-    owner_id: String,
+}
+#[derive(Debug, Clone, SurrealValue)]
+struct EventRecord {
+    record_id: String,
     entity_kind: String,
     entity_id: String,
     seq: i64,
@@ -153,737 +62,232 @@ struct WorkforceEventRecord {
     created_at: Datetime,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
-struct MemberBot {
-    id: RecordId,
-    record_id: String,
-    role: Option<String>,
-    state: String,
-    paused_at: Option<Datetime>,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct Total {
-    total: i64,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct GoalStateRow {
-    state: String,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct TaskMeta {
-    record_id: String,
-    role: Option<String>,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct DependencyEdge {
-    #[serde(rename = "in")]
-    source: RecordId,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct RunUsage {
-    tokens_in: i64,
-    tokens_out: i64,
-    cost_micros: i64,
-}
-
-/// The SurrealDB swarm repository, bound to one owner.
 #[derive(Clone)]
 pub struct SurrealSwarmRepository {
-    engine: SurrealEngine,
     core: SurrealCoreStore,
     owner_id: String,
+    tasks: Arc<dyn TaskRepository>,
 }
 
 impl SurrealSwarmRepository {
-    pub fn new(engine: SurrealEngine, owner_id: impl Into<String>) -> Self {
+    pub fn new(
+        core: SurrealCoreStore,
+        owner_id: impl Into<String>,
+        tasks: Arc<dyn TaskRepository>,
+    ) -> Self {
         Self {
-            core: SurrealCoreStore::new(engine.clone()),
-            engine,
+            core,
             owner_id: owner_id.into(),
+            tasks,
         }
     }
-
-    fn visible(record_owner: &str, owner_id: &str) -> bool {
-        record_owner == LEGACY_OWNER || record_owner == owner_id
+    fn id(table: &str, key: &str) -> RecordId {
+        RecordId::new(table, RecordIdKey::String(key.to_owned()))
     }
-
-    async fn append_workforce_event(
-        &self,
-        entity_kind: &str,
-        entity_id: &str,
-        kind: &str,
-        from_state: Option<&str>,
-        to_state: Option<&str>,
-        actor: Option<&str>,
-        message: Option<&str>,
-        payload: &serde_json::Value,
-    ) -> SurrealResult<()> {
-        let seq = {
-            let rows: Vec<Total> = self
-                .engine
-                .query_with(
-                    "SELECT count() AS total FROM workforce_event WHERE entity_kind = $kind AND entity_id = $entity;",
-                    vec![
-                        ("kind", value(entity_kind.to_string())),
-                        ("entity", value(entity_id.to_string())),
-                    ],
-                )
-                .await?;
-            rows.first().map(|row| row.total).unwrap_or(0) + 1
-        };
-        let record = WorkforceEventRecord {
-            id: RecordId::new("workforce_event", EventId::new().to_string().as_str()),
-            record_id: EventId::new().to_string(),
-            owner_id: self.owner_id.clone(),
-            entity_kind: entity_kind.to_string(),
-            entity_id: entity_id.to_string(),
-            seq,
-            kind: kind.to_string(),
-            from_state: from_state.map(str::to_string),
-            to_state: to_state.map(str::to_string),
-            actor: actor.map(str::to_string),
-            message: message.map(str::to_string),
-            payload: serde_json::to_string(payload).unwrap_or_else(|_| "{}".into()),
-            created_at: Datetime::now(),
-        };
-        let id = record.id.clone();
-        self.engine
-            .db()
-            .upsert::<Option<WorkforceEventRecord>>(id)
-            .content(record)
-            .await
-            .map_err(|error| SurrealError::Record(format!("cannot write workforce event: {error}")))?;
-        Ok(())
+    fn key(id: &RecordId) -> String {
+        match &id.key {
+            RecordIdKey::String(value) => value.clone(),
+            RecordIdKey::Uuid(value) => value.to_string(),
+            RecordIdKey::Number(value) => value.to_string(),
+            other => serde_json::to_string(other).unwrap_or_default(),
+        }
     }
-
-    /// The exact task assignment edges of one swarm.
-    async fn swarm_task_ids(&self, swarm_id: &str) -> SurrealResult<Vec<RecordId>> {
-        self.engine
+    fn error(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+    fn row(record: SwarmRecord) -> SwarmRow {
+        SwarmRow {
+            id: record.record_id,
+            goal_id: record.goal_id.as_ref().map(Self::key).unwrap_or_default(),
+            name: record.name,
+            state: record.state,
+            strategy: record.strategy,
+            max_concurrency: record.max_concurrency,
+            budget: record.budget,
+            plan_summary: record.plan_summary,
+            result: record.result,
+            error: record.error,
+            terminal_reason: record.terminal_reason,
+            created_at: record.created_at.to_string(),
+            updated_at: Some(record.updated_at.to_string()),
+            started_at: record.started_at.map(|value| value.to_string()),
+            ended_at: record.ended_at.map(|value| value.to_string()),
+        }
+    }
+    async fn get_record(&self, id: &str) -> Result<Option<SwarmRecord>> {
+        self.core
+            .engine()
             .query_with(
-                "SELECT VALUE out FROM task_swarm WHERE in = $swarm;",
-                vec![("swarm", value(RecordId::new("swarm", swarm_id)))],
+                "SELECT * FROM swarm WHERE id = $id AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("id", value(Self::id("swarm", id))),
+                    ("owner", value(self.owner_id.clone())),
+                ],
             )
             .await
+            .map_err(Self::error)
+            .map(|rows: Vec<SwarmRecord>| rows.into_iter().next())
+    }
+    fn not_found(id: &str) -> PhoenixError {
+        PhoenixError::NotFound {
+            entity: "swarm",
+            id: id.to_owned(),
+        }
     }
 }
 
 #[async_trait]
 impl SwarmRepository for SurrealSwarmRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn SwarmRepository> {
-        Arc::new(Self::new(self.engine.clone(), owner_id))
+        Arc::new(Self::new(
+            self.core.clone(),
+            owner_id.to_owned(),
+            self.tasks.clone(),
+        ))
     }
 
-    async fn create_swarm(&self, swarm: &SwarmRow) -> Result<()> {
-        let record = swarm_record(swarm, &self.owner_id).map_err(storage)?;
-        self.core.upsert_swarm(&record).await.map_err(storage)
+    async fn create_swarm(
+        &self,
+        goal_id: GoalId,
+        strategy: SwarmStrategy,
+        name: Option<&str>,
+        max_concurrency: u32,
+        budget: Option<SwarmBudget>,
+        plan_summary: Option<&str>,
+        members: &[(String, Option<String>)],
+        actor: &str,
+    ) -> Result<SwarmRow> {
+        if max_concurrency == 0 || members.is_empty() || members.len() > 64 {
+            return Err(PhoenixError::Invalid(
+                "a swarm needs 1 to 64 member bots and positive concurrency".into(),
+            ));
+        }
+        if strategy == SwarmStrategy::SequentialWorkflow && max_concurrency != 1 {
+            return Err(PhoenixError::Invalid(
+                "sequential_workflow swarms require max_concurrency = 1".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        if members.iter().any(|(bot, _)| !seen.insert(bot.clone())) {
+            return Err(PhoenixError::Invalid(
+                "a bot is listed more than once".into(),
+            ));
+        }
+        if self.tasks.get_goal(goal_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "goal",
+                id: goal_id.to_string(),
+            });
+        }
+        for (bot_id, _) in members {
+            if self.core.engine().query_with::<ExistsRecord>("SELECT record_id FROM bot WHERE id = $bot AND owner_id = $owner AND state != 'archived' LIMIT 1;", vec![("bot", value(Self::id("bot", bot_id))), ("owner", value(self.owner_id.clone()))]).await.map_err(Self::error)?.is_empty() { return Err(PhoenixError::NotFound { entity: "bot", id: bot_id.clone() }); }
+        }
+        let id = SwarmId::new().to_string();
+        let budget = budget
+            .map(|budget| {
+                serde_json::to_string(&budget).map_err(|e| PhoenixError::Invalid(e.to_string()))
+            })
+            .transpose()?;
+        let goal = Self::id("goal", &goal_id.to_string());
+        let swarm = Self::id("swarm", &id);
+        self.core.engine().execute_with(
+            "BEGIN TRANSACTION; CREATE $swarm CONTENT { record_id: $id, owner_id: $owner, goal_id: $goal, name: $name, state: 'planning', strategy: $strategy, max_concurrency: $concurrency, budget: $budget, plan_summary: $summary, result: NONE, error: NONE, terminal_reason: NONE, event_seq: 1, created_at: time::now(), updated_at: time::now(), started_at: NONE, ended_at: NONE }; CREATE type::record('workforce_event', $event) CONTENT { record_id: $event, owner_id: $owner, entity_kind: 'swarm', entity_id: $id, seq: 1, kind: 'swarm.created', from_state: NONE, to_state: 'planning', actor: $actor, message: NONE, payload: $payload, created_at: time::now() }; FOR $member IN $members { RELATE $swarm->swarm_member->type::record('bot', $member.bot_id) SET owner_id = $owner, kind = 'member', weight = 1, role = $member.role, state = 'active', created_at = time::now(), joined_at = time::now(); }; COMMIT TRANSACTION;",
+            vec![("swarm", value(swarm)), ("id", value(id.clone())), ("owner", value(self.owner_id.clone())), ("goal", value(goal)), ("name", value(name.map(str::to_owned))), ("strategy", value(strategy.as_str().to_owned())), ("concurrency", value(max_concurrency as i64)), ("budget", value(budget)), ("summary", value(plan_summary.map(str::to_owned))), ("event", value(uuid::Uuid::new_v4().to_string())), ("actor", value(actor.to_owned())), ("payload", value(serde_json::json!({"goal_id":goal_id.to_string(),"members":members.iter().map(|(id,role)| serde_json::json!({"bot_id":id,"role":role})).collect::<Vec<_>>() }).to_string())), ("members", value(members.iter().map(|(bot_id, role)| serde_json::json!({"bot_id":bot_id,"role":role})).collect::<Vec<_>>()))],
+        ).await.map_err(Self::error)?;
+        self.get_swarm(&id)
+            .await?
+            .ok_or_else(|| Self::not_found(&id))
     }
 
     async fn get_swarm(&self, id: &str) -> Result<Option<SwarmRow>> {
-        let record = self.core.get_swarm(id).await.map_err(storage)?;
-        Ok(record
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
-            .map(swarm_row))
+        self.get_record(id).await.map(|row| row.map(Self::row))
     }
-
-    async fn list_swarms(&self, limit: usize) -> Result<Vec<SwarmRow>> {
-        let limit = limit.clamp(1, MAX_LIST_LIMIT as usize) as i64;
-        let records: Vec<SwarmRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM swarm WHERE owner_id = $owner OR owner_id = $legacy \
-                 ORDER BY created_at DESC LIMIT $limit;",
-                vec![
-                    ("owner", value(self.owner_id.clone())),
-                    ("legacy", value(LEGACY_OWNER.to_string())),
-                    ("limit", value(limit)),
-                ],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(records.into_iter().map(swarm_row).collect())
+    async fn list_swarms(
+        &self,
+        goal_id: Option<GoalId>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SwarmRow>> {
+        if state.is_some_and(|state| SwarmState::parse(state).is_none()) {
+            return Err(PhoenixError::Invalid("unknown swarm state".into()));
+        }
+        let rows: Vec<SwarmRecord> = self.core.engine().query_with("SELECT * FROM swarm WHERE owner_id = $owner AND ($goal = NONE OR goal_id = $goal) AND ($state = NONE OR state = $state) ORDER BY created_at DESC LIMIT $limit;", vec![("owner", value(self.owner_id.clone())), ("goal", value(goal_id.map(|id| Self::id("goal", &id.to_string())))), ("state", value(state.map(str::to_owned))), ("limit", value(limit.clamp(1, 500) as i64))]).await.map_err(Self::error)?;
+        Ok(rows.into_iter().map(Self::row).collect())
     }
-
     async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<SwarmMemberRow>> {
-        let edges: Vec<SwarmMemberEdge> = self
-            .engine
-            .query_with(
-                "SELECT * FROM swarm_member WHERE in = $swarm;",
-                vec![("swarm", value(RecordId::new("swarm", swarm_id)))],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(edges
+        if self.get_record(swarm_id).await?.is_none() {
+            return Err(Self::not_found(swarm_id));
+        }
+        let rows: Vec<MemberRecord> = self.core.engine().query_with("SELECT in.record_id AS swarm_id, out.record_id AS bot_id, role, state, joined_at FROM swarm_member WHERE in = $swarm AND in.owner_id = $owner ORDER BY joined_at ASC, out.record_id ASC;", vec![("swarm", value(Self::id("swarm", swarm_id))), ("owner", value(self.owner_id.clone()))]).await.map_err(Self::error)?;
+        Ok(rows
             .into_iter()
-            .map(|edge| SwarmMemberRow {
-                swarm_id: swarm_id.to_string(),
-                bot_id: record_key(&edge.bot),
-                role: edge.role,
-                state: edge.state,
-                joined_at: edge.joined_at.to_string(),
+            .map(|row| SwarmMemberRow {
+                swarm_id: row.swarm_id,
+                bot_id: row.bot_id,
+                role: row.role,
+                state: row.state,
+                joined_at: row.joined_at.to_string(),
             })
             .collect())
     }
-
     async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>> {
-        let tasks: Vec<TaskRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM task WHERE id IN (SELECT VALUE out FROM task_swarm WHERE in = $swarm) \
-                 ORDER BY created_at ASC LIMIT 500;",
-                vec![("swarm", value(RecordId::new("swarm", swarm_id)))],
-            )
-            .await
-            .map_err(storage)?;
-        Ok(tasks
-            .into_iter()
-            .map(|record| {
-                let assigned_bot = record
-                    .assigned_bot
-                    .as_ref()
-                    .map(|bot| record_key(bot));
-                SwarmTaskRow {
-                    task: task_row(record),
-                    assigned_bot,
-                }
-            })
-            .collect())
+        if self.get_record(swarm_id).await?.is_none() {
+            return Err(Self::not_found(swarm_id));
+        }
+        let rows: Vec<AssignmentRecord> = self.core.engine().query_with("SELECT out.record_id AS task_id FROM swarm_task_assignment WHERE in = $swarm AND in.owner_id = $owner ORDER BY out.created_at ASC, out.record_id ASC LIMIT 500;", vec![("swarm", value(Self::id("swarm", swarm_id))), ("owner", value(self.owner_id.clone()))]).await.map_err(Self::error)?;
+        let mut tasks = Vec::new();
+        for row in rows {
+            let id = TaskId::from_str(&row.task_id)
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+            if let Some(task) = self.tasks.get_task(id).await? {
+                tasks.push(SwarmTaskRow {
+                    assigned_bot: task.assigned_bot.clone(),
+                    task,
+                });
+            }
+        }
+        Ok(tasks)
     }
-
-    async fn start_swarm(&self, id: &str, actor: &str) -> Result<()> {
-        let swarm = self
-            .core
-            .get_swarm(id)
-            .await
-            .map_err(storage)?
-            .filter(|record| Self::visible(&record.owner_id, &self.owner_id))
-            .ok_or_else(|| PhoenixError::NotFound {
-                entity: "swarm",
-                id: id.to_string(),
-            })?;
-        let from = SwarmState::parse(&swarm.state).ok_or_else(|| {
-            PhoenixError::Storage(format!("invalid persisted swarm state: {}", swarm.state))
-        })?;
-        from.transition_to(SwarmState::Running)
-            .map_err(storage)?;
-
-        let goal_id = swarm.goal_id.clone().ok_or_else(|| {
-            PhoenixError::Invalid("swarm has no goal to work".into())
-        })?;
-        let goals: Vec<GoalStateRow> = self
-            .engine
-            .query_with(
-                "SELECT state FROM $goal;",
-                vec![("goal", value(goal_id.clone()))],
-            )
-            .await
-            .map_err(storage)?;
-        match goals.first().map(|goal| goal.state.as_str()) {
-            Some("active") => {}
-            Some(other) => {
-                return Err(PhoenixError::Invalid(format!(
-                    "goal is {other}; only an active goal can start a swarm"
-                )))
-            }
-            None => {
-                return Err(PhoenixError::NotFound {
-                    entity: "goal",
-                    id: record_key(&goal_id),
-                })
-            }
-        }
-
-        // Strategy shape validation over the goal's measured task graph.
-        let tasks: Vec<TaskMeta> = self
-            .engine
-            .query_with(
-                "SELECT record_id, role FROM task WHERE goal_id = $goal;",
-                vec![("goal", value(goal_id.clone()))],
-            )
-            .await
-            .map_err(storage)?;
-        let task_ids: Vec<RecordId> = tasks
-            .iter()
-            .map(|task| RecordId::new("task", task.record_id.as_str()))
-            .collect();
-        let edges: Vec<DependencyEdge> = if task_ids.is_empty() {
-            Vec::new()
-        } else {
-            self.engine
-                .query_with(
-                    "SELECT in FROM task_dep WHERE in IN $tasks;",
-                    vec![("tasks", value(task_ids.clone()))],
-                )
-                .await
-                .map_err(storage)?
-        };
-        let mut dependency_counts: HashMap<String, i64> = HashMap::new();
-        for edge in &edges {
-            *dependency_counts
-                .entry(record_key(&edge.source))
-                .or_insert(0) += 1;
-        }
-        let task_count = tasks.len() as i64;
-        let dependency_count = edges.len() as i64;
-        let root_count = tasks
-            .iter()
-            .filter(|task| !dependency_counts.contains_key(&task.record_id))
-            .count() as i64;
-        let branching = tasks.iter().any(|task| {
-            dependency_counts.get(&task.record_id).copied().unwrap_or(0) > 1
-        }) || dependency_counts.values().any(|count| *count > 1);
-        match swarm.strategy.as_str() {
-            "sequential_workflow" => {
-                if swarm.max_concurrency != 1
-                    || task_count == 0
-                    || dependency_count != task_count - 1
-                    || root_count != 1
-                    || branching
-                {
-                    return Err(PhoenixError::Invalid(
-                        "sequential_workflow requires one non-branching task chain and max_concurrency = 1".into(),
-                    ));
-                }
-            }
-            "concurrent_workflow" if dependency_count != 0 => {
-                return Err(PhoenixError::Invalid(
-                    "concurrent_workflow requires independent tasks with no dependency edges".into(),
-                ));
-            }
-            "goal_dag" | "concurrent_workflow" | "agent_rearrange" => {}
-            other => {
-                return Err(PhoenixError::Storage(format!(
-                    "unknown persisted swarm strategy `{other}`"
-                )))
-            }
-        }
-
-        // Member bots with their effective role; only dispatchable, unpaused members
-        // may receive work.
-        let member_ids: Vec<RecordId> = self
-            .engine
-            .query_with(
-                "SELECT VALUE out FROM swarm_member WHERE in = $swarm;",
-                vec![("swarm", value(RecordId::new("swarm", id)))],
-            )
-            .await
-            .map_err(storage)?;
-        let bots: Vec<MemberBot> = if member_ids.is_empty() {
-            Vec::new()
-        } else {
-            self.engine
-                .query_with(
-                    "SELECT * FROM bot WHERE id IN $bots;",
-                    vec![("bots", value(member_ids))],
-                )
-                .await
-                .map_err(storage)?
-        };
-        let edges: Vec<SwarmMemberEdge> = self
-            .engine
-            .query_with(
-                "SELECT * FROM swarm_member WHERE in = $swarm;",
-                vec![("swarm", value(RecordId::new("swarm", id)))],
-            )
-            .await
-            .map_err(storage)?;
-        let member_roles: HashMap<String, Option<String>> = edges
-            .iter()
-            .map(|edge| (record_key(&edge.bot), edge.role.clone()))
-            .collect();
-        let dispatchable: Vec<(String, String)> = bots
-            .iter()
-            .filter(|bot| {
-                BotState::parse(&bot.state).is_some_and(|state| state.is_dispatchable())
-                    && bot.paused_at.is_none()
-            })
-            .map(|bot| {
-                let role = member_roles
-                    .get(&bot.record_id)
-                    .cloned()
-                    .flatten()
-                    .or_else(|| bot.role.clone())
-                    .unwrap_or_default();
-                (bot.record_id.clone(), role)
-            })
-            .collect();
-        if dispatchable.is_empty() {
-            return Err(PhoenixError::Invalid(
-                "no member bot is dispatchable (all paused, suspended or archived)".into(),
-            ));
-        }
-
-        self.engine
-            .execute_with(
-                "UPDATE $id SET state = 'running', started_at = time::now(), \
-                 updated_at = time::now(), error = NONE;",
-                vec![("id", value(RecordId::new("swarm", id)))],
-            )
-            .await
-            .map_err(storage)?;
-        self.append_workforce_event(
-            "swarm",
-            id,
-            "swarm.state_changed",
-            Some(from.as_str()),
-            Some("running"),
-            Some(actor),
-            None,
-            &serde_json::json!({}),
-        )
-        .await
-        .map_err(storage)?;
-
-        // Assign unassigned eligible tasks: role matches win, otherwise the member
-        // with the fewest assignments in this batch.
-        let eligible: Vec<TaskMeta> = self
-            .engine
-            .query_with(
-                "SELECT record_id, role FROM task \
-                 WHERE goal_id = $goal AND assigned_bot = NONE AND cancel_requested = false \
-                 AND state IN ['pending', 'ready', 'waiting_dependency', 'retrying'] \
-                 AND id NOT IN (SELECT VALUE out FROM task_swarm WHERE in = $swarm) \
-                 ORDER BY priority DESC, created_at ASC LIMIT 500;",
-                vec![
-                    ("goal", value(goal_id)),
-                    ("swarm", value(RecordId::new("swarm", id))),
-                ],
-            )
-            .await
-            .map_err(storage)?;
-        let mut load: HashMap<String, u64> = dispatchable
-            .iter()
-            .map(|(bot, _)| (bot.clone(), 0))
-            .collect();
-        let mut assigned = 0usize;
-        for task in eligible {
-            let role_match = task
-                .role
-                .as_deref()
-                .and_then(|role| {
-                    dispatchable
-                        .iter()
-                        .find(|(_, member_role)| member_role == role)
-                })
-                .map(|(bot, _)| bot.clone());
-            let chosen = role_match.or_else(|| {
-                dispatchable
-                    .iter()
-                    .min_by_key(|(bot, _)| (load.get(bot).copied().unwrap_or(0), bot.clone()))
-                    .map(|(bot, _)| bot.clone())
-            });
-            let Some(bot_id) = chosen else {
-                continue;
-            };
-            let task_id = RecordId::new("task", task.record_id.as_str());
-            self.engine
-                .execute_with(
-                    "UPDATE $task SET assigned_bot = $bot, updated_at = time::now();",
-                    vec![
-                        ("task", value(task_id.clone())),
-                        ("bot", value(RecordId::new("bot", bot_id.as_str()))),
-                    ],
-                )
-                .await
-                .map_err(storage)?;
-            self.engine
-                .execute_with(
-                    "RELATE $swarm->task_swarm->$task SET assigned_at = time::now();",
-                    vec![
-                        ("swarm", value(RecordId::new("swarm", id))),
-                        ("task", value(task_id)),
-                    ],
-                )
-                .await
-                .map_err(storage)?;
-            *load.entry(bot_id.clone()).or_insert(0) += 1;
-            assigned += 1;
-        }
-        self.append_workforce_event(
-            "swarm",
-            id,
-            "swarm.started",
-            None,
-            None,
-            Some(actor),
-            None,
-            &serde_json::json!({"assigned_tasks": assigned, "members": dispatchable.len()}),
-        )
-        .await
-        .map_err(storage)?;
-        Ok(())
+    async fn add_swarm_member(
+        &self,
+        _swarm_id: &str,
+        _bot_id: &str,
+        _role: Option<&str>,
+        _actor: &str,
+    ) -> Result<SwarmMemberRow> {
+        Err(PhoenixError::Invalid(
+            "SurrealDB swarm member writes are pending the task assignment parity implementation"
+                .into(),
+        ))
     }
-
-    async fn remove_swarm_member(&self, swarm_id: &str, bot_id: &str) -> Result<()> {
-        self.engine
-            .execute_with(
-                "DELETE swarm_member WHERE in = $swarm AND out = $bot;",
-                vec![
-                    ("swarm", value(RecordId::new("swarm", swarm_id))),
-                    ("bot", value(RecordId::new("bot", bot_id))),
-                ],
-            )
-            .await
-            .map_err(storage)
+    async fn start_swarm(&self, _id: &str, _actor: &str) -> Result<(SwarmRow, usize)> {
+        Err(PhoenixError::Invalid("SurrealDB swarm start requires task assignment and strategy parity, which is not implemented".into()))
     }
-
-    async fn settle_swarms_for_goal(&self, goal_id: &str) -> Result<()> {
-        let goal = RecordId::new("goal", goal_id);
-        let swarms: Vec<SwarmRecord> = self
-            .engine
-            .query_with(
-                "SELECT * FROM swarm WHERE goal_id = $goal AND state = 'running';",
-                vec![("goal", value(goal))],
-            )
-            .await
-            .map_err(storage)?;
-        for swarm in swarms {
-            let task_ids = self
-                .swarm_task_ids(&swarm.record_id)
-                .await
-                .map_err(storage)?;
-            if task_ids.is_empty() {
-                continue;
-            }
-            let tasks: Vec<TaskRecord> = self
-                .engine
-                .query_with(
-                    "SELECT * FROM task WHERE id IN $tasks;",
-                    vec![("tasks", value(task_ids.clone()))],
-                )
-                .await
-                .map_err(storage)?;
-            let total = tasks.len() as i64;
-            let completed = tasks
-                .iter()
-                .filter(|task| matches!(task.state.as_str(), "completed" | "skipped"))
-                .count() as i64;
-            let failed = tasks
-                .iter()
-                .filter(|task| task.state == "failed")
-                .count() as i64;
-            let cancelled = tasks
-                .iter()
-                .filter(|task| task.state == "cancelled")
-                .count() as i64;
-            let running = tasks
-                .iter()
-                .filter(|task| task.state == "running")
-                .count() as i64;
-            let non_terminal = total - completed - failed - cancelled;
-
-            let (next, terminal_reason): (SwarmState, Option<String>) = if non_terminal == 0 {
-                if cancelled == total {
-                    (SwarmState::Cancelled, Some("all tasks cancelled".into()))
-                } else if completed == 0 {
-                    (SwarmState::Failed, Some("no task completed".into()))
-                } else if failed + cancelled > 0 {
-                    (
-                        SwarmState::PartialSuccess,
-                        Some(format!(
-                            "{completed} completed, {} not completed",
-                            failed + cancelled
-                        )),
-                    )
-                } else {
-                    (SwarmState::Completed, None)
-                }
-            } else {
-                // Budget facts while work is still outstanding.
-                let budget: phoenix_storage::SwarmBudget = swarm
-                    .budget
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str(raw).ok())
-                    .unwrap_or_default();
-                let mut exhaustion: Option<String> = None;
-                if let (Some(wall_secs), Some(started_at)) =
-                    (budget.run.max_wall_clock_secs, swarm.started_at)
-                {
-                    let elapsed = (Datetime::now().into_inner() - started_at.into_inner())
-                        .num_seconds();
-                    if elapsed >= wall_secs as i64 {
-                        exhaustion = Some("wall_clock_budget_exhausted".into());
-                    }
-                }
-                if exhaustion.is_none() {
-                    if let Some(max_tasks) = budget.max_tasks {
-                        let claimed = tasks.iter().filter(|task| task.attempt > 0).count() as i64;
-                        if claimed >= max_tasks as i64 && running == 0 {
-                            exhaustion = Some("max_tasks_budget_exhausted".into());
-                        }
-                    }
-                }
-                if exhaustion.is_none() && running == 0 {
-                    let runs: Vec<RunUsage> = self
-                        .engine
-                        .query_with(
-                            "SELECT tokens_in, tokens_out, cost_micros FROM run \
-                             WHERE id IN (SELECT VALUE out FROM task_run WHERE in IN $tasks);",
-                            vec![("tasks", value(task_ids))],
-                        )
-                        .await
-                        .map_err(storage)?;
-                    let input: i64 = runs.iter().map(|run| run.tokens_in).sum();
-                    let output: i64 = runs.iter().map(|run| run.tokens_out).sum();
-                    let cost: i64 = runs.iter().map(|run| run.cost_micros).sum();
-                    for (dimension, used, limit) in [
-                        ("input_token_budget_exhausted", input, budget.run.max_input_tokens),
-                        ("output_token_budget_exhausted", output, budget.run.max_output_tokens),
-                    ] {
-                        if exhaustion.is_none() {
-                            if let Some(limit) = limit {
-                                if used >= limit as i64 {
-                                    exhaustion = Some(dimension.into());
-                                }
-                            }
-                        }
-                    }
-                    if exhaustion.is_none() {
-                        if let Some(max_total) = budget.run.max_total_tokens {
-                            if input.saturating_add(output) >= max_total as i64 {
-                                exhaustion = Some("token_budget_exhausted".into());
-                            }
-                        }
-                    }
-                    if exhaustion.is_none() {
-                        if let Some(max_cost) = budget.run.max_cost_micros {
-                            if cost >= max_cost as i64 {
-                                exhaustion = Some("cost_budget_exhausted".into());
-                            }
-                        }
-                    }
-                }
-                match exhaustion {
-                    Some(reason) => (SwarmState::BudgetExhausted, Some(reason)),
-                    None => continue,
-                }
-            };
-
-            SwarmState::Running
-                .transition_to(next)
-                .map_err(storage)?;
-            self.engine
-                .execute_with(
-                    "UPDATE $id SET state = $state, updated_at = time::now(), \
-                     ended_at = time::now(), terminal_reason = $reason;",
-                    vec![
-                        ("id", value(RecordId::new("swarm", swarm.record_id.as_str()))),
-                        ("state", value(next.as_str().to_string())),
-                        (
-                            "reason",
-                            value(terminal_reason.clone()),
-                        ),
-                    ],
-                )
-                .await
-                .map_err(storage)?;
-            self.append_workforce_event(
-                "swarm",
-                &swarm.record_id,
-                "swarm.state_changed",
-                Some("running"),
-                Some(next.as_str()),
-                None,
-                terminal_reason.as_deref(),
-                &serde_json::json!({}),
-            )
-            .await
-            .map_err(storage)?;
-        }
-        Ok(())
+    async fn transition_swarm_state(
+        &self,
+        _id: &str,
+        _next: SwarmState,
+        _actor: &str,
+        _reason: Option<&str>,
+    ) -> Result<SwarmRow> {
+        Err(PhoenixError::Invalid(
+            "SurrealDB swarm state transitions are not yet implemented".into(),
+        ))
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn swarm_round_trip_with_members_and_tasks() {
-        let engine = SurrealEngine::open_in_memory().await.expect("engine opens");
-        let repository = SurrealSwarmRepository::new(engine.clone(), "owner-a");
-
-        let bot = crate::BotRecord {
-            id: RecordId::new("bot", "bot_sw_1"),
-            record_id: "bot_sw_1".into(),
-            owner_id: "owner-a".into(),
-            name: "SwarmBot".into(),
-            display_name: None,
-            role: Some("engineer".into()),
-            model: None,
-            soul: None,
-            department: "engineering".into(),
-            capabilities: vec![],
-            toolsets: vec![],
-            skills: vec![],
-            budget: None,
-            max_concurrency: 1,
-            paused_reason: None,
-            paused_at: None,
-            state: "active".into(),
-            heartbeat_at: None,
-            heartbeat_task_id: None,
-            heartbeat_details: None,
-            version: 1,
-            metadata: None,
-            created_at: Datetime::now(),
-            updated_at: Datetime::now(),
-            archived_at: None,
-        };
-        crate::SurrealCoreStore::new(engine.clone())
-            .upsert_bot(&bot)
-            .await
-            .expect("bot is written");
-
-        let swarm = SwarmRow {
-            id: "swarm_1".into(),
-            goal_id: "goal_1".into(),
-            name: Some("Test Swarm".into()),
-            state: "planning".into(),
-            strategy: "goal_dag".into(),
-            max_concurrency: 2,
-            budget: None,
-            plan_summary: None,
-            result: None,
-            error: None,
-            terminal_reason: None,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            updated_at: None,
-            started_at: None,
-            ended_at: None,
-        };
-        repository.create_swarm(&swarm).await.expect("swarm is created");
-
-        let fetched = repository
-            .get_swarm("swarm_1")
-            .await
-            .expect("swarm is readable")
-            .expect("swarm exists");
-        assert_eq!(fetched.goal_id, "goal_1");
-
-        // The goal does not exist yet, so starting must fail with NotFound.
-        let started = repository.start_swarm("swarm_1", "operator").await;
-        assert!(started.is_err());
-
-        let members = repository
-            .list_swarm_members("swarm_1")
-            .await
-            .expect("members are readable");
-        assert!(members.is_empty());
-
-        let tasks = repository
-            .list_swarm_tasks("swarm_1")
-            .await
-            .expect("swarm tasks are readable");
-        assert!(tasks.is_empty());
-
-        repository
-            .settle_swarms_for_goal("goal_1")
-            .await
-            .expect("settle is a no-op without running swarms");
+    async fn swarm_events(&self, _id: &str, _limit: usize) -> Result<Vec<WorkforceEventRow>> {
+        Err(PhoenixError::Invalid(
+            "SurrealDB swarm event reads are not yet implemented".into(),
+        ))
+    }
+    async fn remove_swarm_member(&self, _swarm_id: &str, _bot_id: &str) -> Result<()> {
+        Err(PhoenixError::Invalid(
+            "SurrealDB swarm member writes are pending the task assignment parity implementation"
+                .into(),
+        ))
+    }
+    async fn settle_swarms_for_goal(&self, _goal_id: GoalId) -> Result<Vec<(String, SwarmState)>> {
+        Err(PhoenixError::Invalid(
+            "SurrealDB swarm settlement is not yet implemented".into(),
+        ))
     }
 }

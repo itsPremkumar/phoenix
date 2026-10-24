@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::{EventId, RunId, RunState, ThreadId};
@@ -41,7 +41,7 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
     let engine = SurrealEngine::open_in_memory().await.unwrap();
     let core = SurrealCoreStore::new(engine);
     let conversations = SurrealConversationRepository::new(core.clone(), "local-user");
-    let runs = SurrealRunRepository::new(core, "local-user");
+    let runs = SurrealRunRepository::new(core.clone(), "local-user");
     let thread_id = ThreadId::new();
     let run_id = RunId::new();
     conversations
@@ -51,10 +51,32 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
     runs.create_run_with_parent(run_id, thread_id, "inspect this run", None)
         .await
         .unwrap();
+    let active_thread_id = ThreadId::new();
+    conversations
+        .create_thread(active_thread_id, Some("active run thread"), None)
+        .await
+        .unwrap();
+    let active_run_id = RunId::new();
+    runs.create_run_with_parent(active_run_id, active_thread_id, "still running", None)
+        .await
+        .unwrap();
     for state in [RunState::Planning, RunState::Ready, RunState::Running] {
         runs.transition_state(run_id, state, None).await.unwrap();
     }
     runs.complete_run_with_output(run_id, "Surreal run output")
+        .await
+        .unwrap();
+
+    let other_conversations = SurrealConversationRepository::new(core.clone(), "other-user");
+    let other_runs = SurrealRunRepository::new(core, "other-user");
+    let other_thread_id = ThreadId::new();
+    other_conversations
+        .create_thread(other_thread_id, Some("another owner's thread"), None)
+        .await
+        .unwrap();
+    let other_run_id = RunId::new();
+    other_runs
+        .create_run_with_parent(other_run_id, other_thread_id, "private run", None)
         .await
         .unwrap();
     for (kind, payload) in [
@@ -80,18 +102,74 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
 
     let app = phoenix_api::router_with_extras(
         sqlite.clone(),
-        config,
-        models,
-        tools,
+        config.clone(),
+        models.clone(),
+        tools.clone(),
         Vec::new(),
         phoenix_api::Extras {
-            conversation_repository: Some(std::sync::Arc::new(conversations)),
-            run_repository: Some(std::sync::Arc::new(runs)),
+            conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
+            cross_session_repository: None,
+            run_repository: Some(std::sync::Arc::new(runs.clone())),
             ..Default::default()
         },
     );
     assert!(sqlite.get_run(run_id).await.unwrap().is_none());
     let root = format!("/api/threads/{thread_id}/runs/{run_id}");
+
+    let (status, listed) = get_json(app.clone(), format!("/api/threads/{thread_id}/runs")).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["data"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["data"][0]["id"], run_id.to_string());
+    assert_eq!(listed["data"][0]["output"], "Surreal run output");
+
+    let (status, hidden) =
+        get_json(app.clone(), format!("/api/threads/{other_thread_id}/runs")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+
+    let (status, active) = get_json(app.clone(), "/api/runs".into()).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    assert_eq!(active["data"].as_array().unwrap().len(), 1);
+    assert_eq!(active["data"][0]["id"], active_run_id.to_string());
+    assert_eq!(active["data"][0]["state"], "created");
+
+    let partial_app = phoenix_api::router_with_extras(
+        sqlite.clone(),
+        config.clone(),
+        models.clone(),
+        tools.clone(),
+        Vec::new(),
+        phoenix_api::Extras {
+            conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
+            cross_session_repository: None,
+            ..Default::default()
+        },
+    );
+    let (status, unavailable) =
+        get_json(partial_app, format!("/api/threads/{thread_id}/runs")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{unavailable}");
+
+    let run_only_app = phoenix_api::router_with_extras(
+        sqlite,
+        config,
+        models,
+        tools,
+        Vec::new(),
+        phoenix_api::Extras {
+            run_repository: Some(std::sync::Arc::new(runs)),
+            ..Default::default()
+        },
+    );
+    let (status, active_from_run_only) = get_json(run_only_app.clone(), "/api/runs".into()).await;
+    assert_eq!(status, StatusCode::OK, "{active_from_run_only}");
+    assert_eq!(active_from_run_only["data"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        active_from_run_only["data"][0]["id"],
+        active_run_id.to_string()
+    );
+
+    let (status, unavailable) =
+        get_json(run_only_app, format!("/api/threads/{thread_id}/runs")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{unavailable}");
 
     let (status, usage) = get_json(app.clone(), format!("{root}/usage")).await;
     assert_eq!(status, StatusCode::OK, "{usage}");
@@ -101,6 +179,27 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
     assert_eq!(status, StatusCode::OK, "{summary}");
     assert_eq!(summary["events"], 6);
     assert_eq!(summary["kinds"]["task.evidence.recorded"], 1);
+
+    let (status, event_page) = get_json(
+        app.clone(),
+        format!("{root}/events?after_seq=0&limit=20&event_types=task.evidence.recorded"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{event_page}");
+    assert_eq!(event_page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(event_page["data"][0]["kind"], "task.evidence.recorded");
+    assert_eq!(
+        event_page["data"][0]["event_type"],
+        "task.evidence.recorded"
+    );
+    assert_eq!(event_page["complete"], true);
+
+    let (status, hidden_events) = get_json(
+        app.clone(),
+        format!("/api/threads/{other_thread_id}/runs/{other_run_id}/events"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden_events}");
 
     let (status, verification) = get_json(app.clone(), format!("{root}/verification")).await;
     assert_eq!(status, StatusCode::OK, "{verification}");
@@ -114,6 +213,15 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
     assert_eq!(status, StatusCode::OK, "{joined}");
     assert_eq!(joined["state"], "completed");
     assert_eq!(joined["output"], "Surreal run output");
+
+    let (status, supervision) =
+        get_json(app.clone(), format!("/api/runs/{run_id}/supervision")).await;
+    assert_eq!(status, StatusCode::OK, "{supervision}");
+
+    let (status, security_audit) = get_json(app.clone(), "/api/security/audit".into()).await;
+    assert_eq!(status, StatusCode::OK, "{security_audit}");
+    assert_eq!(security_audit["events"]["task.evidence.recorded"], 1);
+    assert_eq!(security_audit["events"]["turn.diff"], 1);
 
     let response = app
         .oneshot(

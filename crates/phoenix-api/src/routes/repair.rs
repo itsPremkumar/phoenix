@@ -107,7 +107,7 @@ async fn list_handoffs(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    match state.store.list_repair_handoffs(filter, limit).await {
+    match state.repair_repository().list_handoffs(filter, limit).await {
         Ok(handoffs) => Json(json!({
             "data": handoffs.iter().map(handoff_json).collect::<Vec<_>>(),
         }))
@@ -123,8 +123,8 @@ async fn list_attempts(
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     match state
-        .store
-        .list_repair_attempts(&query.loop_id, limit)
+        .repair_repository()
+        .list_attempts(&query.loop_id, limit)
         .await
     {
         Ok(attempts) => Json(json!({
@@ -143,8 +143,8 @@ async fn resolve_handoff(
     Json(body): Json<ResolveRequest>,
 ) -> Response {
     match state
-        .store
-        .resolve_repair_handoff(&id, &principal.id.to_string(), &body.resolution)
+        .repair_repository()
+        .resolve_handoff(&id, &principal.id.to_string(), &body.resolution)
         .await
     {
         Ok(Some(handoff)) => Json(json!({"data": handoff_json(&handoff)})).into_response(),

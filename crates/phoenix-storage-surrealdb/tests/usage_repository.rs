@@ -65,7 +65,10 @@ async fn usage_repository_folds_observations_into_surreal_runs_and_totals() {
         .await
         .unwrap();
     usage_repo
-        .apply_provider_usage(&observation("usage-2", Some(&child.to_string()), 0, 0, false), 1)
+        .apply_provider_usage(
+            &observation("usage-2", Some(&child.to_string()), 0, 0, false),
+            1,
+        )
         .await
         .unwrap();
 
@@ -89,7 +92,10 @@ async fn usage_repository_folds_observations_into_surreal_runs_and_totals() {
         .any(|record| record.id == "usage-2" && !record.ok));
     assert!(records.iter().all(|record| record.cached == Some(10)));
 
-    let totals = usage_repo.usage_totals(Some(child.to_string())).await.unwrap();
+    let totals = usage_repo
+        .usage_totals(Some(child.to_string()))
+        .await
+        .unwrap();
     assert_eq!(totals.requests, 2);
     assert_eq!(totals.failures, 1);
     assert_eq!(totals.input_tokens, 1_000);
@@ -108,7 +114,10 @@ async fn usage_repository_folds_observations_into_surreal_runs_and_totals() {
         .unwrap()
         .is_empty());
     assert!(other
-        .apply_provider_usage(&observation("usage-3", Some(&child.to_string()), 1, 1, true), 1)
+        .apply_provider_usage(
+            &observation("usage-3", Some(&child.to_string()), 1, 1, true),
+            1
+        )
         .await
         .is_err());
 }

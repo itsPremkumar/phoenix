@@ -1,28 +1,42 @@
 //! `phoenix auth` — manage Phoenix accounts, sessions and personal access tokens.
 //!
-//! These commands operate on the same SQLite database the server uses, so an account created
-//! here is immediately usable by the HTTP API and the browser workspace.
+//! These commands use the configured identity repository, so accounts and credentials are
+//! immediately available to the API and browser workspace regardless of the selected engine.
 
-use phoenix_config::Config;
-use phoenix_storage::Store;
+use std::sync::Arc;
+
+use phoenix_config::{Config, DatabaseEngine};
+use phoenix_storage::{IdentityRepository, Store};
 
 use crate::cli::{AuthArgs, AuthSubcommand};
 
 /// Run the requested authentication command.
 pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
     let config = Config::load()?;
-    crate::exec::ensure_sqlite_engine(&config)?;
-    let database = std::path::PathBuf::from(&config.database.url);
-    if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let store = Store::new(&database)?;
-    let auth = phoenix_api::auth::AuthService::new(store.clone(), &config)?;
+    let identity: Arc<dyn IdentityRepository> = match config.database.engine {
+        DatabaseEngine::Sqlite => {
+            crate::exec::ensure_sqlite_engine(&config)?;
+            let database = std::path::PathBuf::from(&config.database.url);
+            if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            Arc::new(Store::new(&database)?)
+        }
+        DatabaseEngine::Surreal => {
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                    .map_err(anyhow::Error::msg)?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "cli-auth").await?;
+            repositories.identity
+        }
+    };
+    let auth = phoenix_api::auth::AuthService::with_repository(&config, identity.clone())?;
 
     match &args.command {
         AuthSubcommand::Status => {
             let needs_setup = auth.needs_setup().await?;
-            let users = store.list_users().await?;
+            let users = identity.list_users().await?;
             println!(
                 "authentication: {}",
                 if auth.is_enabled() {
@@ -41,7 +55,9 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             );
             println!("accounts:       {}", users.len());
             if needs_setup {
-                println!("setup:          required — run `phoenix auth init` to create the first account");
+                println!(
+                    "setup:          required — run `phoenix auth init` to create the first account"
+                );
             }
             for user in users {
                 println!(
@@ -98,7 +114,7 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             Ok(0)
         }
         AuthSubcommand::Token(token_args) => {
-            let who = require_session(&store).await?;
+            let who = require_session(identity.as_ref()).await?;
             let scopes = token_args
                 .scope
                 .iter()
@@ -117,8 +133,8 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             Ok(0)
         }
         AuthSubcommand::Tokens => {
-            let who = require_session(&store).await?;
-            let tokens = store.list_personal_access_tokens(who.id).await?;
+            let who = require_session(identity.as_ref()).await?;
+            let tokens = identity.list_personal_access_tokens(who.id).await?;
             for token in tokens {
                 println!(
                     "{}  {}  scopes={}  created={}  last_used={}",
@@ -136,12 +152,12 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             Ok(0)
         }
         AuthSubcommand::Revoke(revoke_args) => {
-            let who = require_session(&store).await?;
+            let who = require_session(identity.as_ref()).await?;
             let id = revoke_args
                 .token_id
                 .parse::<phoenix_identity::TokenId>()
                 .map_err(|error| format!("invalid token identifier: {error}"))?;
-            let revoked = store.revoke_personal_access_token(id, who.id).await?;
+            let revoked = identity.revoke_personal_access_token(id, who.id).await?;
             if revoked {
                 println!("revoked {id}");
                 Ok(0)
@@ -150,7 +166,7 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             }
         }
         AuthSubcommand::Whoami => {
-            let who = require_session(&store).await?;
+            let who = require_session(identity.as_ref()).await?;
             println!("id:            {}", who.id);
             println!("email:         {}", who.email.unwrap_or_else(|| "-".into()));
             println!(
@@ -168,20 +184,20 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
 
 /// The principal behind the stored session, if there is one.
 async fn require_session(
-    store: &Store,
+    identity: &dyn IdentityRepository,
 ) -> Result<phoenix_identity::Principal, Box<dyn std::error::Error>> {
     let Some((email, token)) = crate::login::load_session()? else {
         return Err("not signed in — run `phoenix auth login` first".into());
     };
     let hash = phoenix_identity::hash_token(&token);
-    let session = store
+    let session = identity
         .get_session_by_token_hash(&hash)
         .await?
         .ok_or("the stored session is no longer valid; run `phoenix auth login` again")?;
     if session.revoked_at.is_some() {
         return Err("the stored session was revoked; run `phoenix auth login` again".into());
     }
-    let user = store
+    let user = identity
         .get_user(session.user_id)
         .await?
         .ok_or("the stored session refers to an account that no longer exists")?;

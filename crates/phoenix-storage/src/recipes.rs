@@ -12,7 +12,7 @@
 //!   steps succeeded, and a resume starts at the first one that has not.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
 
 use crate::store::Store;
@@ -379,11 +379,13 @@ mod tests {
             .update_recipe_run("rr_1", Some("completed"), None, Some("out"), None, true)
             .await
             .expect("updates");
-        assert!(store
-            .list_resumable_recipe_runs(10)
-            .await
-            .expect("lists")
-            .is_empty());
+        assert!(
+            store
+                .list_resumable_recipe_runs(10)
+                .await
+                .expect("lists")
+                .is_empty()
+        );
     }
 
     #[tokio::test]

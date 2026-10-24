@@ -1,8 +1,8 @@
 //! Backup and restore against the persistent local SurrealKV engine.
 
 use phoenix_storage_surrealdb::{
-    SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
     backup::{restore_backup, write_backup},
+    SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
 };
 use surrealdb::types::{Datetime, RecordId};
 
@@ -30,6 +30,7 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
             workspace: Some("default".to_string()),
             created_at: Datetime::now(),
             updated_at: Datetime::now(),
+            history_seq: 0,
         })
         .await
         .expect("write a source record");

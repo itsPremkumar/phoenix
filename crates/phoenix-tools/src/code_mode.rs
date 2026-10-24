@@ -150,9 +150,7 @@ pub async fn execute(
                 return ToolOutput::error("`functions` must name at least one tool");
             }
             match phoenix_code_mode::function_details(&catalog, &names) {
-                Ok(details) => {
-                    ToolOutput::ok(details.to_string()).with_structured(details)
-                }
+                Ok(details) => ToolOutput::ok(details.to_string()).with_structured(details),
                 Err(error) => ToolOutput::error(error),
             }
         }

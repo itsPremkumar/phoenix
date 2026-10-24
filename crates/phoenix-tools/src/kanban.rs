@@ -60,7 +60,9 @@ impl KanbanAction {
             KanbanAction::List => {
                 "List the cards on the board, optionally filtered by goal or state. A card is a task row."
             }
-            KanbanAction::Show => "Show one card with its description, acceptance, owner and history.",
+            KanbanAction::Show => {
+                "Show one card with its description, acceptance, owner and history."
+            }
             KanbanAction::Create => {
                 "Create a card on a goal. The card starts pending and waits for a worker."
             }
@@ -523,13 +525,13 @@ impl KanbanTool {
                 Err(error) => {
                     return ToolOutput::error(format!(
                         "the card could not be handed to review: {error}"
-                    ))
+                    ));
                 }
             },
             other => {
                 return ToolOutput::error(format!(
                     "only a running card can be handed to review; `{id}` is {other}"
-                ))
+                ));
             }
         };
         let comment = comment.ok();

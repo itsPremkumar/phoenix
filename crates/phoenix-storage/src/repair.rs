@@ -5,7 +5,7 @@
 //! restart that follows a crash, and it is explicit so a loop cannot quietly give up.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 /// The outcome of one attempt.
 pub const OUTCOME_PASSED: &str = "passed";
@@ -380,20 +380,24 @@ mod tests {
             .expect("the handoff is there to close");
         assert_eq!(closed.state, HANDOFF_RESOLVED);
         assert_eq!(closed.resolution.as_deref(), Some("fixed by hand"));
-        assert!(store
-            .list_repair_handoffs(Some(HANDOFF_OPEN), 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_repair_handoffs(Some(HANDOFF_OPEN), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
     async fn a_handoff_without_a_reason_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("repair.db")).unwrap();
-        assert!(store
-            .open_repair_handoff("loop-1", "  ", "summary", 1)
-            .await
-            .is_err());
+        assert!(
+            store
+                .open_repair_handoff("loop-1", "  ", "summary", 1)
+                .await
+                .is_err()
+        );
     }
 }

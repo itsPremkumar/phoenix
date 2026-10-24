@@ -1,0 +1,458 @@
+//! Owner-scoped SurrealDB persistence for peer identities, invites, pairings and receipts.
+
+use crate::{SurrealCoreStore, engine::value};
+use async_trait::async_trait;
+use phoenix_core::{PhoenixError, Result};
+use phoenix_storage::{
+    PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow, PeerRepository,
+    peers::{SCOPE_TRANSCRIPT, TRANSPORT_STATE, scope_valid},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use surrealdb::types::{RecordId, SurrealValue};
+
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct Identity {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    name: String,
+    addresses: String,
+    transport_state: String,
+    created_at: String,
+    updated_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct Invite {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    code: String,
+    suggested_name: String,
+    state: String,
+    expires_at: String,
+    created_by: Option<String>,
+    created_at: String,
+    accepted_by: Option<String>,
+    accepted_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct Pairing {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    state: String,
+    scope: String,
+    hide_from_ui: bool,
+    paired_at: String,
+    revoked_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct Receipt {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    message_id: String,
+    to_peer_id: String,
+    state: String,
+    detail: Option<String>,
+    created_at: String,
+    updated_at: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct SurrealPeerRepository {
+    core: SurrealCoreStore,
+    owner_id: String,
+}
+impl SurrealPeerRepository {
+    pub fn new(core: SurrealCoreStore, owner_id: impl Into<String>) -> Self {
+        Self {
+            core,
+            owner_id: owner_id.into(),
+        }
+    }
+    fn err(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+    fn key(parts: &[&str]) -> String {
+        let mut digest = Sha256::new();
+        for part in parts {
+            digest.update((part.len() as u64).to_be_bytes());
+            digest.update(part.as_bytes());
+        }
+        format!("{:x}", digest.finalize())
+    }
+    fn identity(row: Identity) -> PeerIdentityRow {
+        PeerIdentityRow {
+            id: row.record_id,
+            name: row.name,
+            addresses: row.addresses,
+            transport_state: row.transport_state,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+    fn invite(row: Invite) -> PeerInviteRow {
+        PeerInviteRow {
+            id: row.record_id,
+            code: row.code,
+            suggested_name: row.suggested_name,
+            state: row.state,
+            expires_at: row.expires_at,
+            created_by: row.created_by,
+            created_at: row.created_at,
+            accepted_by: row.accepted_by,
+            accepted_at: row.accepted_at,
+        }
+    }
+    fn pairing(row: Pairing) -> PeerPairingRow {
+        PeerPairingRow {
+            peer_id: row.record_id,
+            state: row.state,
+            scope: row.scope,
+            hide_from_ui: row.hide_from_ui,
+            paired_at: row.paired_at,
+            revoked_at: row.revoked_at,
+        }
+    }
+    fn receipt(row: Receipt) -> PeerReceiptRow {
+        PeerReceiptRow {
+            id: row.record_id,
+            message_id: row.message_id,
+            to_peer_id: row.to_peer_id,
+            state: row.state,
+            detail: row.detail,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[async_trait]
+impl PeerRepository for SurrealPeerRepository {
+    fn scoped_to(&self, owner_id: &str) -> Arc<dyn PeerRepository> {
+        Arc::new(Self::new(self.core.clone(), owner_id))
+    }
+
+    async fn upsert_peer_identity(
+        &self,
+        fingerprint: &str,
+        name: &str,
+        addresses: &[String],
+    ) -> Result<PeerIdentityRow> {
+        if fingerprint.trim().is_empty() || name.trim().is_empty() {
+            return Err(PhoenixError::Invalid(
+                "an identity needs a fingerprint and a name".into(),
+            ));
+        }
+        let fingerprint = fingerprint.trim().to_string();
+        let key = Self::key(&[&self.owner_id, &fingerprint]);
+        let record = Identity {
+            id: RecordId::new("phoenix_peer_identity", key.as_str()),
+            record_id: fingerprint,
+            owner_id: self.owner_id.clone(),
+            name: name.trim().into(),
+            addresses: serde_json::to_string(addresses).unwrap_or_else(|_| "[]".into()),
+            transport_state: TRANSPORT_STATE.into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: Some(chrono::Utc::now().to_rfc3339()),
+        };
+        let rows: Vec<Identity> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_identity', $key) SET record_id=$record_id, owner_id=$owner, name=$name, addresses=$addresses, transport_state=$transport, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key", value(key)), ("record_id", value(record.record_id)), ("owner", value(record.owner_id)), ("name", value(record.name)), ("addresses", value(record.addresses)), ("transport", value(record.transport_state)), ("now", value(record.created_at))]).await.map_err(Self::err)?;
+        rows.into_iter().next().map(Self::identity).ok_or_else(|| {
+            PhoenixError::Internal("the identity was written and cannot be read".into())
+        })
+    }
+
+    async fn peer_identity(&self, fingerprint: &str) -> Result<Option<PeerIdentityRow>> {
+        let rows: Vec<Identity> = self.core.engine().query_with("SELECT * FROM phoenix_peer_identity WHERE owner_id=$owner AND record_id=$record_id LIMIT 1;", vec![("owner", value(self.owner_id.clone())), ("record_id", value(fingerprint.trim().to_string()))]).await.map_err(Self::err)?;
+        Ok(rows.into_iter().next().map(Self::identity))
+    }
+    async fn list_peer_identities(&self, limit: usize) -> Result<Vec<PeerIdentityRow>> {
+        let rows: Vec<Identity> = self.core.engine().query_with("SELECT * FROM phoenix_peer_identity WHERE owner_id=$owner AND record_id != '' ORDER BY created_at DESC LIMIT $limit;", vec![("owner", value(self.owner_id.clone())), ("limit", value(limit.max(1) as i64))]).await.map_err(Self::err)?;
+        Ok(rows.into_iter().map(Self::identity).collect())
+    }
+    async fn create_peer_invite(
+        &self,
+        suggested_name: &str,
+        created_by: Option<&str>,
+        ttl_secs: i64,
+    ) -> Result<PeerInviteRow> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let code = format!("phx-peer-1:{}", uuid::Uuid::new_v4().simple());
+        let now = chrono::Utc::now();
+        let row = Invite {
+            id: RecordId::new(
+                "phoenix_peer_invite",
+                Self::key(&[&self.owner_id, &id]).as_str(),
+            ),
+            record_id: id,
+            owner_id: self.owner_id.clone(),
+            code,
+            suggested_name: suggested_name.trim().into(),
+            state: "open".into(),
+            expires_at: (now + chrono::Duration::seconds(ttl_secs.clamp(60, 86_400))).to_rfc3339(),
+            created_by: created_by.map(str::to_owned),
+            created_at: now.to_rfc3339(),
+            accepted_by: None,
+            accepted_at: None,
+        };
+        let _: Option<Invite> = self
+            .core
+            .engine()
+            .db()
+            .create(row.id.clone())
+            .content(row.clone())
+            .await
+            .map_err(Self::err)?;
+        Ok(Self::invite(row))
+    }
+    async fn accept_peer_invite(
+        &self,
+        code: &str,
+        peer_id: &str,
+        peer_name: &str,
+    ) -> Result<(PeerInviteRow, PeerPairingRow)> {
+        let code = code.trim().to_string();
+        let peer_id = peer_id.trim();
+        if peer_id.is_empty() {
+            return Err(PhoenixError::Invalid("a pairing needs the peer".into()));
+        }
+        let owner = self.owner_id.clone();
+        let peer_id = peer_id.to_string();
+        let peer_name = peer_name.trim().to_string();
+        let invite_code = code.clone();
+        let engine = self.core.engine().clone();
+        let outcome = engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM phoenix_peer_invite WHERE owner_id=$owner AND code=$code AND state='open' LIMIT 1;")
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("code", value(invite_code.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let mut open: Vec<Invite> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let Some(candidate) = open.pop() else {
+                        let mut response = transaction
+                            .query("SELECT * FROM phoenix_peer_invite WHERE owner_id=$owner AND code=$code LIMIT 1;")
+                            .bind(("owner", value(owner.clone())))
+                            .bind(("code", value(invite_code.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let existing: Vec<Invite> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        return Ok(Err(if existing.is_empty() {
+                            "invite_missing".to_string()
+                        } else {
+                            "the invite was already taken".to_string()
+                        }));
+                    };
+
+                    let now = chrono::Utc::now();
+                    let expiry = chrono::DateTime::parse_from_rfc3339(&candidate.expires_at)
+                        .map_err(|error| crate::SurrealError::Record(format!("the invite expiry is invalid: {error}")))?;
+                    if expiry <= now {
+                        transaction
+                            .query("UPDATE $id SET state='expired' WHERE state='open';")
+                            .bind(("id", value(candidate.id.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        return Ok(Err("the invite has expired".to_string()));
+                    }
+
+                    let mut response = transaction
+                        .query("SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer LIMIT 1;")
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("peer", value(peer_id.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let pairings: Vec<Pairing> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if pairings.iter().any(|pairing| pairing.state == "revoked") {
+                        return Ok(Err("a revoked peer must be deleted before it can be paired again".to_string()));
+                    }
+
+                    let accepted_at = now.to_rfc3339();
+                    let mut response = transaction
+                        .query("UPDATE $id SET state='accepted', accepted_by=$peer, accepted_at=$now WHERE state='open' RETURN AFTER;")
+                        .bind(("id", value(candidate.id.clone())))
+                        .bind(("peer", value(peer_id.clone())))
+                        .bind(("now", value(accepted_at.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let accepted: Vec<Invite> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let Some(invite) = accepted.into_iter().next() else {
+                        return Ok(Err("the invite was already taken".to_string()));
+                    };
+
+                    let mut response = transaction
+                        .query("SELECT * FROM phoenix_peer_identity WHERE owner_id=$owner AND record_id=$peer LIMIT 1;")
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("peer", value(peer_id.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let identities: Vec<Identity> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if identities.is_empty() {
+                        let identity_key = Self::key(&[&owner, &peer_id]);
+                        let identity = Identity {
+                            id: RecordId::new("phoenix_peer_identity", identity_key.as_str()),
+                            record_id: peer_id.clone(),
+                            owner_id: owner.clone(),
+                            name: peer_name,
+                            addresses: "[]".into(),
+                            transport_state: TRANSPORT_STATE.into(),
+                            created_at: accepted_at.clone(),
+                            updated_at: Some(accepted_at.clone()),
+                        };
+                        transaction
+                            .query("UPSERT $id CONTENT $row;")
+                            .bind(("id", value(identity.id.clone())))
+                            .bind(("row", value(identity)))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    }
+
+                    let pairing_key = Self::key(&[&owner, &peer_id]);
+                    let pairing_id = RecordId::new("phoenix_peer_pairing", pairing_key.as_str());
+                    let pairing = Pairing {
+                        id: pairing_id.clone(),
+                        record_id: peer_id,
+                        owner_id: owner,
+                        state: "paired".into(),
+                        scope: SCOPE_TRANSCRIPT.into(),
+                        hide_from_ui: false,
+                        paired_at: pairings
+                            .first()
+                            .map(|pairing| pairing.paired_at.clone())
+                            .unwrap_or(accepted_at),
+                        revoked_at: None,
+                    };
+                    transaction
+                        .query("UPSERT $id CONTENT $row;")
+                        .bind(("id", value(pairing_id)))
+                        .bind(("row", value(pairing.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    Ok(Ok((invite, pairing)))
+                })
+            })
+            .await
+            .map_err(Self::err)?;
+        match outcome {
+            Ok((invite, pairing)) => Ok((Self::invite(invite), Self::pairing(pairing))),
+            Err(issue) if issue == "invite_missing" => Err(PhoenixError::NotFound {
+                entity: "invite",
+                id: code,
+            }),
+            Err(issue) => Err(PhoenixError::Invalid(issue)),
+        }
+    }
+    async fn pair_with_peer(
+        &self,
+        peer_id: &str,
+        scope: &str,
+        hide_from_ui: bool,
+    ) -> Result<PeerPairingRow> {
+        let peer_id = peer_id.trim();
+        if !scope_valid(scope) {
+            return Err(PhoenixError::Invalid(
+                "a pairing's scope must be one of `reports`, `transcript`, `full`".into(),
+            ));
+        }
+        if peer_id.is_empty() {
+            return Err(PhoenixError::Invalid("a pairing needs the peer".into()));
+        }
+        if self.peer_identity(peer_id).await?.is_none() {
+            return Err(PhoenixError::Invalid(format!(
+                "the peer `{peer_id}` is not known; the peer must be introduced before it is paired"
+            )));
+        }
+        if self
+            .peer_pairing(peer_id)
+            .await?
+            .is_some_and(|p| p.state == "revoked")
+        {
+            return Err(PhoenixError::Invalid(
+                "a revoked peer must be deleted before it can be paired again".into(),
+            ));
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let key = Self::key(&[&self.owner_id, peer_id]);
+        let rows: Vec<Pairing> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_pairing',$key) SET record_id=$peer, owner_id=$owner, state='paired', scope=$scope, hide_from_ui=$hide, paired_at=paired_at ?? $now, revoked_at=NONE RETURN AFTER;", vec![("key", value(key)), ("peer", value(peer_id.to_string())), ("owner", value(self.owner_id.clone())), ("scope", value(scope.to_string())), ("hide", value(hide_from_ui)), ("now", value(now))]).await.map_err(Self::err)?;
+        rows.into_iter().next().map(Self::pairing).ok_or_else(|| {
+            PhoenixError::Internal("the pairing was written and cannot be read".into())
+        })
+    }
+    async fn peer_pairing(&self, peer_id: &str) -> Result<Option<PeerPairingRow>> {
+        let rows: Vec<Pairing> = self.core.engine().query_with("SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND record_id=$peer LIMIT 1;", vec![("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
+        Ok(rows.into_iter().next().map(Self::pairing))
+    }
+    async fn list_peer_pairings(&self) -> Result<Vec<PeerPairingRow>> {
+        let rows: Vec<Pairing> = self.core.engine().query_with("SELECT * FROM phoenix_peer_pairing WHERE owner_id=$owner AND state='paired' ORDER BY paired_at ASC;", vec![("owner", value(self.owner_id.clone()))]).await.map_err(Self::err)?;
+        Ok(rows.into_iter().map(Self::pairing).collect())
+    }
+    async fn revoke_peer_pairing(&self, peer_id: &str) -> Result<bool> {
+        let rows: Vec<Pairing> = self.core.engine().query_with("UPDATE phoenix_peer_pairing SET state='revoked', revoked_at=$now WHERE owner_id=$owner AND record_id=$peer AND state='paired' RETURN AFTER;", vec![("now", value(chrono::Utc::now().to_rfc3339())), ("owner", value(self.owner_id.clone())), ("peer", value(peer_id.trim().to_string()))]).await.map_err(Self::err)?;
+        Ok(!rows.is_empty())
+    }
+    async fn record_peer_receipt(
+        &self,
+        message_id: &str,
+        to_peer_id: &str,
+        state: &str,
+        detail: Option<&str>,
+    ) -> Result<PeerReceiptRow> {
+        if !matches!(state, "sent" | "delivered" | "read" | "failed") {
+            return Err(PhoenixError::Invalid(format!(
+                "a receipt is one of sent, delivered, read, failed, not `{state}`"
+            )));
+        }
+        let message_id = message_id.trim();
+        let to_peer_id = to_peer_id.trim();
+        let record_id = self
+            .peer_receipt(message_id, to_peer_id)
+            .await?
+            .map(|receipt| receipt.id)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let now = chrono::Utc::now().to_rfc3339();
+        let key = Self::key(&[&self.owner_id, message_id, to_peer_id]);
+        let rows: Vec<Receipt> = self.core.engine().query_with("UPSERT type::thing('phoenix_peer_receipt',$key) SET record_id=$record_id, owner_id=$owner, message_id=$message, to_peer_id=$peer, state=$state, detail=$detail, created_at=created_at ?? $now, updated_at=$now RETURN AFTER;", vec![("key",value(key)),("record_id",value(record_id)),("owner",value(self.owner_id.clone())),("message",value(message_id.to_string())),("peer",value(to_peer_id.to_string())),("state",value(state.to_string())),("detail",crate::engine::optional(detail.map(str::to_string))),("now",value(now))]).await.map_err(Self::err)?;
+        rows.into_iter().next().map(Self::receipt).ok_or_else(|| {
+            PhoenixError::Internal("the receipt was written and cannot be read".into())
+        })
+    }
+    async fn peer_receipt(
+        &self,
+        message_id: &str,
+        to_peer_id: &str,
+    ) -> Result<Option<PeerReceiptRow>> {
+        let rows: Vec<Receipt> = self.core.engine().query_with("SELECT * FROM phoenix_peer_receipt WHERE owner_id=$owner AND message_id=$message AND to_peer_id=$peer LIMIT 1;", vec![("owner",value(self.owner_id.clone())),("message",value(message_id.trim().to_string())),("peer",value(to_peer_id.trim().to_string()))]).await.map_err(Self::err)?;
+        Ok(rows.into_iter().next().map(Self::receipt))
+    }
+}

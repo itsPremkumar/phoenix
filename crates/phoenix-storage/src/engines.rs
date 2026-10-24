@@ -13,7 +13,7 @@
 //!   or unknown, with the counters that say so.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 /// The utility of one memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -467,10 +467,12 @@ mod tests {
         assert_eq!(recalled[0].id, "proc-1");
 
         // A verdict is recorded as a measurement.
-        assert!(store
-            .record_procedure_verdict("proc-1", true)
-            .await
-            .unwrap());
+        assert!(
+            store
+                .record_procedure_verdict("proc-1", true)
+                .await
+                .unwrap()
+        );
         let recalled = store
             .recall_procedures("workspace", "the parser fails on the config", 5)
             .await
@@ -496,11 +498,13 @@ mod tests {
     async fn the_extraction_health_starts_unknown_and_is_recorded() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("engines.db")).unwrap();
-        assert!(store
-            .get_extraction_health("workspace")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .get_extraction_health("workspace")
+                .await
+                .unwrap()
+                .is_none()
+        );
         let health = store
             .record_extraction_health("workspace", "healthy", Some("review"), Some("model"), true)
             .await

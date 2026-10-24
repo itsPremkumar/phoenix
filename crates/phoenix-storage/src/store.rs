@@ -2,12 +2,12 @@
 
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use phoenix_core::{
     ApprovalId, EventId, GoalId, GoalState, RunId, RunState, Severity, TaskId, TaskState, ThreadId,
@@ -149,20 +149,44 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0028_run_failure_class.sql"),
     ),
     (
+        "0028_cron_jobs",
+        include_str!("../../../migrations/0028_cron_jobs.sql"),
+    ),
+    (
         "0029_contracts_jobs_deliveries",
         include_str!("../../../migrations/0029_contracts_jobs_deliveries.sql"),
+    ),
+    (
+        "0029_brain",
+        include_str!("../../../migrations/0029_brain.sql"),
     ),
     (
         "0030_memory_engines",
         include_str!("../../../migrations/0030_memory_engines.sql"),
     ),
     (
+        "0030_feedback_decisions_beliefs",
+        include_str!("../../../migrations/0030_feedback_decisions_beliefs.sql"),
+    ),
+    (
         "0031_automations",
         include_str!("../../../migrations/0031_automations.sql"),
     ),
     (
+        "0031_channels",
+        include_str!("../../../migrations/0031_channels.sql"),
+    ),
+    (
         "0032_audit",
         include_str!("../../../migrations/0032_audit.sql"),
+    ),
+    (
+        "0032_memory_search",
+        include_str!("../../../migrations/0032_memory_search.sql"),
+    ),
+    (
+        "0033_memory_chunks",
+        include_str!("../../../migrations/0033_memory_chunks.sql"),
     ),
     (
         "0033_rsi_predictions",
@@ -273,6 +297,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0060_assistants_compat.sql"),
     ),
     (
+        "0061_assistant_owner",
+        include_str!("../../../migrations/0061_assistant_owner.sql"),
+    ),
+    (
         "0016_tool_invocation_ledger",
         include_str!("../../../migrations/0016_tool_invocation_ledger.sql"),
     ),
@@ -280,9 +308,33 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0017_routing_decisions",
         include_str!("../../../migrations/0017_routing_decisions.sql"),
     ),
+    // These feature migrations were present in the repository but not registered
+    // with the runner. Give them stable append-only identities so fresh databases
+    // and existing installations both receive the missing tables without changing
+    // the identities or order of migrations already recorded in the wild.
     (
-        "0061_memory_fts_record_index",
-        include_str!("../../../migrations/0061_memory_fts_record_index.sql"),
+        "0061_cron_jobs",
+        include_str!("../../../migrations/0028_cron_jobs.sql"),
+    ),
+    (
+        "0062_brain",
+        include_str!("../../../migrations/0029_brain.sql"),
+    ),
+    (
+        "0063_feedback_decisions_beliefs",
+        include_str!("../../../migrations/0030_feedback_decisions_beliefs.sql"),
+    ),
+    (
+        "0064_channels",
+        include_str!("../../../migrations/0031_channels.sql"),
+    ),
+    (
+        "0065_memory_vectors",
+        include_str!("../../../migrations/0065_memory_vectors.sql"),
+    ),
+    (
+        "0066_memory_chunks",
+        include_str!("../../../migrations/0033_memory_chunks.sql"),
     ),
 ];
 
@@ -786,6 +838,48 @@ impl Store {
         .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
+    /// List the transcript messages attributed to one run, in chronological order.
+    pub async fn list_messages_for_run(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageRow>> {
+        let pool = self.pool.clone();
+        let run_id = run_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let sql = "SELECT id, thread_id, role, parts, tool_calls, tool_call_id, name, created_at, run_id \
+                           FROM (SELECT rowid AS _seq, id, thread_id, role, parts, tool_calls, tool_call_id, name, created_at, run_id \
+                                 FROM messages WHERE run_id = ?1 \
+                                   AND thread_id = (SELECT thread_id FROM runs WHERE id = ?1) \
+                                 ORDER BY created_at DESC, rowid DESC LIMIT ?2) \
+                           ORDER BY created_at ASC, _seq ASC";
+                let mut statement = connection
+                    .prepare(sql)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let rows = statement
+                    .query_map(params![run_id, limit.clamp(1, 5000) as i64], |row| {
+                        Ok(MessageRow {
+                            id: row.get(0)?,
+                            thread_id: row.get(1)?,
+                            role: row.get(2)?,
+                            parts: row.get(3)?,
+                            tool_calls: row.get(4)?,
+                            tool_call_id: row.get(5)?,
+                            name: row.get(6)?,
+                            created_at: row.get(7)?,
+                            run_id: row.get(8)?,
+                        })
+                    })
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     // Runs
     pub async fn create_run(&self, id: RunId, thread_id: ThreadId, input: &str) -> Result<()> {
         self.create_run_with_parent(id, thread_id, input, None)
@@ -914,44 +1008,6 @@ impl Store {
         tokio::task::spawn_blocking(move || pool.with_conn(|connection| {
             connection.query_row("SELECT id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note FROM approvals WHERE id = ?1", params![id.to_string()], approval_row_from_sql).optional().map_err(|error| PhoenixError::Storage(error.to_string()))
         })).await.map_err(|error| PhoenixError::Internal(error.to_string()))?
-    }
-
-    /// Persist a fully-formed approval row. Repository port: the row was built and
-    /// validated upstream; this writes it exactly as given.
-    pub async fn insert_approval(&self, approval: &ApprovalRow) -> Result<()> {
-        let approval = approval.clone();
-        let pool = self.pool.clone();
-        tokio::task::spawn_blocking(move || {
-            pool.with_conn(|connection| {
-                connection
-                    .execute(
-                        "INSERT INTO approvals (id, run_id, thread_id, call_id, tool, args_json, argument_digest, risk, reason, state, created_at_rfc3339, expires_at, decided_at_rfc3339, actor, consumed_at, decision_scope, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-                        params![
-                            approval.id,
-                            approval.run_id,
-                            approval.thread_id,
-                            approval.call_id,
-                            approval.tool,
-                            approval.args_json,
-                            approval.argument_digest,
-                            approval.risk,
-                            approval.reason,
-                            approval.state,
-                            approval.created_at,
-                            approval.expires_at,
-                            approval.decided_at,
-                            approval.actor,
-                            approval.consumed_at,
-                            approval.decision_scope,
-                            approval.note,
-                        ],
-                    )
-                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-                Ok(())
-            })
-        })
-        .await
-        .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
     /// The approval bound to one tool call in one run.
@@ -4208,9 +4264,29 @@ impl Store {
     pub async fn insert_memory(&self, item: &MemoryRow) -> Result<()> {
         let pool = self.pool.clone();
         let item = item.clone();
-        tokio::task::spawn_blocking(move || pool.with_conn(|c| insert_memory_in_conn(c, &item)))
-            .await
-            .map_err(|e| PhoenixError::Internal(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let tx = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                insert_memory_in_conn(&tx, &item)?;
+                tx.execute(
+                    "DELETE FROM memory_fts WHERE record_id = ?1",
+                    params![item.id],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.execute(
+                    "INSERT INTO memory_fts(record_id, body) VALUES (?1, ?2)",
+                    params![item.id, item.content],
+                )
+                .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                tx.commit()
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| PhoenixError::Internal(e.to_string()))?
     }
 
     pub async fn search_memory(
@@ -5552,10 +5628,12 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(store
-            .decide_tool_approval(id, true, "operator", None, Some("forever"))
-            .await
-            .is_err());
+        assert!(
+            store
+                .decide_tool_approval(id, true, "operator", None, Some("forever"))
+                .await
+                .is_err()
+        );
         let decided = store
             .decide_tool_approval(id, true, "operator", None, Some("session"))
             .await
@@ -5783,11 +5861,13 @@ mod tests {
             store.get_task(unstarted_id).await.unwrap().unwrap().state,
             "cancelled"
         );
-        assert!(store
-            .claim_next_task("worker-a", 1, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("worker-a", 1, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         let running_id = TaskId::new();
         store
@@ -5809,27 +5889,35 @@ mod tests {
             "running",
             "running task remains owned until its worker stops"
         );
-        assert!(store
-            .task_cancellation_requested(running_id, "worker-a", attempt)
-            .await
-            .unwrap());
-        assert!(!store
-            .task_cancellation_requested(running_id, "worker-a", attempt + 1)
-            .await
-            .unwrap());
-        assert!(store
-            .complete_task_claim(
-                running_id,
-                "worker-a",
-                "should not complete",
-                serde_json::json!({"passed":true}),
-            )
-            .await
-            .is_err());
-        assert!(store
-            .finish_task_cancellation(running_id, "worker-a", attempt + 1)
-            .await
-            .is_err());
+        assert!(
+            store
+                .task_cancellation_requested(running_id, "worker-a", attempt)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .task_cancellation_requested(running_id, "worker-a", attempt + 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .complete_task_claim(
+                    running_id,
+                    "worker-a",
+                    "should not complete",
+                    serde_json::json!({"passed":true}),
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .finish_task_cancellation(running_id, "worker-a", attempt + 1)
+                .await
+                .is_err()
+        );
         store
             .finish_task_cancellation(running_id, "worker-a", attempt)
             .await
@@ -5838,9 +5926,11 @@ mod tests {
         assert_eq!(cancelled.state, "cancelled");
         assert!(cancelled.owner_agent.is_none());
         let events = store.list_task_events(running_id, 20).await.unwrap();
-        assert!(events
-            .iter()
-            .any(|event| event.kind == "task.cancel_requested"));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "task.cancel_requested")
+        );
         assert!(events.iter().any(|event| event.kind == "task.cancelled"));
     }
 
@@ -5902,11 +5992,13 @@ mod tests {
         assert_eq!(scoped.len(), 3);
         assert_eq!(scoped[0].id, "usage-3");
         let other_run = RunId::new();
-        assert!(store
-            .list_usage_records(Some(other_run.to_string()), 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_usage_records(Some(other_run.to_string()), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -6201,11 +6293,13 @@ mod tests {
 
         let failed_row = store.get_run(created).await.unwrap().unwrap();
         assert_eq!(failed_row.state, "failed");
-        assert!(failed_row
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("process stopped"));
+        assert!(
+            failed_row
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("process stopped")
+        );
         let cancelled_row = store.get_run(cancelled).await.unwrap().unwrap();
         assert_eq!(cancelled_row.state, "cancelled");
         let resumable_row = store.get_run(resumable).await.unwrap().unwrap();
@@ -6237,30 +6331,40 @@ mod tests {
             "run.recovered",
             "recovery event is appended after prior lifecycle events"
         );
-        assert!(store
-            .list_events(cancelled, 10)
-            .await
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "run.recovered" && event.payload.contains("cancellation")));
-        assert!(store
-            .list_events(resumable, 10)
-            .await
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "run.recovered" && event.payload.contains("resumable")));
-        assert!(store
-            .list_events(child_run, 10)
-            .await
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "run.recovered" && event.payload.contains("subagent")));
-        assert!(!store
-            .list_events(completed, 10)
-            .await
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "run.recovered"));
+        assert!(
+            store
+                .list_events(cancelled, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(
+                    |event| event.kind == "run.recovered" && event.payload.contains("cancellation")
+                )
+        );
+        assert!(
+            store
+                .list_events(resumable, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|event| event.kind == "run.recovered" && event.payload.contains("resumable"))
+        );
+        assert!(
+            store
+                .list_events(child_run, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|event| event.kind == "run.recovered" && event.payload.contains("subagent"))
+        );
+        assert!(
+            !store
+                .list_events(completed, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|event| event.kind == "run.recovered")
+        );
 
         assert_eq!(store.recover_in_flight_runs().await.unwrap().total(), 0);
     }
@@ -6332,10 +6436,12 @@ mod tests {
         }).unwrap();
         assert!(!store.append_agent_progress(run, "too soon").await.unwrap());
         assert!(store.append_agent_progress(run, "").await.is_err());
-        assert!(store
-            .append_agent_progress(run, &"x".repeat(1025))
-            .await
-            .is_err());
+        assert!(
+            store
+                .append_agent_progress(run, &"x".repeat(1025))
+                .await
+                .is_err()
+        );
 
         // Age each admitted note to exercise the cap without sleeping in the test.
         for _ in 1..32 {
@@ -6346,10 +6452,12 @@ mod tests {
                 ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 Ok(())
             }).unwrap();
-            assert!(store
-                .append_agent_progress(run, "still working")
-                .await
-                .unwrap());
+            assert!(
+                store
+                    .append_agent_progress(run, "still working")
+                    .await
+                    .unwrap()
+            );
         }
         store.pool.with_conn(|connection| {
             connection.execute(
@@ -6358,10 +6466,12 @@ mod tests {
             ).map_err(|error| PhoenixError::Storage(error.to_string()))?;
             Ok(())
         }).unwrap();
-        assert!(!store
-            .append_agent_progress(run, "cap reached")
-            .await
-            .unwrap());
+        assert!(
+            !store
+                .append_agent_progress(run, "cap reached")
+                .await
+                .unwrap()
+        );
         assert_eq!(
             store
                 .list_events(run, 100)
@@ -6375,11 +6485,13 @@ mod tests {
         let activity = store.list_child_run_activity(parent, 10).await.unwrap();
         assert_eq!(activity.len(), 1);
         assert_eq!(activity[0].run.id, run.to_string());
-        assert!(activity[0]
-            .latest_progress_payload
-            .as_deref()
-            .unwrap()
-            .contains("still working"));
+        assert!(
+            activity[0]
+                .latest_progress_payload
+                .as_deref()
+                .unwrap()
+                .contains("still working")
+        );
     }
 
     #[tokio::test]
@@ -6511,10 +6623,12 @@ mod tests {
             .unwrap();
         assert_eq!(store.list_goals(10).await.unwrap().len(), 1);
         assert_eq!(store.list_tasks_by_goal(goal_id).await.unwrap().len(), 1);
-        assert!(store
-            .update_task_state(task_id, TaskState::Completed)
-            .await
-            .is_err());
+        assert!(
+            store
+                .update_task_state(task_id, TaskState::Completed)
+                .await
+                .is_err()
+        );
         store
             .update_task_state(task_id, TaskState::Ready)
             .await
@@ -6582,17 +6696,21 @@ mod tests {
             Some("bot-a")
         );
         assert!(store.assign_task_owner(first, None).await.unwrap());
-        assert!(store
-            .get_task(first)
-            .await
-            .unwrap()
-            .unwrap()
-            .owner_agent
-            .is_none());
-        assert!(!store
-            .assign_task_owner(TaskId::new(), Some("nobody"))
-            .await
-            .unwrap());
+        assert!(
+            store
+                .get_task(first)
+                .await
+                .unwrap()
+                .unwrap()
+                .owner_agent
+                .is_none()
+        );
+        assert!(
+            !store
+                .assign_task_owner(TaskId::new(), Some("nobody"))
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -6641,15 +6759,17 @@ mod tests {
             owner_agent: None,
         };
         let rows = vec![make_task(first, "Implement"), make_task(second, "Review")];
-        assert!(store
-            .apply_goal_task_plan(
-                goal_id,
-                "{}".into(),
-                rows.clone(),
-                vec![(first, vec![second]), (second, vec![first])],
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .apply_goal_task_plan(
+                    goal_id,
+                    "{}".into(),
+                    rows.clone(),
+                    vec![(first, vec![second]), (second, vec![first])],
+                )
+                .await
+                .is_err()
+        );
         assert!(store.list_tasks_by_goal(goal_id).await.unwrap().is_empty());
         store
             .apply_goal_task_plan(
@@ -6827,9 +6947,11 @@ mod tests {
             .unwrap();
         assert_eq!(next.task.id, selected.to_string());
         let events = store.list_task_events(rejected, 10).await.unwrap();
-        assert!(events
-            .iter()
-            .any(|event| event.kind == "task.route_skipped"));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "task.route_skipped")
+        );
     }
 
     #[tokio::test]
@@ -6942,20 +7064,24 @@ mod tests {
             .insert_task(&test_task(task_id, goal_id, "Must wait for approval"))
             .await
             .unwrap();
-        assert!(store
-            .claim_next_task("gate-worker", 1, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("gate-worker", 1, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
         store
             .update_goal_state(goal_id, GoalState::Planning)
             .await
             .unwrap();
-        assert!(store
-            .claim_next_task("gate-worker", 1, 60)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .claim_next_task("gate-worker", 1, 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
         store
             .update_goal_state(goal_id, GoalState::Active)
             .await
@@ -7004,19 +7130,25 @@ mod tests {
             .set_task_dependencies(second, vec![third])
             .await
             .unwrap();
-        assert!(store
-            .set_task_dependencies(third, vec![first])
-            .await
-            .is_err());
-        assert!(store
-            .list_task_dependencies(third)
-            .await
-            .unwrap()
-            .is_empty());
-        assert!(store
-            .update_task_state(first, TaskState::Ready)
-            .await
-            .is_err());
+        assert!(
+            store
+                .set_task_dependencies(third, vec![first])
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .list_task_dependencies(third)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .update_task_state(first, TaskState::Ready)
+                .await
+                .is_err()
+        );
 
         for (task, worker) in [
             (third, "worker-third"),
@@ -7077,16 +7209,20 @@ mod tests {
         assert_eq!(claim.task.id, task_id.to_string());
         assert_eq!(claim.task.attempts, 1);
         let owner = claim.task.owner_agent.as_deref().unwrap().to_string();
-        assert!(store
-            .renew_task_lease(task_id, "impostor", 60)
-            .await
-            .unwrap()
-            .is_none());
-        assert!(store
-            .renew_task_lease(task_id, &owner, 60)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            store
+                .renew_task_lease(task_id, "impostor", 60)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .renew_task_lease(task_id, &owner, 60)
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(
             store
                 .fail_task_claim(task_id, &owner, "temporary upstream failure")
@@ -7094,10 +7230,12 @@ mod tests {
                 .unwrap(),
             TaskState::Retrying
         );
-        assert!(store
-            .fail_task_claim(task_id, &owner, "stale worker report")
-            .await
-            .is_err());
+        assert!(
+            store
+                .fail_task_claim(task_id, &owner, "stale worker report")
+                .await
+                .is_err()
+        );
         let retry = store
             .claim_next_task("worker-c", 1, 60)
             .await
@@ -7123,10 +7261,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(recovered.task.attempts, 3);
-        assert!(store
-            .fail_task_claim(task_id, "worker-c", "stale after lease recovery")
-            .await
-            .is_err());
+        assert!(
+            store
+                .fail_task_claim(task_id, "worker-c", "stale after lease recovery")
+                .await
+                .is_err()
+        );
         assert_eq!(
             store
                 .fail_task_claim(task_id, "worker-d", "retry budget exhausted")
@@ -7193,19 +7333,23 @@ mod tests {
             .create_run(run_id, thread_id, "task execution")
             .await
             .unwrap();
-        assert!(store
-            .link_task_run_claim(task_id, "impostor", run_id)
-            .await
-            .is_err());
+        assert!(
+            store
+                .link_task_run_claim(task_id, "impostor", run_id)
+                .await
+                .is_err()
+        );
         store
             .link_task_run_claim(task_id, "worker-success", run_id)
             .await
             .unwrap();
         let evidence = serde_json::json!({"checks": ["artifact exists", "validation passed"]});
-        assert!(store
-            .complete_task_claim(task_id, "impostor", "done", evidence.clone())
-            .await
-            .is_err());
+        assert!(
+            store
+                .complete_task_claim(task_id, "impostor", "done", evidence.clone())
+                .await
+                .is_err()
+        );
         store
             .complete_task_claim(
                 task_id,
@@ -7267,16 +7411,18 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(store
-            .resolve_task_review(
-                accepted_id,
-                TaskReviewDecision::Reject,
-                "operator-1",
-                "",
-                serde_json::json!({"note":"missing reason"}),
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .resolve_task_review(
+                    accepted_id,
+                    TaskReviewDecision::Reject,
+                    "operator-1",
+                    "",
+                    serde_json::json!({"note":"missing reason"}),
+                )
+                .await
+                .is_err()
+        );
         let next = store
             .resolve_task_review(
                 accepted_id,
@@ -7302,16 +7448,18 @@ mod tests {
         assert_eq!(detail["decision"], "accept");
         assert_eq!(detail["evidence"]["note"], "matches acceptance criteria");
         // A resolved task cannot be resolved twice.
-        assert!(store
-            .resolve_task_review(
-                accepted_id,
-                TaskReviewDecision::Accept,
-                "operator-1",
-                "again",
-                serde_json::json!({}),
-            )
-            .await
-            .is_err());
+        assert!(
+            store
+                .resolve_task_review(
+                    accepted_id,
+                    TaskReviewDecision::Accept,
+                    "operator-1",
+                    "again",
+                    serde_json::json!({}),
+                )
+                .await
+                .is_err()
+        );
 
         // Rejected review with attempts left schedules a retry through the scheduler.
         let rejected_id = TaskId::new();
@@ -7499,11 +7647,13 @@ mod tests {
             hits.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
             ["live"]
         );
-        assert!(store
-            .search_memory("%", Some("workspace"), 20)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .search_memory("%", Some("workspace"), 20)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(store.prune_expired_memories().await.unwrap(), 1);
         assert!(store.get_memory("expired").await.unwrap().is_none());
         assert_eq!(
@@ -7523,11 +7673,13 @@ mod tests {
 
         assert!(store.archive_thread(thread).await.unwrap());
         let archived = store.get_thread(thread).await.unwrap().unwrap();
-        assert!(archived
-            .title
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("[archived] "));
+        assert!(
+            archived
+                .title
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("[archived] ")
+        );
 
         assert!(store.unarchive_thread(thread).await.unwrap());
         let restored = store.get_thread(thread).await.unwrap().unwrap();

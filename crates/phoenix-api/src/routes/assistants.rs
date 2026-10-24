@@ -12,11 +12,20 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
-use phoenix_storage::assistants::{compat_status, CompatThreadRow};
+use phoenix_storage::assistants::{CompatThreadRow, compat_status};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::AppState;
+use crate::{AppState, Principal, memory_owner_for_principal};
+
+fn assistant_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn phoenix_storage::AssistantRepository> {
+    state
+        .assistants()
+        .scoped_to(&memory_owner_for_principal(principal))
+}
 
 /// The compat routes.
 pub fn router() -> Router<AppState> {
@@ -66,10 +75,10 @@ pub struct CreateAssistant {
 /// Create an assistant.
 async fn create_assistant(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<CreateAssistant>,
 ) -> Response {
-    match state
-        .store
+    match assistant_repository(&state, &principal)
         .create_assistant(
             body.model.as_deref(),
             body.name.as_deref(),
@@ -106,9 +115,13 @@ pub struct ListQuery {
 /// List the assistants.
 async fn list_assistants(
     State(state): State<AppState>,
+    principal: Principal,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    match state.store.list_assistants(query.limit.unwrap_or(20)).await {
+    match assistant_repository(&state, &principal)
+        .list_assistants(query.limit.unwrap_or(20))
+        .await
+    {
         Ok(rows) => {
             let data: Vec<Value> = rows
                 .iter()
@@ -131,9 +144,13 @@ async fn list_assistants(
 /// Get one assistant.
 async fn get_assistant(
     State(state): State<AppState>,
+    principal: Principal,
     Path(assistant_id): Path<String>,
 ) -> Response {
-    match state.store.get_assistant(&assistant_id).await {
+    match assistant_repository(&state, &principal)
+        .get_assistant(&assistant_id)
+        .await
+    {
         Ok(Some(row)) => Json(json!({
             "id": row.id,
             "object": "assistant",
@@ -150,9 +167,13 @@ async fn get_assistant(
 /// Delete an assistant.
 async fn delete_assistant(
     State(state): State<AppState>,
+    principal: Principal,
     Path(assistant_id): Path<String>,
 ) -> Response {
-    match state.store.delete_assistant(&assistant_id).await {
+    match assistant_repository(&state, &principal)
+        .delete_assistant(&assistant_id)
+        .await
+    {
         Ok(true) => Json(json!({
             "id": assistant_id,
             "object": "assistant.deleted",
@@ -176,9 +197,12 @@ pub struct CreateThread {
 ///
 /// The thread is a real thread; the metadata carries the specialist exactly as the
 /// native chat scoping does, so the first turn runs with it.
-async fn create_thread(State(state): State<AppState>, Json(body): Json<CreateThread>) -> Response {
-    match state
-        .store
+async fn create_thread(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<CreateThread>,
+) -> Response {
+    match assistant_repository(&state, &principal)
         .open_compat_thread(body.assistant_id.as_deref())
         .await
     {
@@ -203,9 +227,12 @@ async fn create_thread(State(state): State<AppState>, Json(body): Json<CreateThr
 }
 
 /// List the threads opened by compat clients.
-async fn list_threads(State(state): State<AppState>, Query(query): Query<ListQuery>) -> Response {
-    match state
-        .store
+async fn list_threads(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    match assistant_repository(&state, &principal)
         .list_compat_threads(query.limit.unwrap_or(20))
         .await
     {
@@ -227,8 +254,15 @@ async fn list_threads(State(state): State<AppState>, Query(query): Query<ListQue
 }
 
 /// Get a thread.
-async fn get_thread(State(state): State<AppState>, Path(thread_id): Path<String>) -> Response {
-    match state.store.get_compat_thread(&thread_id).await {
+async fn get_thread(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(thread_id): Path<String>,
+) -> Response {
+    match assistant_repository(&state, &principal)
+        .get_compat_thread(&thread_id)
+        .await
+    {
         Ok(Some(CompatThreadRow {
             compat_id,
             created_at,
@@ -257,21 +291,20 @@ pub struct AddMessage {
 /// Add a message.
 async fn add_message(
     State(state): State<AppState>,
+    principal: Principal,
     Path(thread_id): Path<String>,
     Json(body): Json<AddMessage>,
 ) -> Response {
     // The thread has to be one of ours: an unmapped id is not a thread.
-    let Some(native) = state
-        .store
-        .get_compat_thread(&thread_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
+    let repository = assistant_repository(&state, &principal);
+    let native = match repository.get_compat_thread(&thread_id).await {
+        Ok(Some(native)) => native,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "no such thread"),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        }
     };
-    match state
-        .store
+    match repository
         .add_compat_message(
             &native.thread_id,
             body.role.as_deref().unwrap_or("user"),
@@ -297,20 +330,19 @@ async fn add_message(
 /// List a thread's messages.
 async fn list_messages(
     State(state): State<AppState>,
+    principal: Principal,
     Path(thread_id): Path<String>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let Some(native) = state
-        .store
-        .get_compat_thread(&thread_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
+    let repository = assistant_repository(&state, &principal);
+    let native = match repository.get_compat_thread(&thread_id).await {
+        Ok(Some(native)) => native,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "no such thread"),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        }
     };
-    match state
-        .store
+    match repository
         .list_compat_messages(&native.thread_id, query.limit.unwrap_or(20))
         .await
     {
@@ -351,20 +383,19 @@ pub struct CreateRun {
 /// and reports exactly what it says.
 async fn create_run(
     State(state): State<AppState>,
+    principal: Principal,
     Path(thread_id): Path<String>,
     Json(body): Json<CreateRun>,
 ) -> Response {
-    let Some(native) = state
-        .store
-        .get_compat_thread(&thread_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
+    let repository = assistant_repository(&state, &principal);
+    let native = match repository.get_compat_thread(&thread_id).await {
+        Ok(Some(native)) => native,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "no such thread"),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        }
     };
-    match state
-        .store
+    match repository
         .open_compat_run(
             &native.thread_id,
             body.assistant_id.as_deref(),
@@ -392,20 +423,19 @@ async fn create_run(
 /// List a thread's runs.
 async fn list_runs(
     State(state): State<AppState>,
+    principal: Principal,
     Path(thread_id): Path<String>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let Some(native) = state
-        .store
-        .get_compat_thread(&thread_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
+    let repository = assistant_repository(&state, &principal);
+    let native = match repository.get_compat_thread(&thread_id).await {
+        Ok(Some(native)) => native,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "no such thread"),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        }
     };
-    match state
-        .store
+    match repository
         .list_compat_runs(&native.thread_id, query.limit.unwrap_or(20))
         .await
     {
@@ -431,18 +461,18 @@ async fn list_runs(
 /// One run, with the status the native row carries now.
 async fn get_run(
     State(state): State<AppState>,
+    principal: Principal,
     Path((thread_id, run_id)): Path<(String, String)>,
 ) -> Response {
-    let Some(native) = state
-        .store
-        .get_compat_thread(&thread_id)
-        .await
-        .ok()
-        .flatten()
-    else {
-        return crate::api_error(StatusCode::NOT_FOUND, "no such thread");
+    let repository = assistant_repository(&state, &principal);
+    let native = match repository.get_compat_thread(&thread_id).await {
+        Ok(Some(native)) => native,
+        Ok(None) => return crate::api_error(StatusCode::NOT_FOUND, "no such thread"),
+        Err(error) => {
+            return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        }
     };
-    match state.store.compat_run_state(&run_id).await {
+    match repository.compat_run_state(&run_id).await {
         Ok(Some((compat, native_state)))
             if compat.thread_id.as_deref() == Some(native.thread_id.as_str()) =>
         {

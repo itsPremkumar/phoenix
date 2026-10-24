@@ -59,15 +59,15 @@ function toRun(r: Record<string, unknown>): RunInfo {
   return {
     run_id: String(pick(r, ["run_id", "id"], "")),
     thread_id: String(pick(r, ["thread_id"], "")),
-    status: String(pick(r, ["status"], "unknown")),
+    status: String(pick(r, ["status", "state"], "unknown")),
     assistant_id: String(pick(r, ["assistant_id", "assistant"], "")),
     model: String(pick(r, ["model", "model_name"], "—")),
     created_at: String(pick(r, ["created_at"], "")),
     updated_at: String(pick(r, ["updated_at"], "")),
     error: (r.error as string | null) ?? null,
     stop_reason: (r.stop_reason as string | null) ?? null,
-    total_input_tokens: count(r.total_input_tokens),
-    total_output_tokens: count(r.total_output_tokens),
+    total_input_tokens: count(pick(r, ["total_input_tokens", "tokens_in"], null)),
+    total_output_tokens: count(pick(r, ["total_output_tokens", "tokens_out"], null)),
     total_tokens: count(r.total_tokens),
     llm_call_count: count(r.llm_call_count),
     lead_agent_tokens: count(r.lead_agent_tokens),
@@ -83,23 +83,21 @@ export async function listThreadRuns(threadId: string): Promise<RunInfo[]> {
   return asList(d, ["runs", "data"]).map((r) => toRun(r));
 }
 
-export async function fetchRun(threadId: string, runId: string): Promise<RunInfo> {
-  const d = await get<Record<string, unknown>>(
-    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}`
-  );
+export async function fetchRun(_threadId: string, runId: string): Promise<RunInfo> {
+  const d = await get<Record<string, unknown>>(`/runs/${encodeURIComponent(runId)}`);
   return toRun(d);
 }
 
-export async function cancelRun(threadId: string, runId: string): Promise<void> {
-  await send(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/cancel`, "POST", {});
+export async function cancelRun(_threadId: string, runId: string): Promise<void> {
+  await send(`/runs/${encodeURIComponent(runId)}/cancel`, "POST", {});
 }
 
 export async function fetchRunMessages(
-  threadId: string,
+  _threadId: string,
   runId: string
 ): Promise<Array<Record<string, unknown>>> {
   const d = await get<unknown>(
-    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/messages`
+    `/runs/${encodeURIComponent(runId)}/messages`
   );
   return asList(d, ["messages", "data"]);
 }
@@ -119,7 +117,7 @@ export interface RunEvent {
   task_id: string | null;
 }
 
-/** Page size for one run-events request. The server accepts 1..2000. */
+/** Page size for one run-events request. The server accepts 1..1000. */
 export const RUN_EVENT_PAGE_LIMIT = 500;
 /** Hard cap on one cursor walk, so a huge run cannot pull an unbounded stream. */
 export const RUN_EVENT_MAX_EVENTS = 4000;
@@ -143,18 +141,27 @@ export interface RunEventsPage {
 }
 
 function toRunEvent(raw: Record<string, unknown>): RunEvent {
+  const rawMetadata = raw.metadata ?? raw.payload;
   const metadata =
-    raw.metadata && typeof raw.metadata === "object" && !Array.isArray(raw.metadata)
-      ? (raw.metadata as Record<string, unknown>)
+    rawMetadata && typeof rawMetadata === "object" && !Array.isArray(rawMetadata)
+      ? (rawMetadata as Record<string, unknown>)
       : {};
   return {
     seq: count(raw.seq),
-    event_type: text(raw.event_type, "unknown"),
-    category: text(raw.category, "unknown"),
-    content: raw.content,
+    event_type: text(raw.event_type, text(raw.kind, "unknown")),
+    category: text(raw.category, text(raw.severity, "unknown")),
+    // Preserve a reported null payload as null. Falling through on null made
+    // JSON.stringify(undefined) return undefined, which the timeline rendered
+    // as if it were a string and then crashed while reading `.length`.
+    content: raw.content !== undefined ? raw.content : raw.message ?? null,
     metadata,
     created_at: typeof raw.created_at === "string" ? raw.created_at : null,
-    task_id: typeof metadata.task_id === "string" && metadata.task_id ? metadata.task_id : null,
+    task_id:
+      typeof metadata.task_id === "string" && metadata.task_id
+        ? metadata.task_id
+        : typeof raw.task_id === "string" && raw.task_id
+          ? raw.task_id
+          : null,
   };
 }
 
@@ -167,13 +174,12 @@ export async function fetchRunEvents(threadId: string, runId: string, query: Run
 /**
  * Walk a run's event stream with the server's `after_seq` cursor.
  *
- * The endpoint returns a bare array with no total, so a short page ends the
- * walk. Any other stop (event cap, page cap, a page without a usable `seq`)
- * reports `complete: false` — a partial stream is never presented as the run's
- * whole history.
+ * New API responses carry an explicit completion flag and a cursor that advances
+ * over scanned events, including events removed by server-side filters. Older
+ * array responses remain supported by ending on a short page.
  */
 export async function fetchRunEventsPage(threadId: string, runId: string, query: RunEventsQuery = {}): Promise<RunEventsPage> {
-  const limit = Math.min(Math.max(Math.trunc(count(query.limit) ?? RUN_EVENT_PAGE_LIMIT), 1), 2000);
+  const limit = Math.min(Math.max(Math.trunc(count(query.limit) ?? RUN_EVENT_PAGE_LIMIT), 1), 1000);
   const maxEvents = Math.max(limit, Math.trunc(count(query.maxEvents) ?? RUN_EVENT_MAX_EVENTS));
   const types = query.eventTypes && query.eventTypes.length > 0 ? [...query.eventTypes] : null;
   const taskId = query.taskId ? String(query.taskId) : null;
@@ -188,9 +194,20 @@ export async function fetchRunEventsPage(threadId: string, runId: string, query:
     if (taskId) params.push(`task_id=${encodeURIComponent(taskId)}`);
     if (afterSeq !== null) params.push(`after_seq=${afterSeq}`);
     const d = await get<unknown>(`${base}?${params.join("&")}`);
+    const pageData = d && typeof d === "object" && !Array.isArray(d)
+      ? (d as Record<string, unknown>)
+      : null;
     const rows = asList(d, ["events", "data"]).map((r) => toRunEvent(r));
     events.push(...rows);
-    if (rows.length < limit) return { events, complete: true };
+    if (pageData?.complete === true) return { events, complete: true };
+    if (pageData?.complete !== false && rows.length < limit) return { events, complete: true };
+    const serverCursor = count(pageData?.next_after_seq);
+    if (serverCursor !== null) {
+      if (afterSeq !== null && serverCursor <= afterSeq) return { events, complete: false };
+      if (events.length >= maxEvents) return { events, complete: false };
+      afterSeq = serverCursor;
+      continue;
+    }
     const lastSeq = rows[rows.length - 1]?.seq ?? null;
     if (lastSeq === null || (afterSeq !== null && lastSeq <= afterSeq)) return { events, complete: false };
     if (events.length >= maxEvents) return { events, complete: false };

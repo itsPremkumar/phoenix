@@ -27,6 +27,7 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
@@ -86,7 +87,39 @@ impl SurrealEngine {
     ///
     /// The schema is applied on every open. Every statement in it is idempotent, so
     /// this is cheap on an existing database and never destroys data.
+    ///
+    /// The open sequence — datastore start, schema definition, marker write — runs
+    /// on a dedicated thread with a generous stack: the SurrealQL parser recurses
+    /// once per expression, and applying the full schema overflows the small stack
+    /// the operating system gives a process's main thread on Windows.
     pub async fn open(config: &SurrealConfig) -> SurrealResult<Self> {
+        const OPEN_STACK_BYTES: usize = 64 * 1024 * 1024;
+        let config = config.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                std::thread::Builder::new()
+                    .name("phoenix-surreal-open".into())
+                    .stack_size(OPEN_STACK_BYTES)
+                    .spawn(move || {
+                        let result = handle.block_on(async move { Self::open_inner(&config).await });
+                        let _ = sender.send(result);
+                    })
+                    .map_err(|error| {
+                        SurrealError::Connect(format!("cannot start the open worker: {error}"))
+                    })?;
+                receiver
+                    .await
+                    .map_err(|error| {
+                        SurrealError::Connect(format!("the open worker stopped: {error}"))
+                    })?
+            }
+            // No runtime to reenter: run on the caller's stack.
+            Err(_) => Self::open_inner(&config).await,
+        }
+    }
+
+    async fn open_inner(config: &SurrealConfig) -> SurrealResult<Self> {
         let engine = Self::open_uninitialized(config).await?;
         engine.apply_schema().await?;
         engine.write_marker().await?;
@@ -351,10 +384,38 @@ impl SurrealEngine {
 
     /// Check that the datastore answers.
     pub async fn health_check(&self) -> SurrealResult<()> {
-        self.query::<i64>("RETURN 1;")
+        let result = self
+            .query::<i64>("RETURN 1;")
             .await
-            .map(|_| ())
-            .map_err(|error| SurrealError::Health(error.to_string()))
+            .map_err(|error| SurrealError::Health(error.to_string()))?;
+        if result.first() != Some(&1) {
+            return Err(SurrealError::Health(
+                "the database returned an unexpected health-probe result".into(),
+            ));
+        }
+        let marker = self
+            .read_marker()
+            .await
+            .map_err(|error| SurrealError::Health(error.to_string()))?;
+        if marker.as_deref() != Some("surrealdb") {
+            return Err(SurrealError::Health(
+                "the selected datastore is missing Phoenix's SurrealDB engine marker".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl phoenix_storage::StorageHealthRepository for SurrealEngine {
+    fn scoped_to(&self, _owner_id: &str) -> Arc<dyn phoenix_storage::StorageHealthRepository> {
+        Arc::new(self.clone())
+    }
+
+    async fn health_check(&self) -> phoenix_core::Result<()> {
+        SurrealEngine::health_check(self)
+            .await
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))
     }
 }
 

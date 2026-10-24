@@ -6,20 +6,20 @@
 //! `phoenix-storage` so the same rules apply to the API, the worker and the tests.
 
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
-    Json, Router,
 };
 use phoenix_core::{BotState, Budget, GoalId, SwarmState};
 use phoenix_storage::{
     AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmStrategy, WorkforceEventRow,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::{api_error, phoenix_error, AppState};
+use crate::{AppState, api_error, phoenix_error};
 
 const ACTOR: &str = "operator";
 
@@ -194,12 +194,12 @@ fn event_json(row: &WorkforceEventRow) -> Value {
 }
 
 async fn resolve_bot_id(state: &AppState, reference: &str) -> Result<String, Response> {
-    match state.store.get_bot(reference).await {
+    match state.bots().get_bot(reference).await {
         Ok(Some(bot)) => return Ok(bot.id),
         Ok(None) => {}
         Err(error) => return Err(phoenix_error(error)),
     }
-    match state.store.get_bot_by_name(reference).await {
+    match state.bots().get_bot_by_name(reference).await {
         Ok(Some(bot)) => Ok(bot.id),
         Ok(None) => Err(api_error(
             StatusCode::NOT_FOUND,
@@ -210,7 +210,7 @@ async fn resolve_bot_id(state: &AppState, reference: &str) -> Result<String, Res
 }
 
 async fn bot_or_404(state: &AppState, bot_id: &str) -> Result<BotRow, Response> {
-    match state.store.get_bot(bot_id).await {
+    match state.bots().get_bot(bot_id).await {
         Ok(Some(bot)) => Ok(bot),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "bot not found")),
         Err(error) => Err(phoenix_error(error)),
@@ -307,7 +307,7 @@ async fn list_bots(State(state): State<AppState>, Query(query): Query<ListBotsQu
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
     };
-    let kill_switch = match state.store.get_kill_switch().await {
+    let kill_switch = match state.bots().get_kill_switch().await {
         Ok(switch) => switch,
         Err(error) => return phoenix_error(error),
     };
@@ -327,11 +327,11 @@ async fn get_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> R
         Ok(bot) => bot,
         Err(response) => return response,
     };
-    let usage = match state.store.bot_usage_totals(&bot.id).await {
+    let usage = match state.bots().bot_usage_totals(&bot.id).await {
         Ok(usage) => usage,
         Err(error) => return phoenix_error(error),
     };
-    let unread = match state.store.bot_inbox_unread_count(&bot.id).await {
+    let unread = match state.bots().bot_inbox_unread_count(&bot.id).await {
         Ok(count) => count,
         Err(error) => return phoenix_error(error),
     };
@@ -353,7 +353,7 @@ async fn patch_bot(
     Path(bot_id): Path<String>,
     Json(patch): Json<BotPatch>,
 ) -> Response {
-    match state.store.patch_bot(&bot_id, patch, ACTOR).await {
+    match state.bots().patch_bot(&bot_id, patch, ACTOR).await {
         Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -413,7 +413,7 @@ async fn bot_profile_revisions(
     if let Err(response) = bot_or_404(&state, &bot_id).await {
         return response;
     }
-    match state.store.list_bot_profile_revisions(&bot_id, 100).await {
+    match state.bots().list_bot_profile_revisions(&bot_id, 100).await {
         Ok(rows) => Json(json!({"data": rows})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -570,14 +570,14 @@ async fn pause_bot(
     if input.reason.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "pausing a bot requires a reason");
     }
-    match state.store.pause_bot(&bot_id, &input.reason, ACTOR).await {
+    match state.bots().pause_bot(&bot_id, &input.reason, ACTOR).await {
         Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
         Err(error) => phoenix_error(error),
     }
 }
 
 async fn resume_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    match state.store.resume_bot(&bot_id, ACTOR).await {
+    match state.bots().resume_bot(&bot_id, ACTOR).await {
         Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -633,7 +633,7 @@ async fn bot_events(
 }
 
 async fn get_kill_switch(State(state): State<AppState>) -> Response {
-    match state.store.get_kill_switch().await {
+    match state.bots().get_kill_switch().await {
         Ok(switch) => Json(json!({
             "data": {
                 "active": switch.active,
@@ -706,7 +706,7 @@ async fn send_dm(
         Err(response) => return response,
     };
     match state
-        .store
+        .agent_messages()
         .send_agent_message(
             input.swarm_id.as_deref(),
             None,
@@ -743,7 +743,7 @@ async fn bot_inbox(
         return response;
     }
     let rows = match state
-        .store
+        .agent_messages()
         .bot_inbox(
             &bot_id,
             query.unread_only.unwrap_or(true),
@@ -754,7 +754,7 @@ async fn bot_inbox(
         Ok(rows) => rows,
         Err(error) => return phoenix_error(error),
     };
-    let unread = match state.store.bot_inbox_unread_count(&bot_id).await {
+    let unread = match state.bots().bot_inbox_unread_count(&bot_id).await {
         Ok(count) => count,
         Err(error) => return phoenix_error(error),
     };
@@ -770,7 +770,7 @@ async fn read_message(
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
     match state
-        .store
+        .agent_messages()
         .mark_agent_message_read(&message_id, &bot_id)
         .await
     {
@@ -783,7 +783,11 @@ async fn ack_message(
     State(state): State<AppState>,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state.store.ack_agent_message(&message_id, &bot_id).await {
+    match state
+        .agent_messages()
+        .ack_agent_message(&message_id, &bot_id)
+        .await
+    {
         Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -941,7 +945,7 @@ async fn export_bot_template(
     State(state): State<AppState>,
     axum::extract::Path(bot_id): axum::extract::Path<String>,
 ) -> Response {
-    let bot = match state.store.get_bot(&bot_id).await {
+    let bot = match state.bots().get_bot(&bot_id).await {
         Ok(Some(bot)) => bot,
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "bot not found"),
         Err(error) => return phoenix_error(error),
@@ -1045,7 +1049,7 @@ async fn import_bot_template(
 /// Every finding names the bot it is about and the rule that produced it, so an operator can
 /// judge it rather than act on it blindly.
 async fn bot_doctor(State(state): State<AppState>) -> Response {
-    let bots = match state.store.list_bots(None, None, 500).await {
+    let bots = match state.bots().list_bots(None, None, 500).await {
         Ok(bots) => bots,
         Err(error) => return phoenix_error(error),
     };
@@ -1078,7 +1082,11 @@ async fn bot_doctor(State(state): State<AppState>) -> Response {
             }));
         }
         // A missing journal: the bot has never recorded an event.
-        let events = state.store.bot_events(&bot.id, 1).await.unwrap_or_default();
+        let events = state
+            .bots()
+            .bot_events(&bot.id, 1)
+            .await
+            .unwrap_or_default();
         if events.is_empty() {
             findings.push(json!({
                 "bot": bot.name,
@@ -1171,7 +1179,7 @@ async fn get_swarm(State(state): State<AppState>, Path(swarm_id): Path<String>) 
     };
     let mut member_json = Vec::new();
     for member in &members {
-        let bot = state.store.get_bot(&member.bot_id).await.ok().flatten();
+        let bot = state.bots().get_bot(&member.bot_id).await.ok().flatten();
         member_json.push(json!({
             "bot_id": member.bot_id,
             "name": bot.as_ref().map(|bot| bot.name.clone()),
@@ -1333,7 +1341,7 @@ async fn swarm_messages(
         return response;
     }
     match state
-        .store
+        .agent_messages()
         .list_agent_messages(Some(&swarm_id), None, query.limit.unwrap_or(100))
         .await
     {
@@ -1381,7 +1389,7 @@ async fn post_swarm_message(
         None => None,
     };
     match state
-        .store
+        .agent_messages()
         .send_agent_message(
             Some(&swarm_id),
             input.topic.as_deref(),
@@ -1457,7 +1465,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "swarm has an invalid goal",
-            )
+            );
         }
     };
     let owned = tasks
@@ -1509,7 +1517,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
 mod tests {
     use super::*;
     use crate::router;
-    use axum::body::{to_bytes, Body};
+    use axum::body::{Body, to_bytes};
     use http::Request;
     use phoenix_config::Config;
     use phoenix_models::build_router;
@@ -1562,9 +1570,11 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
         let findings = body["data"].as_array().expect("the findings are listed");
-        assert!(findings
-            .iter()
-            .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding["finding"] == "shell_capable_on_the_real_host")
+        );
 
         // A template that holds a secret is refused at the door, and the refusal names
         // the field rather than repeating the value.

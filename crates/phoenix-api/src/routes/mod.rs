@@ -25,6 +25,7 @@ pub mod company;
 pub mod context_windows;
 pub mod contracts;
 pub mod cron;
+pub mod delegation;
 pub mod effects;
 pub mod engines;
 pub mod estop;

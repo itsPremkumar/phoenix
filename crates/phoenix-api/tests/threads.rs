@@ -1,13 +1,13 @@
 //! End-to-end tests for the thread surface.
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{StatusCode, header};
 use http::Request;
 use phoenix_config::Config;
 use phoenix_models::build_router;
 use phoenix_storage::Store;
 use phoenix_tools::ToolRegistry;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tempfile::tempdir;
 use tower::ServiceExt;
 
@@ -177,6 +177,37 @@ async fn a_thread_search_finds_by_title() {
     let body = body_json(found).await;
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
     assert_eq!(body["data"][0]["title"], json!("release planning"));
+}
+
+#[tokio::test]
+async fn thread_search_pages_the_repository_and_reports_more_rows() {
+    let (client, _store, _dir) = Client::new().await;
+    create_thread(&client, "first").await;
+    create_thread(&client, "second").await;
+    create_thread(&client, "third").await;
+
+    let page = client
+        .post(
+            "/api/threads/search",
+            json!({"q": "", "limit": 1, "offset": 1}),
+        )
+        .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let body = body_json(page).await;
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(body["offset"], json!(1));
+    assert_eq!(body["limit"], json!(1));
+    assert_eq!(body["has_more"], json!(true));
+
+    let final_page = client
+        .post(
+            "/api/threads/search",
+            json!({"q": "", "limit": 1, "offset": 3}),
+        )
+        .await;
+    let final_body = body_json(final_page).await;
+    assert!(final_body["data"].as_array().unwrap().is_empty());
+    assert_eq!(final_body["has_more"], json!(false));
 }
 
 #[tokio::test]

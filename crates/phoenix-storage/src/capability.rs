@@ -5,7 +5,7 @@
 //! do; it can never widen the host's tool policy or a bot's permissions.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 use crate::store::Store;
 

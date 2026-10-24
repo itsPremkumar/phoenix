@@ -44,11 +44,20 @@ async fn list_peers(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
-    match state
-        .store
-        .list_peer_identities(query.limit.unwrap_or(100))
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .list_peer_identities(query.limit.unwrap_or(100))
+                .await
+        }
+        None => {
+            state
+                .store
+                .list_peer_identities(query.limit.unwrap_or(100))
+                .await
+        }
+    };
+    match result {
         Ok(rows) => Json(json!({
             "data": {
                 "transport_state": TRANSPORT_STATE,
@@ -81,11 +90,20 @@ async fn upsert_identity(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<IdentityRequest>,
 ) -> Response {
-    match state
-        .store
-        .upsert_peer_identity(&body.fingerprint, &body.name, &body.addresses)
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .upsert_peer_identity(&body.fingerprint, &body.name, &body.addresses)
+                .await
+        }
+        None => {
+            state
+                .store
+                .upsert_peer_identity(&body.fingerprint, &body.name, &body.addresses)
+                .await
+        }
+    };
+    match result {
         Ok(row) => (StatusCode::CREATED, Json(json!({ "data": row }))).into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
@@ -110,11 +128,20 @@ async fn create_invite(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<InviteRequest>,
 ) -> Response {
-    match state
-        .store
-        .create_peer_invite(&body.suggested_name, None, body.ttl_secs.unwrap_or(3_600))
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .create_peer_invite(&body.suggested_name, None, body.ttl_secs.unwrap_or(3_600))
+                .await
+        }
+        None => {
+            state
+                .store
+                .create_peer_invite(&body.suggested_name, None, body.ttl_secs.unwrap_or(3_600))
+                .await
+        }
+    };
+    match result {
         Ok(invite) => {
             (
                 StatusCode::CREATED,
@@ -149,11 +176,20 @@ async fn accept_invite(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<AcceptRequest>,
 ) -> Response {
-    match state
-        .store
-        .accept_peer_invite(&body.code, &body.peer_id, &body.peer_name)
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .accept_peer_invite(&body.code, &body.peer_id, &body.peer_name)
+                .await
+        }
+        None => {
+            state
+                .store
+                .accept_peer_invite(&body.code, &body.peer_id, &body.peer_name)
+                .await
+        }
+    };
+    match result {
         Ok((invite, pairing)) => {
             Json(json!({ "data": { "invite": invite, "pairing": pairing } })).into_response()
         }
@@ -175,7 +211,11 @@ async fn get_pairing(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(peer_id): Path<String>,
 ) -> Response {
-    match state.store.peer_pairing(&peer_id).await {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => repository.peer_pairing(&peer_id).await,
+        None => state.store.peer_pairing(&peer_id).await,
+    };
+    match result {
         Ok(pairing) => Json(json!({ "data": pairing })).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
@@ -203,11 +243,20 @@ async fn pair(
     Path(peer_id): Path<String>,
     Json(body): Json<PairRequest>,
 ) -> Response {
-    match state
-        .store
-        .pair_with_peer(&peer_id, &body.scope, body.hide_from_ui)
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .pair_with_peer(&peer_id, &body.scope, body.hide_from_ui)
+                .await
+        }
+        None => {
+            state
+                .store
+                .pair_with_peer(&peer_id, &body.scope, body.hide_from_ui)
+                .await
+        }
+    };
+    match result {
         Ok(pairing) => (StatusCode::CREATED, Json(json!({ "data": pairing }))).into_response(),
         Err(error) if error.to_string().contains("must be deleted before") => {
             crate::api_error(StatusCode::CONFLICT, error.to_string())
@@ -224,7 +273,11 @@ async fn revoke(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(peer_id): Path<String>,
 ) -> Response {
-    match state.store.revoke_peer_pairing(&peer_id).await {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => repository.revoke_peer_pairing(&peer_id).await,
+        None => state.store.revoke_peer_pairing(&peer_id).await,
+    };
+    match result {
         Ok(true) => Json(json!({ "data": { "revoked": true } })).into_response(),
         Ok(false) => crate::api_error(StatusCode::NOT_FOUND, "no such live pairing"),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
@@ -245,11 +298,20 @@ async fn get_receipt(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<ReceiptQuery>,
 ) -> Response {
-    match state
-        .store
-        .peer_receipt(&query.message_id, &query.to_peer_id)
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .peer_receipt(&query.message_id, &query.to_peer_id)
+                .await
+        }
+        None => {
+            state
+                .store
+                .peer_receipt(&query.message_id, &query.to_peer_id)
+                .await
+        }
+    };
+    match result {
         Ok(receipt) => Json(json!({ "data": receipt })).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
@@ -275,16 +337,30 @@ async fn record_receipt(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ReceiptRequest>,
 ) -> Response {
-    match state
-        .store
-        .record_peer_receipt(
-            &body.message_id,
-            &body.to_peer_id,
-            &body.state,
-            body.detail.as_deref(),
-        )
-        .await
-    {
+    let result = match state.peer_repository.as_ref() {
+        Some(repository) => {
+            repository
+                .record_peer_receipt(
+                    &body.message_id,
+                    &body.to_peer_id,
+                    &body.state,
+                    body.detail.as_deref(),
+                )
+                .await
+        }
+        None => {
+            state
+                .store
+                .record_peer_receipt(
+                    &body.message_id,
+                    &body.to_peer_id,
+                    &body.state,
+                    body.detail.as_deref(),
+                )
+                .await
+        }
+    };
+    match result {
         Ok(receipt) => (StatusCode::CREATED, Json(json!({ "data": receipt }))).into_response(),
         Err(error) => crate::api_error(StatusCode::BAD_REQUEST, error.to_string()),
     }

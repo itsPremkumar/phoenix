@@ -98,6 +98,43 @@ test("listThreadRuns keeps every token field the Gateway reports", async () => {
   });
 });
 
+test("listThreadRuns maps the Rust API state and token field names", async () => {
+  setHttpHandler(() => [{
+    id: "run-rust",
+    thread_id: "t-1",
+    state: "completed",
+    tokens_in: 12,
+    tokens_out: 8,
+    created_at: "2026-10-24T00:00:00Z",
+  }]);
+  const [run] = await runs.listThreadRuns("t-1");
+  assert.equal(run.run_id, "run-rust");
+  assert.equal(run.status, "completed");
+  assert.equal(run.total_input_tokens, 12);
+  assert.equal(run.total_output_tokens, 8);
+});
+
+test("run inspection uses the Rust API run routes", async () => {
+  const calls = [];
+  setHttpHandler((path, method) => {
+    calls.push([path, method]);
+    if (method === "GET" && path === "/runs/r-2") {
+      return { id: "r-2", thread_id: "t-1", state: "completed", tokens_in: 1, tokens_out: 2 };
+    }
+    if (method === "GET" && path === "/runs/r-2/messages") return { data: [{ id: "m-1" }] };
+    return {};
+  });
+  const run = await runs.fetchRun("t-1", "r-2");
+  assert.equal(run.status, "completed");
+  assert.deepEqual(await runs.fetchRunMessages("t-1", "r-2"), [{ id: "m-1" }]);
+  await runs.cancelRun("t-1", "r-2");
+  assert.deepEqual(calls, [
+    ["/runs/r-2", "GET"],
+    ["/runs/r-2/messages", "GET"],
+    ["/runs/r-2/cancel", "POST"],
+  ]);
+});
+
 test("an older Gateway that omits token totals maps them to unknown, not zero", async () => {
   setHttpHandler(() => [{ run_id: "r-legacy", thread_id: "t-1", status: "success", created_at: "x" }]);
 
@@ -131,6 +168,107 @@ test("the event page walk sends limit and pages forward with after_seq", async (
   assert.equal(page.events[502].seq, 503);
   assert.equal(page.events[0].event_type, "llm.ai.response");
   assert.equal(page.events[0].category, "message");
+  assert.equal(page.complete, true);
+});
+
+test("run event retrieval maps the Rust event fields and accepts the relay aliases", async () => {
+  const paths = [];
+  setHttpHandler((path) => {
+    paths.push(path);
+    return { data: [
+      {
+        seq: 7,
+        kind: "run.error",
+        severity: "error",
+        message: "model call failed",
+        payload: { task_id: "task-7", provider: "local" },
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        seq: 8,
+        event_type: "llm.ai.response",
+        category: "message",
+        content: { type: "ai", content: "answer" },
+        metadata: { task_id: "task-8" },
+        created_at: "2026-01-01T00:00:01Z",
+      },
+    ] };
+  });
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1", {
+    afterSeq: 4,
+    eventTypes: ["run.error", "llm.error"],
+    taskId: "task-7",
+    limit: 25,
+  });
+
+  assert.equal(
+    paths[0],
+    "/threads/thread-1/runs/run-1/events?limit=25&event_types=run.error,llm.error&task_id=task-7&after_seq=4"
+  );
+  assert.deepEqual(page.events, [
+    {
+      seq: 7,
+      event_type: "run.error",
+      category: "error",
+      content: "model call failed",
+      metadata: { task_id: "task-7", provider: "local" },
+      created_at: "2026-01-01T00:00:00Z",
+      task_id: "task-7",
+    },
+    {
+      seq: 8,
+      event_type: "llm.ai.response",
+      category: "message",
+      content: { type: "ai", content: "answer" },
+      metadata: { task_id: "task-8" },
+      created_at: "2026-01-01T00:00:01Z",
+      task_id: "task-8",
+    },
+  ]);
+  assert.equal(page.complete, true);
+});
+
+test("an explicit null event content stays null while an omitted field can use the message alias", async () => {
+  setHttpHandler(() => ({ data: [
+    { seq: 1, event_type: "run.start", category: "trace", content: null, metadata: {}, created_at: null },
+    { seq: 2, kind: "agent.progress", severity: "info", message: "legacy payload", payload: {} },
+  ] }));
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1");
+  assert.equal(page.events[0].content, null);
+  assert.equal(page.events[1].content, "legacy payload");
+});
+
+test("run event cursor advances across pages emptied by server-side filters", async () => {
+  const paths = [];
+  setHttpHandler((path) => {
+    paths.push(path);
+    if (paths.length === 1) return { data: [], next_after_seq: 10, complete: false };
+    return {
+      data: [{ seq: 11, kind: "agent.progress", severity: "info", message: "done", payload: {} }],
+      next_after_seq: 11,
+      complete: true,
+    };
+  });
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1", { limit: 2, taskId: "task-1" });
+  assert.equal(paths.length, 2);
+  assert.match(paths[0], /limit=2&task_id=task-1$/);
+  assert.match(paths[1], /limit=2&task_id=task-1&after_seq=10$/);
+  assert.equal(page.events.length, 1);
+  assert.equal(page.complete, true);
+});
+
+test("run event page size respects the Rust API maximum", async () => {
+  let requestedPath = "";
+  setHttpHandler((path) => {
+    requestedPath = path;
+    return { data: [], next_after_seq: 0, complete: true };
+  });
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1", { limit: 2000 });
+  assert.match(requestedPath, /\?limit=1000$/);
   assert.equal(page.complete, true);
 });
 

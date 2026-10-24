@@ -17,7 +17,7 @@ use phoenix_orchestrator::decisions::{self, DecisionAnswer, DecisionModel};
 use phoenix_orchestrator::quality::{self, QualityTask};
 use phoenix_orchestrator::rubric::{self, Rubric};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::AppState;
 

@@ -4,21 +4,42 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{
-    sse::{Event, KeepAlive},
     IntoResponse, Response, Sse,
+    sse::{Event, KeepAlive},
 };
 use axum::routing::get;
 use axum::{Json, Router};
 use phoenix_core::{ApprovalId, PhoenixError, RunId, TaskId, ThreadId};
 use phoenix_identity::{Action, Permission, Principal, Resource};
 use phoenix_models::PublicDiagnostic;
-use phoenix_storage::{EventRow, OwnedResource, Ownership, RunRow};
+use phoenix_storage::{
+    EventRow, OwnedResource, Ownership, OwnershipRepository, RunRepository, RunRow,
+};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::AppState;
+
+fn run_repository(state: &AppState, principal: &Principal) -> std::sync::Arc<dyn RunRepository> {
+    state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&crate::memory_owner_for_principal(principal))
+}
+
+fn task_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn phoenix_storage::TaskRepository> {
+    state
+        .task_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&crate::memory_owner_for_principal(principal))
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -124,7 +145,7 @@ pub(crate) async fn visible_thread(
     }
     Ok(matches!(
         state
-            .store
+            .ownership_repository
             .check_ownership(OwnedResource::Threads, id, principal)
             .await?,
         Ownership::Owned
@@ -137,8 +158,7 @@ pub(crate) async fn checked_run(
     id: RunId,
 ) -> Result<RunRow, Response> {
     require_permission(state, principal, Resource::Runs, Action::Read)?;
-    let run = state
-        .store
+    let run = run_repository(state, principal)
         .get_run(id)
         .await
         .map_err(|error| diagnostic_error(state, error))?
@@ -198,7 +218,8 @@ async fn events(
         },
         None => query.cursor.unwrap_or(0),
     };
-    let latest = match state.store.latest_event_seq(run).await {
+    let repository = run_repository(&state, &principal);
+    let latest = match repository.latest_event_seq(run).await {
         Ok(seq) => seq,
         Err(error) => return diagnostic_error(&state, error),
     };
@@ -213,7 +234,7 @@ async fn events(
         let mut segment_id: Option<String> = None;
         let mut observed_close = false;
         loop {
-            match state.store.list_events_after(run, cursor, 128).await {
+            match repository.list_events_after(run, cursor, 128).await {
                 Ok(rows) => {
                     let empty = rows.is_empty();
                     for row in rows {
@@ -228,16 +249,16 @@ async fn events(
                         let data = state.agent.browser_redactor().redact_json(&event_json(row));
                         yield Ok::<Event, std::convert::Infallible>(Event::default().event("run-event").id(cursor.to_string()).json_data(data).unwrap());
                     }
-                    if let Ok(Some(row)) = state.store.get_run(run).await {
+                    if let Ok(Some(row)) = repository.get_run(run).await {
                         let terminal = matches!(row.state.as_str(), "completed" | "failed" | "cancelled");
                         let parked = row.state == "awaiting_approval";
                         // The journal receiver may still be flushing after the run goes terminal.
                         // Do not close before its final text and completion/error have been saved.
                         let closed = if observed_close { true } else {
-                            let closed = state.store.latest_run_event_kind(run, "chat.closed").await.ok().flatten();
-                            let recovered = state.store.latest_run_event_kind(run, "run.recovered").await.ok().flatten();
-                            let accepted = state.store.latest_run_event_kind(run, "chat.accepted").await.ok().flatten();
-                            let resumed = state.store.latest_run_event_kind(run, "chat.resuming").await.ok().flatten();
+                            let closed = repository.latest_event_kind(run, "chat.closed").await.ok().flatten();
+                            let recovered = repository.latest_event_kind(run, "run.recovered").await.ok().flatten();
+                            let accepted = repository.latest_event_kind(run, "chat.accepted").await.ok().flatten();
+                            let resumed = repository.latest_event_kind(run, "chat.resuming").await.ok().flatten();
                             let segment = accepted.iter().chain(resumed.iter()).max_by_key(|event| event.seq);
                             let segment_start = segment.map(|event| event.seq).unwrap_or(0);
                             let expected_segment = segment.and_then(|event| serde_json::from_str::<Value>(&event.payload).ok())
@@ -247,7 +268,7 @@ async fn events(
                                 || recovered.is_some_and(|event| event.seq <= cursor && event.seq > segment_start)
                                 || (segment_start == 0 && terminal)
                         };
-                        let caught_up = state.store.latest_event_seq(run).await.is_ok_and(|latest| cursor >= latest);
+                        let caught_up = repository.latest_event_seq(run).await.is_ok_and(|latest| cursor >= latest);
                         if caught_up && closed && (terminal || parked) {
                             let state = state.agent.browser_redactor().redact_json(&run_json(&row));
                             yield Ok(Event::default().event("run-state").json_data(state).unwrap());
@@ -291,26 +312,28 @@ async fn inspect(
         Ok(row) => row,
         Err(response) => return response,
     };
+    let repository = run_repository(&state, &principal);
+    let tasks = task_repository(&state, &principal);
     let result: Result<Value, PhoenixError> = async {
         let mut cursor = 0;
         let mut events = Vec::new();
         // Bounded inspection; reconnection uses the separate cursor stream, not this snapshot.
         for _ in 0..16 {
-            let rows = state.store.list_events_after(id, cursor, 128).await?;
+            let rows = repository.list_events_after(id, cursor, 128).await?;
             if rows.is_empty() { break; }
             for row in rows { cursor = row.seq; events.push(event_json(row)); }
         }
-        let diff = state.store.latest_run_event_kind(id, "turn.diff").await?
+        let diff = repository.latest_event_kind(id, "turn.diff").await?
             .and_then(|row| serde_json::from_str::<Value>(&row.payload).ok());
-        let diagnostic = state.store.latest_run_event_kind(id, "chat.error").await?
+        let diagnostic = repository.latest_event_kind(id, "chat.error").await?
             .and_then(|row| serde_json::from_str::<Value>(&row.payload).ok());
-        let verification = match state.store.task_for_run(id).await? {
-            Some(task) => task_inspection(&state, task).await?,
+        let verification = match tasks.task_for_run(id).await? {
+            Some(task) => task_inspection(tasks.as_ref(), task).await?,
             None => json!({"status":"not_requested", "verified":false,
                 "message":"This chat run has no task acceptance criteria. A completed reply is not independent verification."}),
         };
         Ok(json!({"run":run_json(&run), "events":events, "cursor":cursor,
-            "truncated":state.store.latest_event_seq(id).await? > cursor,
+            "truncated":repository.latest_event_seq(id).await? > cursor,
             "diff":diff, "diagnostic":diagnostic, "verification":verification}))
     }.await;
     match result {
@@ -333,7 +356,10 @@ pub async fn approvals(
     {
         return response;
     }
-    let rows = match state.store.list_resumable_approvals(200).await {
+    let repository = state
+        .approval_repository
+        .scoped_to(&crate::memory_owner_for_principal(&principal));
+    let rows = match repository.list_pending_approvals(200).await {
         Ok(rows) => rows,
         Err(error) => return diagnostic_error(&state, error),
     };
@@ -367,7 +393,10 @@ async fn get_approval(
         Ok(id) => id,
         Err(_) => return crate::api_error(StatusCode::BAD_REQUEST, "invalid approval id"),
     };
-    match state.store.get_approval(id).await {
+    let repository = state
+        .approval_repository
+        .scoped_to(&crate::memory_owner_for_principal(&principal));
+    match repository.get_approval(&id.to_string()).await {
         Ok(Some(row)) => {
             let mut value = crate::approval_json(row.clone());
             let arguments = row
@@ -423,14 +452,14 @@ async fn resume(
 }
 
 async fn task_inspection(
-    state: &AppState,
+    repository: &dyn phoenix_storage::TaskRepository,
     task: phoenix_storage::TaskRow,
 ) -> Result<Value, PhoenixError> {
     let id = task
         .id
         .parse::<TaskId>()
         .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-    let events = state.store.list_task_events(id, 200).await?;
+    let events = repository.list_task_events(id, 200).await?;
     let mut report = Value::Null;
     let mut status = "unverified";
     let mut history = Vec::new();
@@ -464,7 +493,7 @@ async fn task_inspection(
         json!({"task_id":task.id,"goal_id":task.goal_id,"title":task.title,"state":task.state,
         "status":status,"verified":status == "evidence_verified" && task.state == "completed",
         "acceptance":task.acceptance,"result":task.result,"error":task.error,"report":report,"history":history,
-        "run_ids":state.store.list_task_run_ids(id).await?}),
+        "run_ids":repository.list_task_run_ids(id).await?}),
     )
 }
 
@@ -480,12 +509,13 @@ async fn inspect_task(
         Ok(ids) => ids,
         Err(response) => return response,
     };
-    let row = match state.store.get_task(task).await {
+    let repository = task_repository(&state, &principal);
+    let row = match repository.get_task(task).await {
         Ok(Some(row)) if row.goal_id == raw_goal => row,
         Ok(_) => return crate::api_error(StatusCode::NOT_FOUND, "task not found"),
         Err(error) => return diagnostic_error(&state, error),
     };
-    match task_inspection(&state, row).await {
+    match task_inspection(repository.as_ref(), row).await {
         Ok(value) => Json(state.agent.browser_redactor().redact_json(&value)).into_response(),
         Err(error) => diagnostic_error(&state, error),
     }

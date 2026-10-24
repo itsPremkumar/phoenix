@@ -1,10 +1,20 @@
 //! Backend-neutral provider-usage accounting.
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use phoenix_core::Result;
 use std::sync::Arc;
 
+use crate::usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
 use crate::{Store, UsageRecord, UsageTotals};
+
+/// The grouped data required by the local usage dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageDashboardData {
+    pub by_model: Vec<ModelUsageRow>,
+    pub by_day: Vec<DailyUsageRow>,
+    pub sessions: Vec<SessionUsageRow>,
+}
 
 /// Persist provider observations and read their aggregates.
 ///
@@ -22,6 +32,11 @@ pub trait UsageRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<UsageRecord>>;
     async fn usage_totals(&self, run_id: Option<String>) -> Result<UsageTotals>;
+    async fn dashboard(
+        &self,
+        since: Option<DateTime<Utc>>,
+        session_limit: usize,
+    ) -> Result<UsageDashboardData>;
 }
 
 #[async_trait]
@@ -44,5 +59,17 @@ impl UsageRepository for Store {
 
     async fn usage_totals(&self, run_id: Option<String>) -> Result<UsageTotals> {
         Store::usage_totals(self, run_id).await
+    }
+
+    async fn dashboard(
+        &self,
+        since: Option<DateTime<Utc>>,
+        session_limit: usize,
+    ) -> Result<UsageDashboardData> {
+        Ok(UsageDashboardData {
+            by_model: Store::usage_by_model(self, since).await?,
+            by_day: Store::usage_by_day(self, since).await?,
+            sessions: Store::session_usage(self, since, session_limit).await?,
+        })
     }
 }

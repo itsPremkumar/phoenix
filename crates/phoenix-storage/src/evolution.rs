@@ -7,7 +7,7 @@
 //! The types here are plain storage rows. `phoenix-evolution` converts them into its own
 //! domain types, so the storage crate never has to depend on the evolution crate.
 
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 use phoenix_core::{PhoenixError, Result};
 

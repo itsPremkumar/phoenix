@@ -303,7 +303,14 @@ impl crate::Store {
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|connection| {
                 connection
-                    .execute("INSERT INTO memory_fts(memory_fts) VALUES ('rebuild')", [])
+                    .execute("DELETE FROM memory_fts", [])
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                connection
+                    .execute(
+                        "INSERT INTO memory_fts(record_id, body) \
+                         SELECT id, content FROM memory_items",
+                        [],
+                    )
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let count = connection
                     .query_row("SELECT COUNT(*) FROM memory_items", [], |row| {
@@ -328,7 +335,6 @@ mod tests {
         MemoryRow {
             workspace: Some("main".into()),
             confidence: 0.8,
-            salience: 0.5,
             tags: "infra".to_string(),
             ..MemoryRow::new(id, "semantic", "workspace", content)
         }

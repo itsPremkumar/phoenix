@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
@@ -49,10 +49,9 @@ async fn scheduled_job_api_uses_the_injected_surreal_repository() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let created: Value = serde_json::from_slice(
-        &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let created: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     assert_eq!(created["data"]["name"], "surreal-job");
 
     let response = app
@@ -64,10 +63,9 @@ async fn scheduled_job_api_uses_the_injected_surreal_repository() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let listed: Value = serde_json::from_slice(
-        &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let listed: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     assert_eq!(listed["data"].as_array().unwrap().len(), 1);
     assert!(sqlite.list_scheduled_jobs().await.unwrap().is_empty());
 }

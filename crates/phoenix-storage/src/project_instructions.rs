@@ -9,7 +9,7 @@
 //! tools and no permissions, so nothing written here can widen what the agent may do.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 const INSTRUCTION_COLUMNS: &str = "id, project_id, owner_id, body, created_at, updated_at";
 
@@ -349,9 +349,11 @@ mod tests {
     async fn an_empty_instruction_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("pi.db")).unwrap();
-        assert!(store
-            .upsert_project_instruction("i1", "p1", None, "   ")
-            .await
-            .is_err());
+        assert!(
+            store
+                .upsert_project_instruction("i1", "p1", None, "   ")
+                .await
+                .is_err()
+        );
     }
 }

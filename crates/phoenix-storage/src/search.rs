@@ -196,16 +196,38 @@ impl Store {
 
     /// Run a session search.
     pub async fn search_sessions(&self, request: &SearchQuery) -> Result<SearchResults> {
+        self.search_sessions_with_owner(request, None).await
+    }
+
+    /// Search one owner's sessions without allowing other owners' rows to affect results.
+    pub async fn search_sessions_for_owner(
+        &self,
+        request: &SearchQuery,
+        owner_id: &str,
+    ) -> Result<SearchResults> {
+        self.search_sessions_with_owner(request, Some(owner_id))
+            .await
+    }
+
+    async fn search_sessions_with_owner(
+        &self,
+        request: &SearchQuery,
+        owner_id: Option<&str>,
+    ) -> Result<SearchResults> {
         match request.mode() {
-            SearchMode::Discovery => self.discover(request).await,
-            SearchMode::Scroll => self.scroll(request).await,
-            SearchMode::Read => self.read_session(request).await,
-            SearchMode::Browse => self.browse(request).await,
+            SearchMode::Discovery => self.discover(request, owner_id).await,
+            SearchMode::Scroll => self.scroll(request, owner_id).await,
+            SearchMode::Read => self.read_session(request, owner_id).await,
+            SearchMode::Browse => self.browse(request, owner_id).await,
         }
     }
 
     /// Rank the messages that match a query.
-    async fn discover(&self, request: &SearchQuery) -> Result<SearchResults> {
+    async fn discover(
+        &self,
+        request: &SearchQuery,
+        owner_id: Option<&str>,
+    ) -> Result<SearchResults> {
         let query = request.query.clone().unwrap_or_default();
         let limit = request
             .limit
@@ -213,6 +235,7 @@ impl Store {
             .min(DISCOVER_MAX_RESULTS);
         let pool = self.pool.clone();
         let request = request.clone();
+        let owner_id = owner_id.unwrap_or_default().to_string();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut statement = conn
@@ -228,6 +251,10 @@ impl Store {
                                SELECT id FROM threads
                                WHERE COALESCE(workspace, '') IN ('kanban', 'subagent', 'tool')
                            )
+                           AND (?5 = '' OR EXISTS (
+                               SELECT 1 FROM threads t WHERE t.id = f.thread_id
+                               AND (t.owner_id = ?5 OR t.owner_id IS NULL OR t.owner_id = '__legacy__')
+                           ))
                          ORDER BY score DESC
                          LIMIT ?4",
                     )
@@ -236,7 +263,7 @@ impl Store {
                 let before = request.before.clone().unwrap_or_default();
                 let rows = statement
                     .query_map(
-                        params![fts_query(&query), after, before, DISCOVER_SCAN_LIMIT as i64],
+                        params![fts_query(&query), after, before, DISCOVER_SCAN_LIMIT as i64, owner_id],
                         |row| {
                             Ok(SearchHit {
                                 message_id: row.get(0)?,
@@ -277,7 +304,7 @@ impl Store {
     }
 
     /// The window of messages around one anchor.
-    async fn scroll(&self, request: &SearchQuery) -> Result<SearchResults> {
+    async fn scroll(&self, request: &SearchQuery, owner_id: Option<&str>) -> Result<SearchResults> {
         let Some(session_id) = request.session_id.clone() else {
             return Ok(SearchResults {
                 strategy: "scroll".to_string(),
@@ -285,16 +312,19 @@ impl Store {
             });
         };
         let Some(anchor) = request.around_message_id.clone() else {
-            return self.read_session(request).await;
+            return self.read_session(request, owner_id).await;
         };
         let window = request.limit.unwrap_or(10).clamp(1, 100);
+        let owner_id = owner_id.unwrap_or_default().to_string();
         let pool = self.pool.clone();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let anchor_row: Option<i64> = conn
                     .query_row(
-                        "SELECT rowid FROM messages WHERE id = ?1 AND thread_id = ?2",
-                        params![anchor, session_id],
+                        "SELECT m.rowid FROM messages m JOIN threads t ON t.id = m.thread_id
+                         WHERE m.id = ?1 AND m.thread_id = ?2
+                           AND (?3 = '' OR t.owner_id = ?3 OR t.owner_id IS NULL OR t.owner_id = '__legacy__')",
+                        params![anchor, session_id, owner_id],
                         |row| row.get(0),
                     )
                     .ok();
@@ -360,13 +390,18 @@ impl Store {
     }
 
     /// A whole session.
-    async fn read_session(&self, request: &SearchQuery) -> Result<SearchResults> {
+    async fn read_session(
+        &self,
+        request: &SearchQuery,
+        owner_id: Option<&str>,
+    ) -> Result<SearchResults> {
         let Some(session_id) = request.session_id.clone() else {
-            return self.browse(request).await;
+            return self.browse(request, owner_id).await;
         };
         let limit = request.limit.unwrap_or(200).clamp(1, 1_000);
         let request = request.clone();
         let pool = self.pool.clone();
+        let owner_id = owner_id.unwrap_or_default().to_string();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut hits = Vec::new();
@@ -374,6 +409,10 @@ impl Store {
                     .prepare(
                         "SELECT id, thread_id, role, parts, created_at FROM messages
                          WHERE thread_id = ?1
+                           AND (?5 = '' OR EXISTS (
+                               SELECT 1 FROM threads t WHERE t.id = messages.thread_id
+                               AND (t.owner_id = ?5 OR t.owner_id IS NULL OR t.owner_id = '__legacy__')
+                           ))
                            AND (?2 = '' OR created_at >= ?2)
                            AND (?3 = '' OR created_at <= ?3)
                          ORDER BY created_at ASC, rowid ASC
@@ -383,7 +422,7 @@ impl Store {
                 let after = request.after.clone().unwrap_or_default();
                 let before = request.before.clone().unwrap_or_default();
                 let rows = statement
-                    .query_map(params![session_id, after, before, limit as i64], |row| {
+                    .query_map(params![session_id, after, before, limit as i64, owner_id], |row| {
                         Ok((
                             row.get::<_, String>(0)?,
                             row.get::<_, String>(1)?,
@@ -423,10 +462,11 @@ impl Store {
     }
 
     /// The sessions the agent has.
-    async fn browse(&self, request: &SearchQuery) -> Result<SearchResults> {
+    async fn browse(&self, request: &SearchQuery, owner_id: Option<&str>) -> Result<SearchResults> {
         let limit = request.limit.unwrap_or(50).clamp(1, 500);
         let include_demoted = request.include_demoted;
         let pool = self.pool.clone();
+        let owner_id = owner_id.unwrap_or_default().to_string();
         tokio::task::spawn_blocking(move || {
             pool.with_conn(|conn| {
                 let mut sessions = Vec::new();
@@ -436,12 +476,13 @@ impl Store {
                                 (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id),
                                 COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id), t.updated_at)
                          FROM threads t
+                         WHERE (?2 = '' OR t.owner_id = ?2 OR t.owner_id IS NULL OR t.owner_id = '__legacy__')
                          ORDER BY 5 DESC
                          LIMIT ?1",
                     )
                     .map_err(|e| PhoenixError::Storage(e.to_string()))?;
                 let rows = statement
-                    .query_map(params![limit as i64], |row| {
+                    .query_map(params![limit as i64, owner_id], |row| {
                         let workspace: Option<String> = row.get(2)?;
                         Ok(SessionSummary {
                             thread_id: row.get(0)?,

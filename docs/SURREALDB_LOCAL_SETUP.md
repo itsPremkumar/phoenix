@@ -1,9 +1,10 @@
 # SurrealDB local setup: what runs today
 
-**Status checked:** 2026-10-23 against `phoenix.toml.example`,
+**Status checked:** 2026-10-24 against `phoenix.toml.example`,
 `crates/phoenix-cli/src/serve.rs`, `crates/phoenix-cli/src/exec.rs`,
-`crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`
-and `apps/frontend/next.config.mjs`.
+`crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`,
+`crates/phoenix-storage-surrealdb/src/repair_repository.rs` and
+`apps/frontend/next.config.mjs`.
 
 This page separates two things that are easy to confuse:
 
@@ -20,9 +21,18 @@ on purpose rather than silently writing SQLite.
 | Surface | Backend | Status |
 | --- | --- | --- |
 | `phoenix serve`, `/api/*`, the operator UI | SQLite | Supported local alpha |
-| `phoenix exec` and the SQLite-backed CLI commands | SQLite | Refuse to run when `database.engine = "surreal"` |
+| `phoenix exec` and most SQLite-backed CLI commands | SQLite | Refuse to run when `database.engine = "surreal"` |
+| `phoenix repair queue\|resolve` | Configured engine | Reads and resolves repair handoffs in SQLite or SurrealDB; there is no active repair-attempt producer |
+| `phoenix usage` | Configured engine | SQLite and SurrealDB repository paths; server-side recording remains SQLite until serve is ported |
+| `phoenix insights` | Configured engine | Reads usage records from SQLite or SurrealDB |
+| `phoenix trace <thread>` | Configured engine | Replays run events from SQLite or SurrealDB |
+| `phoenix audit list|show` | Configured engine | Reads audit events from SQLite or SurrealDB |
+| `phoenix jobs list\|show\|runs\|pause\|remove` | Configured engine | SurrealDB schedule inspection/maintenance; no dispatch |
+| `phoenix jobs add\|resume` | SQLite runtime | SurrealDB refuses these because `phoenix serve` cannot dispatch Surreal jobs yet |
+| `phoenix automations list\|add\|show\|enable\|disable\|remove\|runs` | Configured engine | SurrealDB schedule management; no execution |
+| `phoenix automations run` / `phoenix cron run` | SQLite runtime | SurrealDB refuses execution until the AgentRunner runtime is wired |
 | `phoenix memory surreal status\|list\|write\|recall\|forget\|graph` | SurrealDB local store or server | Standalone memory slice |
-| `apps/frontend` memory view | The Phoenix API (SQLite today) | Reads the routes the runtime actually serves |
+| `apps/frontend` memory view | The Phoenix API (SQLite today) | Semantic rows include additive subject–predicate–object relationship edges; API persistence still follows the served runtime |
 | Browser connecting to SurrealDB directly | None | There is no frontend database driver |
 
 ## 1. Run the supported local stack
@@ -88,7 +98,7 @@ The standalone SurrealDB engine and memory repository are being integrated behin
 explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected.
 ```
 
-The same fail-closed rule applies to SQLite-backed CLI commands:
+Most SQLite-backed CLI commands also fail closed when SurrealDB is selected. The repair queue and resolve commands are among the repository-backed exceptions; they do not enable agent execution against SurrealDB:
 
 ```text
 this Phoenix command still requires the SQLite-backed runtime; SurrealDB command
@@ -99,8 +109,9 @@ That is deliberate. Selecting SurrealDB must not leave half the application
 writing SQLite while the operator believes it is on SurrealDB.
 
 The runtime is blocked on real work, not a flag: `AppState`, `AgentRunner`, the
-task scheduler, automation execution, recovery, usage accounting and many route
-handlers still hold a concrete SQLite `Store`. See
+task scheduler, automation execution, recovery, provider usage persistence and many route
+handlers still hold a concrete SQLite `Store`. `phoenix usage` can read the Surreal usage
+repository, but this does not mean server-side usage recording is wired to it. See
 [`SURREALDB_RUNTIME_GAP_INVENTORY.md`](SURREALDB_RUNTIME_GAP_INVENTORY.md) for the
 surface-by-surface inventory, and
 [`PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md`](PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md)
@@ -225,10 +236,11 @@ one-row probe (`list(scope, 1)`), so it is 0 or 1 rather than a total. The
 memory view keeps it in the typed contract but does not render it as a count;
 use the tier counts and the loaded facts list as the measured views.
 
-The memory view is therefore a view of the **served runtime's** store. It does
-not display the standalone SurrealDB memory slice. Showing that slice in the UI
-requires the API to use the SurrealDB repository first, which is the blocked
-cutover above.
+The memory view is therefore a view of the **served runtime's** store. Its
+semantic relationship edges are projected from the returned, owner/scope-filtered
+semantic rows; they are not a view of the standalone SurrealDB memory slice. The
+served runtime still uses SQLite until the cutover gate described above is
+completed.
 
 ## 5. Verification checklist
 
@@ -255,7 +267,52 @@ The memory client tests pin the exact routes, verbs, payloads and envelopes:
 `apps/frontend/src/lib/memory.test.mjs` and
 `apps/frontend/src/lib/memory-status.test.mjs`.
 
-## 6. Current limits
+## 6. Back up and restore SurrealDB
+
+The database-level `phoenix backup`, `phoenix backup describe`, and
+`phoenix restore` commands select the engine from `[database].engine`. This is
+separate from the `phoenix memory surreal` subcommands. SurrealDB backup creates
+a directory containing `phoenix.surreal.dump` and a checksummed manifest; restore
+verifies the manifest and imports the snapshot into the datastore configured in
+`[database.surreal]`.
+
+With a stopped Phoenix process and the local Surreal path configured:
+
+```powershell
+phoenix backup .\backups\phoenix-surreal
+Get-Content .\backups\phoenix-surreal\phoenix.surreal.manifest
+```
+
+To restore safely, keep the backup directory and configure a separate, new target
+path before running restore:
+
+```toml
+[database]
+engine = "surreal"
+
+[database.surreal]
+path = ".phoenix/restored.surrealdb"
+```
+
+Then run:
+
+```powershell
+phoenix restore .\backups\phoenix-surreal
+```
+
+The restore integration test exercises this separate-target flow and checks a
+restored record on non-Windows platforms. Keep the original datastore until the
+restored application has been checked. `phoenix serve` still refuses SurrealDB
+in the current alpha, so these commands operate the configured Surreal datastore
+independently of the served SQLite runtime.
+
+## 7. Current limits
+
+For the route-by-route persistence boundary, current server wiring, adapter
+coverage, and dependency-aware implementation order, see
+[`SURREALDB_RUNTIME_GAP_INVENTORY.md`](SURREALDB_RUNTIME_GAP_INVENTORY.md).
+That inventory is the working checklist for completing the full runtime cutover;
+the repository adapters below are not sufficient evidence by themselves.
 
 - Full SurrealDB-backed `phoenix serve` is not available.
 - The browser has no SurrealDB driver and must not get one; the Rust API is the
@@ -270,8 +327,20 @@ The memory client tests pin the exact routes, verbs, payloads and envelopes:
   repository slices have focused integration coverage, but the live server does not
   select them yet. A passing injected-repository test does not enable
   `database.engine = "surreal"` for `phoenix serve`.
+- Conversation persistence now includes permission mode and session-name metadata;
+  the schema backfills existing Surreal threads to the conservative `default` mode
+  and enforces unique session names (the repository rejects empty names). The CLI
+  thread commands use these repositories for list/show/archive/delete/import/export.
+  Cross-session peer and message-plane persistence has a SurrealDB repository and
+  repository-backed API/CLI/agent seams; the current server still supplies SQLite,
+  and other direct Store operations remain a cutover gap.
 
-## 7. Known client/runtime gaps outside the memory view
+- `phoenix_api::AppState`, `AgentRunner`, runtime executors, tooling setup, and
+  multiple API route families still depend directly on the SQLite `Store`. The
+  configured SurrealDB engine cannot serve the application until those runtime
+  dependencies and their route behavior are ported and wired together.
+
+## 8. Known client/runtime gaps outside the memory view
 
 These are current route and payload mismatches, not SurrealDB cutover blockers.
 They are documented so a working memory view is not mistaken for a fully
@@ -281,14 +350,12 @@ connected operator UI.
   `GET/POST /api/goals/contracts`, `POST /api/goal-integrity/audit` and
   `GET/POST /api/missions`. The Rust API serves `/api/goals`, goal tasks, plans
   and projections, not those contract/mission/integrity resources.
-- `apps/frontend/src/lib/runs.ts` still calls thread-scoped run detail, event,
-  cancel, message and regenerate routes the Rust API does not serve. The served
-  run surface is primarily `/api/runs/{run_id}` plus
-  `/api/threads/{thread_id}/runs/{run_id}/` followed by `usage`,
-  `workspace-changes`, `events/summary`, `verification`, `feedback` or `join`.
-  There is no run-messages or regenerate-prepare route. `listThreadRuns` is
-  served but returns `id`, `state`, `tokens_in` and `tokens_out`, while the
-  client maps `run_id`, `status` and `total_*`.
+- The run client now maps the Rust run-list wire names (`id`, `state`,
+  `tokens_in`, `tokens_out`) and uses the served owner-scoped detail and cancel
+  routes. Run events and usage use the thread-scoped inspection routes; run
+  messages use `GET /api/runs/{run_id}/messages`, which verifies run ownership
+  before reading messages through the configured conversation repository. There
+  is still no regenerate-prepare route in the Rust API.
 - `apps/frontend/src/lib/threads-ext.ts` has several payload/response
   mismatches:
   - `POST /api/threads/search` requires `q` and caps `limit` at 200; the client

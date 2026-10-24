@@ -110,30 +110,40 @@ export function createThreadResponse(body: unknown): Record<string, unknown> {
  * only a limit and an offset. An absent query is an empty query, which the
  * runtime treats as "everything".
  *
- * The runtime's search does not page, so the relay asks for the largest page
- * it can serve and applies the offset itself (see `searchThreadsResponse`).
+ * Forward the requested page. The Rust API applies the owner-scoped offset
+ * in its selected conversation repository.
  */
 export function searchThreadsRequest(body: unknown): Record<string, unknown> {
   const source = record(body);
   return {
     q: str(source.q),
-    limit: 200,
+    limit: Math.max(1, Math.min(200, Math.floor(num(source.limit) ?? 200))),
+    offset: Math.max(0, Math.floor(num(source.offset) ?? 0)),
   };
 }
 
 /**
  * The searched conversations, as the UI's client reads them.
  *
- * The UI walks the list in pages and stops when a page comes back short. A
- * runtime that ignores the offset would hand back the same first page every
- * time, and the walk would stop on its own guard against an endless loop.
- * So the offset is applied here, against the page the runtime did return.
+ * The API returns an already paged list with metadata. Older runtimes that
+ * return an unpaged data array retain the relay-side offset fallback.
  */
 export function searchThreadsResponse(body: unknown, context?: { body?: unknown }): Record<string, unknown> {
   const request = record(context?.body);
   const offset = num(request.offset) ?? 0;
   const limit = num(request.limit) ?? 200;
   const all = rows(body, "data", "threads").map(toThreadRow);
+  const response = record(body);
+  // The Phoenix API now pages in the database. Do not apply the requested
+  // offset a second time at the gateway boundary.
+  if (typeof response.offset === "number" && typeof response.has_more === "boolean") {
+    return {
+      threads: all,
+      offset: response.offset,
+      limit: typeof response.limit === "number" ? response.limit : limit,
+      has_more: response.has_more,
+    };
+  }
   const start = Math.max(0, Math.floor(offset));
   const size = Math.max(0, Math.floor(limit));
   return { threads: all.slice(start, start + size) };

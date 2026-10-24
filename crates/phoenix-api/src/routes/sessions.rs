@@ -16,12 +16,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_core::ThreadId;
 use phoenix_storage::cross_session::MessageStatus;
 
-use crate::{api_error, AppState};
+use crate::{AppState, Principal, api_error, memory_owner_for_principal};
 
 /// The session routes.
 pub fn router() -> Router<AppState> {
@@ -78,7 +78,7 @@ pub struct RegisterPeer {
 
 /// List the sessions this runtime can reach.
 async fn list_peers(State(state): State<AppState>) -> Response {
-    match state.store.list_session_peers(false).await {
+    match state.cross_sessions().list_session_peers(false).await {
         Ok(peers) => Json(json!({
             "peers": peers
                 .iter()
@@ -100,7 +100,11 @@ async fn list_peers(State(state): State<AppState>) -> Response {
 }
 
 /// Register a session, so other sessions can reach it by name.
-async fn register_peer(State(state): State<AppState>, Json(body): Json<RegisterPeer>) -> Response {
+async fn register_peer(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<RegisterPeer>,
+) -> Response {
     let name = body.name.trim().to_string();
     if name.is_empty() {
         return api_error(
@@ -125,15 +129,19 @@ async fn register_peer(State(state): State<AppState>, Json(body): Json<RegisterP
         last_seen_at: String::new(),
         created_at: String::new(),
     };
-    if let Err(error) = state.store.register_session_peer(&peer).await {
+    if let Err(error) = state.cross_sessions().register_session_peer(&peer).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     // The thread and the peer registry are two views of the same name. Both are
     // updated, so a session that is renamed is renamed everywhere.
     if let Ok(thread_id) = ThreadId::from_str(&body.session_id) {
-        let _ = state
-            .store
-            .set_thread_session_name(&thread_id.to_string(), &name)
+        let conversations = state
+            .conversation_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+            .scoped_to(&memory_owner_for_principal(&principal));
+        let _ = conversations
+            .set_thread_session_name(thread_id, &name)
             .await;
     }
     Json(json!({"name": name, "registered": true})).into_response()
@@ -141,7 +149,7 @@ async fn register_peer(State(state): State<AppState>, Json(body): Json<RegisterP
 
 /// Remove a session from the registry, so it can no longer be reached by name.
 async fn unregister_peer(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    match state.store.unregister_session_peer(&name).await {
+    match state.cross_sessions().unregister_session_peer(&name).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "no such session"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -155,19 +163,23 @@ async fn list_messages(
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let messages = match query.session_id.as_deref() {
-        Some(session_id) => state.store.list_session_messages(session_id, limit).await,
+        Some(session_id) => {
+            state
+                .cross_sessions()
+                .list_session_messages(session_id, limit)
+                .await
+        }
         None => {
             // Without a session the listing is the whole plane, newest first.
             let mut all = Vec::new();
-            for peer in state
-                .store
+            let repository = state.cross_sessions();
+            for peer in repository
                 .list_session_peers(false)
                 .await
                 .unwrap_or_default()
             {
                 all.extend(
-                    state
-                        .store
+                    repository
                         .list_session_messages(&peer.session_id, limit)
                         .await
                         .unwrap_or_default(),
@@ -224,7 +236,7 @@ async fn decide_message(
         MessageStatus::Refused
     };
     match state
-        .store
+        .cross_sessions()
         .set_session_message_status(&message_id, status, None)
         .await
     {

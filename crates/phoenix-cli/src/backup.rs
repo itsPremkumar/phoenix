@@ -10,7 +10,7 @@
 //! a backup whose snapshot does not match its manifest.
 
 use anyhow::{Context, Result};
-use phoenix_config::{Config, DatabaseEngine};
+use phoenix_config::{Config, ConfigError, DatabaseEngine};
 use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealEngine};
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,7 @@ fn surreal_config(config: &Config) -> Result<SurrealConfig> {
 
 /// `phoenix backup <path>`.
 pub async fn run_backup(path: String) -> Result<()> {
-    let config = Config::load().unwrap_or_default();
+    let config = load_config()?;
     backup_with_config(&config, Path::new(&path)).await
 }
 
@@ -94,8 +94,16 @@ fn ensure_surreal_source_exists(config: &SurrealConfig) -> Result<()> {
 /// The restore replaces the database, so the server must not be running: the
 /// command says so rather than corrupting a live database.
 pub async fn run_restore(path: String) -> Result<()> {
-    let config = Config::load().unwrap_or_default();
+    let config = load_config()?;
     restore_with_config(&config, Path::new(&path)).await
+}
+
+fn load_config() -> Result<Config> {
+    match Config::load() {
+        Ok(config) => Ok(config),
+        Err(ConfigError::NotFound(_)) => Ok(Config::default()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Restore the engine selected by `config`.
@@ -155,8 +163,9 @@ pub fn describe(path: String) -> Result<()> {
         let raw = std::fs::read_to_string(&surreal_manifest)
             .with_context(|| format!("cannot read `{}`", surreal_manifest.display()))?;
         let manifest: phoenix_storage_surrealdb::backup::BackupManifest =
-            serde_json::from_str(&raw)
-                .with_context(|| format!("`{}` is not a backup manifest", surreal_manifest.display()))?;
+            serde_json::from_str(&raw).with_context(|| {
+                format!("`{}` is not a backup manifest", surreal_manifest.display())
+            })?;
         println!("{}", serde_json::to_string_pretty(&manifest)?);
         return Ok(());
     }
@@ -212,12 +221,16 @@ mod tests {
             .unwrap();
 
         assert!(backup.bytes > 0);
-        assert!(backup_path
-            .join(phoenix_storage_surrealdb::backup::SNAPSHOT_NAME)
-            .is_file());
-        assert!(backup_path
-            .join(phoenix_storage_surrealdb::backup::MANIFEST_NAME)
-            .is_file());
+        assert!(
+            backup_path
+                .join(phoenix_storage_surrealdb::backup::SNAPSHOT_NAME)
+                .is_file()
+        );
+        assert!(
+            backup_path
+                .join(phoenix_storage_surrealdb::backup::MANIFEST_NAME)
+                .is_file()
+        );
         assert!(!phoenix_storage::backup::snapshot_path(&backup_path).exists());
         assert!(!phoenix_storage::backup::manifest_path(&backup_path).exists());
 

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_skills::default_skill_dirs;
 use phoenix_storage::{
@@ -153,10 +153,14 @@ pub struct ProposalsQuery {
 
 async fn list_skills(State(state): State<AppState>) -> Response {
     let discovered = discover(&state);
-    let installed = state.store.list_skills().await.unwrap_or_default();
-    let tiers = state.store.list_skill_tiers().await.unwrap_or_default();
-    let usage = state.store.list_skill_usage().await.unwrap_or_default();
-    let pinned = state.store.list_pinned_skills().await.unwrap_or_default();
+    let installed = state.skills().list_skills().await.unwrap_or_default();
+    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
+    let usage = state.skills().list_skill_usage().await.unwrap_or_default();
+    let pinned = state
+        .skills()
+        .list_pinned_skills()
+        .await
+        .unwrap_or_default();
 
     let mut data: Vec<Value> = Vec::new();
     for skill in &discovered {
@@ -215,9 +219,14 @@ async fn get_skill(State(state): State<AppState>, Path(skill_name): Path<String>
     else {
         return api_error(StatusCode::NOT_FOUND, "skill not found");
     };
-    let tier = state.store.get_skill_tier(&skill_name).await.ok().flatten();
+    let tier = state
+        .skills()
+        .get_skill_tier(&skill_name)
+        .await
+        .ok()
+        .flatten();
     let usage = state
-        .store
+        .skills()
         .list_skill_usage()
         .await
         .unwrap_or_default()
@@ -246,7 +255,7 @@ async fn update_skill(
     let description = body.get("description").and_then(Value::as_str);
     if let Some(description) = description {
         if let Err(error) = state
-            .store
+            .skills()
             .update_skill_description(&skill_name, description)
             .await
         {
@@ -261,7 +270,7 @@ async fn reload(State(state): State<AppState>) -> Response {
     let mut registered = 0usize;
     for skill in &discovered {
         if state
-            .store
+            .skills()
             .register_skill(&skill.name, &skill.description, skill.path.to_str())
             .await
             .is_ok()
@@ -273,9 +282,9 @@ async fn reload(State(state): State<AppState>) -> Response {
 }
 
 async fn curator_status(State(state): State<AppState>) -> Response {
-    let tiers = state.store.list_skill_tiers().await.unwrap_or_default();
+    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
     let log = state
-        .store
+        .skills()
         .list_skill_curator_log(50)
         .await
         .unwrap_or_default();
@@ -297,8 +306,8 @@ async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> 
     // sixteen first-party skills into the "observed" tier, which would both be wrong and
     // make the tier mean nothing.
     let discovered = discover(&state);
-    let installed = state.store.list_skills().await.unwrap_or_default();
-    let usage = state.store.list_skill_usage().await.unwrap_or_default();
+    let installed = state.skills().list_skills().await.unwrap_or_default();
+    let usage = state.skills().list_skill_usage().await.unwrap_or_default();
     let mut names: Vec<String> = discovered
         .iter()
         .filter(|skill| skill.source != phoenix_skills::SkillSource::Bundled)
@@ -325,7 +334,7 @@ async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> 
             SkillTier::Observed
         };
         if state
-            .store
+            .skills()
             .set_skill_tier(name, tier, Some("curator run"))
             .await
             .is_ok()
@@ -338,7 +347,7 @@ async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> 
         }
     }
     let _ = state
-        .store
+        .skills()
         .insert_skill_curator_log(&SkillCuratorRow {
             id: format!("scur_{}", phoenix_core::MemoryId::new().simple()),
             action: "run".into(),
@@ -352,7 +361,7 @@ async fn run_curator(State(state): State<AppState>, Json(body): Json<Value>) -> 
 }
 
 async fn skill_graph(State(state): State<AppState>) -> Response {
-    let edges = state.store.list_skill_graph().await.unwrap_or_default();
+    let edges = state.skills().list_skill_graph().await.unwrap_or_default();
     Json(json!({
         "data": edges.iter().map(|edge| json!({
             "from": edge.from_skill,
@@ -370,7 +379,7 @@ async fn install_skill(State(state): State<AppState>, Json(body): Json<InstallSk
         return api_error(StatusCode::BAD_REQUEST, "the skill name must not be empty");
     }
     if let Err(error) = state
-        .store
+        .skills()
         .register_skill(
             name,
             body.description.as_deref().unwrap_or(""),
@@ -381,9 +390,9 @@ async fn install_skill(State(state): State<AppState>, Json(body): Json<InstallSk
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if let Some(text) = body.body.as_deref() {
-        let version = state.store.next_skill_version(name).await.unwrap_or(1);
+        let version = state.skills().next_skill_version(name).await.unwrap_or(1);
         let _ = state
-            .store
+            .skills()
             .insert_skill_revision(&SkillRevisionRow {
                 id: format!("srev_{}", phoenix_core::MemoryId::new().simple()),
                 skill_name: name.to_string(),
@@ -396,7 +405,7 @@ async fn install_skill(State(state): State<AppState>, Json(body): Json<InstallSk
             .await;
     }
     let _ = state
-        .store
+        .skills()
         .set_skill_tier(name, SkillTier::Candidate, Some("installed"))
         .await;
     (
@@ -411,7 +420,7 @@ async fn list_proposals(
     Query(query): Query<ProposalsQuery>,
 ) -> Response {
     let proposals = state
-        .store
+        .skills()
         .list_skill_proposals(query.skill.as_deref(), query.state.as_deref())
         .await
         .unwrap_or_default();
@@ -447,7 +456,7 @@ async fn create_proposal(
         reviewed_by: None,
         review_note: None,
     };
-    if let Err(error) = state.store.insert_skill_proposal(&proposal).await {
+    if let Err(error) = state.skills().insert_skill_proposal(&proposal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(proposal_json(&proposal))).into_response()
@@ -481,7 +490,7 @@ async fn review_proposal(
         .unwrap_or("operator");
     let note = body.get("note").and_then(Value::as_str);
     match state
-        .store
+        .skills()
         .review_skill_proposal(proposal_id, decision, reviewed_by, note)
         .await
     {
@@ -495,8 +504,8 @@ async fn retrieve(State(state): State<AppState>, Query(query): Query<RetrieveQue
     let needle = query.q.trim().to_lowercase();
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
     let discovered = discover(&state);
-    let tiers = state.store.list_skill_tiers().await.unwrap_or_default();
-    let installed = state.store.list_skills().await.unwrap_or_default();
+    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
+    let installed = state.skills().list_skills().await.unwrap_or_default();
     let mut data = Vec::new();
     for skill in &discovered {
         if needle.is_empty()
@@ -550,12 +559,12 @@ async fn retrieve(State(state): State<AppState>, Query(query): Query<RetrieveQue
 }
 
 async fn list_tiers(State(state): State<AppState>) -> Response {
-    let tiers = state.store.list_skill_tiers().await.unwrap_or_default();
+    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
     Json(json!({"data": tiers.iter().map(tier_json).collect::<Vec<_>>()})).into_response()
 }
 
 async fn quarantined_tiers(State(state): State<AppState>) -> Response {
-    let tiers = state.store.list_skill_tiers().await.unwrap_or_default();
+    let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
     let data = tiers
         .iter()
         .filter(|entry| entry.tier == SkillTier::Quarantined.as_str())
@@ -565,7 +574,12 @@ async fn quarantined_tiers(State(state): State<AppState>) -> Response {
 }
 
 async fn is_loadable(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
-    let tier = state.store.get_skill_tier(&skill_name).await.ok().flatten();
+    let tier = state
+        .skills()
+        .get_skill_tier(&skill_name)
+        .await
+        .ok()
+        .flatten();
     let loadable = tier
         .as_ref()
         .map(|entry| matches!(entry.tier.as_str(), "loadable" | "graduated" | "candidate"))
@@ -580,7 +594,7 @@ async fn is_loadable(State(state): State<AppState>, Path(skill_name): Path<Strin
 
 async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     match state
-        .store
+        .skills()
         .set_skill_tier(
             &skill_name,
             SkillTier::Graduated,
@@ -594,7 +608,7 @@ async fn graduate(State(state): State<AppState>, Path(skill_name): Path<String>)
 }
 
 async fn usage(State(state): State<AppState>) -> Response {
-    let usage = state.store.list_skill_usage().await.unwrap_or_default();
+    let usage = state.skills().list_skill_usage().await.unwrap_or_default();
     Json(json!({
         "data": usage.iter().map(|entry| json!({
             "skill_name": entry.skill_name,
@@ -606,7 +620,7 @@ async fn usage(State(state): State<AppState>) -> Response {
 }
 
 async fn list_custom(State(state): State<AppState>) -> Response {
-    let installed = state.store.list_skills().await.unwrap_or_default();
+    let installed = state.skills().list_skills().await.unwrap_or_default();
     let data = installed
         .iter()
         .map(|row| {
@@ -625,7 +639,7 @@ async fn list_custom(State(state): State<AppState>) -> Response {
 
 async fn get_custom(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     let Some(row) = state
-        .store
+        .skills()
         .list_skills()
         .await
         .unwrap_or_default()
@@ -635,7 +649,7 @@ async fn get_custom(State(state): State<AppState>, Path(skill_name): Path<String
         return api_error(StatusCode::NOT_FOUND, "skill not found");
     };
     let revisions = state
-        .store
+        .skills()
         .list_skill_revisions(&skill_name)
         .await
         .unwrap_or_default();
@@ -661,11 +675,11 @@ async fn put_custom(
         return api_error(StatusCode::BAD_REQUEST, "the body must not be empty");
     }
     let _ = state
-        .store
+        .skills()
         .register_skill(&skill_name, body.description.as_deref().unwrap_or(""), None)
         .await;
     let version = state
-        .store
+        .skills()
         .next_skill_version(&skill_name)
         .await
         .unwrap_or(1);
@@ -678,14 +692,14 @@ async fn put_custom(
         source: "edit".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_skill_revision(&revision).await {
+    if let Err(error) = state.skills().insert_skill_revision(&revision).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
 }
 
 async fn delete_custom(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
-    match state.store.remove_skill(&skill_name).await {
+    match state.skills().remove_skill(&skill_name).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "skill not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -694,7 +708,7 @@ async fn delete_custom(State(state): State<AppState>, Path(skill_name): Path<Str
 
 async fn export_custom(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     let revisions = state
-        .store
+        .skills()
         .list_skill_revisions(&skill_name)
         .await
         .unwrap_or_default();
@@ -714,7 +728,7 @@ async fn export_manifest(
     Path(skill_name): Path<String>,
 ) -> Response {
     let revisions = state
-        .store
+        .skills()
         .list_skill_revisions(&skill_name)
         .await
         .unwrap_or_default();
@@ -736,7 +750,7 @@ async fn export_manifest(
 
 async fn custom_history(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     let revisions = state
-        .store
+        .skills()
         .list_skill_revisions(&skill_name)
         .await
         .unwrap_or_default();
@@ -752,7 +766,7 @@ async fn rollback_custom(
     Json(body): Json<Value>,
 ) -> Response {
     let revisions = state
-        .store
+        .skills()
         .list_skill_revisions(&skill_name)
         .await
         .unwrap_or_default();
@@ -766,7 +780,7 @@ async fn rollback_custom(
     };
     // A rollback is recorded as a new revision, so the history is append-only.
     let version = state
-        .store
+        .skills()
         .next_skill_version(&skill_name)
         .await
         .unwrap_or(1);
@@ -779,7 +793,7 @@ async fn rollback_custom(
         source: "rollback".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_skill_revision(&revision).await {
+    if let Err(error) = state.skills().insert_skill_revision(&revision).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
@@ -787,7 +801,7 @@ async fn rollback_custom(
 
 async fn list_evolution(State(state): State<AppState>) -> Response {
     let proposals = state
-        .store
+        .skills()
         .list_skill_proposals(None, Some("proposed"))
         .await
         .unwrap_or_default();
@@ -805,7 +819,7 @@ async fn create_evolution(
 }
 
 async fn get_evolution(State(state): State<AppState>, Path(proposal_id): Path<String>) -> Response {
-    match state.store.get_skill_proposal(&proposal_id).await {
+    match state.skills().get_skill_proposal(&proposal_id).await {
         Ok(Some(proposal)) => Json(proposal_json(&proposal)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "proposal not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -818,7 +832,7 @@ async fn evaluate_evolution(
     Json(body): Json<Value>,
 ) -> Response {
     let Some(proposal) = state
-        .store
+        .skills()
         .get_skill_proposal(&proposal_id)
         .await
         .ok()
@@ -833,7 +847,7 @@ async fn evaluate_evolution(
         .unwrap_or("promising");
     let note = format!("evaluation: {verdict}");
     let _ = state
-        .store
+        .skills()
         .review_skill_proposal(&proposal_id, "evaluated", "evaluator", Some(&note))
         .await;
     Json(json!({
@@ -850,7 +864,7 @@ async fn promote_evolution(
     Json(body): Json<Value>,
 ) -> Response {
     let Some(proposal) = state
-        .store
+        .skills()
         .get_skill_proposal(&proposal_id)
         .await
         .ok()
@@ -865,7 +879,7 @@ async fn promote_evolution(
         );
     }
     let approved = state
-        .store
+        .skills()
         .review_skill_proposal(&proposal_id, "approved", "operator", None)
         .await
         .unwrap_or(false);
@@ -874,7 +888,7 @@ async fn promote_evolution(
     }
     // Promotion writes the proposed body as a new revision.
     let version = state
-        .store
+        .skills()
         .next_skill_version(&proposal.skill_name)
         .await
         .unwrap_or(1);
@@ -887,7 +901,7 @@ async fn promote_evolution(
         source: "proposal".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    let _ = state.store.insert_skill_revision(&revision).await;
+    let _ = state.skills().insert_skill_revision(&revision).await;
     let _ = body;
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
 }
@@ -897,7 +911,7 @@ async fn rollback_evolution(
     Path(proposal_id): Path<String>,
 ) -> Response {
     let Some(_proposal) = state
-        .store
+        .skills()
         .get_skill_proposal(&proposal_id)
         .await
         .ok()
@@ -907,7 +921,7 @@ async fn rollback_evolution(
     };
     // Rolling a proposal back rejects it; the skill's revisions are untouched.
     match state
-        .store
+        .skills()
         .review_skill_proposal(&proposal_id, "rejected", "operator", Some("rolled back"))
         .await
     {
@@ -966,7 +980,7 @@ async fn distil(State(state): State<AppState>, Json(body): Json<Value>) -> Respo
         reviewed_by: None,
         review_note: None,
     };
-    if let Err(error) = state.store.insert_skill_proposal(&proposal).await {
+    if let Err(error) = state.skills().insert_skill_proposal(&proposal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(proposal_json(&proposal))).into_response()
@@ -1010,14 +1024,14 @@ async fn publish(State(state): State<AppState>, Json(body): Json<Value>) -> Resp
     if proposal.skill_name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the skill name must not be empty");
     }
-    if let Err(error) = state.store.insert_skill_proposal(&proposal).await {
+    if let Err(error) = state.skills().insert_skill_proposal(&proposal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(proposal_json(&proposal))).into_response()
 }
 
 async fn pin_skill(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
-    if let Err(error) = state.store.pin_skill(&skill_name).await {
+    if let Err(error) = state.skills().pin_skill(&skill_name).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(json!({"skill_name": skill_name, "pinned": true})).into_response()
@@ -1026,7 +1040,7 @@ async fn pin_skill(State(state): State<AppState>, Path(skill_name): Path<String>
 async fn restore_skill(State(state): State<AppState>, Path(skill_name): Path<String>) -> Response {
     // Restoring a skill lifts a quarantine.
     match state
-        .store
+        .skills()
         .set_skill_tier(&skill_name, SkillTier::Loadable, Some("restored"))
         .await
     {

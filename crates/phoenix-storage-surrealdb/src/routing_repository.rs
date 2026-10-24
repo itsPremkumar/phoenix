@@ -1,11 +1,11 @@
 //! SurrealDB routing decision repository.
 
+use crate::SurrealCoreStore;
+use crate::core::RoutingDecisionRecord;
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{RoutingDecision, RoutingDecisionRow, RoutingMethod, RoutingRepository};
 use std::sync::Arc;
-
-use crate::{RoutingDecisionRecord, SurrealCoreStore};
 
 fn storage(error: impl std::fmt::Display) -> PhoenixError {
     PhoenixError::Storage(error.to_string())
@@ -18,18 +18,22 @@ fn row_to_decision(record: RoutingDecisionRecord) -> RoutingDecisionRow {
         surrealdb::types::RecordIdKey::Number(value) => Some(value.to_string()),
         other => Some(serde_json::to_string(other).unwrap_or_default()),
     });
-    let parent_run_id = record.parent_run_id.as_ref().and_then(|rid| match &rid.key {
-        surrealdb::types::RecordIdKey::String(value) => Some(value.clone()),
-        surrealdb::types::RecordIdKey::Uuid(value) => Some(value.to_string()),
-        surrealdb::types::RecordIdKey::Number(value) => Some(value.to_string()),
-        other => Some(serde_json::to_string(other).unwrap_or_default()),
-    });
+    let parent_run_id = record
+        .parent_run_id
+        .as_ref()
+        .and_then(|rid| match &rid.key {
+            surrealdb::types::RecordIdKey::String(value) => Some(value.clone()),
+            surrealdb::types::RecordIdKey::Uuid(value) => Some(value.to_string()),
+            surrealdb::types::RecordIdKey::Number(value) => Some(value.to_string()),
+            other => Some(serde_json::to_string(other).unwrap_or_default()),
+        });
     RoutingDecisionRow {
         id: record.record_id,
         run_id,
         parent_run_id,
         task_digest: record.task_digest,
-        required_capabilities: serde_json::from_str(&record.required_capabilities).unwrap_or_default(),
+        required_capabilities: serde_json::from_str(&record.required_capabilities)
+            .unwrap_or_default(),
         candidates: serde_json::from_str(&record.candidates_json).unwrap_or_default(),
         selected_bot_id: record.selected_bot_id,
         selected_bot_name: record.selected_bot_name,
