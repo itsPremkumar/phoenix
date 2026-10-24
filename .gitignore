@@ -31,3 +31,4 @@ history.txt
 /.worktrees/
 /goose-reference/
 /letta-reference/
+target-e2e/
