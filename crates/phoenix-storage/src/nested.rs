@@ -28,7 +28,7 @@ const RELAY_COLUMNS: &str =
     "id, message_id, from_group_id, to_group_id, forwarded_from, hops, created_at";
 
 /// One parent link.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupParentRow {
     /// The group the link is for.
     pub group_id: String,
@@ -41,7 +41,7 @@ pub struct GroupParentRow {
 }
 
 /// One relay.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupRelayRow {
     /// The relay's identifier.
     pub id: String,

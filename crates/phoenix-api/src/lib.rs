@@ -69,7 +69,14 @@ pub struct AppState {
     /// Optional backend for bot profiles and operator-visible agent catalogs.
     pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional backend for workforce direct and swarm messages.
-    pub(crate) agent_message_repository: Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
+    pub(crate) agent_message_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
+    /// Optional backend for workforce bot settings and routines.
+    pub(crate) bot_config_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::BotConfigRepository>>,
+    /// Optional backend for adopted and managed subagent records.
+    pub(crate) managed_subagent_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
     /// Optional owner-scoped goal loop repository shared with agent turns.
     pub(crate) goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
@@ -118,7 +125,8 @@ pub struct AppState {
     /// Durable workflow plans, runs, events, triggers and quarantine records.
     pub(crate) workflow_repository: Option<std::sync::Arc<dyn phoenix_storage::WorkflowRepository>>,
     /// Optional backend for nested group parent links and message relays.
-    pub(crate) group_graph_repository: Option<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>>,
+    pub(crate) group_graph_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::GroupGraphRepository>>,
     /// Optional owner-scoped backend for project CRUD.
     pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
@@ -209,8 +217,22 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
-    pub(crate) fn agent_messages(&self) -> std::sync::Arc<dyn phoenix_storage::AgentMessageRepository> {
-        self.agent_message_repository.clone().unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    pub(crate) fn agent_messages(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage::AgentMessageRepository> {
+        self.agent_message_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn bot_config(&self) -> std::sync::Arc<dyn phoenix_storage::BotConfigRepository> {
+        self.bot_config_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn managed_subagents(&self) -> std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository> {
+        self.managed_subagent_repository.clone().unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
     pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage::AuditReadRepository> {
@@ -278,7 +300,13 @@ impl AppState {
     }
 
     pub(crate) fn group_graph(&self) -> std::sync::Arc<dyn phoenix_storage::GroupGraphRepository> {
-        self.group_graph_repository.clone().unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+        self.group_graph_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn groups(&self) -> std::sync::Arc<dyn phoenix_storage::GroupGraphRepository> {
+        self.group_graph()
     }
 
     /// Read one cookie from the request headers.
@@ -443,6 +471,8 @@ pub fn router_with_automations(
             routing_repository: None,
             bot_repository: None,
             agent_message_repository: None,
+            bot_config_repository: None,
+            managed_subagent_repository: None,
             task_repository: None,
             goal_repository: None,
             goal_contract_repository: None,
@@ -503,7 +533,12 @@ pub struct Extras {
     /// Optional backend for agent profile and delegation target reads.
     pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional backend for workforce direct and swarm messages.
-    pub agent_message_repository: Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
+    pub agent_message_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::AgentMessageRepository>>,
+    /// Optional backend for workforce bot settings and routines.
+    pub bot_config_repository: Option<std::sync::Arc<dyn phoenix_storage::BotConfigRepository>>,
+    /// Optional backend for adopted and managed subagent records.
+    pub managed_subagent_repository: Option<std::sync::Arc<dyn phoenix_storage::ManagedSubagentRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional owner-scoped goal loop repository shared with agent turns.
@@ -875,6 +910,8 @@ pub fn router_with_extras(
             task_repository: extras.task_repository,
             bot_repository: extras.bot_repository,
             agent_message_repository: extras.agent_message_repository,
+            bot_config_repository: extras.bot_config_repository,
+            managed_subagent_repository: extras.managed_subagent_repository,
             goal_repository: extras.goal_repository,
             goal_contract_repository: extras.goal_contract_repository,
             tool_ledger_repository: extras.tool_ledger_repository,

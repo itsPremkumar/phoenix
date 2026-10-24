@@ -9,6 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use phoenix_storage::{
@@ -29,6 +31,43 @@ fn project_repository(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
         .scoped_to(&memory_owner_for_principal(principal))
+}
+
+async fn list_project_rows<T: DeserializeOwned>(
+    state: &AppState,
+    principal: &Principal,
+    kind: &str,
+    project_id: &str,
+) -> phoenix_core::Result<Vec<T>> {
+    project_repository(state, principal)
+        .list_domain_rows(kind, project_id)
+        .await?
+        .into_iter()
+        .map(|row| serde_json::from_value(row).map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string())))
+        .collect()
+}
+
+async fn put_project_row<T: Serialize>(
+    state: &AppState,
+    principal: &Principal,
+    kind: &str,
+    row: &T,
+) -> phoenix_core::Result<()> {
+    let row = serde_json::to_value(row).map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
+    project_repository(state, principal).put_domain_row(kind, row).await
+}
+
+async fn update_project_row(
+    state: &AppState,
+    principal: &Principal,
+    kind: &str,
+    project_id: &str,
+    id: &str,
+    patch: Value,
+) -> phoenix_core::Result<bool> {
+    project_repository(state, principal)
+        .update_domain_row(kind, project_id, id, patch)
+        .await
 }
 
 /// The project routes.
@@ -327,7 +366,11 @@ async fn create_project(
         return api_error(status, &message);
     }
     for agent in &body.agents {
-        let _ = state.store.add_project_crew(&project.id, agent, None).await;
+        let row = ProjectCrewRow {
+            project_id: project.id.clone(), agent: agent.clone(), role: None,
+            state: "active".into(), joined_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let _ = put_project_row(&state, &principal, "crew", &row).await;
     }
     (StatusCode::CREATED, Json(project_json(&project))).into_response()
 }
@@ -414,13 +457,21 @@ async fn restore_project(
 
 async fn project_threads(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     // The threads bound to a project are the ones whose workspace matches the project name.
-    let threads = state.store.list_threads(200).await.unwrap_or_default();
+    let threads = state
+        .conversation_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(&principal))
+        .list_threads(200)
+        .await
+        .unwrap_or_default();
     let data = threads
         .into_iter()
         .filter(|thread| thread.workspace.as_deref() == Some(project.name.as_str()))
@@ -436,13 +487,11 @@ async fn project_threads(
     Json(json!({"data": data})).into_response()
 }
 
-async fn list_agents(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_agents(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let crew = state
-        .store
-        .list_project_crew(&project.id)
+    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": crew.iter().map(crew_json).collect::<Vec<_>>()})).into_response()
@@ -450,10 +499,11 @@ async fn list_agents(State(state): State<AppState>, Path(project_id): Path<Strin
 
 async fn add_agent(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let agent = body.get("agent").and_then(Value::as_str).unwrap_or("");
@@ -461,7 +511,11 @@ async fn add_agent(
         return api_error(StatusCode::BAD_REQUEST, "the agent is required");
     }
     let role = body.get("role").and_then(Value::as_str);
-    if let Err(error) = state.store.add_project_crew(&project.id, agent, role).await {
+    let row = ProjectCrewRow {
+        project_id: project.id.clone(), agent: agent.to_owned(), role: role.map(str::to_owned),
+        state: "active".into(), joined_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = put_project_row(&state, &principal, "crew", &row).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (
@@ -473,12 +527,13 @@ async fn add_agent(
 
 async fn remove_agent(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, agent)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    match state.store.remove_project_crew(&project.id, &agent).await {
+    match project_repository(&state, &principal).remove_domain_row("crew", &project.id, &agent).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "agent not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -487,14 +542,13 @@ async fn remove_agent(
 
 async fn get_collaboration(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let crew = state
-        .store
-        .list_project_crew(&project.id)
+    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -506,15 +560,14 @@ async fn get_collaboration(
 
 async fn update_collaboration(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let crew = state
-        .store
-        .list_project_crew(&project.id)
+    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
     let requested = body
@@ -530,14 +583,15 @@ async fn update_collaboration(
         .unwrap_or_default();
     for agent in &requested {
         if !crew.iter().any(|member| &member.agent == agent) {
-            let _ = state.store.add_project_crew(&project.id, agent, None).await;
+            let _ = project_repository(&state, &principal)
+                .put_domain_row("crew", json!({"project_id": project.id, "agent": agent, "role": null, "state": "active", "joined_at": chrono::Utc::now().to_rfc3339()}))
+                .await;
         }
     }
     for member in &crew {
         if !requested.contains(&member.agent) {
-            let _ = state
-                .store
-                .remove_project_crew(&project.id, &member.agent)
+            let _ = project_repository(&state, &principal)
+                .remove_domain_row("crew", &project.id, &member.agent)
                 .await;
         }
     }
@@ -546,23 +600,23 @@ async fn update_collaboration(
 
 async fn join_project(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let agent = body
         .get("agent")
         .and_then(Value::as_str)
         .unwrap_or("operator");
-    if let Err(error) = state.store.add_project_crew(&project.id, agent, None).await {
+    let crew = ProjectCrewRow { project_id: project.id.clone(), agent: agent.to_owned(), role: None, state: "active".into(), joined_at: chrono::Utc::now().to_rfc3339() };
+    if let Err(error) = put_project_row(&state, &principal, "crew", &crew).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
-    let _ = state
-        .store
-        .set_project_presence(&project.id, agent, "online")
-        .await;
+    let presence = ProjectPresenceRow { project_id: project.id.clone(), agent: agent.to_owned(), status: "online".into(), last_seen_at: chrono::Utc::now().to_rfc3339() };
+    let _ = put_project_row(&state, &principal, "presence", &presence).await;
     (
         StatusCode::CREATED,
         Json(json!({"agent": agent, "joined": true})),
@@ -572,19 +626,19 @@ async fn join_project(
 
 async fn leave_project(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let agent = body
         .get("agent")
         .and_then(Value::as_str)
         .unwrap_or("operator");
-    let removed = state
-        .store
-        .remove_project_crew(&project.id, agent)
+    let removed = project_repository(&state, &principal)
+        .remove_domain_row("crew", &project.id, agent)
         .await
         .unwrap_or(false);
     Json(json!({"agent": agent, "left": removed})).into_response()
@@ -592,10 +646,11 @@ async fn leave_project(
 
 async fn heartbeat(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let agent = body
@@ -606,40 +661,31 @@ async fn heartbeat(
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or("online");
-    if let Err(error) = state
-        .store
-        .set_project_presence(&project.id, agent, status)
-        .await
-    {
+    let presence = ProjectPresenceRow { project_id: project.id.clone(), agent: agent.to_owned(), status: status.to_owned(), last_seen_at: chrono::Utc::now().to_rfc3339() };
+    if let Err(error) = put_project_row(&state, &principal, "presence", &presence).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(json!({"agent": agent, "status": status})).into_response()
 }
 
-async fn list_presence(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_presence(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let presence = state
-        .store
-        .list_project_presence(&project.id)
+    let presence = list_project_rows::<ProjectPresenceRow>(&state, &principal, "presence", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": presence.iter().map(presence_json).collect::<Vec<_>>()})).into_response()
 }
 
-async fn list_crew(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_crew(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let crew = state
-        .store
-        .list_project_crew(&project.id)
+    let crew = list_project_rows::<ProjectCrewRow>(&state, &principal, "crew", &project.id)
         .await
         .unwrap_or_default();
-    let presence = state
-        .store
-        .list_project_presence(&project.id)
+    let presence = list_project_rows::<ProjectPresenceRow>(&state, &principal, "presence", &project.id)
         .await
         .unwrap_or_default();
     let data = crew
@@ -662,23 +708,17 @@ async fn list_crew(State(state): State<AppState>, Path(project_id): Path<String>
     Json(json!({"data": data})).into_response()
 }
 
-async fn project_state(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn project_state(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
-    let conflicts = state
-        .store
-        .list_project_conflicts(&project.id)
+    let conflicts = list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
         .await
         .unwrap_or_default();
-    let approvals = state
-        .store
-        .list_project_approvals(&project.id)
+    let approvals = list_project_rows::<ProjectApprovalRow>(&state, &principal, "approvals", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -692,8 +732,8 @@ async fn project_state(State(state): State<AppState>, Path(project_id): Path<Str
     .into_response()
 }
 
-async fn project_memory(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn project_memory(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let memories = state
@@ -709,8 +749,8 @@ async fn project_memory(State(state): State<AppState>, Path(project_id): Path<St
     .into_response()
 }
 
-async fn compact_memory(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn compact_memory(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let memories = state
@@ -730,9 +770,10 @@ async fn compact_memory(State(state): State<AppState>, Path(project_id): Path<St
 
 async fn get_constitution(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     Json(json!({
@@ -745,10 +786,11 @@ async fn get_constitution(
 
 async fn set_constitution(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let constitution = body.to_string();
@@ -758,8 +800,7 @@ async fn set_constitution(
             "the constitution must be at most 64 KiB",
         );
     }
-    match state
-        .store
+    match project_repository(&state, &principal)
         .update_project(&project.id, None, None, Some(&constitution), None, None)
         .await
     {
@@ -771,19 +812,16 @@ async fn set_constitution(
 
 async fn project_context(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
-    let decisions = state
-        .store
-        .list_project_decisions(&project.id)
+    let decisions = list_project_rows::<ProjectDecisionRow>(&state, &principal, "decisions", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -795,13 +833,11 @@ async fn project_context(
     .into_response()
 }
 
-async fn list_decisions(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_decisions(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let decisions = state
-        .store
-        .list_project_decisions(&project.id)
+    let decisions = list_project_rows::<ProjectDecisionRow>(&state, &principal, "decisions", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": decisions.iter().map(decision_json).collect::<Vec<_>>()})).into_response()
@@ -809,10 +845,11 @@ async fn list_decisions(State(state): State<AppState>, Path(project_id): Path<St
 
 async fn create_decision(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateDecision>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.title.trim().is_empty() {
@@ -829,31 +866,27 @@ async fn create_decision(
         created_at: chrono::Utc::now().to_rfc3339(),
         decided_at: None,
     };
-    if let Err(error) = state.store.insert_project_decision(&decision).await {
+    if let Err(error) = put_project_row(&state, &principal, "decisions", &decision).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(decision_json(&decision))).into_response()
 }
 
-async fn list_events(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_events(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let events = state
-        .store
-        .list_project_events(&project.id, 500)
+    let events = list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": events.iter().map(event_json).collect::<Vec<_>>()})).into_response()
 }
 
-async fn list_goals(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_goals(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": goals.iter().map(goal_json).collect::<Vec<_>>()})).into_response()
@@ -861,10 +894,11 @@ async fn list_goals(State(state): State<AppState>, Path(project_id): Path<String
 
 async fn create_goal(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateGoal>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.title.trim().is_empty() {
@@ -881,7 +915,7 @@ async fn create_goal(
         updated_at: None,
         completed_at: None,
     };
-    if let Err(error) = state.store.insert_project_goal(&goal).await {
+    if let Err(error) = put_project_row(&state, &principal, "goals", &goal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
@@ -889,14 +923,13 @@ async fn create_goal(
 
 async fn get_goal(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
     match goals.into_iter().find(|goal| goal.id == goal_id) {
@@ -907,15 +940,14 @@ async fn get_goal(
 
 async fn set_goal_node_status(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, goal_id, node_id)): Path<(String, String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
     let Some(goal) = goals.into_iter().find(|goal| goal.id == goal_id) else {
@@ -925,9 +957,7 @@ async fn set_goal_node_status(
     if status.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the status is required");
     }
-    let _ = state
-        .store
-        .append_project_event(&ProjectEventRow {
+    let _ = put_project_row(&state, &principal, "events", &ProjectEventRow {
             id: format!("pevt_{}", uuid::Uuid::now_v7().simple()),
             project_id: project.id.clone(),
             seq: 0,
@@ -936,22 +966,20 @@ async fn set_goal_node_status(
             message: Some(format!("{node_id} -> {status}")),
             payload: json!({"goal_id": goal.id, "node": node_id, "status": status}).to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
-        })
-        .await;
+        }).await;
     Json(json!({"goal_id": goal.id, "node": node_id, "status": status})).into_response()
 }
 
 async fn create_subgoal(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
     Json(body): Json<CreateGoal>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
     if !goals.iter().any(|goal| goal.id == goal_id) {
@@ -971,19 +999,17 @@ async fn create_subgoal(
         updated_at: None,
         completed_at: None,
     };
-    if let Err(error) = state.store.insert_project_goal(&goal).await {
+    if let Err(error) = put_project_row(&state, &principal, "goals", &goal).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(goal_json(&goal))).into_response()
 }
 
-async fn list_approvals(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_approvals(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let approvals = state
-        .store
-        .list_project_approvals(&project.id)
+    let approvals = list_project_rows::<ProjectApprovalRow>(&state, &principal, "approvals", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": approvals.iter().map(approval_json).collect::<Vec<_>>()})).into_response()
@@ -991,12 +1017,13 @@ async fn list_approvals(State(state): State<AppState>, Path(project_id): Path<St
 
 async fn resolve_approval(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, approval_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
     // The approval is resolved against the project the route addresses; the project row itself
     // is not needed, so it is not read back.
-    if resolve(&state, &project_id).await.is_err() {
+    if resolve(&state, &principal, &project_id).await.is_err() {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     }
     let decision = body
@@ -1013,24 +1040,18 @@ async fn resolve_approval(
         .get("decided_by")
         .and_then(Value::as_str)
         .unwrap_or("operator");
-    match state
-        .store
-        .resolve_project_approval(&approval_id, decision, decided_by)
-        .await
-    {
+    match update_project_row(&state, &principal, "approvals", &project_id, &approval_id, json!({"decision": decision, "decided_by": decided_by})).await {
         Ok(true) => Json(json!({"id": approval_id, "decision": decision})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "approval not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
-async fn list_locks(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_locks(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let locks = state
-        .store
-        .list_project_locks(&project.id)
+    let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": locks.iter().map(lock_json).collect::<Vec<_>>()})).into_response()
@@ -1038,10 +1059,11 @@ async fn list_locks(State(state): State<AppState>, Path(project_id): Path<String
 
 async fn create_lock(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateLock>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.resource.trim().is_empty() {
@@ -1057,7 +1079,7 @@ async fn create_lock(
         created_at: chrono::Utc::now().to_rfc3339(),
         released_at: None,
     };
-    if let Err(error) = state.store.insert_project_lock(&lock).await {
+    if let Err(error) = put_project_row(&state, &principal, "locks", &lock).await {
         let message = error.to_string();
         let status = if message.contains("already locked") {
             StatusCode::CONFLICT
@@ -1071,20 +1093,19 @@ async fn create_lock(
 
 async fn release_lock(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, lock_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let locks = state
-        .store
-        .list_project_locks(&project.id)
+    let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
         .unwrap_or_default();
     if !locks.iter().any(|lock| lock.id == lock_id) {
         return api_error(StatusCode::NOT_FOUND, "lock not found");
     }
-    match state.store.release_project_lock(&lock_id).await {
+    match update_project_row(&state, &principal, "locks", &project.id, &lock_id, json!({"state": "released"})).await {
         Ok(true) => Json(json!({"id": lock_id, "released": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "lock not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1093,14 +1114,13 @@ async fn release_lock(
 
 async fn list_lock_requests(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let requests = state
-        .store
-        .list_project_lock_requests(&project.id)
+    let requests = list_project_rows::<ProjectLockRequestRow>(&state, &principal, "lock_requests", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": requests.iter().map(lock_request_json).collect::<Vec<_>>()}))
@@ -1109,10 +1129,11 @@ async fn list_lock_requests(
 
 async fn create_lock_request(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateLockRequest>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.resource.trim().is_empty() {
@@ -1128,7 +1149,7 @@ async fn create_lock_request(
         created_at: chrono::Utc::now().to_rfc3339(),
         resolved_at: None,
     };
-    if let Err(error) = state.store.insert_project_lock_request(&request).await {
+    if let Err(error) = put_project_row(&state, &principal, "lock_requests", &request).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(lock_request_json(&request))).into_response()
@@ -1136,10 +1157,11 @@ async fn create_lock_request(
 
 async fn resolve_lock_request(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, request_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let decision = body
@@ -1152,19 +1174,13 @@ async fn resolve_lock_request(
             "the decision must be granted or denied",
         );
     }
-    let requests = state
-        .store
-        .list_project_lock_requests(&project.id)
+    let requests = list_project_rows::<ProjectLockRequestRow>(&state, &principal, "lock_requests", &project.id)
         .await
         .unwrap_or_default();
     let Some(request) = requests.into_iter().find(|entry| entry.id == request_id) else {
         return api_error(StatusCode::NOT_FOUND, "lock request not found");
     };
-    match state
-        .store
-        .resolve_project_lock_request(&request_id, decision)
-        .await
-    {
+    match update_project_row(&state, &principal, "lock_requests", &project.id, &request_id, json!({"state": decision})).await {
         Ok(true) => {
             // A granted request becomes a held lock.
             if decision == "granted" {
@@ -1178,7 +1194,7 @@ async fn resolve_lock_request(
                     created_at: chrono::Utc::now().to_rfc3339(),
                     released_at: None,
                 };
-                let _ = state.store.insert_project_lock(&lock).await;
+                let _ = put_project_row(&state, &principal, "locks", &lock).await;
             }
             Json(json!({"id": request_id, "decision": decision})).into_response()
         }
@@ -1187,13 +1203,11 @@ async fn resolve_lock_request(
     }
 }
 
-async fn list_handoffs(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_handoffs(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let handoffs = state
-        .store
-        .list_project_handoffs(&project.id)
+    let handoffs = list_project_rows::<ProjectHandoffRow>(&state, &principal, "handoffs", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": handoffs.iter().map(handoff_json).collect::<Vec<_>>()})).into_response()
@@ -1201,10 +1215,11 @@ async fn list_handoffs(State(state): State<AppState>, Path(project_id): Path<Str
 
 async fn create_handoff(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateHandoff>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.summary.trim().is_empty() {
@@ -1225,7 +1240,7 @@ async fn create_handoff(
         created_at: chrono::Utc::now().to_rfc3339(),
         accepted_at: None,
     };
-    if let Err(error) = state.store.insert_project_handoff(&handoff).await {
+    if let Err(error) = put_project_row(&state, &principal, "handoffs", &handoff).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(handoff_json(&handoff))).into_response()
@@ -1233,33 +1248,30 @@ async fn create_handoff(
 
 async fn accept_handoff(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, handoff_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let handoffs = state
-        .store
-        .list_project_handoffs(&project.id)
+    let handoffs = list_project_rows::<ProjectHandoffRow>(&state, &principal, "handoffs", &project.id)
         .await
         .unwrap_or_default();
     if !handoffs.iter().any(|handoff| handoff.id == handoff_id) {
         return api_error(StatusCode::NOT_FOUND, "handoff not found");
     }
-    match state.store.accept_project_handoff(&handoff_id).await {
+    match update_project_row(&state, &principal, "handoffs", &project.id, &handoff_id, json!({"state": "accepted"})).await {
         Ok(true) => Json(json!({"id": handoff_id, "accepted": true})).into_response(),
         Ok(false) => api_error(StatusCode::CONFLICT, "the handoff was already resolved"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
-async fn list_claims(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_claims(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let claims = state
-        .store
-        .list_project_claims(&project.id)
+    let claims = list_project_rows::<ProjectClaimRow>(&state, &principal, "claims", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": claims.iter().map(claim_json).collect::<Vec<_>>()})).into_response()
@@ -1267,10 +1279,11 @@ async fn list_claims(State(state): State<AppState>, Path(project_id): Path<Strin
 
 async fn create_claim(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateClaim>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.claim.trim().is_empty() {
@@ -1290,7 +1303,7 @@ async fn create_claim(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_project_claim(&claim).await {
+    if let Err(error) = put_project_row(&state, &principal, "claims", &claim).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(claim_json(&claim))).into_response()
@@ -1298,15 +1311,14 @@ async fn create_claim(
 
 async fn create_evidence(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, claim_id)): Path<(String, String)>,
     Json(body): Json<CreateEvidence>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let claims = state
-        .store
-        .list_project_claims(&project.id)
+    let claims = list_project_rows::<ProjectClaimRow>(&state, &principal, "claims", &project.id)
         .await
         .unwrap_or_default();
     if !claims.iter().any(|claim| claim.id == claim_id) {
@@ -1325,7 +1337,7 @@ async fn create_evidence(
         author: body.author.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_project_evidence(&evidence).await {
+    if let Err(error) = put_project_row(&state, &principal, "evidence", &evidence).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(evidence_json(&evidence))).into_response()
@@ -1333,14 +1345,13 @@ async fn create_evidence(
 
 async fn list_checkpoints(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let checkpoints = state
-        .store
-        .list_project_checkpoints(&project.id)
+    let checkpoints = list_project_rows::<ProjectCheckpointRow>(&state, &principal, "checkpoints", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": checkpoints.iter().map(checkpoint_json).collect::<Vec<_>>()}))
@@ -1349,10 +1360,11 @@ async fn list_checkpoints(
 
 async fn create_checkpoint(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let checkpoint = ProjectCheckpointRow {
@@ -1374,7 +1386,7 @@ async fn create_checkpoint(
             .to_string(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_project_checkpoint(&checkpoint).await {
+    if let Err(error) = put_project_row(&state, &principal, "checkpoints", &checkpoint).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(checkpoint_json(&checkpoint))).into_response()
@@ -1382,14 +1394,13 @@ async fn create_checkpoint(
 
 async fn restore_checkpoint(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, checkpoint_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let checkpoints = state
-        .store
-        .list_project_checkpoints(&project.id)
+    let checkpoints = list_project_rows::<ProjectCheckpointRow>(&state, &principal, "checkpoints", &project.id)
         .await
         .unwrap_or_default();
     let Some(checkpoint) = checkpoints
@@ -1398,9 +1409,7 @@ async fn restore_checkpoint(
     else {
         return api_error(StatusCode::NOT_FOUND, "checkpoint not found");
     };
-    let _ = state
-        .store
-        .append_project_event(&ProjectEventRow {
+    let _ = put_project_row(&state, &principal, "events", &ProjectEventRow {
             id: format!("pevt_{}", uuid::Uuid::now_v7().simple()),
             project_id: project.id.clone(),
             seq: 0,
@@ -1409,18 +1418,15 @@ async fn restore_checkpoint(
             message: Some(checkpoint.label.clone().unwrap_or_default()),
             payload: json!({"checkpoint_id": checkpoint.id}).to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
-        })
-        .await;
+        }).await;
     Json(json!({"checkpoint_id": checkpoint.id, "restored": true})).into_response()
 }
 
-async fn list_conflicts(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn list_conflicts(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let conflicts = state
-        .store
-        .list_project_conflicts(&project.id)
+    let conflicts = list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({"data": conflicts.iter().map(conflict_json).collect::<Vec<_>>()})).into_response()
@@ -1428,10 +1434,11 @@ async fn list_conflicts(State(state): State<AppState>, Path(project_id): Path<St
 
 async fn create_conflict(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<CreateConflict>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     if body.subject.trim().is_empty() {
@@ -1452,7 +1459,7 @@ async fn create_conflict(
         created_at: chrono::Utc::now().to_rfc3339(),
         resolved_at: None,
     };
-    if let Err(error) = state.store.insert_project_conflict(&conflict).await {
+    if let Err(error) = put_project_row(&state, &principal, "conflicts", &conflict).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(conflict_json(&conflict))).into_response()
@@ -1460,15 +1467,14 @@ async fn create_conflict(
 
 async fn detect_conflicts(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     // Detection compares the held locks: two holders of the same resource conflict.
-    let locks = state
-        .store
-        .list_project_locks(&project.id)
+    let locks = list_project_rows::<ProjectLockRow>(&state, &principal, "locks", &project.id)
         .await
         .unwrap_or_default();
     let mut seen: Vec<&str> = Vec::new();
@@ -1485,10 +1491,11 @@ async fn detect_conflicts(
 
 async fn resolve_conflict(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let conflict_id = body
@@ -1502,19 +1509,13 @@ async fn resolve_conflict(
         .get("resolution")
         .and_then(Value::as_str)
         .unwrap_or("resolved");
-    let conflicts = state
-        .store
-        .list_project_conflicts(&project.id)
+    let conflicts = list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
         .await
         .unwrap_or_default();
     if !conflicts.iter().any(|conflict| conflict.id == conflict_id) {
         return api_error(StatusCode::NOT_FOUND, "conflict not found");
     }
-    match state
-        .store
-        .resolve_project_conflict(conflict_id, resolution)
-        .await
-    {
+    match update_project_row(&state, &principal, "conflicts", &project.id, conflict_id, json!({"resolution": resolution})).await {
         Ok(true) => Json(json!({"id": conflict_id, "resolution": resolution})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "conflict not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1523,10 +1524,11 @@ async fn resolve_conflict(
 
 async fn set_phase(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let phase = body.get("phase").and_then(Value::as_str).unwrap_or("");
@@ -1536,15 +1538,9 @@ async fn set_phase(
             "the phase must be planning, building, verifying or complete",
         );
     }
-    match state
-        .store
-        .update_project(&project.id, None, None, None, Some(phase), None)
-        .await
-    {
+    match project_repository(&state, &principal).update_project(&project.id, None, None, None, Some(phase), None).await {
         Ok(true) => {
-            let _ = state
-                .store
-                .append_project_event(&ProjectEventRow {
+            let _ = put_project_row(&state, &principal, "events", &ProjectEventRow {
                     id: format!("pevt_{}", uuid::Uuid::now_v7().simple()),
                     project_id: project.id.clone(),
                     seq: 0,
@@ -1553,8 +1549,7 @@ async fn set_phase(
                     message: Some(phase.to_string()),
                     payload: json!({"phase": phase}).to_string(),
                     created_at: chrono::Utc::now().to_rfc3339(),
-                })
-                .await;
+                }).await;
             Json(json!({"project_id": project.id, "phase": phase})).into_response()
         }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
@@ -1564,24 +1559,19 @@ async fn set_phase(
 
 async fn completion_check(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
-    let conflicts = state
-        .store
-        .list_project_conflicts(&project.id)
+    let conflicts = list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
         .await
         .unwrap_or_default();
-    let approvals = state
-        .store
-        .list_project_approvals(&project.id)
+    let approvals = list_project_rows::<ProjectApprovalRow>(&state, &principal, "approvals", &project.id)
         .await
         .unwrap_or_default();
     let open_conflicts = conflicts.iter().filter(|c| c.state == "open").count();
@@ -1605,13 +1595,17 @@ async fn completion_check(
 
 async fn benchmarks_leaderboard(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let runs = state
-        .store
+    let workflow_repository = state
+        .workflow_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let runs = workflow_repository
         .list_workflow_runs(None, 500)
         .await
         .unwrap_or_default();
@@ -1629,13 +1623,11 @@ async fn benchmarks_leaderboard(
     Json(json!({"data": data})).into_response()
 }
 
-async fn canary_probe(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn canary_probe(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -1649,23 +1641,21 @@ async fn canary_probe(State(state): State<AppState>, Path(project_id): Path<Stri
 
 async fn list_trajectories(
     State(state): State<AppState>,
+    principal: Principal,
     Path(project_id): Path<String>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let goals = state
-        .store
-        .list_project_goals(&project.id)
+    let goals = list_project_rows::<ProjectGoalRow>(&state, &principal, "goals", &project.id)
         .await
         .unwrap_or_default();
     let mut data = Vec::new();
     for goal in goals {
-        let steps = state
-            .store
-            .list_project_trajectories(&project.id, &goal.id)
+        let steps = list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
             .await
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter().filter(|step| step.goal_id == goal.id).collect::<Vec<_>>();
         data.push(json!({
             "goal_id": goal.id,
             "title": goal.title,
@@ -1677,16 +1667,16 @@ async fn list_trajectories(
 
 async fn goal_trajectory(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let steps = state
-        .store
-        .list_project_trajectories(&project.id, &goal_id)
+    let steps = list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
         .await
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter().filter(|step| step.goal_id == goal_id).collect::<Vec<_>>();
     Json(json!({
         "goal_id": goal_id,
         "data": steps.iter().map(trajectory_json).collect::<Vec<_>>(),
@@ -1696,17 +1686,17 @@ async fn goal_trajectory(
 
 async fn trajectory_step(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let existing = state
-        .store
-        .list_project_trajectories(&project.id, &goal_id)
+    let existing = list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
         .await
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter().filter(|step| step.goal_id == goal_id).collect::<Vec<_>>();
     let step = existing.last().map(|entry| entry.step + 1).unwrap_or(0);
     let trajectory = ProjectTrajectoryRow {
         id: format!("ptrj_{}", uuid::Uuid::now_v7().simple()),
@@ -1716,7 +1706,7 @@ async fn trajectory_step(
         state: body.to_string(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_project_trajectory(&trajectory).await {
+    if let Err(error) = put_project_row(&state, &principal, "trajectories", &trajectory).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(trajectory_json(&trajectory))).into_response()
@@ -1724,16 +1714,16 @@ async fn trajectory_step(
 
 async fn replay_trajectory(
     State(state): State<AppState>,
+    principal: Principal,
     Path((project_id, goal_id)): Path<(String, String)>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let steps = state
-        .store
-        .list_project_trajectories(&project.id, &goal_id)
+    let steps = list_project_rows::<ProjectTrajectoryRow>(&state, &principal, "trajectories", &project.id)
         .await
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter().filter(|step| step.goal_id == goal_id).collect::<Vec<_>>();
     Json(json!({
         "goal_id": goal_id,
         "steps": steps.len(),
@@ -1743,23 +1733,17 @@ async fn replay_trajectory(
     .into_response()
 }
 
-async fn war_room(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn war_room(State(state): State<AppState>, principal: Principal, Path(project_id): Path<String>) -> Response {
+    let Ok(project) = resolve(&state, &principal, &project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    let conflicts = state
-        .store
-        .list_project_conflicts(&project.id)
+    let conflicts = list_project_rows::<ProjectConflictRow>(&state, &principal, "conflicts", &project.id)
         .await
         .unwrap_or_default();
-    let handoffs = state
-        .store
-        .list_project_handoffs(&project.id)
+    let handoffs = list_project_rows::<ProjectHandoffRow>(&state, &principal, "handoffs", &project.id)
         .await
         .unwrap_or_default();
-    let events = state
-        .store
-        .list_project_events(&project.id, 200)
+    let events = list_project_rows::<ProjectEventRow>(&state, &principal, "events", &project.id)
         .await
         .unwrap_or_default();
     Json(json!({
@@ -1789,8 +1773,8 @@ async fn set_archived(
     }
 }
 
-async fn resolve(state: &AppState, project_id: &str) -> Result<ProjectRow, Response> {
-    match state.store.get_project(project_id).await {
+async fn resolve(state: &AppState, principal: &Principal, project_id: &str) -> Result<ProjectRow, Response> {
+    match project_repository(state, principal).get_project(project_id).await {
         Ok(Some(project)) => Ok(project),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "project not found")),
         Err(error) => Err(api_error(

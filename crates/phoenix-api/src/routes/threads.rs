@@ -49,14 +49,14 @@ async fn inspection_run(
     principal: &Principal,
     id: phoenix_core::RunId,
 ) -> phoenix_core::Result<Option<RunRow>> {
-    if let Some(repository) = state.run_repository.as_ref() {
-        repository
-            .scoped_to(&memory_owner_for_principal(principal))
-            .get_run(id)
-            .await
-    } else {
-        state.store.get_run(id).await
-    }
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    repository
+        .scoped_to(&memory_owner_for_principal(principal))
+        .get_run(id)
+        .await
 }
 
 async fn inspection_events(
@@ -64,15 +64,15 @@ async fn inspection_events(
     principal: &Principal,
     id: phoenix_core::RunId,
 ) -> phoenix_core::Result<Vec<EventRow>> {
-    if let Some(repository) = state.run_repository.as_ref() {
-        let repository = repository.scoped_to(&memory_owner_for_principal(principal));
-        if repository.get_run(id).await?.is_none() {
-            return Ok(Vec::new());
-        }
-        repository.list_events_after(id, 0, 2_000).await
-    } else {
-        state.store.list_events(id, 2_000).await
+    let repository: std::sync::Arc<dyn RunRepository> = state
+        .run_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let repository = repository.scoped_to(&memory_owner_for_principal(principal));
+    if repository.get_run(id).await?.is_none() {
+        return Ok(Vec::new());
     }
+    repository.list_events_after(id, 0, 2_000).await
 }
 
 /// The thread routes.
@@ -445,7 +445,9 @@ async fn get_thread(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let result = conversation_repository(&state, &principal).get_thread(id).await;
+    let result = conversation_repository(&state, &principal)
+        .get_thread(id)
+        .await;
     match result {
         Ok(Some(row)) => Json(thread_json(row)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "thread not found"),
@@ -485,7 +487,9 @@ async fn delete_thread(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let result = conversation_repository(&state, &principal).delete_thread(id).await;
+    let result = conversation_repository(&state, &principal)
+        .delete_thread(id)
+        .await;
     match result {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
@@ -502,7 +506,10 @@ async fn get_state(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let entries = match conversation_repository(&state, &principal).list_thread_state(id).await {
+    let entries = match conversation_repository(&state, &principal)
+        .list_thread_state(id)
+        .await
+    {
         Ok(entries) => entries,
         Err(error) => return thread_error(error),
     };
@@ -655,7 +662,10 @@ async fn get_goal(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let entries = match conversation_repository(&state, &principal).list_thread_state(id).await {
+    let entries = match conversation_repository(&state, &principal)
+        .list_thread_state(id)
+        .await
+    {
         Ok(entries) => entries,
         Err(error) => return thread_error(error),
     };
@@ -711,20 +721,10 @@ async fn compact_thread(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let repository = state
-        .conversation_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
-    let messages = if let Some(repository) = repository.as_ref() {
-        match repository.list_messages(id, 5000).await {
-            Ok(messages) => messages,
-            Err(error) => return thread_error(error),
-        }
-    } else {
-        match state.store.list_messages(id, 5000).await {
-            Ok(messages) => messages,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-        }
+    let repository = conversation_repository(&state, &principal);
+    let messages = match repository.list_messages(id, 5000).await {
+        Ok(messages) => messages,
+        Err(error) => return thread_error(error),
     };
     // Compaction records a summary in the thread state and journals the event; the transcript
     // itself is never rewritten, so the history stays authoritative.
@@ -733,16 +733,9 @@ async fn compact_thread(
         messages.len(),
         messages.len() * 16
     );
-    let state_result = if let Some(repository) = repository.as_ref() {
-        repository
-            .set_thread_state(id, "compaction", &summary)
-            .await
-    } else {
-        state
-            .store
-            .set_thread_state(&id.to_string(), "compaction", &summary)
-            .await
-    };
+    let state_result = repository
+        .set_thread_state(id, "compaction", &summary)
+        .await;
     if let Err(error) = state_result {
         return thread_error(error);
     }
@@ -755,11 +748,7 @@ async fn compact_thread(
         previous_message_id: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    let history_result = if let Some(repository) = repository.as_ref() {
-        repository.append_thread_history(&history_row).await
-    } else {
-        state.store.append_thread_history(&history_row).await
-    };
+    let history_result = repository.append_thread_history(&history_row).await;
     if let Err(error) = history_result {
         return thread_error(error);
     }
@@ -792,14 +781,9 @@ async fn create_branch(
             .unwrap_or_else(|| "{}".into()),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    let result = if let Some(repository) = state.conversation_repository.as_ref() {
-        repository
-            .scoped_to(&memory_owner_for_principal(&principal))
-            .insert_thread_branch(&branch)
-            .await
-    } else {
-        state.store.insert_thread_branch(&branch).await
-    };
+    let result = conversation_repository(&state, &principal)
+        .insert_thread_branch(&branch)
+        .await;
     if let Err(error) = result {
         return thread_error(error);
     }
@@ -815,20 +799,10 @@ async fn undo_thread(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let repository = state
-        .conversation_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
-    let history = if let Some(repository) = repository.as_ref() {
-        match repository.list_thread_history(id, 500).await {
-            Ok(history) => history,
-            Err(error) => return thread_error(error),
-        }
-    } else {
-        match state.store.list_thread_history(&id.to_string(), 500).await {
-            Ok(history) => history,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-        }
+    let repository = conversation_repository(&state, &principal);
+    let history = match repository.list_thread_history(id, 500).await {
+        Ok(history) => history,
+        Err(error) => return thread_error(error),
     };
     let Some(latest) = history.last() else {
         return api_error(StatusCode::CONFLICT, "there is nothing to undo");
@@ -842,11 +816,7 @@ async fn undo_thread(
         previous_message_id: latest.previous_message_id.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    let result = if let Some(repository) = repository.as_ref() {
-        repository.append_thread_history(&undo_row).await
-    } else {
-        state.store.append_thread_history(&undo_row).await
-    };
+    let result = repository.append_thread_history(&undo_row).await;
     if let Err(error) = result {
         return thread_error(error);
     }

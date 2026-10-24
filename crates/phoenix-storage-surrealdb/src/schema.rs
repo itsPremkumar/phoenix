@@ -1283,6 +1283,45 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS agent_message_swarm ON TABLE agent_message FIELDS owner_id, swarm_id, status, created_at;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS bot_model_config SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE bot_model_config TYPE string;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE bot_model_config TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS params ON TABLE bot_model_config TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot_model_config TYPE string;
+    DEFINE INDEX IF NOT EXISTS bot_model_config_owner_bot ON TABLE bot_model_config FIELDS owner_id, bot_name UNIQUE;
+    DEFINE TABLE IF NOT EXISTS bot_routine SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS steps ON TABLE bot_routine TYPE string DEFAULT '[]';
+    DEFINE FIELD IF NOT EXISTS trigger ON TABLE bot_routine TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE bot_routine TYPE string DEFAULT 'active';
+    DEFINE FIELD IF NOT EXISTS runs ON TABLE bot_routine TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot_routine TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE bot_routine TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS bot_routine_owner_name ON TABLE bot_routine FIELDS owner_id, bot_name, name UNIQUE;
+    DEFINE TABLE IF NOT EXISTS managed_subagent SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS id ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_name ON TABLE managed_subagent TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE managed_subagent TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS checkpoint ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS result ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS last_heartbeat_at ON TABLE managed_subagent TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE managed_subagent TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE managed_subagent TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS managed_subagent_owner_name ON TABLE managed_subagent FIELDS owner_id, name UNIQUE;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS swarm SCHEMAFULL
         CHANGEFEED 30d
         PERMISSIONS NONE;
@@ -2451,6 +2490,111 @@ pub const GROUP_GRAPH_SCHEMA: &[&str] = &[r#"
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_group_relay TYPE string;
     DEFINE INDEX IF NOT EXISTS phoenix_group_relay_record_id ON TABLE phoenix_group_relay FIELDS record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_group_relay_hop ON TABLE phoenix_group_relay FIELDS message_id, hops UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS phoenix_group_document SCHEMALESS CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_group_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS domain ON TABLE phoenix_group_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS group_id ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS key1 ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS key2 ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS key3 ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE phoenix_group_document TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS order_num ON TABLE phoenix_group_document TYPE option<int>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_group_document TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_group_document TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_record ON TABLE phoenix_group_document FIELDS domain, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_group ON TABLE phoenix_group_document FIELDS domain, group_id, created_at;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_key1 ON TABLE phoenix_group_document FIELDS domain, group_id, key1;
+    DEFINE INDEX IF NOT EXISTS phoenix_group_document_order ON TABLE phoenix_group_document FIELDS domain, group_id, order_num;
+"#];
+
+/// Project domain rows that use the legacy project schema's structured fields.
+/// Payload remains the serialized typed row while owner/project ids stay queryable.
+pub const PROJECT_DOMAIN_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_project_decision SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_lock SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_lock_request SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_handoff SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_conflict SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_checkpoint SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_claim SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_evidence SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_approval SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_crew SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_presence SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_event SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_goal SCHEMALESS CHANGEFEED 30d;
+    DEFINE TABLE IF NOT EXISTS phoenix_project_trajectory SCHEMALESS CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_decision TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_lock TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_lock_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_conflict TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_checkpoint TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_claim TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_evidence TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_approval TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_crew TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_presence TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_event TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_goal TYPE string;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE phoenix_project_trajectory TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_decision_scope ON TABLE phoenix_project_decision COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_lock_scope ON TABLE phoenix_project_lock COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_lock_request_scope ON TABLE phoenix_project_lock_request COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_handoff_scope ON TABLE phoenix_project_handoff COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_conflict_scope ON TABLE phoenix_project_conflict COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_checkpoint_scope ON TABLE phoenix_project_checkpoint COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_claim_scope ON TABLE phoenix_project_claim COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_evidence_scope ON TABLE phoenix_project_evidence COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_approval_scope ON TABLE phoenix_project_approval COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_crew_scope ON TABLE phoenix_project_crew COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_presence_scope ON TABLE phoenix_project_presence COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_event_scope ON TABLE phoenix_project_event COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_goal_scope ON TABLE phoenix_project_goal COLUMNS owner_id, project_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_trajectory_scope ON TABLE phoenix_project_trajectory COLUMNS owner_id, project_id, record_id UNIQUE;
 "#];
 
 pub fn all_statements() -> Vec<&'static str> {
@@ -2465,6 +2609,7 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(ASSISTANT_SCHEMA);
     out.extend_from_slice(LEARNING_SCHEMA);
     out.extend_from_slice(GROUP_GRAPH_SCHEMA);
+    out.extend_from_slice(PROJECT_DOMAIN_SCHEMA);
     out.extend_from_slice(EVENT_SCHEMA);
     out
 }

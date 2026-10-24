@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use crate::store::Store;
 
 /// A durable chat organisation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupRow {
     pub id: String,
     pub name: String,
@@ -27,7 +27,7 @@ pub struct GroupRow {
 }
 
 /// A member of a group.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupMemberRow {
     pub group_id: String,
     pub bot_name: String,
@@ -38,7 +38,7 @@ pub struct GroupMemberRow {
 }
 
 /// A message in a group transcript.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupMessageRow {
     pub id: String,
     pub group_id: String,
@@ -58,7 +58,7 @@ pub struct GroupMessageRow {
 }
 
 /// A presence record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupPresenceRow {
     pub group_id: String,
     pub bot_name: String,
@@ -68,7 +68,7 @@ pub struct GroupPresenceRow {
 }
 
 /// An activity record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupActivityRow {
     pub id: String,
     pub group_id: String,
@@ -80,7 +80,7 @@ pub struct GroupActivityRow {
 }
 
 /// A resource claim.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupClaimRow {
     pub id: String,
     pub group_id: String,
@@ -94,7 +94,7 @@ pub struct GroupClaimRow {
 }
 
 /// A routing rule.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupRuleRow {
     pub id: String,
     pub group_id: String,
@@ -106,7 +106,7 @@ pub struct GroupRuleRow {
 }
 
 /// A link between groups.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupLinkRow {
     pub id: String,
     pub group_id: String,
@@ -117,7 +117,7 @@ pub struct GroupLinkRow {
 }
 
 /// A group-scoped goal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupGoalRow {
     pub id: String,
     pub group_id: String,
@@ -130,7 +130,7 @@ pub struct GroupGoalRow {
 }
 
 /// A group event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GroupEventRow {
     pub id: String,
     pub group_id: String,

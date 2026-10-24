@@ -783,7 +783,11 @@ async fn ack_message(
     State(state): State<AppState>,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state.agent_messages().ack_agent_message(&message_id, &bot_id).await {
+    match state
+        .agent_messages()
+        .ack_agent_message(&message_id, &bot_id)
+        .await
+    {
         Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
         Err(error) => phoenix_error(error),
     }
