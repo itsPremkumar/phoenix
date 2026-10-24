@@ -8,13 +8,17 @@ license.workspace = true
 
 [dependencies]
 phoenix-agent.workspace = true
+phoenix-channels.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-a2a.workspace = true
 phoenix-automations.workspace = true
 phoenix-core.workspace = true
+phoenix-cron.workspace = true
+phoenix-brain.workspace = true
 phoenix-checkpoint.workspace = true
 phoenix-config.workspace = true
 phoenix-contracts.workspace = true
+phoenix-epistemic.workspace = true
 phoenix-evolution.workspace = true
 phoenix-identity.workspace = true
 phoenix-letta.workspace = true
@@ -25,6 +29,7 @@ phoenix-learning.workspace = true
 phoenix-scheduler.workspace = true
 phoenix-evals.workspace = true
 phoenix-memory.workspace = true
+phoenix-observability.workspace = true
 phoenix-orchestrator.workspace = true
 phoenix-recipes.workspace = true
 phoenix-research.workspace = true

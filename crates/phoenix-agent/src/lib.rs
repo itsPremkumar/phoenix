@@ -37,6 +37,7 @@ pub mod letta;
 pub mod lifecycle;
 pub mod micro;
 pub mod middleware;
+pub mod middleware_builtins;
 pub mod personality;
 pub mod presets;
 pub mod recipes;
@@ -46,6 +47,10 @@ pub use approvals::{
     parse_review_answer,
 };
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
+pub use middleware_builtins::{
+    InputSanitizationMiddleware, LoopDetectionMiddleware, SubagentLimitMiddleware,
+    SystemMessageCoalescingMiddleware, TokenBudgetMiddleware,
+};
 pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
