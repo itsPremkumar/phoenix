@@ -50,6 +50,7 @@ pub mod config;
 pub mod context_windows;
 pub mod conversation;
 pub mod core;
+pub mod delegation_repository;
 pub mod engine;
 pub mod error;
 pub mod goal_contract_repository;
@@ -61,6 +62,7 @@ pub mod routing_repository;
 pub mod run_repository;
 pub mod runtime;
 pub mod scheduled_repository;
+pub mod session_search;
 pub mod schema;
 pub mod task_repository;
 pub mod tool_ledger;
@@ -72,6 +74,7 @@ pub use automation::SurrealAutomationRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use context_windows::SurrealContextWindowRepository;
 pub use conversation::SurrealConversationRepository;
+pub use delegation_repository::SurrealDelegationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalLoopRecord, GoalLoopTurnRecord, GoalRecord, MessageRecord,
     ProjectCheckpointRecord, ProjectConflictRecord, ProjectCrewRecord, ProjectDecisionRecord,
@@ -94,6 +97,7 @@ pub use routing_repository::SurrealRoutingRepository;
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;
 pub use scheduled_repository::SurrealScheduledJobRepository;
+pub use session_search::SurrealSessionSearchRepository;
 pub use task_repository::SurrealTaskRepository;
 pub use tool_ledger::SurrealToolLedgerRepository;
 pub use usage_repository::SurrealUsageRepository;

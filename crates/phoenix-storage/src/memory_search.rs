@@ -326,24 +326,11 @@ mod tests {
     /// A memory row for the tests.
     fn row(id: &str, content: &str) -> MemoryRow {
         MemoryRow {
-            id: id.into(),
-            kind: "semantic".into(),
-            scope: "workspace".into(),
             workspace: Some("main".into()),
-            agent_id: None,
-            content: content.into(),
-            summary: None,
-            source_kind: None,
-            source_ref: None,
             confidence: 0.8,
             salience: 0.5,
             tags: "infra".to_string(),
-            created_at: Utc::now().to_rfc3339(),
-            updated_at: Utc::now().to_rfc3339(),
-            expires_at: None,
-            content_hash: None,
-            superseded_by: None,
-            metadata: None,
+            ..MemoryRow::new(id, "semantic", "workspace", content)
         }
     }
 

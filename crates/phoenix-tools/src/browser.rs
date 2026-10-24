@@ -118,6 +118,9 @@ pub struct BrowserConfig {
     pub headless: bool,
     /// How long a launch, a command or a read may take.
     pub timeout: Duration,
+    /// Allow navigation to private and internal addresses. The cloud metadata
+    /// endpoints stay blocked regardless.
+    pub allow_private_urls: bool,
 }
 
 impl Default for BrowserConfig {
@@ -126,6 +129,7 @@ impl Default for BrowserConfig {
             program: None,
             headless: true,
             timeout: Duration::from_secs(30),
+            allow_private_urls: false,
         }
     }
 }
@@ -285,6 +289,8 @@ pub struct Browser {
     child: Child,
     socket: CdpSocket,
     user_data_dir: PathBuf,
+    /// The operator's private-address stance, carried from the launch config.
+    allow_private_urls: bool,
 }
 
 impl Browser {
@@ -335,6 +341,7 @@ impl Browser {
                 child,
                 socket,
                 user_data_dir,
+                allow_private_urls: config.allow_private_urls,
             }),
             Err(error) => {
                 let _ = child.kill();
@@ -356,6 +363,12 @@ impl Browser {
             || url.starts_with("data:text/html"))
         {
             return Err("`url` must be an http(s) or data:text/html URL".into());
+        }
+        // The URL policy floors: cloud metadata always, private addresses
+        // unless the operator allows them, and secrets in query parameters. A
+        // `data:text/html` page has no host, so there is nothing to check.
+        if let Some(error) = crate::url_policy::evaluate_url_safety(url, self.allow_private_urls) {
+            return Err(error.message);
         }
         self.socket.call("Page.enable", json!({}))?;
         self.socket.call("Page.navigate", json!({ "url": url }))?;

@@ -158,6 +158,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         browser_program: config.tools.browser_program.clone(),
         browser_headless: Some(config.tools.browser_headless),
         browser_timeout_ms: config.tools.browser_timeout_ms,
+        browser_allow_private_urls: config.tools.browser_allow_private_urls,
         syntax_guard: config.security.syntax_guard,
         checkpoint_root: config
             .security

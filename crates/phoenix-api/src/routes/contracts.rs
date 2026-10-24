@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use phoenix_core::{GoalId, RunId};
 use phoenix_identity::Principal;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::str::FromStr;
 
 use crate::AppState;

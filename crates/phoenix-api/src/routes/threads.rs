@@ -16,9 +16,8 @@ use serde_json::{Value, json};
 
 use phoenix_core::ThreadId;
 use phoenix_storage::{
-    EventRow, RunRow, ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow,
-    ThreadFeedbackRow, ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow,
-    ThreadSuggestionRow, ThreadUploadRow,
+    EventRow, RunRow, ThreadAgentMessageRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow,
+    ThreadHistoryRow, ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
 use crate::{AppState, Principal, memory_owner_for_principal};
@@ -558,6 +557,7 @@ async fn append_history(
 
 async fn move_thread(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -567,7 +567,15 @@ async fn move_thread(
     };
     let workspace = body.get("workspace").and_then(Value::as_str);
     let title = body.get("title").and_then(Value::as_str);
-    match state.store.update_thread(id, title, workspace).await {
+    let result = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .update_thread(id, title, workspace)
+            .await
+    } else {
+        state.store.update_thread(id, title, workspace).await
+    };
+    match result {
         Ok(true) => Json(json!({"id": id.to_string(), "moved": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "thread not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

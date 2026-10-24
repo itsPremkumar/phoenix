@@ -1103,9 +1103,9 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE routing_decision TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE routing_decision TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE routing_decision TYPE option<record<run>>
-        REFERENCE ON DELETE SET NULL;
+        REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS parent_run_id ON TABLE routing_decision TYPE option<record<run>>
-        REFERENCE ON DELETE SET NULL;
+        REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS task_digest ON TABLE routing_decision TYPE string;
     DEFINE FIELD IF NOT EXISTS required_capabilities ON TABLE routing_decision TYPE string DEFAULT '[]';
     DEFINE FIELD IF NOT EXISTS candidates_json ON TABLE routing_decision TYPE string DEFAULT '[]';
@@ -1151,7 +1151,7 @@ pub const CORE_SCHEMA: &[&str] = &[
         REFERENCE ON DELETE CASCADE;
     DEFINE FIELD IF NOT EXISTS turn ON TABLE goal_loop_turn TYPE int;
     DEFINE FIELD IF NOT EXISTS run_id ON TABLE goal_loop_turn TYPE option<record<run>>
-        REFERENCE ON DELETE SET NULL;
+        REFERENCE ON DELETE UNSET;
     DEFINE FIELD IF NOT EXISTS verdict ON TABLE goal_loop_turn TYPE string;
     DEFINE FIELD IF NOT EXISTS reason ON TABLE goal_loop_turn TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS raw_verdict ON TABLE goal_loop_turn TYPE option<string>;
@@ -1159,6 +1159,38 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS goal_loop_turn_goal ON TABLE goal_loop_turn FIELDS goal_loop_id, turn;
+    "#,
+    // The delegation route audit trail. One row per delegated task: the backend
+    // that resolved it, the route it ran on, and how it settled. Ported from
+    // Hermes Agent's delegation v3 route reporting.
+    r#"
+    DEFINE TABLE IF NOT EXISTS delegation_route SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE delegation_route TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE delegation_route TYPE record<run>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE delegation_route TYPE record<thread>
+        REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS child_run_id ON TABLE delegation_route TYPE option<record<run>>
+        REFERENCE ON DELETE UNSET;
+    DEFINE FIELD IF NOT EXISTS backend ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS label ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS reasoning_effort ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS service_tier ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS fallback_providers ON TABLE delegation_route TYPE array<string> DEFAULT [];
+    DEFINE FIELD IF NOT EXISTS task ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE delegation_route TYPE string;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE delegation_route TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS duration_ms ON TABLE delegation_route TYPE number DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE delegation_route TYPE datetime;
+    "#,
+    r#"
+    DEFINE INDEX IF NOT EXISTS delegation_route_run ON TABLE delegation_route FIELDS run_id, created_at;
+    DEFINE INDEX IF NOT EXISTS delegation_route_owner_thread ON TABLE delegation_route FIELDS owner_id, thread_id, created_at;
     "#,
     // The lossless envelope holds tables without a Phoenix-native SurrealDB
     // repository until their domain adapters are implemented.

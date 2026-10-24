@@ -31,6 +31,7 @@ mod browser;
 pub mod compaction;
 pub mod context_archive;
 pub mod context_files;
+pub mod delegation;
 pub mod experts;
 mod interim;
 pub mod letta;
@@ -40,6 +41,7 @@ pub mod middleware;
 pub mod personality;
 pub mod presets;
 pub mod recipes;
+pub mod tool_progress;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -273,6 +275,8 @@ pub struct AgentRunner {
     task_repository: Option<Arc<dyn phoenix_storage::TaskRepository>>,
     /// Optional write-ahead ledger for tool invocations.
     tool_ledger_repository: Option<Arc<dyn phoenix_storage::ToolLedgerRepository>>,
+    /// Optional durable approval lifecycle backend.
+    approval_repository: Option<Arc<dyn phoenix_storage::ApprovalRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -294,6 +298,11 @@ pub struct AgentRunner {
     delegation_depth: u8,
     delegation_slots: Arc<Semaphore>,
     delegated_child: bool,
+    /// Delegation v3: the selected backend, per-session pins, and pending
+    /// one-shot tool rebuild requests, shared with the API routes.
+    delegation_switch: Arc<delegation::DelegationSwitch>,
+    /// The durable per-task delegation route audit, when one is configured.
+    delegation_repository: Option<Arc<dyn phoenix_storage::DelegationRepository>>,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The durable audit stream.
@@ -333,6 +342,7 @@ impl AgentRunner {
         let preferences = PreferenceService::new(memory.clone());
         let delegation_concurrency = config.orchestrator.max_concurrency.clamp(1, 128);
         let audit = phoenix_storage::AuditRecorder::new(store.clone());
+        let delegation_backend = config.delegation.configured_backend().to_string();
         Self {
             store,
             conversation_repository: None,
@@ -340,6 +350,7 @@ impl AgentRunner {
             run_repository: None,
             task_repository: None,
             tool_ledger_repository: None,
+            approval_repository: None,
             config,
             models,
             tools,
@@ -356,6 +367,8 @@ impl AgentRunner {
             delegation_depth: 0,
             delegation_slots: Arc::new(Semaphore::new(delegation_concurrency)),
             delegated_child: false,
+            delegation_switch: Arc::new(delegation::DelegationSwitch::new(delegation_backend)),
+            delegation_repository: None,
             budget_observers: Vec::new(),
             audit,
             middleware: MiddlewareStack::new(),
@@ -408,6 +421,14 @@ impl AgentRunner {
             .map(|repository| repository.scoped_to(owner_id));
         runner.tool_ledger_repository = runner
             .tool_ledger_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.approval_repository = runner
+            .approval_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.delegation_repository = runner
+            .delegation_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.audit = runner.audit.scoped_to(owner_id);
@@ -479,6 +500,37 @@ impl AgentRunner {
         self
     }
 
+    /// Route approval creation, decisions, expiry, and one-time consumption through
+    /// the selected durable database.
+    pub fn with_approval_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ApprovalRepository>,
+    ) -> Self {
+        self.approval_repository = Some(repository);
+        self
+    }
+
+    /// Persist the per-task delegation route audit to the selected durable
+    /// database. Without one, routing still works; only the audit trail is
+    /// absent and a write is refused rather than silently dropped.
+    pub fn with_delegation_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::DelegationRepository>,
+    ) -> Self {
+        self.delegation_repository = Some(repository);
+        self
+    }
+
+    /// The delegation switch the API routes share with this runner: the selected
+    /// backend, per-session pins, and pending one-shot tool rebuild requests.
+    pub fn delegation_switch(&self) -> Arc<delegation::DelegationSwitch> {
+        self.delegation_switch.clone()
+    }
+
+    fn delegations(&self) -> Option<Arc<dyn phoenix_storage::DelegationRepository>> {
+        self.delegation_repository.clone()
+    }
+
     fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
         self.conversation_repository
             .clone()
@@ -495,6 +547,50 @@ impl AgentRunner {
         self.tool_ledger_repository
             .clone()
             .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    fn approval_repository(&self) -> Arc<dyn phoenix_storage::ApprovalRepository> {
+        self.approval_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
+    }
+
+    async fn persist_tool_approval(
+        &self,
+        id: ApprovalId,
+        run_id: RunId,
+        thread_id: ThreadId,
+        call_id: &str,
+        tool: &str,
+        args_json: &str,
+        argument_digest: &str,
+        risk: &str,
+        reason: &str,
+        expires_at: &str,
+        checkpoint_json: &str,
+    ) -> Result<()> {
+        let approval = phoenix_storage::ApprovalRow {
+            id: id.to_string(),
+            run_id: run_id.to_string(),
+            thread_id: Some(thread_id.to_string()),
+            call_id: Some(call_id.to_string()),
+            tool: tool.to_string(),
+            args_json: Some(args_json.to_string()),
+            argument_digest: Some(argument_digest.to_string()),
+            risk: risk.to_string(),
+            reason: Some(reason.to_string()),
+            state: "pending".into(),
+            decision_scope: None,
+            created_at: Some(chrono::Utc::now().to_rfc3339()),
+            expires_at: Some(expires_at.to_string()),
+            decided_at: None,
+            actor: None,
+            consumed_at: None,
+            note: None,
+        };
+        self.approval_repository()
+            .create_tool_approval(&approval, checkpoint_json)
+            .await
     }
 
     /// Record where this runner's calls come from.
@@ -979,11 +1075,22 @@ impl AgentRunner {
                 name: call.name.clone(),
                 arguments: serde_json::Value::Object(sanitized),
             };
+            // Delegation v3 routes through the backend the session pinned; the
+            // session key is the parent thread.
+            let session_key = self
+                .store
+                .get_run(parent_run_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|run| run.thread_id)
+                .unwrap_or_else(|| parent_run_id.to_string());
             self.resolve_delegation(
                 &sanitized,
                 bot,
                 mode,
                 parent_run_id,
+                &session_key,
                 parent_budget,
                 cancellation,
             )
@@ -1116,6 +1223,7 @@ impl AgentRunner {
         bot: &'a BotRow,
         mode: DelegationMode,
         parent_run_id: RunId,
+        session_key: &'a str,
         parent_budget: Arc<phoenix_core::BudgetTracker>,
         cancellation: &'a CancellationToken,
     ) -> futures_util::future::BoxFuture<'a, ToolOutcome> {
@@ -1140,12 +1248,45 @@ impl AgentRunner {
             if tasks.is_empty() {
                 return failure("delegation requires at least one task".into());
             }
+            // Delegation v3: every task resolves through the backend the session
+            // pinned before any child starts. An unusable backend fails the whole
+            // call; a task the backend refuses fails alone.
+            let inputs: Vec<delegation::DelegationTaskInput> = tasks
+                .iter()
+                .enumerate()
+                .map(|(index, task)| delegation::DelegationTaskInput {
+                    goal: task.task.clone(),
+                    context: task.context.clone(),
+                    index,
+                    parameters: task.parameters.clone(),
+                })
+                .collect();
+            let pinned = self.delegation_switch.pinned_for(session_key);
+            let (routes, route_error) =
+                delegation::resolve_task_routes(&inputs, &self.config.delegation, Some(&pinned));
+            if let Some(error) = route_error {
+                return failure(error);
+            }
+            let cap = self.config.delegation.oneshot_max_children;
+            if cap > 0 && tasks.len() > cap {
+                return failure(format!(
+                    "delegate_task may start at most {cap} children per call; this call asked for {}",
+                    tasks.len()
+                ));
+            }
             if tasks.len() == 1 {
+                let route = &routes[0];
+                if let Some(error) = &route.error {
+                    self.record_delegation_route(parent_run_id, session_key, &tasks[0], route, Some(error))
+                        .await;
+                    return failure(error.clone());
+                }
                 let result = self
                     .run_one_delegation(
                         bot,
                         mode,
                         &tasks[0],
+                        Some(&route.route),
                         parent_run_id,
                         parent_budget,
                         cancellation,
@@ -1162,27 +1303,46 @@ impl AgentRunner {
             // reported together, and an ungrouped task is reported on its own.
             let mut set = tokio::task::JoinSet::new();
             let transfer_call_id = call.id.clone();
-            for task in tasks.clone() {
+            // The audit id per task, in task order, so each settled result updates
+            // the row that dispatched it.
+            let mut audit_ids: Vec<Option<String>> = Vec::with_capacity(tasks.len());
+            let mut refused: Vec<(DelegationTask, String)> = Vec::new();
+            for (task, route) in tasks.iter().zip(routes.iter()) {
+                if let Some(error) = &route.error {
+                    audit_ids.push(
+                        self.record_delegation_route(parent_run_id, session_key, task, route, Some(error))
+                            .await,
+                    );
+                    refused.push((task.clone(), error.clone()));
+                    continue;
+                }
+                audit_ids.push(
+                    self.record_delegation_route(parent_run_id, session_key, task, route, None)
+                        .await,
+                );
                 let bot = bot.clone();
                 let budget = parent_budget.clone();
                 let cancellation = cancellation.clone();
                 let transfer_call_id = transfer_call_id.clone();
-                // The runner is cloned into the task: a spawned future must own
-                // everything it touches, and the runner is cheap to clone.
+                // The spawned future owns its task and route: a spawned future
+                // must own everything it touches, and both are cheap to clone.
+                let owned_task = task.clone();
+                let owned_route = route.route.clone();
                 let runner = self.clone();
                 set.spawn(async move {
                     let result = runner
                         .run_one_delegation(
                             &bot,
                             mode,
-                            &task,
+                            &owned_task,
+                            Some(&owned_route),
                             parent_run_id,
                             budget,
                             &cancellation,
                             &transfer_call_id,
                         )
                         .await;
-                    (task, result)
+                    (owned_task, result)
                 });
             }
             let mut results: Vec<(DelegationTask, Result<DelegationResult, String>)> = Vec::new();
@@ -1197,6 +1357,32 @@ impl AgentRunner {
             // The order of the report follows the order the tasks were given, so a batch
             // reads the same way every time.
             results.sort_by_key(|(task, _)| tasks.iter().position(|other| other.task == task.task));
+            for (task, error) in refused {
+                results.push((task, Err(error)));
+            }
+            results.sort_by_key(|(task, _)| tasks.iter().position(|other| other.task == task.task));
+            // Settle the audit rows: every dispatched task ends completed or failed.
+            for (index, entry) in results.iter().enumerate() {
+                if routes
+                    .get(index)
+                    .is_some_and(|route| route.error.is_some())
+                {
+                    continue;
+                }
+                let Some(audit_id) = audit_ids.get(index).cloned().flatten() else {
+                    continue;
+                };
+                let (status, error, duration_ms) = match &entry.1 {
+                    Ok(result) => (
+                        phoenix_storage::DelegationStatus::Completed,
+                        None,
+                        result.duration_ms,
+                    ),
+                    Err(error) => (phoenix_storage::DelegationStatus::Failed, Some(error.clone()), 0),
+                };
+                self.settle_delegation_route(&audit_id, status, error.as_deref(), duration_ms)
+                    .await;
+            }
             let rendered = render_delegation_batch(&results);
             let mut output = ToolOutput::ok(rendered);
             output.duration_ms = 0;
@@ -1211,6 +1397,75 @@ impl AgentRunner {
                 },
             }
         })
+    }
+
+    /// Append the route audit row for one delegated task. The write is the
+    /// dispatcher's, not the child's: it happens before a child starts, and a
+    /// refused task is recorded with its refusal reason and no child.
+    async fn record_delegation_route(
+        &self,
+        parent_run_id: RunId,
+        session_key: &str,
+        task: &DelegationTask,
+        route: &delegation::TaskRoute,
+        refusal: Option<&str>,
+    ) -> Option<String> {
+        let repository = self.delegations()?;
+        let record = phoenix_storage::DelegationRecord {
+            id: None,
+            run_id: parent_run_id.to_string(),
+            thread_id: session_key.to_string(),
+            child_run_id: None,
+            backend: route.route.backend.clone(),
+            label: route.route.label.clone(),
+            provider: route.route.provider.clone(),
+            model: route.route.model.clone(),
+            reasoning_effort: route.route.reasoning_effort.clone(),
+            service_tier: route
+                .route
+                .service_tier
+                .map(|tier| delegation::ServiceTier::word(Some(tier)).to_string()),
+            fallback_providers: route.route.fallback_providers.clone().unwrap_or_default(),
+            task: task.task.clone(),
+            status: if refusal.is_some() {
+                phoenix_storage::DelegationStatus::Refused
+            } else {
+                phoenix_storage::DelegationStatus::Dispatched
+            },
+            error: refusal.map(str::to_string),
+            duration_ms: 0,
+            created_at: None,
+        };
+        match repository.record_delegation(&record).await {
+            Ok(id) => Some(id),
+            Err(error) => {
+                tracing::warn!(
+                    run = %parent_run_id,
+                    error = %error,
+                    "the delegation route audit write failed"
+                );
+                None
+            }
+        }
+    }
+
+    /// Settle one audit row once its task completed, failed or was refused.
+    async fn settle_delegation_route(
+        &self,
+        id: &str,
+        status: phoenix_storage::DelegationStatus,
+        error: Option<&str>,
+        duration_ms: u64,
+    ) {
+        let Some(repository) = self.delegations() else {
+            return;
+        };
+        if let Err(error) = repository
+            .update_delegation(id, status, error, duration_ms)
+            .await
+        {
+            tracing::warn!(delegation = %id, %error, "the delegation route audit update failed");
+        }
     }
 
     /// Start the heartbeat task for a delegated child, if heartbeats are enabled.
@@ -1247,6 +1502,7 @@ impl AgentRunner {
         bot: &BotRow,
         mode: DelegationMode,
         task: &DelegationTask,
+        route: Option<&delegation::DelegationRoute>,
         parent_run_id: RunId,
         parent_budget: Arc<phoenix_core::BudgetTracker>,
         cancellation: &CancellationToken,
@@ -1270,7 +1526,7 @@ impl AgentRunner {
             Ok(budget) => budget,
             Err(error) => return Err(error.public_message()),
         };
-        let model = match subagent_model(self, bot.model.clone()) {
+        let model = match routed_delegation_model(self, bot.model.clone(), route) {
             Ok(model) => model,
             Err(error) => return Err(error),
         };
@@ -1428,6 +1684,7 @@ impl AgentRunner {
                 schema_errors: Vec::new(),
                 child_run_id: Some(child_run_id),
                 duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                route: route.and_then(delegation::DelegationRoute::report),
             });
         }
         let heartbeat = self.spawn_delegation_heartbeat(child_run_id);
@@ -1482,6 +1739,7 @@ impl AgentRunner {
             schema_errors,
             child_run_id: Some(child_run_id),
             duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            route: route.and_then(delegation::DelegationRoute::report),
         })
     }
 
@@ -1683,21 +1941,20 @@ impl AgentRunner {
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::minutes(15)).to_rfc3339();
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                "privileged",
-                &reason,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            "privileged",
+            &reason,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -3011,6 +3268,7 @@ impl AgentRunner {
                 &bot,
                 DelegationMode::Delegate,
                 run_id,
+                &thread_id.to_string(),
                 budget.clone(),
                 cancellation,
             ))
@@ -3030,6 +3288,7 @@ impl AgentRunner {
                 bot,
                 *mode,
                 run_id,
+                &thread_id.to_string(),
                 budget.clone(),
                 cancellation,
             ))
@@ -3254,21 +3513,20 @@ impl AgentRunner {
                     .await;
             }
         }
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                risk,
-                &reason,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            risk,
+            &reason,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -3313,7 +3571,11 @@ impl AgentRunner {
         }
         // The question is already answered: the run was resumed after the operator
         // decided, and the answer is the note on the decision.
-        if let Some(approval) = self.store.get_approval_for_call(&run_id, &call.id).await? {
+        if let Some(approval) = self
+            .approval_repository()
+            .get_approval_for_call(&run_id.to_string(), &call.id)
+            .await?
+        {
             if approval.state == "approved" {
                 let answer = approval.note.unwrap_or_default();
                 return Ok(CallResolution::Outcome(ToolOutcome {
@@ -3345,21 +3607,20 @@ impl AgentRunner {
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&call.arguments)?));
         let approval_id = ApprovalId::new();
         let expiry = (chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
-        self.store
-            .create_tool_approval(
-                approval_id,
-                run_id,
-                thread_id,
-                &call.id,
-                &call.name,
-                &encoded,
-                &digest,
-                "read_only",
-                &question,
-                &expiry,
-                &serde_json::to_string(&budget.snapshot())?,
-            )
-            .await?;
+        self.persist_tool_approval(
+            approval_id,
+            run_id,
+            thread_id,
+            &call.id,
+            &call.name,
+            &encoded,
+            &digest,
+            "read_only",
+            &question,
+            &expiry,
+            &serde_json::to_string(&budget.snapshot())?,
+        )
+        .await?;
         Ok(CallResolution::Parked {
             approval_id: approval_id.to_string(),
             tool: call.name.clone(),
@@ -4370,14 +4631,14 @@ impl AgentRunner {
         approval_id: ApprovalId,
         events: Option<mpsc::Sender<AgentStreamEvent>>,
     ) -> Result<MessageRow> {
-        let approval =
-            self.store
-                .get_approval(approval_id)
-                .await?
-                .ok_or_else(|| PhoenixError::NotFound {
-                    entity: "approval",
-                    id: approval_id.to_string(),
-                })?;
+        let approval = self
+            .approval_repository()
+            .get_approval(&approval_id.to_string())
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "approval",
+                id: approval_id.to_string(),
+            })?;
         if !matches!(approval.state.as_str(), "approved" | "denied")
             || approval.call_id.is_none()
             || approval.thread_id.is_none()
@@ -4393,7 +4654,11 @@ impl AgentRunner {
                 .map_err(|error: phoenix_core::ids::IdParseError| {
                     PhoenixError::Storage(error.to_string())
                 })?;
-        if self.store.expire_tool_approval(approval_id).await? {
+        if self
+            .approval_repository()
+            .expire_tool_approval(&approval_id.to_string())
+            .await?
+        {
             return Err(PhoenixError::PermissionDenied(
                 "approval expired before the call could resume".into(),
             ));
@@ -4433,8 +4698,8 @@ impl AgentRunner {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 if approval.state == "approved" {
-                    self.store
-                        .revoke_tool_approval(approval_id, "resource-budget checkpoint is invalid")
+                    self.approval_repository()
+                        .revoke_tool_approval(&approval_id.to_string(), "resource-budget checkpoint is invalid")
                         .await?;
                 } else {
                     self.store
@@ -4454,8 +4719,8 @@ impl AgentRunner {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
         let Some(created_at) = created_at else {
             if approval.state == "approved" {
-                self.store
-                    .revoke_tool_approval(approval_id, "approval timestamp is invalid")
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), "approval timestamp is invalid")
                     .await?;
             } else {
                 self.store
@@ -4480,8 +4745,8 @@ impl AgentRunner {
             ("approved", Some(raw)) => match serde_json::from_str(raw) {
                 Ok(args) => args,
                 Err(error) => {
-                    self.store
-                        .revoke_tool_approval(approval_id, "approved arguments are malformed")
+                    self.approval_repository()
+                        .revoke_tool_approval(&approval_id.to_string(), "approved arguments are malformed")
                         .await?;
                     return Err(error.into());
                 }
@@ -4497,9 +4762,9 @@ impl AgentRunner {
         if approval.state == "approved"
             && approval.argument_digest.as_deref() != Some(digest.as_str())
         {
-            self.store
+            self.approval_repository()
                 .revoke_tool_approval(
-                    approval_id,
+                    &approval_id.to_string(),
                     "approved arguments failed integrity validation",
                 )
                 .await?;
@@ -4519,8 +4784,8 @@ impl AgentRunner {
                 budget_snapshot,
             );
             if let Err(error) = restored_budget.check_wall_clock() {
-                self.store
-                    .revoke_tool_approval(approval_id, &error.public_message())
+                self.approval_repository()
+                    .revoke_tool_approval(&approval_id.to_string(), &error.public_message())
                     .await?;
                 return Err(error);
             }
@@ -4534,9 +4799,9 @@ impl AgentRunner {
                 {
                     phoenix_core::ToolDecision::Allow | phoenix_core::ToolDecision::Ask { .. } => {}
                     phoenix_core::ToolDecision::Deny { reason } => {
-                        self.store
+                        self.approval_repository()
                             .revoke_tool_approval(
-                                approval_id,
+                                &approval_id.to_string(),
                                 &format!("current policy denies this tool call: {reason}"),
                             )
                             .await?;
@@ -4546,9 +4811,9 @@ impl AgentRunner {
                     }
                 }
                 if let Err(reason) = self.tools.validate_arguments(&call.name, &args) {
-                    self.store
+                    self.approval_repository()
                         .revoke_tool_approval(
-                            approval_id,
+                            &approval_id.to_string(),
                             &format!("approved arguments no longer validate: {reason}"),
                         )
                         .await?;
@@ -4561,7 +4826,10 @@ impl AgentRunner {
         if run.cancel_requested {
             return Err(PhoenixError::Cancelled);
         }
-        let consumed = self.store.consume_tool_approval(approval_id).await?;
+        let consumed = self
+            .approval_repository()
+            .consume_tool_approval(&approval_id.to_string())
+            .await?;
         let consumed_args: serde_json::Value = if approval.state == "denied" {
             json!({})
         } else {
@@ -5468,6 +5736,41 @@ impl AgentRunner {
         mode: phoenix_tools::SessionMode,
         session_context: Vec<String>,
     ) -> Result<MessageRow> {
+        // Live tool progress: the chat's MCP spend books against this thread,
+        // and MCP progress notifications become throttled `tool.progress` run
+        // events while the call is still in flight. A failing relay never fails
+        // the tool — the task swallows its own errors.
+        self.tools.set_mcp_session(thread_id.to_string());
+        let _progress_relay = {
+            let mut receiver = self.tools.enable_mcp_progress().await;
+            let runs = self.runs();
+            let relay_run_id = run_id;
+            tool_progress::RelayGuard(tokio::spawn(async move {
+                let mut throttle = tool_progress::ThrottleState::new();
+                while let Some(event) = receiver.recv().await {
+                    let Some(relayed) = tool_progress::relay(&mut throttle, &event, None) else {
+                        continue;
+                    };
+                    let message = event
+                        .message
+                        .clone()
+                        .unwrap_or_else(|| "tool progress".to_string());
+                    let row = EventRow {
+                        id: EventId::new().to_string(),
+                        run_id: relay_run_id.to_string(),
+                        seq: 0,
+                        kind: tool_progress::TOOL_PROGRESS_EVENT.into(),
+                        severity: Severity::Info.as_str().into(),
+                        message,
+                        payload: relayed.payload.to_string(),
+                        created_at: chrono::Utc::now().to_rfc3339(),
+                    };
+                    // A sink failure is dropped on purpose: the UI must not
+                    // break the work it is showing.
+                    let _ = runs.append_event(&row).await;
+                }
+            }))
+        };
         let mut turn_diff = RunTurnDiff::new(initial_patch_delta);
         // The mode is the session's posture for this turn. It is a local variable because
         // the model may change it mid-turn, and the change applies to the rest of the
@@ -5789,23 +6092,35 @@ impl AgentRunner {
                 let context_schema = json!({"type":"string","description":"Optional bounded context from the parent agent"});
                 let output_schema_schema = json!({"type":"object","description":"Optional JSON Schema the specialist's final answer must satisfy. The raw answer is always returned, with `schema_valid` reporting whether it matched."});
                 let tasks_schema = json!({"type":"array","description":"Optional batch of tasks to run concurrently instead of a single `task`.","items":{"type":"object","properties":{"task":{"type":"string","maxLength":8192},"context":context_schema,"group":{"type":"string"},"output_schema":output_schema_schema},"required":["task"],"additionalProperties":false}});
+                // Delegation v3: the session's backend may declare per-task
+                // parameters and a description suffix. They are read here, at
+                // assembly time, and must be deterministic for a given
+                // configuration — the schema is part of the prompt prefix, so a
+                // mid-conversation change would break the prompt cache.
+                let (declared_params, backend_description) =
+                    delegation::schema_extension(&self.config.delegation);
+                let mut description = "Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.".to_string();
+                if !backend_description.trim().is_empty() {
+                    description.push(' ');
+                    description.push_str(backend_description.trim());
+                }
+                let mut schema = json!({"type":"object","properties":{
+                    "agent":{"type":"string","enum":names,"description":"The specialist's name"},
+                    "mode":{"type":"string","enum":["delegate","transfer","spawn"],"description":"How the child relates to this turn; defaults to delegate"},
+                    "task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},
+                    "tasks":tasks_schema,
+                    "context":context_schema,
+                    "output_schema":output_schema_schema
+                },"required":["agent"],"additionalProperties":false});
+                for (name, param_schema) in &declared_params {
+                    schema["properties"][name] = param_schema.clone();
+                    schema["properties"]["tasks"]["items"]["properties"][name] = param_schema.clone();
+                }
                 tool_specs.push(
-                    ToolSpec::new(
-                        DELEGATE_TASK_TOOL,
-                        "Delegate a bounded task to a named Phoenix specialist. Choose the `agent` by name and either one `task` or a `tasks` batch. `mode` defaults to `delegate` (the child returns findings); `transfer` hands the turn over; `spawn` runs the child independently for `collect_subagent`.",
-                        json!({"type":"object","properties":{
-                            "agent":{"type":"string","enum":names,"description":"The specialist's name"},
-                            "mode":{"type":"string","enum":["delegate","transfer","spawn"],"description":"How the child relates to this turn; defaults to delegate"},
-                            "task":{"type":"string","maxLength":8192,"description":"The specific task for the specialist"},
-                            "tasks":tasks_schema,
-                            "context":context_schema,
-                            "output_schema":output_schema_schema
-                        },"required":["agent"],"additionalProperties":false}),
-                        RiskLevel::ReadOnly,
-                    )
-                    .with_timeout_ms(600_000)
-                    .with_max_output_bytes(MAX_DELEGATION_OUTPUT_BYTES)
-                    .with_categories(&["agents", "delegation"]),
+                    ToolSpec::new(DELEGATE_TASK_TOOL, description, schema, RiskLevel::ReadOnly)
+                        .with_timeout_ms(600_000)
+                        .with_max_output_bytes(MAX_DELEGATION_OUTPUT_BYTES)
+                        .with_categories(&["agents", "delegation"]),
                 );
             }
             tool_specs.push(
@@ -6677,6 +6992,65 @@ fn summarize_history(messages: &[Message]) -> String {
 /// model served by `subagent_provider`, then the parent's model. A provider/model pair that
 /// does not match a configured model is an error: silently delegating to a different model
 /// would make the operator's choice unobservable.
+/// Resolve the model a routed child runs on.
+///
+/// Precedence: the bot's own model, then the route the backend resolved (a
+/// provider+model pair is validated against the configured `[[models]]` entries,
+/// exactly like `subagent_model` validates the orchestrator pair), then the
+/// orchestrator defaults. Phoenix routes children through configured models, so a
+/// route naming a provider Phoenix does not serve is an error, never a guess.
+fn routed_delegation_model(
+    runner: &AgentRunner,
+    bot_model: Option<String>,
+    route: Option<&delegation::DelegationRoute>,
+) -> Result<Option<String>, String> {
+    if let Some(model) = bot_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    {
+        return subagent_model(runner, Some(model.to_string()));
+    }
+    if let Some(route) = route {
+        if let Some(provider) = route.provider.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            if let Some(model) = route
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+            {
+                let matches = runner.config.models.iter().any(|candidate| {
+                    candidate.provider == provider
+                        && (candidate.id == model
+                            || candidate.aliases.iter().any(|alias| alias == model))
+                });
+                if matches {
+                    return Ok(Some(model.to_string()));
+                }
+                return Err(format!(
+                    "subagent model `{model}` is not served by provider `{provider}`"
+                ));
+            }
+            return runner
+                .config
+                .models
+                .iter()
+                .find(|candidate| candidate.provider == provider)
+                .map(|candidate| Some(candidate.id.clone()))
+                .ok_or_else(|| format!("no configured model is served by provider `{provider}`"));
+        }
+        if let Some(model) = route
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+        {
+            return Ok(Some(model.to_string()));
+        }
+    }
+    subagent_model(runner, None)
+}
+
 fn subagent_model(
     runner: &AgentRunner,
     bot_model: Option<String>,
@@ -6801,6 +7175,9 @@ struct DelegationTask {
     group: Option<String>,
     /// The schema the answer must satisfy.
     output_schema: Option<serde_json::Value>,
+    /// The backend-declared parameter values the call carried for this task. A
+    /// parameter the session's backend does not declare is refused at routing.
+    parameters: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// The outcome of one delegated task.
@@ -6818,6 +7195,9 @@ struct DelegationResult {
     child_run_id: Option<RunId>,
     /// How long the child took.
     duration_ms: u64,
+    /// The route the child ran on, when the backend reports one (the default
+    /// backend with no label reports nothing).
+    route: Option<serde_json::Value>,
 }
 
 /// Parse the arguments of a delegation into its tasks.
@@ -6833,13 +7213,24 @@ fn parse_delegation_tasks(
     if has_single && has_batch {
         return Err("delegation accepts either `task` or `tasks`, not both".into());
     }
-    let allowed = |key: &str| matches!(key, "task" | "context" | "output_schema" | "tasks");
-    if arguments.keys().any(|key| !allowed(key)) {
-        return Err(
-            "delegation accepts only `task`, `tasks`, optional `context` and optional `output_schema`"
-                .into(),
-        );
-    }
+    // Keys beyond the core vocabulary are backend task parameters: they ride the
+    // task and are refused at routing when the session's backend does not declare
+    // them, so a typo is a named error rather than a silent drop.
+    let core_keys = ["task", "tasks", "context", "output_schema"];
+    let task_parameters =
+        |object: &serde_json::Map<String, serde_json::Value>,
+         extra_keys: &[&str]|
+         -> std::collections::BTreeMap<String, serde_json::Value> {
+            object
+                .iter()
+                .filter(|(key, value)| {
+                    !core_keys.contains(&key.as_str())
+                        && !extra_keys.contains(&key.as_str())
+                        && !value.is_null()
+                })
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        };
     let read_schema =
         |value: Option<&serde_json::Value>| -> Result<Option<serde_json::Value>, String> {
             match value {
@@ -6891,15 +7282,6 @@ fn parse_delegation_tasks(
             let Some(object) = item.as_object() else {
                 return Err("each entry in `tasks` must be a JSON object".into());
             };
-            if object
-                .keys()
-                .any(|key| !matches!(key.as_str(), "task" | "context" | "group" | "output_schema"))
-            {
-                return Err(
-                    "each entry in `tasks` accepts only `task`, optional `context`, optional `group` and optional `output_schema`"
-                        .into(),
-                );
-            }
             let Some(task) = object.get("task").and_then(|value| value.as_str()) else {
                 return Err("each entry in `tasks` requires a string `task`".into());
             };
@@ -6922,6 +7304,7 @@ fn parse_delegation_tasks(
                 context: read_context(object.get("context"))?,
                 group,
                 output_schema: read_schema(object.get("output_schema"))?,
+                parameters: task_parameters(object, &["group"]),
             });
         }
         return Ok(tasks);
@@ -6940,6 +7323,7 @@ fn parse_delegation_tasks(
         context: read_context(arguments.get("context"))?,
         group: None,
         output_schema: read_schema(arguments.get("output_schema"))?,
+        parameters: task_parameters(arguments, &[]),
     }])
 }
 
@@ -6956,6 +7340,7 @@ fn delegation_outcome(
             "schema_valid": valid,
             "schema_errors": result.schema_errors,
             "child_run_id": result.child_run_id.map(|id| id.to_string()),
+            "route": result.route,
         }));
         if !valid {
             output.content = format!(
@@ -6964,6 +7349,11 @@ fn delegation_outcome(
                 result.schema_errors.join("; ")
             );
         }
+    } else if let Some(route) = result.route {
+        output.structured = Some(json!({
+            "child_run_id": result.child_run_id.map(|id| id.to_string()),
+            "route": route,
+        }));
     }
     let _ = task;
     ToolOutcome {
@@ -7012,6 +7402,9 @@ fn render_delegation_batch(
                             "\n[note] the answer did not satisfy the requested schema: {}",
                             result.schema_errors.join("; ")
                         ));
+                    }
+                    if let Some(route) = &result.route {
+                        line.push_str(&format!("\n[route] {route}"));
                     }
                     rendered.push(line);
                 }
@@ -10765,6 +11158,7 @@ mod tests {
                 &bot,
                 DelegationMode::Spawn,
                 parent_id,
+                &parent_thread.to_string(),
                 Arc::new(phoenix_core::BudgetTracker::new(Budget::default())),
                 &CancellationToken::new(),
             )
@@ -13177,11 +13571,38 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_argument_is_refused() {
+    fn an_unknown_argument_rides_as_a_backend_parameter() {
+        // Delegation v3: keys beyond the core vocabulary are backend task
+        // parameters. The parse accepts them; routing refuses them when the
+        // session's backend does not declare them, naming the fix — the same
+        // fail-closed outcome with a better message than a parse error.
         let mut arguments = serde_json::Map::new();
         arguments.insert("task".into(), json!("one"));
         arguments.insert("mystery".into(), json!(true));
-        assert!(parse_delegation_tasks(&arguments).is_err());
+        let tasks = parse_delegation_tasks(&arguments).expect("the parameter rides the task");
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(
+            tasks[0].parameters.get("mystery"),
+            Some(&json!(true)),
+            "the undeclared parameter is carried for routing to refuse"
+        );
+        let inputs = vec![delegation::DelegationTaskInput {
+            goal: tasks[0].task.clone(),
+            context: String::new(),
+            index: 0,
+            parameters: tasks[0].parameters.clone(),
+        }];
+        let (routes, error) =
+            delegation::resolve_task_routes(&inputs, &phoenix_config::DelegationConfig::default(), None);
+        assert!(error.is_none());
+        assert!(
+            routes[0]
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("does not declare the parameter 'mystery'")),
+            "{:?}",
+            routes[0].error
+        );
     }
 
     #[test]
@@ -13191,6 +13612,7 @@ mod tests {
             context: String::new(),
             group: group.map(|value| value.to_string()),
             output_schema: None,
+            parameters: Default::default(),
         };
         let tasks = vec![
             task("first", Some("a")),
@@ -13205,6 +13627,7 @@ mod tests {
                 schema_errors: Vec::new(),
                 child_run_id: None,
                 duration_ms: 0,
+                route: None,
             })
         };
         let results = vec![

@@ -25,6 +25,7 @@ pub mod spill;
 pub mod syntax_guard;
 pub mod tool_search;
 pub mod toolsets;
+pub mod url_policy;
 pub mod utility;
 pub mod vision;
 pub mod web;
@@ -237,6 +238,9 @@ pub struct ToolPolicyConfig {
     pub browser_headless: Option<bool>,
     /// How long a browser launch or command may take. Zero means 30 seconds.
     pub browser_timeout_ms: u64,
+    /// Allow the browser to open private and internal addresses. The cloud
+    /// metadata endpoints stay blocked regardless.
+    pub browser_allow_private_urls: bool,
     /// The toolsets the model may see. `None` means every toolset is active.
     pub enabled_toolsets: Option<Vec<String>>,
     /// Toolsets that are inactive even when `enabled_toolsets` is unset.
@@ -387,6 +391,7 @@ fn browser_config(config: &ToolPolicyConfig) -> browser::BrowserConfig {
         } else {
             std::time::Duration::from_millis(config.browser_timeout_ms.clamp(1_000, 300_000))
         },
+        allow_private_urls: config.browser_allow_private_urls,
     }
 }
 
@@ -449,6 +454,35 @@ fn build_live_web(config: &ToolPolicyConfig) -> Option<std::sync::Arc<phoenix_we
     }
     let options = config.web.to_web_options();
     crate::web::live_web(&options).ok().map(std::sync::Arc::new)
+}
+
+/// Parse every server's declared cost policy. A malformed table never reaches
+/// here: `Config::validate` refuses it at load time, so this layer only skips
+/// the servers that are simply not metered.
+fn mcp_cost_policies(
+    servers: &[phoenix_mcp::McpServerConfig],
+) -> std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>> {
+    let mut policies = std::collections::HashMap::new();
+    for server in servers {
+        match phoenix_mcp::costs::CostPolicy::parse(
+            server.tool_costs.as_ref(),
+            server.spend_limit,
+            server.cost_unit.as_deref(),
+        ) {
+            Ok(Some(policy)) => {
+                policies.insert(server.id.clone(), std::sync::Arc::new(policy));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    server = %server.id,
+                    %error,
+                    "an MCP cost policy failed to parse after validation; the server is not metered"
+                );
+            }
+        }
+    }
+    policies
 }
 
 /// Translate operator configuration into an execution policy. Shell execution requires explicit
@@ -662,6 +696,14 @@ pub struct ToolRegistry {
     mcp: std::sync::Arc<phoenix_mcp::McpRegistry>,
     /// The configured MCP servers.
     mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
+    /// The parsed cost policy per metered MCP server.
+    mcp_policies:
+        std::collections::HashMap<String, std::sync::Arc<phoenix_mcp::costs::CostPolicy>>,
+    /// The per-(server, session) spend tally shared by every clone of this registry.
+    mcp_costs: std::sync::Arc<phoenix_mcp::costs::SpendLedger>,
+    /// The chat the spend tally keys on. Updated at run start so every call in a
+    /// conversation books against the same budget.
+    mcp_session: std::sync::Arc<std::sync::RwLock<String>>,
     /// Hooks executed around tool calls and turns.
     hooks: Vec<phoenix_hooks::HookConfig>,
     /// Durable memory used by the `memory_read`/`memory_write` tools.
@@ -814,6 +856,11 @@ impl ToolRegistry {
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
+            mcp_policies: mcp_cost_policies(&config.mcp_servers),
+            mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
+            mcp_session: std::sync::Arc::new(std::sync::RwLock::new(
+                "default".to_string(),
+            )),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
@@ -1289,6 +1336,11 @@ impl ToolRegistry {
             unified_exec: std::sync::Arc::new(phoenix_unified_exec::SessionManager::new()),
             mcp: std::sync::Arc::new(phoenix_mcp::McpRegistry::new()),
             mcp_servers: config.mcp_servers.clone(),
+            mcp_policies: mcp_cost_policies(&config.mcp_servers),
+            mcp_costs: std::sync::Arc::new(phoenix_mcp::costs::SpendLedger::new()),
+            mcp_session: std::sync::Arc::new(std::sync::RwLock::new(
+                "default".to_string(),
+            )),
             hooks: config.hooks.clone(),
             memory: config.memory.clone(),
             claims: config.claims.clone(),
@@ -1391,6 +1443,39 @@ impl ToolRegistry {
         warnings
     }
 
+    /// Point the MCP spend tally at this conversation. Every metered call in
+    /// the chat then books against the same budget.
+    pub fn set_mcp_session(&self, session: impl Into<String>) {
+        *self.mcp_session.write().expect("mcp session lock poisoned") = session.into();
+    }
+
+    /// What one session has booked against one server's spend limit, with the
+    /// policy's limit and unit. `None` when the server is not metered. Beyond
+    /// the upstream parity surface: the tally is observable, not just enforced.
+    pub fn mcp_spend(
+        &self,
+        server: &str,
+        session: &str,
+    ) -> Option<(f64, f64, String)> {
+        let policy = self.mcp_policies.get(server)?;
+        Some((
+            self.mcp_costs.spent(server, session),
+            policy.limit,
+            policy.unit.clone(),
+        ))
+    }
+
+    /// Forward every MCP server's progress notifications to the returned
+    /// receiver. Servers that are not running pick the sink up when they start,
+    /// so enabling the relay never forces a launch.
+    pub async fn enable_mcp_progress(
+        &self,
+    ) -> tokio::sync::mpsc::UnboundedReceiver<phoenix_mcp::ProgressEvent> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.mcp.set_default_progress_sink(tx).await;
+        rx
+    }
+
     /// Call an MCP tool through its server.
     pub async fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<String, String> {
         let mut parts = name.splitn(3, '.');
@@ -1400,11 +1485,47 @@ impl ToolRegistry {
         if prefix != "mcp" || server.is_empty() || tool.is_empty() {
             return Err(format!("`{name}` is not an MCP tool name"));
         }
-        let result = self
-            .mcp
-            .call(server, tool, arguments.clone())
-            .await
-            .map_err(|error| error.to_string())?;
+        // Metered MCP: a server with a cost table gates the call before it
+        // reaches the server — the cost high is reserved against the chat's
+        // tally, and a reservation that does not fit inside the spend limit is
+        // refused with an instruction not to retry. A call that fails to reach
+        // the server refunds its reservation.
+        let policy = self.mcp_policies.get(server).cloned();
+        let charge = policy.and_then(|policy| {
+            let session = self
+                .mcp_session
+                .read()
+                .expect("mcp session lock poisoned")
+                .clone();
+            self.mcp_costs.charge(&policy, server, tool, &session)
+        });
+        let charge = match charge {
+            Some(charge) => {
+                let (booked, spent) = self.mcp_costs.reserve_within_limit(&charge);
+                if !booked {
+                    tracing::warn!(
+                        server = %server,
+                        tool = %tool,
+                        spent = spent,
+                        limit = charge.policy.limit,
+                        "the MCP spend limit refused a call"
+                    );
+                    return Err(charge.refusal(spent));
+                }
+                Some(charge)
+            }
+            None => None,
+        };
+        let result = match self.mcp.call(server, tool, arguments.clone()).await {
+            Ok(result) => result,
+            // The call never reached the server: the reservation goes back.
+            Err(error) => {
+                if let Some(charge) = &charge {
+                    self.mcp_costs.refund(charge);
+                }
+                return Err(error.to_string());
+            }
+        };
         let mut text = String::new();
         for content in &result.content {
             if !text.is_empty() {

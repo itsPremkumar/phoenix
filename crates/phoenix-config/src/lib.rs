@@ -110,6 +110,11 @@ pub struct Config {
     pub python: PythonConfig,
     #[serde(default)]
     pub orchestrator: OrchestratorConfig,
+    /// Delegation v3 settings: the named backend `delegate_task` routes through, the
+    /// per-backend settings blocks its providers own, and the per-child execution
+    /// knobs. The shape mirrors Hermes Agent's `delegation` section.
+    #[serde(default)]
+    pub delegation: DelegationConfig,
     #[serde(default)]
     pub auth: AuthConfig,
     /// Skill curation and runtime mutation settings.
@@ -1934,6 +1939,89 @@ impl Config {
                 message: "must be between 0 and 4".into(),
             });
         }
+        let backend = self.delegation.configured_backend();
+        if !is_valid_delegation_backend_name(backend) {
+            errs.push(ValidationError {
+                path: "delegation.backend".into(),
+                message: format!(
+                    "backend name `{backend}` must match {DELEGATION_BACKEND_NAME_PATTERN}"
+                ),
+            });
+        }
+        for name in self.delegation.backends.keys() {
+            if !is_valid_delegation_backend_name(name) {
+                errs.push(ValidationError {
+                    path: format!("delegation.backends.{name}"),
+                    message: format!(
+                        "backend name `{name}` must match {DELEGATION_BACKEND_NAME_PATTERN}"
+                    ),
+                });
+            }
+        }
+        let effort = self.delegation.reasoning_effort.trim();
+        if !effort.is_empty()
+            && !matches!(
+                effort,
+                "none" | "false" | "disabled"
+                    | "minimal"
+                    | "low"
+                    | "medium"
+                    | "high"
+                    | "xhigh"
+                    | "max"
+                    | "ultra"
+            )
+        {
+            errs.push(ValidationError {
+                path: "delegation.reasoning_effort".into(),
+                message: "must be one of none, minimal, low, medium, high, xhigh, max, ultra"
+                    .into(),
+            });
+        }
+        if self.delegation.max_iterations == 0 {
+            errs.push(ValidationError {
+                path: "delegation.max_iterations".into(),
+                message: "must be at least 1".into(),
+            });
+        }
+        if self.delegation.max_summary_chars == 0 {
+            errs.push(ValidationError {
+                path: "delegation.max_summary_chars".into(),
+                message: "must be at least 1".into(),
+            });
+        }
+        if matches!(self.delegation.child_timeout_seconds, 1..=29) {
+            errs.push(ValidationError {
+                path: "delegation.child_timeout_seconds".into(),
+                message: "must be 0 (disabled) or at least 30 seconds".into(),
+            });
+        }
+        if !(1..=128).contains(&self.delegation.max_concurrent_children) {
+            errs.push(ValidationError {
+                path: "delegation.max_concurrent_children".into(),
+                message: "must be between 1 and 128".into(),
+            });
+        }
+        if self.delegation.max_spawn_depth > 4 {
+            errs.push(ValidationError {
+                path: "delegation.max_spawn_depth".into(),
+                message: "must be between 0 and 4".into(),
+            });
+        }
+        // A malformed MCP cost table is a configuration error, never a silent
+        // pass: the metering would quietly not gate.
+        for server in &self.tools.mcp_servers {
+            if let Err(error) = phoenix_mcp::costs::CostPolicy::parse(
+                server.tool_costs.as_ref(),
+                server.spend_limit,
+                server.cost_unit.as_deref(),
+            ) {
+                errs.push(ValidationError {
+                    path: format!("tools.mcp_servers.{}", server.id),
+                    message: error,
+                });
+            }
+        }
         for root in &self.security.workspace_roots {
             if !root.is_dir() {
                 errs.push(ValidationError {
@@ -2768,6 +2856,11 @@ pub struct ToolsConfig {
     /// How long a browser launch or command may take, in milliseconds.
     #[serde(default = "default_browser_timeout_ms")]
     pub browser_timeout_ms: u64,
+    /// Allow the browser to open private and internal addresses (`localhost`,
+    /// the RFC1918 ranges, `.lan`/`.internal` names). Off by default; the cloud
+    /// metadata endpoints stay blocked even when this is on.
+    #[serde(default)]
+    pub browser_allow_private_urls: bool,
 }
 /// The webhook automations.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2847,6 +2940,7 @@ impl Default for ToolsConfig {
             browser_program: None,
             browser_headless: default_browser_headless(),
             browser_timeout_ms: default_browser_timeout_ms(),
+            browser_allow_private_urls: false,
         }
     }
 }
@@ -3851,6 +3945,139 @@ pub struct OrchestratorConfig {
     /// Terminal interface settings (theme and key bindings).
     #[serde(default)]
     pub tui: TuiConfig,
+}
+
+/// Delegation v3: the backend registry's configuration surface.
+///
+/// The shape follows Hermes Agent's `delegation` config section. `backend` names the
+/// delegation provider every `delegate_task` call routes through (`default` when
+/// blank); `backends` holds one free-form settings block per named backend, owned
+/// entirely by that backend's provider — Phoenix stores it and hands it over, and
+/// never interprets its contents. The remaining keys are the per-child execution
+/// knobs the resolved route may override per task.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DelegationConfig {
+    /// The named backend `delegate_task` routes through. Blank means `default`.
+    #[serde(default)]
+    pub backend: String,
+    /// Per-backend settings blocks: `delegation.backends.<name>`. The shape is owned
+    /// by that backend's provider, not by Phoenix.
+    #[serde(default)]
+    pub backends: std::collections::BTreeMap<String, toml::Value>,
+    /// The model a routed child runs on when neither the bot nor the route names one.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The provider a routed child runs on when neither the bot nor the route names one.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Providers a routed child falls back to, in order. `None` inherits nothing; an
+    /// explicit empty list disables fallback for routes that do not name their own.
+    #[serde(default)]
+    pub fallback_providers: Option<Vec<String>>,
+    /// A direct endpoint override. Phoenix refuses routes that set it: children are
+    /// routed through configured `[[models]]` entries, not ad-hoc endpoints.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// A credential for the direct endpoint override. Refused like `base_url`.
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// Per-request body overrides merged over the request a child sends.
+    #[serde(default)]
+    pub request_overrides: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The reasoning effort routed children use: `minimal`, `low`, `medium`, `high`,
+    /// `xhigh`, `max`, `ultra`, or `none` to disable. Blank inherits the parent.
+    #[serde(default)]
+    pub reasoning_effort: String,
+    /// The iteration budget per delegated child (Hermes default 250).
+    #[serde(default = "default_delegation_max_iterations")]
+    pub max_iterations: u32,
+    /// The summary budget per delegated child, in characters (Hermes default 24,000).
+    #[serde(default = "default_delegation_max_summary_chars")]
+    pub max_summary_chars: usize,
+    /// The wall-clock budget per delegated child in seconds. Zero disables it; a set
+    /// value is floored at 30 seconds.
+    #[serde(default)]
+    pub child_timeout_seconds: u64,
+    /// How many delegated children may run at once (Hermes default 10).
+    #[serde(default = "default_delegation_max_children")]
+    pub max_concurrent_children: usize,
+    /// How deep a delegation chain a child may start (Hermes default 1).
+    #[serde(default = "default_delegation_max_spawn_depth")]
+    pub max_spawn_depth: u8,
+    /// Children a single `delegate_task` call may start; zero is unlimited (Hermes
+    /// default 2).
+    #[serde(default = "default_delegation_oneshot_children")]
+    pub oneshot_max_children: usize,
+}
+
+impl Default for DelegationConfig {
+    fn default() -> Self {
+        Self {
+            backend: String::new(),
+            backends: std::collections::BTreeMap::new(),
+            model: None,
+            provider: None,
+            fallback_providers: None,
+            base_url: None,
+            api_key: None,
+            request_overrides: std::collections::BTreeMap::new(),
+            reasoning_effort: String::new(),
+            max_iterations: default_delegation_max_iterations(),
+            max_summary_chars: default_delegation_max_summary_chars(),
+            child_timeout_seconds: 0,
+            max_concurrent_children: default_delegation_max_children(),
+            max_spawn_depth: default_delegation_max_spawn_depth(),
+            oneshot_max_children: default_delegation_oneshot_children(),
+        }
+    }
+}
+
+impl DelegationConfig {
+    /// The configured backend name, normalized: blank becomes `default`.
+    pub fn configured_backend(&self) -> &str {
+        let name = self.backend.trim();
+        if name.is_empty() {
+            DEFAULT_DELEGATION_BACKEND
+        } else {
+            name
+        }
+    }
+}
+
+/// The name of the bundled default delegation backend.
+pub const DEFAULT_DELEGATION_BACKEND: &str = "default";
+
+/// A backend name must be a short lowercase slug, so it can be a config key.
+pub const DELEGATION_BACKEND_NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,63}$";
+
+/// Whether a backend name matches the slug pattern every registered backend uses.
+pub fn is_valid_delegation_backend_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    match characters.next() {
+        Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit() => {}
+        _ => return false,
+    }
+    let rest = characters.as_str();
+    !rest.is_empty() && rest.len() <= 63 && {
+        rest.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+    }
+}
+
+fn default_delegation_max_iterations() -> u32 {
+    250
+}
+fn default_delegation_max_summary_chars() -> usize {
+    24_000
+}
+fn default_delegation_max_children() -> usize {
+    10
+}
+fn default_delegation_max_spawn_depth() -> u8 {
+    1
+}
+fn default_delegation_oneshot_children() -> usize {
+    2
 }
 
 /// The terminal interface settings.

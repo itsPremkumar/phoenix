@@ -374,6 +374,27 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         Some("Renamed Surreal thread")
     );
 
+    let (status, moved) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{id}/move"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"workspace":"surreal-workspace"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["moved"], true);
+    let moved_thread = conversations
+        .scoped_to("local-user")
+        .get_thread(id.parse().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved_thread.workspace.as_deref(), Some("surreal-workspace"));
+    assert!(sqlite.get_thread(id.parse().unwrap()).await.unwrap().is_none());
+
     conversations
         .scoped_to("local-user")
         .insert_message(&MessageRow {

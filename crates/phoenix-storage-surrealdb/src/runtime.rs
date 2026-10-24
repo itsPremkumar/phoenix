@@ -14,17 +14,19 @@ use std::sync::Arc;
 
 use phoenix_storage::{
     ApprovalRepository, AuditReadRepository, AutomationRepository, ContextWindowRepository,
-    ConversationRepository, GoalContractRepository, GoalRepository, IdentityRepository,
-    MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
-    ScheduledJobRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
+    ConversationRepository, DelegationRepository, GoalContractRepository, GoalRepository,
+    IdentityRepository, MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
+    ScheduledJobRepository, SessionSearchRepository, TaskRepository, ToolLedgerRepository,
+    UsageRepository,
 };
 
 use crate::{
     SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository, SurrealConfig,
-    SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
-    SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
-    SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
+    SurrealDelegationRepository, SurrealEngine, SurrealGoalContractRepository,
+    SurrealGoalRepository, SurrealIdentityRepository, SurrealMemoryStore, SurrealResult,
+    SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
+    SurrealSessionSearchRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
     SurrealUsageRepository,
 };
 
@@ -41,6 +43,8 @@ pub struct SurrealRepositories {
     pub memory: Arc<dyn MemoryRepository>,
     /// Owner-bound conversation persistence.
     pub conversations: Arc<dyn ConversationRepository>,
+    /// Owner-bound FULLTEXT/BM25 search over the conversation transcript.
+    pub session_search: Arc<dyn SessionSearchRepository>,
     /// Context-window persistence.
     pub context_windows: Arc<dyn ContextWindowRepository>,
     /// Owner-bound run persistence.
@@ -51,6 +55,9 @@ pub struct SurrealRepositories {
     pub routing: Arc<dyn RoutingRepository>,
     /// Owner-bound goal loop persistence.
     pub goals: Arc<dyn GoalRepository>,
+    /// Owner-bound delegation route audit: one row per delegated task, recording
+    /// the backend that resolved it, the route the child ran on, and how it settled.
+    pub delegations: Arc<dyn DelegationRepository>,
     /// Owner-bound goal-integrity persistence.
     pub goal_contracts: Arc<dyn GoalContractRepository>,
     /// Owner-bound tool invocation ledger.
@@ -101,6 +108,7 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            session_search: Arc::new(SurrealSessionSearchRepository::new(engine.clone(), owner_id.clone())),
             context_windows: Arc::new(SurrealContextWindowRepository::new(engine.clone())),
             runs: Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
@@ -109,6 +117,10 @@ impl SurrealRepositories {
                 owner_id.clone(),
             )),
             goals: Arc::new(SurrealGoalRepository::new(core.clone(), owner_id.clone())),
+            delegations: Arc::new(SurrealDelegationRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
             goal_contracts: Arc::new(SurrealGoalContractRepository::new(
                 core.clone(),
                 owner_id.clone(),

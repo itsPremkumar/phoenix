@@ -35,11 +35,13 @@ The automation helper documents the limit directly: its executor still receives 
 |---|---|---|---|
 | Agent memory and memory graph | `SurrealMemoryStore` implements `MemoryRepository` (`memory.rs`). | API `Extras.memory_repository`; `AgentRunner::with_memory_repository`; serve workers accept `MemoryRepository`. | Serve injects SQLite `Store`. Memory-specific endpoints can use `MemoryService`, but API analytics/other operations still include direct Store calls. |
 | Conversations and transcripts | `SurrealConversationRepository` (`conversation.rs`). | API `Extras.conversation_repository`; `AgentRunner::with_conversation_repository`; primary and secondary API thread/message routes now use owner-scoped repository branches for creation, listing, detail, title search, transcript search, deletion, queueing, and transcript reads. | CLI passes `None`; patch/update, state/history, branches, goal links, run summaries, browser/session/project routes and many adjacent thread/run endpoints still use Store. |
+| Transcript discovery/scroll/read/browse | `SurrealSessionSearchRepository` (`session_search.rs`) uses the `message.search_text` FULLTEXT BM25 index. | API `/api/sessions/search` accepts `Extras.session_search_repository`; local integration coverage exercises discovery, read, scroll and browse with an empty SQLite sentinel and a second owner. | CLI currently passes `None` because Surreal serve is still gated; the SQLite-backed compatibility path remains the default. |
 | Context windows | `SurrealContextWindowRepository` (`context_windows.rs`). | API `Extras.context_window_repository`; `AppState::context_windows()` centralizes optional fallback. | CLI passes `None`, so the helper falls back to SQLite Store. |
 | Runs and run events | `SurrealRunRepository` (`run_repository.rs`). | API `Extras.run_repository`; agent and API use `with_run_repository`/repository branches. Thread-scoped run inspection routes now use the injected owner-scoped repository. | CLI injects SQLite Store. Streaming, browser, run listing, recovery and other handlers still call Store directly. |
 | Tasks and dependency edges | `SurrealTaskRepository` (`task_repository.rs`); core facade also has owner-scoped task, lease, dependency and event operations. | API `Extras.task_repository`; agent, task routes and `TaskScheduler::with_repository` consume the trait. | CLI injects SQLite Store. Rich task/workforce paths continue to call Store directly; scheduler/executor also retain Store for assignment, dispatch, budget, result and swarm behavior. |
 | Goal contract/integrity | `SurrealGoalContractRepository` (`goal_contract_repository.rs`). | API `Extras.goal_contract_repository`; goal completion and contract routes have repository-aware branches. | CLI passes `None`; core goal create/list/state and several goal-task graph paths remain Store-backed. |
 | Tool invocation ledger | `SurrealToolLedgerRepository` (`tool_ledger.rs`). | API extra and `AgentRunner::with_tool_ledger_repository`. | CLI injects SQLite Store; startup pending-invocation reconciliation and some API reads still use Store. |
+| Approval lifecycle | `SurrealApprovalRepository` now exposes owner-scoped pending reads, create with run checkpoint, decision, expiry, one-time consume and revoke. Core approval creation/decision/consume uses transactions to update run state and append run events. | API extras wires list/decision routes through caller-scoped repository; `AgentRunner` routes approval creation, lookup, expiry, consume and revalidation revoke through the injected repository. | CLI still selects SQLite and Surreal server startup remains gated. API Surreal integration coverage is being added; agent initiated park/resume and revoke behavior still need end-to-end verification. |
 | Identity and resource ownership | `SurrealIdentityRepository` implements both `IdentityRepository` and `OwnershipRepository` (`identity.rs`). | API `Extras.identity_repository` and `ownership_repository`; auth and ownership middleware can be constructed with them. | CLI passes `None`, causing Store-backed auth/ownership. |
 | Provider usage | `SurrealUsageRepository` (`usage_repository.rs`). | API `Extras.usage_repository`; the usage sink has a repository constructor. | CLI passes no API usage repo and constructs `StoreUsageSink::new`; usage observation sink remains SQLite-backed. |
 | Automations | `SurrealAutomationRepository` (`automation.rs`). | `AutomationService::new(Arc<dyn AutomationRepository>)`; CLI helper accepts an automation repository. | Serve passes Store. Even after repository selection, `RuntimeExecutor` uses Store for thread/message persistence. |
@@ -48,7 +50,48 @@ The automation helper documents the limit directly: its executor still receives 
 
 These rows mean an adapter and a seam exist; they do **not** mean full route or runtime parity. In particular, a backend-neutral trait implementation can serve a route branch while another path in the same feature still bypasses it through `state.store`.
 
+## Frontend boundary and remaining contract issue
+
+The frontend does not connect to SQL directly. Browser API requests pass through
+`apps/frontend/src/app/api/[...path]/route.ts` and `apps/frontend/src/lib/phoenix/proxy.ts`
+to the Rust API, so database selection and SurrealDB support belong in Rust storage and
+runtime composition. Keep the existing HTTP payloads, owner scoping, and error/empty
+semantics stable while replacing persistence underneath them.
+
+`apps/frontend/src/lib/history-store.ts` uses browser IndexedDB for the optional local chat
+archive (with a legacy localStorage import). This is client-side cache/archive state, not a
+SQL database or server source of truth; explicitly preserve and document that boundary.
+
+The frontend audit also found a search pagination mismatch: `threads-ext.ts` asks for pages of
+500, `transform.ts` rewrites the request limit to 200, and the Rust `search_threads` handler
+clamps and reads a single page. Sidebar search therefore has a 200-thread ceiling. Add real
+server-side cursor/offset paging through the proxy when completing the thread API parity gate;
+otherwise the Surreal cutover would keep a silent truncation in a primary UI flow.
+
+The frontend has no client for `/api/sessions/search`; it currently exposes that tool name in
+`src/lib/agent-ui.ts`. Verify that agent retrieval tools call the same owner-scoped Surreal
+session-search repository as the API route, rather than treating the existence of that route as
+proof that the agent UI can use it.
+
 ## SQLite Store usage that remains in the request/runtime path
+
+### Other SQLite databases in the workspace
+
+The primary `phoenix_storage::Store` is not the only SQLite database. A repository-wide
+dependency and connection scan (`rg -l "rusqlite|sqlx" crates -g Cargo.toml` and
+`rg -n "Connection::open|sqlx::" crates -g '*.rs'`) found these additional cases:
+
+| Component | SQLite usage | Cutover treatment |
+|---|---|---|
+| `phoenix-skill-evolution` | `src/registry.rs` implements a standalone SQLite registry used by its workflow tests. The live CLI/API evolution paths currently use `CandidateRegistry` backed by the primary `Store`. | No separate registry is opened by `phoenix serve`; the active evolution API still needs the primary Store operations ported. Keep the standalone registry clearly test/library-only or add an explicit Surreal-backed implementation before wiring it into runtime. |
+| `phoenix-turso-bench` | SQLite is one side of a comparative benchmark. | Keep SQLite as an explicitly test/benchmark-only dependency; it is not an application persistence database. |
+| `phoenix-storage` examples | Turso probing/conversion utilities read or write SQLite files. | Keep as explicit import/compatibility tools; they must not be part of the normal Surreal runtime. |
+| `phoenix-storage-surrealdb` migration module and integration tests | SQLite is opened as a migration source and fixture. | Keep as migration-only code and tests. The source database must remain read-only during migration. |
+
+This inventory distinguishes application persistence from compatibility tooling. A successful
+Surreal server must not open the primary Store or the skill-evolution registry as hidden SQLite
+backends. Test fixtures and an explicit SQLite-to-Surreal import command may continue to use
+SQLite by design.
 
 ### API state and all-route dependency
 

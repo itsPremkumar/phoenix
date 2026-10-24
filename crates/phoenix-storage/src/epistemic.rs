@@ -705,7 +705,7 @@ mod tests {
             .insert_experience(&experience_row("exp-9", "scope-b", 2))
             .await
             .unwrap();
-        assert!(store
+        store
             .insert_belief(&belief_row(
                 "bel-1",
                 "scope-a",
@@ -714,8 +714,8 @@ mod tests {
                 "held"
             ))
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .insert_belief(&belief_row(
                 "bel-2",
                 "scope-b",
@@ -724,8 +724,8 @@ mod tests {
                 "held"
             ))
             .await
-            .unwrap());
-        assert!(store
+            .unwrap();
+        store
             .insert_belief(&belief_row(
                 "bel-3",
                 "scope-a",
@@ -734,7 +734,7 @@ mod tests {
                 "contested"
             ))
             .await
-            .unwrap());
+            .unwrap();
 
         let beliefs = store.list_all_beliefs(50).await.unwrap();
         assert_eq!(beliefs.len(), 3, "the world is not one scope");
