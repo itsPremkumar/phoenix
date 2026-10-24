@@ -53,21 +53,21 @@ struct ScopedStoreAssistantRepository {
 
 impl ScopedStoreAssistantRepository {
     fn bots(&self) -> Arc<dyn BotRepository> {
-        Arc::new(self.store.clone()).scoped_to(&self.owner_id)
+        <Store as BotRepository>::scoped_to(&self.store, &self.owner_id)
     }
 
     fn conversations(&self) -> Arc<dyn ConversationRepository> {
-        Arc::new(self.store.clone()).scoped_to(&self.owner_id)
+        <Store as ConversationRepository>::scoped_to(&self.store, &self.owner_id)
     }
 
     fn runs(&self) -> Arc<dyn RunRepository> {
-        Arc::new(self.store.clone()).scoped_to(&self.owner_id)
+        <Store as RunRepository>::scoped_to(&self.store, &self.owner_id)
     }
 
     async fn db<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
+        F: FnOnce(&mut rusqlite::Connection) -> Result<T> + Send + 'static,
     {
         let pool = self.store.pool.clone();
         tokio::task::spawn_blocking(move || pool.with_conn(f))

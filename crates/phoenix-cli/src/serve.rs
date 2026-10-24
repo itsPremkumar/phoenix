@@ -10,16 +10,6 @@ use futures_util::FutureExt;
 use phoenix_config::{Config, DatabaseEngine};
 
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    if config.database.engine == DatabaseEngine::Surreal {
-        return Err(
-            "database.engine = 'surreal' is not yet supported by the complete Phoenix runtime; \
-             this build still opens SQLite for threads, runs, identity, tasks, automations, and \
-             API memory routes. Set database.engine = 'sqlite' to run the complete current alpha. \
-             The standalone SurrealDB engine and memory repository are being integrated behind \
-             explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected."
-                .into(),
-        );
-    }
     let address = format!("{}:{}", config.server.bind, config.server.port);
     let resolved = address.to_socket_addrs()?.collect::<Vec<_>>();
     if resolved.is_empty() || resolved.iter().any(|socket| !socket.ip().is_loopback()) {
@@ -41,18 +31,28 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(parent)?;
     }
     let store = phoenix_storage::Store::new(&database)?;
-    let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = Arc::new(store.clone());
-    // The scheduler and the task HTTP surface use the backend-neutral contract even
-    // on the SQLite compatibility path. A SurrealDB runtime can inject its own
-    // repository without changing the callers.
-    let task_repository: Arc<dyn phoenix_storage::TaskRepository> = Arc::new(store.clone());
-    let run_repository: Arc<dyn phoenix_storage::RunRepository> = Arc::new(store.clone());
+    // The engine decides where every durable seam persists. On SurrealDB the
+    // owner-scoped adapters share one opened engine and the SQLite file stays
+    // only as the embedded facade the router and the runner require; on SQLite
+    // the compatibility store serves every seam itself.
+    let repos = match config.database.engine {
+        DatabaseEngine::Surreal => {
+            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
+                &config.database,
+            )?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            EngineRepos::Surreal(Arc::new(repositories))
+        }
+        DatabaseEngine::Sqlite => EngineRepos::Sqlite(Arc::new(store.clone())),
+    };
+    let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = repos.memory();
+    let task_repository: Arc<dyn phoenix_storage::TaskRepository> = repos.tasks();
+    let run_repository: Arc<dyn phoenix_storage::RunRepository> = repos.runs();
     let tool_ledger_repository: Arc<dyn phoenix_storage::ToolLedgerRepository> =
-        Arc::new(store.clone());
-    // The SQLite compatibility path still supplies the backend-neutral repository
-    // seams, so a SurrealDB runtime can replace them without changing the API.
-    let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = Arc::new(store.clone());
-    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> = Arc::new(store.clone());
+        repos.tool_ledger();
+    let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = repos.usage();
+    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> = repos.audit();
     let expired_memories = memory_repository.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -100,7 +100,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
             .await
             .map_err(|error| error.to_string())?;
-    let tools = tools.with_session_repositories(Arc::new(store.clone()), Arc::new(store.clone()));
+    let tools = tools.with_session_repositories(repos.cross_session(), repos.conversations());
+    let tools = match repos.session_search() {
+        Some(search) => tools.with_session_search_repository(search),
+        None => tools,
+    };
     // The stateful-agent layer is opt-in. When it is off, the routes that need it
     // answer "unavailable" and the agent is not offered the memory tools.
     let letta = match phoenix_letta::service_from_config(&config).await {
@@ -113,7 +117,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(service) = letta.as_ref() {
         tracing::info!(root = %service.memory_root().display(), "the stateful-agent layer is on");
     }
-    tracing::info!(%address, database = %database.display(), "Phoenix local workspace listening");
+    tracing::info!(
+        %address,
+        database = %database.display(),
+        engine = repos.engine_label(),
+        "Phoenix local workspace listening"
+    );
     let cancellation = tokio_util::sync::CancellationToken::new();
     spawn_skill_curator(&config, cancellation.clone());
     spawn_memory_maintenance(&config, &memory_repository, cancellation.clone());
@@ -123,9 +132,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let automations = build_automation_service_with_repositories(
         &config,
         store.clone(),
-        Arc::new(store.clone()),
+        repos.automations(),
         memory_repository.clone(),
-        Arc::new(store.clone()),
+        repos.goals(),
+        repos.runs(),
+        repos.tasks(),
+        repos.tool_ledger(),
+        repos.audit(),
         models.clone(),
         tools.clone(),
     );
@@ -177,21 +190,23 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             models.clone(),
             tools.clone(),
         )
-        .with_memory_repository(memory_repository.clone());
+        .with_memory_repository(memory_repository.clone())
+        .with_conversation_repository(repos.conversations())
+        .with_cross_session_repository(repos.cross_session())
+        .with_bot_repository(repos.bots())
+        .with_goal_repository(repos.goals())
+        .with_run_repository(run_repository.clone())
+        .with_routing_repository(repos.routing())
+        .with_task_repository(task_repository.clone())
+        .with_tool_ledger_repository(tool_ledger_repository.clone());
+        let agent = match repos.scorecard() {
+            Some(repository) => agent.with_scorecard_repository(repository),
+            None => agent,
+        };
         let agent = match letta.clone() {
             Some(service) => agent.with_letta(service),
             None => agent,
         };
-        // Keep the executor's task lease and run-linkage reads on the same
-        // repository as the scheduler. On SQLite this is the compatibility
-        // implementation; a SurrealDB runtime can supply its owner-scoped adapter.
-        let agent = agent.with_task_repository(task_repository.clone());
-        let agent = agent.with_goal_repository(Arc::new(store.clone()));
-        let agent = agent.with_run_repository(run_repository.clone());
-        let agent = agent.with_routing_repository(Arc::new(store.clone()));
-        let agent = agent.with_tool_ledger_repository(tool_ledger_repository.clone());
-        let agent = agent.with_cross_session_repository(Arc::new(store.clone()));
-        let agent = agent.with_bot_repository(Arc::new(store.clone()));
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
@@ -217,57 +232,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let mut extras = phoenix_api::Extras {
+        automations: Some(automations),
+        capture: capture_sink,
+        letta,
+        ..Default::default()
+    };
+    repos.configure_extras(&mut extras);
     let server = axum::serve(
         listener,
-        phoenix_api::router_with_extras(
-            store.clone(),
-            config,
-            models,
-            tools,
-            plugin_statuses,
-            phoenix_api::Extras {
-                automations: Some(automations),
-                capture: capture_sink,
-                letta,
-                memory_repository: Some(memory_repository.clone()),
-                conversation_repository: None,
-                cross_session_repository: Some(Arc::new(store.clone())),
-                session_search_repository: None,
-                context_window_repository: None,
-                run_repository: Some(run_repository),
-                routing_repository: Some(Arc::new(store.clone())),
-                bot_repository: Some(Arc::new(store.clone())),
-                agent_message_repository: Some(Arc::new(store.clone())),
-                bot_config_repository: Some(Arc::new(store.clone())),
-                managed_subagent_repository: Some(Arc::new(store.clone())),
-                task_repository: Some(task_repository),
-                goal_repository: Some(Arc::new(store.clone())),
-                goal_contract_repository: None,
-                tool_ledger_repository: Some(tool_ledger_repository),
-                approval_repository: Some(Arc::new(store.clone())),
-                identity_repository: None,
-                ownership_repository: None,
-                usage_repository: Some(usage_repository),
-                audit_repository: Some(audit_repository),
-                scheduled_job_repository: Some(Arc::new(store.clone())),
-                cron_repository: None,
-                notification_repository: Some(Arc::new(store.clone())),
-                operations_repository: Some(Arc::new(store.clone())),
-                repair_repository: Some(Arc::new(store.clone())),
-                estop_repository: Some(Arc::new(store.clone())),
-                mod_repository: Some(Arc::new(store.clone())),
-                skill_repository: Some(Arc::new(store.clone())),
-                assistant_repository: Some(Arc::new(store.clone())),
-                evolution_repository: Some(Arc::new(store.clone())),
-                capability_repository: Some(Arc::new(store.clone())),
-                learning_repository: Some(Arc::new(store.clone())),
-                workflow_repository: Some(Arc::new(store.clone())),
-                group_graph_repository: Some(Arc::new(store.clone())),
-                project_repository: None,
-                peer_repository: None,
-                health_repository: Some(Arc::new(store.clone())),
-            },
-        ),
+        phoenix_api::router_with_extras(store.clone(), config, models, tools, plugin_statuses, extras),
     )
     .with_graceful_shutdown(cancellation.clone().cancelled_owned())
     .into_future();
@@ -302,13 +276,20 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
 /// Build an automation service while injecting both durable schedules and agent memory.
 ///
 /// The executor still receives the host runtime store for the operations whose repositories
-/// have not yet been ported; memory and scheduler writes use their explicit backends.
+/// have not yet been ported; memory, scheduler and run writes use their explicit backends —
+/// the ones the serve runtime selected, so an automation lands in the same database as the
+/// rest of the installation.
+#[allow(clippy::too_many_arguments)]
 pub fn build_automation_service_with_repositories(
     config: &Config,
     store: phoenix_storage::Store,
     automation_repository: std::sync::Arc<dyn phoenix_storage::AutomationRepository>,
     memory_repository: std::sync::Arc<dyn phoenix_storage::MemoryRepository>,
     goal_repository: std::sync::Arc<dyn phoenix_storage::GoalRepository>,
+    run_repository: std::sync::Arc<dyn phoenix_storage::RunRepository>,
+    task_repository: std::sync::Arc<dyn phoenix_storage::TaskRepository>,
+    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage::ToolLedgerRepository>,
+    audit_repository: std::sync::Arc<dyn phoenix_storage::AuditReadRepository>,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
@@ -316,10 +297,10 @@ pub fn build_automation_service_with_repositories(
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
             .with_memory_repository(memory_repository)
             .with_goal_repository(goal_repository)
-            .with_run_repository(std::sync::Arc::new(store.clone()))
-            .with_task_repository(std::sync::Arc::new(store.clone()))
-            .with_tool_ledger_repository(std::sync::Arc::new(store.clone()))
-            .with_audit_repository(std::sync::Arc::new(store.clone()));
+            .with_run_repository(run_repository)
+            .with_task_repository(task_repository)
+            .with_tool_ledger_repository(tool_ledger_repository)
+            .with_audit_repository(audit_repository);
     let workspace = config
         .security
         .workspace_roots
@@ -586,4 +567,200 @@ fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::Cancellation
             }
         })
     });
+}
+
+/// Which backing store serves each durable seam of the runtime.
+///
+/// SurrealDB is the primary engine: one opened engine binds every owner-scoped
+/// adapter, so threads, transcripts, runs, tasks, goals, memory, approvals,
+/// identity, usage, audit, automations and the scheduled jobs all persist in the
+/// same database. The SQLite file stays as the embedded facade the HTTP router
+/// and the agent runner require — with every seam overridden, nothing is written
+/// to it. On the SQLite engine the compatibility store serves each seam itself,
+/// exactly as it always has.
+enum EngineRepos {
+    Sqlite(Arc<phoenix_storage::Store>),
+    Surreal(Arc<phoenix_storage_surrealdb::SurrealRepositories>),
+}
+
+impl EngineRepos {
+    fn engine_label(&self) -> &'static str {
+        match self {
+            Self::Sqlite(_) => "sqlite",
+            Self::Surreal(_) => "surreal",
+        }
+    }
+
+    fn memory(&self) -> Arc<dyn phoenix_storage::MemoryRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.memory.clone(),
+        }
+    }
+
+    fn conversations(&self) -> Arc<dyn phoenix_storage::ConversationRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.conversations.clone(),
+        }
+    }
+
+    fn cross_session(&self) -> Arc<dyn phoenix_storage::CrossSessionRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.cross_session.clone(),
+        }
+    }
+
+    /// The transcript-search backend, when the engine supplies one of its own.
+    fn session_search(&self) -> Option<Arc<dyn phoenix_storage::SessionSearchRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.session_search.clone()),
+        }
+    }
+
+    fn runs(&self) -> Arc<dyn phoenix_storage::RunRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.runs.clone(),
+        }
+    }
+
+    fn bots(&self) -> Arc<dyn phoenix_storage::BotRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.bots.clone(),
+        }
+    }
+
+    fn tasks(&self) -> Arc<dyn phoenix_storage::TaskRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.tasks.clone(),
+        }
+    }
+
+    fn routing(&self) -> Arc<dyn phoenix_storage::RoutingRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.routing.clone(),
+        }
+    }
+
+    fn goals(&self) -> Arc<dyn phoenix_storage::GoalRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.goals.clone(),
+        }
+    }
+
+    fn tool_ledger(&self) -> Arc<dyn phoenix_storage::ToolLedgerRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.tool_ledger.clone(),
+        }
+    }
+
+    fn usage(&self) -> Arc<dyn phoenix_storage::UsageRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.usage.clone(),
+        }
+    }
+
+    fn audit(&self) -> Arc<dyn phoenix_storage::AuditReadRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.audit.clone(),
+        }
+    }
+
+    fn automations(&self) -> Arc<dyn phoenix_storage::AutomationRepository> {
+        match self {
+            Self::Sqlite(store) => Arc::new(store.clone()),
+            Self::Surreal(repos) => repos.automations.clone(),
+        }
+    }
+
+    /// The turn scorecard store, when the engine supplies one.
+    fn scorecard(&self) -> Option<Arc<dyn phoenix_storage::ScorecardRepository>> {
+        match self {
+            Self::Sqlite(_) => None,
+            Self::Surreal(repos) => Some(repos.scorecards.clone()),
+        }
+    }
+
+    /// Fill every durable repository seam on the API extras.
+    ///
+    /// The seams the SQLite compatibility path never carried a backend-neutral
+    /// repository for stay unset there and keep falling back to the router's
+    /// embedded store, exactly as before; on SurrealDB every one of them binds
+    /// its owner-scoped adapter.
+    fn configure_extras(&self, extras: &mut phoenix_api::Extras) {
+        extras.memory_repository = Some(self.memory());
+        extras.cross_session_repository = Some(self.cross_session());
+        extras.session_search_repository = self.session_search();
+        extras.run_repository = Some(self.runs());
+        extras.routing_repository = Some(self.routing());
+        extras.bot_repository = Some(self.bots());
+        extras.task_repository = Some(self.tasks());
+        extras.goal_repository = Some(self.goals());
+        extras.tool_ledger_repository = Some(self.tool_ledger());
+        extras.usage_repository = Some(self.usage());
+        extras.audit_repository = Some(self.audit());
+        match self {
+            Self::Sqlite(store) => {
+                // The seams the compatibility path has no separate repository for
+                // keep falling back to the router's embedded store.
+                extras.agent_message_repository = Some(Arc::new(store.clone()));
+                extras.bot_config_repository = Some(Arc::new(store.clone()));
+                extras.managed_subagent_repository = Some(Arc::new(store.clone()));
+                extras.approval_repository = Some(Arc::new(store.clone()));
+                extras.scheduled_job_repository = Some(Arc::new(store.clone()));
+                extras.notification_repository = Some(Arc::new(store.clone()));
+                extras.operations_repository = Some(Arc::new(store.clone()));
+                extras.repair_repository = Some(Arc::new(store.clone()));
+                extras.estop_repository = Some(Arc::new(store.clone()));
+                extras.mod_repository = Some(Arc::new(store.clone()));
+                extras.skill_repository = Some(Arc::new(store.clone()));
+                extras.assistant_repository = Some(Arc::new(store.clone()));
+                extras.evolution_repository = Some(Arc::new(store.clone()));
+                extras.capability_repository = Some(Arc::new(store.clone()));
+                extras.learning_repository = Some(Arc::new(store.clone()));
+                extras.workflow_repository = Some(Arc::new(store.clone()));
+                extras.group_graph_repository = Some(Arc::new(store.clone()));
+                extras.health_repository = Some(Arc::new(store.clone()));
+            }
+            Self::Surreal(repos) => {
+                extras.conversation_repository = Some(repos.conversations.clone());
+                extras.context_window_repository = Some(repos.context_windows.clone());
+                extras.agent_message_repository = Some(repos.agent_messages.clone());
+                extras.bot_config_repository = Some(repos.bot_config.clone());
+                extras.managed_subagent_repository = Some(repos.managed_subagents.clone());
+                extras.goal_contract_repository = Some(repos.goal_contracts.clone());
+                extras.approval_repository = Some(repos.approvals.clone());
+                extras.identity_repository = Some(repos.identity.clone());
+                extras.ownership_repository = Some(repos.ownership.clone());
+                extras.scheduled_job_repository = Some(repos.scheduled_jobs.clone());
+                extras.cron_repository = Some(repos.cron.clone());
+                extras.notification_repository = Some(repos.notifications.clone());
+                extras.operations_repository = Some(repos.operations.clone());
+                extras.repair_repository = Some(repos.repair.clone());
+                extras.estop_repository = Some(repos.estops.clone());
+                extras.mod_repository = Some(repos.mods.clone());
+                extras.skill_repository = Some(repos.skills.clone());
+                extras.assistant_repository = Some(repos.assistants.clone());
+                extras.evolution_repository = Some(repos.evolution.clone());
+                extras.capability_repository = Some(repos.capabilities.clone());
+                extras.learning_repository = Some(repos.learning.clone());
+                extras.workflow_repository = Some(repos.workflows.clone());
+                extras.group_graph_repository = Some(repos.group_graph.clone());
+                extras.project_repository = Some(repos.projects.clone());
+                extras.peer_repository = Some(repos.peers.clone());
+                extras.health_repository = Some(repos.health.clone());
+                extras.scorecard_repository = Some(repos.scorecards.clone());
+            }
+        }
+    }
 }

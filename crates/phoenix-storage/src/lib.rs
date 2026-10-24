@@ -112,9 +112,7 @@ pub use context_windows::{
     WindowReason,
 };
 pub use contracts::{GoalContract, GoalIntegrity};
-pub use cron::{CronJobRow, CronJobUpdate, NewCronJob};
 pub use brain::NewBrainProposal;
-pub use feedback::FeedbackKind;
 pub use conversation_repository::ConversationRepository;
 pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use cron_repository::{CronRepository, StoreCronRepository};
@@ -169,7 +167,6 @@ pub use projects::{
     ProjectLockRequestRow, ProjectLockRow, ProjectPatch, ProjectPresenceRow, ProjectRow,
     ProjectTrajectoryRow,
 };
-pub use project_repository::ProjectRepository;
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use repair::{RepairAttempt, RepairHandoff};
