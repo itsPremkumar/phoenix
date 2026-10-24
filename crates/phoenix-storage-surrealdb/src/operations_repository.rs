@@ -7,7 +7,7 @@ use phoenix_storage::{
 };
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{engine::value, SurrealEngine};
+use crate::{SurrealEngine, engine::value};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct BenchmarkRecord {
@@ -123,7 +123,8 @@ impl OperationsRepository for SurrealOperationsRepository {
             failed: row.failed,
             created_at: row.created_at.clone(),
         };
-        self.engine
+        let _: Option<BenchmarkRecord> = self
+            .engine
             .db()
             .create(id)
             .content(record)
@@ -155,7 +156,8 @@ impl OperationsRepository for SurrealOperationsRepository {
             created_at: row.created_at.clone(),
             resolved_at: row.resolved_at.clone(),
         };
-        self.engine
+        let _: Option<CredentialRequestRecord> = self
+            .engine
             .db()
             .create(id)
             .content(record)
@@ -214,7 +216,8 @@ impl OperationsRepository for SurrealOperationsRepository {
             resolved_at: None,
         };
         let record_id = RecordId::new("rsi_prediction", id);
-        self.engine
+        let _: Option<PredictionRecord> = self
+            .engine
             .db()
             .create(record_id)
             .content(record.clone())

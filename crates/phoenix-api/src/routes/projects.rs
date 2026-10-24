@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
@@ -18,7 +18,7 @@ use phoenix_storage::{
     ProjectTrajectoryRow,
 };
 
-use crate::{memory_owner_for_principal, AppState, Principal};
+use crate::{AppState, Principal, memory_owner_for_principal};
 
 fn project_repository(
     state: &AppState,

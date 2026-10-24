@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use crate::store::Store;
 
 /// A reusable plan graph.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowRow {
     pub id: String,
     pub name: String,
@@ -21,7 +21,7 @@ pub struct WorkflowRow {
 }
 
 /// A versioned plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowPlanRow {
     pub id: String,
     pub workflow_id: String,
@@ -35,7 +35,7 @@ pub struct WorkflowPlanRow {
 }
 
 /// One execution of a plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowRunRow {
     pub id: String,
     pub workflow_id: String,
@@ -56,7 +56,7 @@ pub struct WorkflowRunRow {
 }
 
 /// A run event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowRunEventRow {
     pub id: String,
     pub run_id: String,
@@ -69,7 +69,7 @@ pub struct WorkflowRunEventRow {
 }
 
 /// A trigger that starts a workflow.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowTriggerRow {
     pub id: String,
     pub workflow_id: String,
@@ -84,7 +84,7 @@ pub struct WorkflowTriggerRow {
 }
 
 /// A quarantined artefact.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowQuarantineRow {
     pub id: String,
     pub workflow_id: Option<String>,
@@ -98,7 +98,7 @@ pub struct WorkflowQuarantineRow {
 }
 
 /// A worktree held for a run node.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkflowWorktreeRow {
     pub id: String,
     pub run_id: String,

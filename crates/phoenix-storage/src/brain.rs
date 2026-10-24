@@ -370,24 +370,28 @@ mod tests {
         assert_eq!(decided.status, "approved");
 
         // A second decision is refused.
-        assert!(store
-            .decide_brain_proposal(&proposal.id, "rejected", Some("operator"))
-            .await
-            .is_err());
+        assert!(
+            store
+                .decide_brain_proposal(&proposal.id, "rejected", Some("operator"))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn a_proposal_without_a_rationale_is_rejected() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("brain.db")).unwrap();
-        assert!(store
-            .create_brain_proposal(NewBrainProposal {
-                target_kind: "brain_file".into(),
-                target_name: "AGENTS.md".into(),
-                rationale: "  ".into(),
-                ..NewBrainProposal::default()
-            })
-            .await
-            .is_err());
+        assert!(
+            store
+                .create_brain_proposal(NewBrainProposal {
+                    target_kind: "brain_file".into(),
+                    target_name: "AGENTS.md".into(),
+                    rationale: "  ".into(),
+                    ..NewBrainProposal::default()
+                })
+                .await
+                .is_err()
+        );
     }
 }

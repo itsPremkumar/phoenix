@@ -13,14 +13,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_core::RunId;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{
     BenchmarkResultRow, ConversationRepository, CredentialRequestRow, NotificationPreferenceRow,
     NotificationRow, RunRepository,
 };
 
-use crate::{memory_owner_for_principal, AppState, Principal};
+use crate::{AppState, Principal, memory_owner_for_principal};
 
 fn conversation_repository(
     state: &AppState,

@@ -5,13 +5,13 @@ use chrono::{DateTime, Utc};
 use phoenix_core::{PhoenixError, Result};
 use phoenix_identity::{SessionId, TokenId, UserId};
 use phoenix_storage::{
-    IdentityRepository, OwnedResource, Ownership, OwnershipRepository, PersonalAccessTokenRow,
-    PersonalAccessTokenSummary, SessionRow, UserRow, LEGACY_OWNER,
+    IdentityRepository, LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository,
+    PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow,
 };
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::engine::{value, SurrealEngine};
+use crate::engine::{SurrealEngine, value};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct UserRecord {

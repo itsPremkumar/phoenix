@@ -2,7 +2,7 @@
 //! scheduled tasks and the agent message plane.
 
 use phoenix_core::{PhoenixError, Result, ThreadId};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 use crate::store::Store;
 

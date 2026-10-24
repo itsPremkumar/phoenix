@@ -273,6 +273,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0060_assistants_compat.sql"),
     ),
     (
+        "0061_assistant_owner",
+        include_str!("../../../migrations/0061_assistant_owner.sql"),
+    ),
+    (
         "0016_tool_invocation_ledger",
         include_str!("../../../migrations/0016_tool_invocation_ledger.sql"),
     ),

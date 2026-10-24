@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{engine::value, SurrealCoreStore};
+use crate::{SurrealCoreStore, engine::value};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct PeerRecord {

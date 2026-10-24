@@ -1959,6 +1959,25 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// Return the newest bounded window of an owner's messages, chronological within
+    /// that window. This matches Phoenix's SQLite transcript semantics.
+    pub async fn list_recent_messages_for_owner(
+        &self,
+        thread_id: &str,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<MessageRecord>> {
+        self.engine.query_with(
+            "SELECT * FROM (SELECT * FROM message WHERE thread_id = $thread AND owner_id = $owner AND thread_id IN (SELECT VALUE id FROM thread WHERE record_id = $thread_id AND owner_id = $owner) ORDER BY created_at DESC, record_id DESC LIMIT $limit) ORDER BY created_at ASC, record_id ASC;",
+            vec![
+                ("thread", value(Self::id("thread", thread_id))),
+                ("thread_id", value(thread_id)),
+                ("owner", value(owner_id)),
+                ("limit", value(limit.clamp(1, 5000) as i64)),
+            ],
+        ).await
+    }
+
     /// List messages attributed to a run, restricted to the owner's records.
     pub async fn list_run_messages_for_owner(
         &self,

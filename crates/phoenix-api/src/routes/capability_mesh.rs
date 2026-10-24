@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{CapabilityCompositionRow, CapabilityRecordRow};
 
@@ -85,8 +85,8 @@ pub struct RecordsQuery {
 
 async fn list_capabilities(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let mut catalogue: Vec<String> = records
@@ -103,8 +103,8 @@ async fn list_records(
     Query(query): Query<RecordsQuery>,
 ) -> Response {
     match state
-        .store
-        .list_capability_records(query.bot.as_deref())
+        .capabilities()
+        .list_records(query.bot.as_deref())
         .await
     {
         Ok(records) => Json(json!({"data": records.iter().map(record_json).collect::<Vec<_>>()}))
@@ -141,7 +141,7 @@ async fn record(State(state): State<AppState>, Json(body): Json<RecordRequest>) 
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.upsert_capability_record(&record).await {
+    if let Err(error) = state.capabilities().upsert_record(&record).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(record_json(&record))).into_response()
@@ -149,8 +149,8 @@ async fn record(State(state): State<AppState>, Json(body): Json<RecordRequest>) 
 
 async fn list_profiles(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let mut profiles: Vec<Value> = Vec::new();
@@ -178,8 +178,8 @@ async fn list_profiles(State(state): State<AppState>) -> Response {
 
 async fn get_profile(State(state): State<AppState>, Path(bot_name): Path<String>) -> Response {
     let records = state
-        .store
-        .list_capability_records(Some(&bot_name))
+        .capabilities()
+        .list_records(Some(&bot_name))
         .await
         .unwrap_or_default();
     if records.is_empty() {
@@ -205,8 +205,8 @@ async fn get_profile(State(state): State<AppState>, Path(bot_name): Path<String>
 
 async fn calibration(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let mut averages: std::collections::BTreeMap<String, (f64, i64)> =
@@ -233,8 +233,8 @@ async fn calibration(State(state): State<AppState>) -> Response {
 
 async fn drift(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let data = records
@@ -254,8 +254,8 @@ async fn drift(State(state): State<AppState>) -> Response {
 
 async fn independence(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let mut owners: std::collections::BTreeMap<String, Vec<String>> =
@@ -284,8 +284,8 @@ async fn independence(State(state): State<AppState>) -> Response {
 
 async fn memory(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let data = records
@@ -303,8 +303,8 @@ async fn memory(State(state): State<AppState>) -> Response {
 
 async fn policy(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     // A declared capability may only narrow what a bot may do. The policy therefore reports
@@ -325,8 +325,8 @@ async fn policy(State(state): State<AppState>) -> Response {
 
 async fn shadow(State(state): State<AppState>) -> Response {
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let data = records
@@ -376,11 +376,7 @@ async fn compose(State(state): State<AppState>, Json(body): Json<ComposeRequest>
         state: "active".into(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state
-        .store
-        .insert_capability_composition(&composition)
-        .await
-    {
+    if let Err(error) = state.capabilities().insert_composition(&composition).await {
         let message = error.to_string();
         let status = if message.contains("already exists") {
             StatusCode::CONFLICT
@@ -395,8 +391,8 @@ async fn compose(State(state): State<AppState>, Json(body): Json<ComposeRequest>
 async fn route(State(state): State<AppState>, Json(body): Json<RouteRequest>) -> Response {
     let limit = body.limit.unwrap_or(5).clamp(1, 50);
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let mut candidates: Vec<&CapabilityRecordRow> = records
@@ -426,8 +422,8 @@ async fn route(State(state): State<AppState>, Json(body): Json<RouteRequest>) ->
 async fn team(State(state): State<AppState>, Json(body): Json<TeamRequest>) -> Response {
     let size = body.size.unwrap_or(3).clamp(1, 20);
     let records = state
-        .store
-        .list_capability_records(None)
+        .capabilities()
+        .list_records(None)
         .await
         .unwrap_or_default();
     let mut candidates: Vec<&CapabilityRecordRow> = records

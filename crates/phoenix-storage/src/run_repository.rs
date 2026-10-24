@@ -5,7 +5,7 @@ use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    ChildRunActivity, EventRow, OwnedResource, RunRecoverySummary, RunRow, Store, LEGACY_OWNER,
+    ChildRunActivity, EventRow, LEGACY_OWNER, OwnedResource, RunRecoverySummary, RunRow, Store,
 };
 
 #[async_trait]
@@ -60,6 +60,8 @@ pub trait RunRepository: Send + Sync {
         id: RunId,
         limit: usize,
     ) -> Result<Vec<ChildRunActivity>>;
+    /// Append a bounded, rate-limited delegated-agent progress note.
+    async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool>;
 }
 
 #[async_trait]
@@ -162,6 +164,10 @@ impl RunRepository for Store {
         limit: usize,
     ) -> Result<Vec<ChildRunActivity>> {
         Store::list_child_run_activity(self, id, limit).await
+    }
+
+    async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool> {
+        Store::append_agent_progress(self, id, note).await
     }
 }
 
@@ -428,5 +434,15 @@ impl RunRepository for ScopedSqliteRunRepository {
             }
         }
         Ok(visible)
+    }
+
+    async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        self.store.append_agent_progress(id, note).await
     }
 }

@@ -66,7 +66,7 @@ fn estop_json(estop: &Estop) -> serde_json::Value {
 
 /// The sentinel that is holding, if there is one.
 async fn read_estop(State(state): State<AppState>) -> Response {
-    match state.store.global_estop().await {
+    match state.estop_repository().global_estop().await {
         Ok(Some(estop)) => Json(json!({"data": estop_json(&estop)})).into_response(),
         Ok(None) => Json(json!({"data": serde_json::Value::Null})).into_response(),
         Err(error) => crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
@@ -88,7 +88,7 @@ async fn raise_estop(
         );
     }
     match state
-        .store
+        .estop_repository()
         .raise_estop(scope, &body.reason, &principal.id.to_string())
         .await
     {
@@ -104,7 +104,7 @@ async fn raise_estop(
 /// The sentinels, newest first.
 async fn list_estops(State(state): State<AppState>, Query(query): Query<EstopQuery>) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    match state.store.list_estops(limit).await {
+    match state.estop_repository().list_estops(limit).await {
         Ok(estops) => Json(json!({
             "data": estops.iter().map(estop_json).collect::<Vec<_>>(),
         }))
@@ -121,7 +121,7 @@ async fn clear_estop(
     Json(body): Json<ClearRequest>,
 ) -> Response {
     match state
-        .store
+        .estop_repository()
         .clear_estop(&id, &principal.id.to_string(), body.note.as_deref())
         .await
     {

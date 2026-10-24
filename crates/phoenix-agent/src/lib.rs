@@ -283,6 +283,8 @@ pub struct AgentRunner {
     tool_ledger_repository: Option<Arc<dyn phoenix_storage::ToolLedgerRepository>>,
     /// Optional durable approval lifecycle backend.
     approval_repository: Option<Arc<dyn phoenix_storage::ApprovalRepository>>,
+    /// Optional emergency-stop source of truth shared with the selected database.
+    estop_repository: Option<Arc<dyn phoenix_storage::EstopRepository>>,
     config: Config,
     models: ModelRouter,
     tools: ToolRegistry,
@@ -355,6 +357,7 @@ impl AgentRunner {
             goal_repository: None,
             tool_ledger_repository: None,
             approval_repository: None,
+            estop_repository: None,
             config,
             models,
             tools,
@@ -564,6 +567,15 @@ impl AgentRunner {
         repository: Arc<dyn phoenix_storage::ApprovalRepository>,
     ) -> Self {
         self.approval_repository = Some(repository);
+        self
+    }
+
+    /// Route the run-start emergency-stop check through the selected persistence engine.
+    pub fn with_estop_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::EstopRepository>,
+    ) -> Self {
+        self.estop_repository = Some(repository);
         self
     }
 
@@ -5319,7 +5331,11 @@ impl AgentRunner {
         // The emergency stop is checked before the run is created. A sentinel has to stop
         // the work that has not started, not only the work that is already in flight, and
         // the run must not exist if the turn was refused.
-        if let Some(estop) = self.store.global_estop().await? {
+        let estop = match self.estop_repository.as_ref() {
+            Some(repository) => repository.global_estop().await?,
+            None => self.store.global_estop().await?,
+        };
+        if let Some(estop) = estop {
             return Err(PhoenixError::Unavailable(format!(
                 "the emergency stop is holding: {}",
                 estop.reason

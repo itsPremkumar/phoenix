@@ -4,8 +4,8 @@
 //! audit events and appends them to the stream. It never inspects content: the summary is
 //! built from names and counts, never from a prompt, an argument or a reply.
 
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use crate::{AuditReadRepository, Store};
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome};

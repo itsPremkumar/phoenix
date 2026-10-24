@@ -1,7 +1,7 @@
 //! Owner-scoped workforce bot persistence on SurrealDB.
 
 use async_trait::async_trait;
-use phoenix_core::{normalize_bot_name, Budget, PhoenixError, Result, SpecialistRole};
+use phoenix_core::{Budget, PhoenixError, Result, SpecialistRole, normalize_bot_name};
 use phoenix_storage::{
     BotPatch, BotProfileRevisionRow, BotRepository, BotRow, BotUsageTotals, KillSwitchRow,
     WorkforceEventRow,
@@ -9,7 +9,7 @@ use phoenix_storage::{
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
 
-use crate::{engine::value, BotRecord, SurrealCoreStore, SurrealError};
+use crate::{BotRecord, SurrealCoreStore, SurrealError, engine::value};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct WorkforceEventRecord {

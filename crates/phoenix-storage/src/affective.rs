@@ -8,7 +8,7 @@
 //!   deterministic and a scenario is never retrieved because a model felt like it.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, Row};
+use rusqlite::{Row, params};
 
 /// One mood observation.
 #[derive(Debug, Clone, PartialEq)]
@@ -419,9 +419,11 @@ mod tests {
     async fn an_unknown_mood_is_refused() {
         let dir = tempdir().unwrap();
         let store = crate::Store::new(&dir.path().join("affective.db")).unwrap();
-        assert!(store
-            .record_affective("workspace", "exhausted", 0.5, None, None)
-            .await
-            .is_err());
+        assert!(
+            store
+                .record_affective("workspace", "exhausted", 0.5, None, None)
+                .await
+                .is_err()
+        );
     }
 }

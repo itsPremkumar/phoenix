@@ -5,9 +5,9 @@ use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    MessageRow, OwnedResource, QueuedMessage, Store, ThreadAgentMessageRow, ThreadAgentRosterRow,
-    ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow,
-    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow, LEGACY_OWNER,
+    LEGACY_OWNER, MessageRow, OwnedResource, QueuedMessage, Store, ThreadAgentMessageRow,
+    ThreadAgentRosterRow, ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow,
+    ThreadRow, ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 
 #[async_trait]
@@ -23,6 +23,8 @@ pub trait ConversationRepository: Send + Sync {
     ) -> Result<()>;
 
     async fn get_thread(&self, id: ThreadId) -> Result<Option<ThreadRow>>;
+    /// Attach a thread to a bot profile in specialist chat mode.
+    async fn set_thread_bot(&self, id: ThreadId, bot_id: &str) -> Result<bool>;
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>>;
     /// Return an owner-scoped page, ordered the same way as `list_threads`.
     ///
@@ -47,6 +49,8 @@ pub trait ConversationRepository: Send + Sync {
     async fn delete_thread(&self, id: ThreadId) -> Result<bool>;
     async fn insert_message(&self, message: &MessageRow) -> Result<()>;
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>>;
+    /// Return the newest bounded message window in chronological order.
+    async fn list_recent_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>>;
     async fn list_run_messages(&self, run_id: &str, limit: usize) -> Result<Vec<MessageRow>>;
 
     async fn list_thread_state(&self, id: ThreadId) -> Result<Vec<ThreadStateRow>>;
@@ -126,6 +130,10 @@ impl ConversationRepository for Store {
         Store::get_thread(self, id).await
     }
 
+    async fn set_thread_bot(&self, id: ThreadId, bot_id: &str) -> Result<bool> {
+        Store::set_thread_bot(self, &id.to_string(), bot_id).await
+    }
+
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>> {
         Store::list_threads(self, limit).await
     }
@@ -164,6 +172,10 @@ impl ConversationRepository for Store {
     }
 
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
+        Store::list_messages(self, id, limit).await
+    }
+
+    async fn list_recent_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         Store::list_messages(self, id, limit).await
     }
 
@@ -335,6 +347,13 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
         }
     }
 
+    async fn set_thread_bot(&self, id: ThreadId, bot_id: &str) -> Result<bool> {
+        if self.get_thread(id).await?.is_none() {
+            return Ok(false);
+        }
+        self.store.set_thread_bot(&id.to_string(), bot_id).await
+    }
+
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>> {
         let ids = self
             .store
@@ -395,6 +414,11 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
     }
 
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
+        self.ensure_owned(&id.to_string()).await?;
+        self.store.list_messages(id, limit).await
+    }
+
+    async fn list_recent_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         self.ensure_owned(&id.to_string()).await?;
         self.store.list_messages(id, limit).await
     }

@@ -74,7 +74,7 @@ pub struct BeliefsQuery {
 /// The ledger.
 async fn list_feedback(State(state): State<AppState>, Query(query): Query<FeedbackQuery>) -> Response {
     let events = match state
-        .store
+        .learning()
         .list_feedback(query.kind.as_deref(), query.limit.unwrap_or(200))
         .await
     {
@@ -114,7 +114,7 @@ async fn record_feedback(
             .into_response();
     };
     match state
-        .store
+        .learning()
         .record_feedback(
             kind,
             body.tool.as_deref(),
@@ -137,7 +137,7 @@ async fn record_feedback(
 
 /// The counts.
 async fn feedback_stats(State(state): State<AppState>) -> Response {
-    match state.store.feedback_stats(30).await {
+    match state.learning().feedback_stats(30).await {
         Ok(stats) => Json(json!({
             "window_days": 30,
             "tool_executions": stats.tool_executions,
@@ -157,7 +157,7 @@ async fn feedback_stats(State(state): State<AppState>) -> Response {
 
 /// The patterns the evolution subsystem should look at.
 async fn feedback_opportunities(State(state): State<AppState>) -> Response {
-    match state.store.feedback_opportunities(30).await {
+    match state.learning().feedback_opportunities(30).await {
         Ok(opportunities) => Json(json!({
             "opportunities": opportunities.iter().map(|opportunity| json!({
                 "kind": opportunity.kind,
@@ -178,7 +178,7 @@ async fn feedback_opportunities(State(state): State<AppState>) -> Response {
 
 /// The stored decisions.
 async fn list_decisions(State(state): State<AppState>) -> Response {
-    match state.store.list_decisions(200).await {
+    match state.learning().list_decisions(200).await {
         Ok(decisions) => Json(json!({
             "mode": state.config.decisions.mode,
             "capacity": state.config.decisions.capacity,
@@ -202,7 +202,7 @@ async fn list_decisions(State(state): State<AppState>) -> Response {
 
 /// Forget the stored decisions.
 async fn clear_decisions(State(state): State<AppState>) -> Response {
-    match state.store.clear_decisions().await {
+    match state.learning().clear_decisions().await {
         Ok(removed) => Json(json!({"removed": removed})).into_response(),
         Err(error) => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()})))
@@ -214,8 +214,8 @@ async fn clear_decisions(State(state): State<AppState>) -> Response {
 /// The beliefs.
 async fn list_beliefs(State(state): State<AppState>, Query(query): Query<BeliefsQuery>) -> Response {
     match state
-        .store
-        .list_beliefs(query.confidence.as_deref(), query.limit.unwrap_or(200))
+        .learning()
+        .list_stored_beliefs(query.confidence.as_deref(), query.limit.unwrap_or(200))
         .await
     {
         Ok(beliefs) => Json(json!({
@@ -242,7 +242,7 @@ async fn list_beliefs(State(state): State<AppState>, Query(query): Query<Beliefs
 
 /// Record that a belief was recalled.
 async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) -> Response {
-    match state.store.touch_belief(&key).await {
+    match state.learning().touch_belief(&key).await {
         Ok(true) => Json(json!({"key": key, "touched": true})).into_response(),
         Ok(false) => (StatusCode::NOT_FOUND, Json(json!({"error": "no such belief"})))
             .into_response(),
@@ -256,7 +256,7 @@ async fn touch_belief(State(state): State<AppState>, Path(key): Path<String>) ->
 /// The contradicted beliefs.
 async fn list_contradictions(State(state): State<AppState>) -> Response {
     let contradicted = Confidence::Contradicted.as_str();
-    match state.store.list_beliefs(Some(contradicted), 200).await {
+    match state.learning().list_stored_beliefs(Some(contradicted), 200).await {
         Ok(beliefs) => Json(json!({
             "contradictions": beliefs.iter().map(|belief| json!({
                 "key": belief.key,

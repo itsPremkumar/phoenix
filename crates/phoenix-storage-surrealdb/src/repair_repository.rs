@@ -3,15 +3,15 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
-    repair::{
-        RepairAttempt, HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_ERROR, OUTCOME_FAILED,
-        OUTCOME_PASSED,
-    },
     RepairHandoff, RepairRepository,
+    repair::{
+        HANDOFF_OPEN, HANDOFF_RESOLVED, OUTCOME_ERROR, OUTCOME_FAILED, OUTCOME_PASSED,
+        RepairAttempt,
+    },
 };
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{engine::value, SurrealEngine};
+use crate::{SurrealEngine, engine::value};
 
 #[derive(Debug, Clone, SurrealValue)]
 struct AttemptRecord {
@@ -115,7 +115,8 @@ impl RepairRepository for SurrealRepairRepository {
             detail: detail.into(),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        self.engine
+        let _: Option<AttemptRecord> = self
+            .engine
             .db()
             .create(RecordId::new("repair_attempt", row.record_id.clone()))
             .content(row.clone())
@@ -159,7 +160,8 @@ impl RepairRepository for SurrealRepairRepository {
             resolved_at: None,
             resolution: None,
         };
-        self.engine
+        let _: Option<HandoffRecord> = self
+            .engine
             .db()
             .create(RecordId::new("repair_handoff", row.record_id.clone()))
             .content(row.clone())

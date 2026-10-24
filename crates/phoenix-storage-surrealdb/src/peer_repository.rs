@@ -1,11 +1,11 @@
 //! Owner-scoped SurrealDB persistence for peer identities, invites, pairings and receipts.
 
-use crate::{engine::value, SurrealCoreStore};
+use crate::{SurrealCoreStore, engine::value};
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{
-    peers::{scope_valid, SCOPE_TRANSCRIPT, TRANSPORT_STATE},
     PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow, PeerRepository,
+    peers::{SCOPE_TRANSCRIPT, TRANSPORT_STATE, scope_valid},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -389,7 +389,9 @@ impl PeerRepository for SurrealPeerRepository {
             return Err(PhoenixError::Invalid("a pairing needs the peer".into()));
         }
         if self.peer_identity(peer_id).await?.is_none() {
-            return Err(PhoenixError::Invalid(format!("the peer `{peer_id}` is not known; the peer must be introduced before it is paired")));
+            return Err(PhoenixError::Invalid(format!(
+                "the peer `{peer_id}` is not known; the peer must be introduced before it is paired"
+            )));
         }
         if self
             .peer_pairing(peer_id)

@@ -5,8 +5,23 @@
 //! the restart it is most likely needed for.
 
 use anyhow::{bail, Result};
-use phoenix_config::Config;
-use phoenix_storage::estop::SCOPE_GLOBAL;
+use phoenix_config::{Config, DatabaseEngine};
+use phoenix_storage::{EstopRepository, estop::SCOPE_GLOBAL};
+use std::sync::Arc;
+
+async fn repository(config: &Config) -> Result<Arc<dyn EstopRepository>> {
+    match config.database.engine {
+        DatabaseEngine::Sqlite => {
+            let (store, _) = crate::exec::open_store(config, false)?;
+            Ok(Arc::new(store))
+        }
+        DatabaseEngine::Surreal => {
+            let surreal = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)?;
+            let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            Ok(repositories.estops)
+        }
+    }
+}
 
 /// Who the operator is, for the record.
 fn operator() -> String {
@@ -20,9 +35,9 @@ fn operator() -> String {
 /// Show the sentinel that is holding, and the ones that were released.
 pub async fn status(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
-    let active = store.global_estop().await?;
-    let history = store.list_estops(20).await?;
+    let repository = repository(&config).await?;
+    let active = repository.global_estop().await?;
+    let history = repository.list_estops(20).await?;
     if json {
         for estop in &history {
             println!(
@@ -67,8 +82,7 @@ pub async fn raise(reason: &str, scope: &str) -> Result<()> {
         );
     }
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
-    let estop = store.raise_estop(scope, reason, &operator()).await?;
+    let estop = repository(&config).await?.raise_estop(scope, reason, &operator()).await?;
     if estop.scope == SCOPE_GLOBAL {
         println!("the emergency stop is holding: {}", estop.reason);
     } else {
@@ -83,15 +97,15 @@ pub async fn raise(reason: &str, scope: &str) -> Result<()> {
 /// Release the sentinel.
 pub async fn clear(id: Option<&str>, note: Option<&str>) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let repository = repository(&config).await?;
     let id = match id {
         Some(id) => id.to_string(),
-        None => match store.global_estop().await? {
+        None => match repository.global_estop().await? {
             Some(estop) => estop.id,
             None => bail!("no emergency stop is holding"),
         },
     };
-    match store.clear_estop(&id, &operator(), note).await? {
+    match repository.clear_estop(&id, &operator(), note).await? {
         Some(estop) => {
             println!("released {} ({})", estop.id, estop.reason);
             Ok(())

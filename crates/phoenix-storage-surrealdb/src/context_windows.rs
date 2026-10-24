@@ -9,7 +9,7 @@ use phoenix_storage::{
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::engine::{value, SurrealEngine};
+use crate::engine::{SurrealEngine, value};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct WindowRecord {

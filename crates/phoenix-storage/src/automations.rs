@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 use crate::Store;
 
@@ -824,10 +824,12 @@ mod tests {
             .await
             .unwrap();
         assert!(store.delete_automation("auto_1").await.unwrap());
-        assert!(store
-            .list_automation_runs("auto_1", 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_automation_runs("auto_1", 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

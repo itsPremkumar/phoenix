@@ -2,8 +2,9 @@
 
 **Status checked:** 2026-10-24 against `phoenix.toml.example`,
 `crates/phoenix-cli/src/serve.rs`, `crates/phoenix-cli/src/exec.rs`,
-`crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`
-and `apps/frontend/next.config.mjs`.
+`crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`,
+`crates/phoenix-storage-surrealdb/src/repair_repository.rs` and
+`apps/frontend/next.config.mjs`.
 
 This page separates two things that are easy to confuse:
 
@@ -21,6 +22,7 @@ on purpose rather than silently writing SQLite.
 | --- | --- | --- |
 | `phoenix serve`, `/api/*`, the operator UI | SQLite | Supported local alpha |
 | `phoenix exec` and most SQLite-backed CLI commands | SQLite | Refuse to run when `database.engine = "surreal"` |
+| `phoenix repair queue\|resolve` | Configured engine | Reads and resolves repair handoffs in SQLite or SurrealDB; there is no active repair-attempt producer |
 | `phoenix usage` | Configured engine | SQLite and SurrealDB repository paths; server-side recording remains SQLite until serve is ported |
 | `phoenix insights` | Configured engine | Reads usage records from SQLite or SurrealDB |
 | `phoenix trace <thread>` | Configured engine | Replays run events from SQLite or SurrealDB |
@@ -96,7 +98,7 @@ The standalone SurrealDB engine and memory repository are being integrated behin
 explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected.
 ```
 
-Most SQLite-backed CLI commands also fail closed when SurrealDB is selected:
+Most SQLite-backed CLI commands also fail closed when SurrealDB is selected. The repair queue and resolve commands are among the repository-backed exceptions; they do not enable agent execution against SurrealDB:
 
 ```text
 this Phoenix command still requires the SQLite-backed runtime; SurrealDB command

@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_storage::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
@@ -170,7 +170,7 @@ pub struct DiffQuery {
 }
 
 async fn list_workflows(State(state): State<AppState>) -> Response {
-    match state.store.list_workflows(500).await {
+    match state.workflows().list_workflows(500).await {
         Ok(workflows) => {
             Json(json!({"data": workflows.iter().map(workflow_json).collect::<Vec<_>>()}))
                 .into_response()
@@ -205,7 +205,7 @@ async fn create_workflow(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_workflow(&workflow).await {
+    if let Err(error) = state.workflows().insert_workflow(&workflow).await {
         let message = error.to_string();
         let status = if message.contains("already exists") {
             StatusCode::CONFLICT
@@ -218,7 +218,7 @@ async fn create_workflow(
 }
 
 async fn get_workflow(State(state): State<AppState>, Path(workflow_id): Path<String>) -> Response {
-    match state.store.get_workflow(&workflow_id).await {
+    match state.workflows().get_workflow(&workflow_id).await {
         Ok(Some(workflow)) => Json(workflow_json(&workflow)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "workflow not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -229,7 +229,7 @@ async fn delete_workflow(
     State(state): State<AppState>,
     Path(workflow_id): Path<String>,
 ) -> Response {
-    match state.store.delete_workflow(&workflow_id).await {
+    match state.workflows().delete_workflow(&workflow_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "workflow not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -238,7 +238,7 @@ async fn delete_workflow(
 
 async fn list_plans(State(state): State<AppState>, Path(workflow_id): Path<String>) -> Response {
     if state
-        .store
+        .workflows()
         .get_workflow(&workflow_id)
         .await
         .ok()
@@ -247,7 +247,7 @@ async fn list_plans(State(state): State<AppState>, Path(workflow_id): Path<Strin
     {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     }
-    match state.store.list_workflow_plans(&workflow_id).await {
+    match state.workflows().list_workflow_plans(&workflow_id).await {
         Ok(plans) => {
             Json(json!({"data": plans.iter().map(plan_json).collect::<Vec<_>>()})).into_response()
         }
@@ -260,12 +260,18 @@ async fn create_plan(
     Path(workflow_id): Path<String>,
     Json(body): Json<CreatePlan>,
 ) -> Response {
-    let Some(workflow) = state.store.get_workflow(&workflow_id).await.ok().flatten() else {
+    let Some(workflow) = state
+        .workflows()
+        .get_workflow(&workflow_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     };
     // The next plan version is one past the highest.
     let existing = state
-        .store
+        .workflows()
         .list_workflow_plans(&workflow.id)
         .await
         .unwrap_or_default();
@@ -289,7 +295,7 @@ async fn create_plan(
         created_at: chrono::Utc::now().to_rfc3339(),
         approved_at: None,
     };
-    if let Err(error) = state.store.insert_workflow_plan(&plan).await {
+    if let Err(error) = state.workflows().insert_workflow_plan(&plan).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(plan_json(&plan))).into_response()
@@ -301,7 +307,7 @@ async fn plan_diff(
     Query(query): Query<DiffQuery>,
 ) -> Response {
     let Some(plan) = state
-        .store
+        .workflows()
         .get_workflow_plan(&workflow_id, version)
         .await
         .ok()
@@ -313,7 +319,7 @@ async fn plan_diff(
         .against
         .unwrap_or_else(|| version.saturating_sub(1).max(1));
     let other = state
-        .store
+        .workflows()
         .get_workflow_plan(&workflow_id, against_version)
         .await
         .ok()
@@ -336,7 +342,7 @@ async fn plan_diff(
 async fn list_runs(State(state): State<AppState>, Query(query): Query<RunsQuery>) -> Response {
     let limit = query.limit.unwrap_or(200).clamp(1, 1000);
     match state
-        .store
+        .workflows()
         .list_workflow_runs(query.workflow_id.as_deref(), limit)
         .await
     {
@@ -352,7 +358,13 @@ async fn start_run(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let Some(workflow) = state.store.get_workflow(workflow_id).await.ok().flatten() else {
+    let Some(workflow) = state
+        .workflows()
+        .get_workflow(workflow_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     };
     let plan_version = body
@@ -379,14 +391,14 @@ async fn start_run(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         started_at: None,
         ended_at: None,
     };
-    if let Err(error) = state.store.insert_workflow_run(&run).await {
+    if let Err(error) = state.workflows().insert_workflow_run(&run).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(run_json(&run))).into_response()
 }
 
 async fn get_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    match state.store.get_workflow_run(&run_id).await {
+    match state.workflows().get_workflow_run(&run_id).await {
         Ok(Some(run)) => Json(run_json(&run)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -398,7 +410,13 @@ async fn step_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     if matches!(run.state.as_str(), "completed" | "failed" | "cancelled") {
@@ -417,7 +435,7 @@ async fn step_run(
         map.insert(node.to_string(), result.clone());
     }
     let updated = state
-        .store
+        .workflows()
         .update_workflow_run(
             &run.id,
             Some("running"),
@@ -432,7 +450,7 @@ async fn step_run(
     match updated {
         Ok(true) => {
             let _ = state
-                .store
+                .workflows()
                 .append_workflow_run_event(&WorkflowRunEventRow {
                     id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
                     run_id: run.id.clone(),
@@ -468,20 +486,26 @@ async fn signal_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let mut signals = serde_json::from_str::<Vec<Value>>(&run.signals).unwrap_or_default();
     signals.push(body.clone());
     let signals = serde_json::to_string(&signals).unwrap_or_else(|_| "[]".into());
     let updated = state
-        .store
+        .workflows()
         .update_workflow_run(&run.id, None, None, None, Some(&signals), None, None, None)
         .await;
     match updated {
         Ok(true) => {
             let _ = state
-                .store
+                .workflows()
                 .append_workflow_run_event(&WorkflowRunEventRow {
                     id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
                     run_id: run.id.clone(),
@@ -501,11 +525,17 @@ async fn signal_run(
 }
 
 async fn sweep_waits(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let events = state
-        .store
+        .workflows()
         .list_workflow_run_events(&run.id, 1000)
         .await
         .unwrap_or_default();
@@ -517,7 +547,13 @@ async fn sweep_waits(State(state): State<AppState>, Path(run_id): Path<String>) 
 }
 
 async fn compensate_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let results = serde_json::from_str::<Value>(&run.results).unwrap_or_else(|_| json!({}));
@@ -526,7 +562,7 @@ async fn compensate_run(State(state): State<AppState>, Path(run_id): Path<String
         .map(|map| map.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     let _ = state
-        .store
+        .workflows()
         .append_workflow_run_event(&WorkflowRunEventRow {
             id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
             run_id: run.id.clone(),
@@ -546,11 +582,17 @@ async fn recover_run(State(state): State<AppState>, Path(run_id): Path<String>) 
 }
 
 async fn replay_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let events = state
-        .store
+        .workflows()
         .list_workflow_run_events(&run.id, 1000)
         .await
         .unwrap_or_default();
@@ -568,7 +610,13 @@ async fn fork_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let fork = WorkflowRunRow {
@@ -588,7 +636,7 @@ async fn fork_run(
         started_at: None,
         ended_at: None,
     };
-    if let Err(error) = state.store.insert_workflow_run(&fork).await {
+    if let Err(error) = state.workflows().insert_workflow_run(&fork).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     let _ = body;
@@ -600,7 +648,13 @@ async fn patch_run(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let mut results = serde_json::from_str::<Value>(&run.results).unwrap_or_else(|_| json!({}));
@@ -610,7 +664,7 @@ async fn patch_run(
         }
     }
     let updated = state
-        .store
+        .workflows()
         .update_workflow_run(
             &run.id,
             None,
@@ -630,7 +684,13 @@ async fn patch_run(
 }
 
 async fn run_drift(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let drift = serde_json::from_str::<Value>(&run.drift).unwrap_or_else(|_| json!({}));
@@ -638,7 +698,13 @@ async fn run_drift(State(state): State<AppState>, Path(run_id): Path<String>) ->
 }
 
 async fn run_report(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let results = serde_json::from_str::<Value>(&run.results).unwrap_or_else(|_| json!({}));
@@ -655,11 +721,17 @@ async fn run_report(State(state): State<AppState>, Path(run_id): Path<String>) -
 }
 
 async fn run_history(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let events = state
-        .store
+        .workflows()
         .list_workflow_run_events(&run.id, 1000)
         .await
         .unwrap_or_default();
@@ -675,11 +747,17 @@ async fn run_history(State(state): State<AppState>, Path(run_id): Path<String>) 
 }
 
 async fn run_events(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let events = state
-        .store
+        .workflows()
         .list_workflow_run_events(&run.id, 500)
         .await
         .unwrap_or_default();
@@ -687,11 +765,17 @@ async fn run_events(State(state): State<AppState>, Path(run_id): Path<String>) -
 }
 
 async fn run_events_durable(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let events = state
-        .store
+        .workflows()
         .list_workflow_run_events(&run.id, 5000)
         .await
         .unwrap_or_default();
@@ -711,7 +795,13 @@ async fn approve_node(
     Path((run_id, node_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let decision = body
@@ -719,7 +809,7 @@ async fn approve_node(
         .and_then(Value::as_str)
         .unwrap_or("approved");
     let _ = state
-        .store
+        .workflows()
         .append_workflow_run_event(&WorkflowRunEventRow {
             id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
             run_id: run.id.clone(),
@@ -739,7 +829,13 @@ async fn bind_project(
     Path(run_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let project_id = body.get("project_id").and_then(Value::as_str).unwrap_or("");
@@ -747,7 +843,7 @@ async fn bind_project(
         return api_error(StatusCode::BAD_REQUEST, "the project id is required");
     }
     if state
-        .store
+        .workflows()
         .get_project(project_id)
         .await
         .ok()
@@ -757,18 +853,24 @@ async fn bind_project(
         return api_error(StatusCode::NOT_FOUND, "project not found");
     }
     let _ = state
-        .store
+        .workflows()
         .update_workflow_run(&run.id, None, None, None, None, None, None, None)
         .await;
     Json(json!({"id": run.id, "project_id": project_id})).into_response()
 }
 
 async fn list_worktrees(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
-    let Some(run) = state.store.get_workflow_run(&run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(&run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let worktrees = state
-        .store
+        .workflows()
         .list_workflow_worktrees(&run.id)
         .await
         .unwrap_or_default();
@@ -780,7 +882,7 @@ async fn release_worktree(
     Path((run_id, node_id)): Path<(String, String)>,
 ) -> Response {
     match state
-        .store
+        .workflows()
         .release_workflow_worktree(&run_id, &node_id)
         .await
     {
@@ -791,7 +893,7 @@ async fn release_worktree(
 }
 
 async fn list_triggers(State(state): State<AppState>) -> Response {
-    match state.store.list_workflow_triggers(None).await {
+    match state.workflows().list_workflow_triggers(None).await {
         Ok(triggers) => {
             Json(json!({"data": triggers.iter().map(trigger_json).collect::<Vec<_>>()}))
                 .into_response()
@@ -809,7 +911,7 @@ async fn create_trigger(State(state): State<AppState>, Json(body): Json<Value>) 
         return api_error(StatusCode::BAD_REQUEST, "the workflow id is required");
     }
     if state
-        .store
+        .workflows()
         .get_workflow(workflow_id)
         .await
         .ok()
@@ -845,7 +947,7 @@ async fn create_trigger(State(state): State<AppState>, Json(body): Json<Value>) 
             .to_string(),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_workflow_trigger(&trigger).await {
+    if let Err(error) = state.workflows().insert_workflow_trigger(&trigger).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(trigger_json(&trigger))).into_response()
@@ -853,7 +955,7 @@ async fn create_trigger(State(state): State<AppState>, Json(body): Json<Value>) 
 
 async fn due_triggers(State(state): State<AppState>) -> Response {
     let triggers = state
-        .store
+        .workflows()
         .list_workflow_triggers(None)
         .await
         .unwrap_or_default();
@@ -871,7 +973,7 @@ async fn due_triggers(State(state): State<AppState>) -> Response {
 }
 
 async fn get_trigger(State(state): State<AppState>, Path(trigger_id): Path<String>) -> Response {
-    match state.store.get_workflow_trigger(&trigger_id).await {
+    match state.workflows().get_workflow_trigger(&trigger_id).await {
         Ok(Some(trigger)) => Json(trigger_json(&trigger)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -879,7 +981,7 @@ async fn get_trigger(State(state): State<AppState>, Path(trigger_id): Path<Strin
 }
 
 async fn delete_trigger(State(state): State<AppState>, Path(trigger_id): Path<String>) -> Response {
-    match state.store.delete_workflow_trigger(&trigger_id).await {
+    match state.workflows().delete_workflow_trigger(&trigger_id).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "trigger not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -888,7 +990,7 @@ async fn delete_trigger(State(state): State<AppState>, Path(trigger_id): Path<St
 
 async fn arm_trigger(State(state): State<AppState>, Path(trigger_id): Path<String>) -> Response {
     match state
-        .store
+        .workflows()
         .set_workflow_trigger_state(&trigger_id, "armed")
         .await
     {
@@ -900,7 +1002,7 @@ async fn arm_trigger(State(state): State<AppState>, Path(trigger_id): Path<Strin
 
 async fn disarm_trigger(State(state): State<AppState>, Path(trigger_id): Path<String>) -> Response {
     match state
-        .store
+        .workflows()
         .set_workflow_trigger_state(&trigger_id, "disarmed")
         .await
     {
@@ -912,7 +1014,7 @@ async fn disarm_trigger(State(state): State<AppState>, Path(trigger_id): Path<St
 
 async fn fire_trigger(State(state): State<AppState>, Path(trigger_id): Path<String>) -> Response {
     let Some(trigger) = state
-        .store
+        .workflows()
         .get_workflow_trigger(&trigger_id)
         .await
         .ok()
@@ -924,7 +1026,7 @@ async fn fire_trigger(State(state): State<AppState>, Path(trigger_id): Path<Stri
         return api_error(StatusCode::CONFLICT, "the trigger is disabled");
     }
     let _ = state
-        .store
+        .workflows()
         .mark_workflow_trigger_fired(&trigger_id, None)
         .await;
     // Firing a trigger starts a run of its workflow.
@@ -945,14 +1047,14 @@ async fn fire_trigger(State(state): State<AppState>, Path(trigger_id): Path<Stri
         started_at: None,
         ended_at: None,
     };
-    if let Err(error) = state.store.insert_workflow_run(&run).await {
+    if let Err(error) = state.workflows().insert_workflow_run(&run).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     Json(json!({"trigger": trigger_id, "run": run_json(&run)})).into_response()
 }
 
 async fn list_quarantine(State(state): State<AppState>) -> Response {
-    match state.store.list_workflow_quarantine(500).await {
+    match state.workflows().list_workflow_quarantine(500).await {
         Ok(records) => {
             Json(json!({"data": records.iter().map(quarantine_json).collect::<Vec<_>>()}))
                 .into_response()
@@ -962,7 +1064,7 @@ async fn list_quarantine(State(state): State<AppState>) -> Response {
 }
 
 async fn get_quarantine(State(state): State<AppState>, Path(record_id): Path<String>) -> Response {
-    match state.store.get_workflow_quarantine(&record_id).await {
+    match state.workflows().get_workflow_quarantine(&record_id).await {
         Ok(Some(record)) => Json(quarantine_json(&record)).into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "quarantine record not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -974,7 +1076,7 @@ async fn discard_quarantine(
     Path(record_id): Path<String>,
 ) -> Response {
     match state
-        .store
+        .workflows()
         .resolve_workflow_quarantine(&record_id, "discarded")
         .await
     {
@@ -989,7 +1091,7 @@ async fn replay_quarantine(
     Path(record_id): Path<String>,
 ) -> Response {
     let Some(record) = state
-        .store
+        .workflows()
         .get_workflow_quarantine(&record_id)
         .await
         .ok()
@@ -998,7 +1100,7 @@ async fn replay_quarantine(
         return api_error(StatusCode::NOT_FOUND, "quarantine record not found");
     };
     let _ = state
-        .store
+        .workflows()
         .resolve_workflow_quarantine(&record_id, "replayed")
         .await;
     Json(json!({"id": record_id, "state": "replayed", "record": quarantine_json(&record)}))
@@ -1007,7 +1109,7 @@ async fn replay_quarantine(
 
 async fn system_durability(State(state): State<AppState>) -> Response {
     let runs = state
-        .store
+        .workflows()
         .list_workflow_runs(None, 1000)
         .await
         .unwrap_or_default();
@@ -1025,7 +1127,11 @@ async fn system_durability(State(state): State<AppState>) -> Response {
 }
 
 async fn system_executors(State(state): State<AppState>) -> Response {
-    let workflows = state.store.list_workflows(1000).await.unwrap_or_default();
+    let workflows = state
+        .workflows()
+        .list_workflows(1000)
+        .await
+        .unwrap_or_default();
     let mut executors: Vec<String> = workflows.iter().map(|w| w.executor.clone()).collect();
     executors.sort();
     executors.dedup();
@@ -1033,16 +1139,20 @@ async fn system_executors(State(state): State<AppState>) -> Response {
 }
 
 async fn system_registries(State(state): State<AppState>) -> Response {
-    let workflows = state.store.list_workflows(1000).await.unwrap_or_default();
+    let workflows = state
+        .workflows()
+        .list_workflows(1000)
+        .await
+        .unwrap_or_default();
     let triggers = state
-        .store
+        .workflows()
         .list_workflow_triggers(None)
         .await
         .unwrap_or_default();
     Json(json!({
         "workflows": workflows.len(),
         "triggers": triggers.len(),
-        "runs": state.store.list_workflow_runs(None, 1).await.unwrap_or_default().len(),
+        "runs": state.workflows().list_workflow_runs(None, 1).await.unwrap_or_default().len(),
     }))
     .into_response()
 }
@@ -1068,7 +1178,7 @@ async fn dynamic_execute(State(state): State<AppState>, Json(body): Json<Value>)
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
     };
-    if let Err(error) = state.store.insert_workflow(&workflow).await {
+    if let Err(error) = state.workflows().insert_workflow(&workflow).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (StatusCode::CREATED, Json(workflow_json(&workflow))).into_response()
@@ -1076,7 +1186,11 @@ async fn dynamic_execute(State(state): State<AppState>, Json(body): Json<Value>)
 
 async fn dynamic_perceive(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     // Perception reads the current world and proposes a graph; it never executes anything.
-    let workflows = state.store.list_workflows(200).await.unwrap_or_default();
+    let workflows = state
+        .workflows()
+        .list_workflows(200)
+        .await
+        .unwrap_or_default();
     Json(json!({
         "observed": workflows.len(),
         "proposal": body.get("graph").cloned().unwrap_or(Value::Null),
@@ -1089,16 +1203,22 @@ async fn hydrate(State(state): State<AppState>, Json(body): Json<Value>) -> Resp
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let Some(workflow) = state.store.get_workflow(workflow_id).await.ok().flatten() else {
+    let Some(workflow) = state
+        .workflows()
+        .get_workflow(workflow_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     };
     let plans = state
-        .store
+        .workflows()
         .list_workflow_plans(&workflow.id)
         .await
         .unwrap_or_default();
     let runs = state
-        .store
+        .workflows()
         .list_workflow_runs(Some(&workflow.id), 100)
         .await
         .unwrap_or_default();
@@ -1116,7 +1236,13 @@ async fn simulate(State(state): State<AppState>, Json(body): Json<Value>) -> Res
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let Some(workflow) = state.store.get_workflow(workflow_id).await.ok().flatten() else {
+    let Some(workflow) = state
+        .workflows()
+        .get_workflow(workflow_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "workflow not found");
     };
     let graph = serde_json::from_str::<Value>(&workflow.graph).unwrap_or_else(|_| json!({}));
@@ -1136,11 +1262,17 @@ async fn simulate(State(state): State<AppState>, Json(body): Json<Value>) -> Res
 
 async fn turns(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
     let run_id = body.get("run_id").and_then(Value::as_str).unwrap_or("");
-    let Some(run) = state.store.get_workflow_run(run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     let events = state
-        .store
+        .workflows()
         .list_workflow_run_events(&run.id, 1000)
         .await
         .unwrap_or_default();
@@ -1157,20 +1289,26 @@ async fn set_run_state(
     new_state: &str,
     event_kind: &str,
 ) -> Response {
-    let Some(run) = state.store.get_workflow_run(run_id).await.ok().flatten() else {
+    let Some(run) = state
+        .workflows()
+        .get_workflow_run(run_id)
+        .await
+        .ok()
+        .flatten()
+    else {
         return api_error(StatusCode::NOT_FOUND, "run not found");
     };
     if matches!(run.state.as_str(), "completed" | "cancelled") && new_state != "running" {
         return api_error(StatusCode::CONFLICT, "the run has reached a terminal state");
     }
     let updated = state
-        .store
+        .workflows()
         .update_workflow_run(&run.id, Some(new_state), None, None, None, None, None, None)
         .await;
     match updated {
         Ok(true) => {
             let _ = state
-                .store
+                .workflows()
                 .append_workflow_run_event(&WorkflowRunEventRow {
                     id: format!("wre_{}", uuid::Uuid::now_v7().simple()),
                     run_id: run.id.clone(),

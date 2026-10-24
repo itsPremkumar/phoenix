@@ -28,10 +28,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
 use surrealdb::types::SurrealValue;
-use surrealdb::Surreal;
 
 use crate::config::SurrealConfig;
 use crate::error::{SurrealError, SurrealResult};

@@ -19,7 +19,7 @@ async fn resolve(
     state: &AppState,
     name: &str,
 ) -> Result<phoenix_storage::groups::GroupRow, Response> {
-    match state.store.get_group_by_name(name).await {
+    match state.group_graph().get_group_by_name(name).await {
         Ok(Some(group)) => Ok(group),
         Ok(None) => Err(crate::api_error(StatusCode::NOT_FOUND, "group not found")),
         Err(error) => Err(crate::api_error(
@@ -89,7 +89,7 @@ async fn list_parents(
         Ok(group) => group,
         Err(response) => return response,
     };
-    let parents = match state.store.list_group_parents(&group.id).await {
+    let parents = match state.group_graph().list_group_parents(&group.id).await {
         Ok(parents) => parents,
         Err(error) => {
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
@@ -113,7 +113,7 @@ async fn add_parent(
         Err(response) => return response,
     };
     match state
-        .store
+        .group_graph()
         .add_group_parent(&group.id, &body.parent_id, &body.kind)
         .await
     {
@@ -145,7 +145,7 @@ async fn remove_parent(
         Err(response) => return response,
     };
     match state
-        .store
+        .group_graph()
         .remove_group_parent(&group.id, &parent_id, &kind)
         .await
     {
@@ -161,7 +161,7 @@ async fn get_authority_parent(State(state): State<AppState>, Path(name): Path<St
         Ok(group) => group,
         Err(response) => return response,
     };
-    match state.store.authority_parent(&group.id).await {
+    match state.group_graph().authority_parent(&group.id).await {
         Ok(parent) => {
             Json(json!({"data": {"group": name, "authority_parent": parent}})).into_response()
         }
@@ -179,7 +179,7 @@ async fn relay_message(
         .max_hops
         .unwrap_or(phoenix_storage::nested::DEFAULT_MAX_HOPS);
     match state
-        .store
+        .group_graph()
         .relay_group_message(&body.message_id, &name, &body.to_group_id, max_hops)
         .await
     {

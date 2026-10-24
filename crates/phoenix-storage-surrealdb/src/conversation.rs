@@ -363,6 +363,18 @@ impl ConversationRepository for SurrealConversationRepository {
             .transpose()
     }
 
+    async fn set_thread_bot(&self, id: ThreadId, bot_id: &str) -> Result<bool> {
+        let updated: Vec<ThreadRecord> = self.core.engine().query_with(
+            "UPDATE thread SET bot_id = $bot, chat_scope = 'specialist', updated_at = time::now() WHERE record_id = $thread AND owner_id = $owner RETURN AFTER;",
+            vec![
+                ("bot", crate::engine::value(bot_id.trim().to_string())),
+                ("thread", crate::engine::value(id.to_string())),
+                ("owner", crate::engine::value(self.owner_id.clone())),
+            ],
+        ).await.map_err(Self::storage_error)?;
+        Ok(!updated.is_empty())
+    }
+
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>> {
         self.core
             .list_threads(&self.owner_id, limit)
@@ -534,6 +546,14 @@ impl ConversationRepository for SurrealConversationRepository {
     async fn list_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
         self.core
             .list_messages_for_owner(&id.to_string(), &self.owner_id, limit)
+            .await
+            .map_err(Self::storage_error)
+            .map(|rows| rows.into_iter().map(Self::message_row).collect())
+    }
+
+    async fn list_recent_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<MessageRow>> {
+        self.core
+            .list_recent_messages_for_owner(&id.to_string(), &self.owner_id, limit)
             .await
             .map_err(Self::storage_error)
             .map(|rows| rows.into_iter().map(Self::message_row).collect())

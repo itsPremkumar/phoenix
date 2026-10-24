@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{engine::value, SurrealEngine};
+use crate::{SurrealEngine, engine::value};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct ProjectRecord {
@@ -85,7 +85,7 @@ impl SurrealProjectRepository {
     async fn get_record(&self, id: &str) -> Result<Option<ProjectRecord>> {
         let rows = self.engine.query_with(
             "SELECT * FROM phoenix_project WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
-            vec![("id", value(id)), ("owner", value(&self.owner_id))],
+            vec![("id", value(id)), ("owner", value(self.owner_id.clone()))],
         ).await.map_err(Self::storage)?;
         Ok(rows.into_iter().next())
     }
@@ -99,7 +99,8 @@ impl ProjectRepository for SurrealProjectRepository {
 
     async fn create_project(&self, project: &ProjectRow) -> Result<()> {
         let record = ProjectRecord::from_row(project, &self.owner_id);
-        self.engine
+        let _: Option<ProjectRecord> = self
+            .engine
             .db()
             .create(record.id.clone())
             .content(record)
@@ -117,7 +118,10 @@ impl ProjectRepository for SurrealProjectRepository {
             .engine
             .query_with(
                 "SELECT * FROM phoenix_project WHERE name = $name AND owner_id = $owner LIMIT 1;",
-                vec![("name", value(name)), ("owner", value(&self.owner_id))],
+                vec![
+                    ("name", value(name)),
+                    ("owner", value(self.owner_id.clone())),
+                ],
             )
             .await
             .map_err(Self::storage)?;
@@ -128,7 +132,7 @@ impl ProjectRepository for SurrealProjectRepository {
         let limit = limit.min(10_000) as i64;
         let rows = self.engine.query_with(
             "SELECT * FROM phoenix_project WHERE owner_id = $owner ORDER BY created_at ASC LIMIT $limit;",
-            vec![("owner", value(&self.owner_id)), ("limit", value(limit))],
+            vec![("owner", value(self.owner_id.clone())), ("limit", value(limit))],
         ).await.map_err(Self::storage)?;
         Ok(rows.into_iter().map(ProjectRecord::into_row).collect())
     }
@@ -161,7 +165,8 @@ impl ProjectRepository for SurrealProjectRepository {
             record.state = value.to_owned();
         }
         record.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.engine
+        let _: Option<ProjectRecord> = self
+            .engine
             .db()
             .upsert(record.id.clone())
             .content(record)
@@ -177,7 +182,8 @@ impl ProjectRepository for SurrealProjectRepository {
         record.state = if archived { "archived" } else { "active" }.to_owned();
         record.archived_at = archived.then(|| chrono::Utc::now().to_rfc3339());
         record.updated_at = Some(chrono::Utc::now().to_rfc3339());
-        self.engine
+        let _: Option<ProjectRecord> = self
+            .engine
             .db()
             .upsert(record.id.clone())
             .content(record)

@@ -20,15 +20,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use phoenix_evolution::{
-    build_dataset, CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionService,
-    EvolutionTarget, TargetKind,
+    CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionService, EvolutionTarget,
+    TargetKind, build_dataset,
 };
 use phoenix_skills::default_skill_dirs;
 
-use crate::AppState;
+use crate::{AppState, memory_owner_for_principal};
+use phoenix_identity::Principal;
 
 /// The evolution routes.
 pub fn router() -> Router<AppState> {
@@ -162,9 +163,18 @@ fn skill_dirs() -> Vec<std::path::PathBuf> {
 }
 
 /// The service for this request.
-fn service(state: &AppState) -> EvolutionService {
+fn repository_for(
+    state: &AppState,
+    principal: &Principal,
+) -> Arc<dyn phoenix_storage::EvolutionRepository> {
+    state
+        .evolution_repository
+        .scoped_to(&memory_owner_for_principal(principal))
+}
+
+fn service(state: &AppState, principal: &Principal) -> EvolutionService {
     let config = EvolutionConfig::from(&state.config.evolution);
-    let registry = CandidateRegistry::new(Arc::new(state.store.clone()));
+    let registry = CandidateRegistry::new(repository_for(state, principal));
     // The provider layer is shared with the agent runtime, so a run uses the same configured
     // cloud or local models, the same circuit breaker and the same usage accounting.
     EvolutionService::new(registry, config, Some(state.models.clone()))
@@ -320,9 +330,9 @@ async fn get_config(State(state): State<AppState>) -> Response {
 async fn list_experiments(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
+    principal: Principal,
 ) -> Response {
-    let rows = state
-        .store
+    let rows = repository_for(&state, &principal)
         .list_evolution_experiments(
             query.kind.as_deref(),
             query.target.as_deref(),
@@ -355,8 +365,12 @@ fn experiment_json(row: &phoenix_storage::evolution::EvolutionExperimentRow) -> 
 async fn get_experiment(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
 ) -> Response {
-    match state.store.get_evolution_experiment(&experiment_id).await {
+    match repository_for(&state, &principal)
+        .get_evolution_experiment(&experiment_id)
+        .await
+    {
         Ok(Some(row)) => Json(experiment_json(&row)).into_response(),
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
@@ -373,9 +387,9 @@ async fn get_experiment(
 async fn list_candidates(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
 ) -> Response {
-    let rows = state
-        .store
+    let rows = repository_for(&state, &principal)
         .list_evolution_candidates(&experiment_id)
         .await
         .unwrap_or_default();
@@ -406,9 +420,9 @@ async fn list_candidates(
 async fn list_evaluations(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
 ) -> Response {
-    let rows = state
-        .store
+    let rows = repository_for(&state, &principal)
         .list_evolution_evaluations(&experiment_id)
         .await
         .unwrap_or_default();
@@ -435,9 +449,10 @@ async fn list_evaluations(
 async fn export_report(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
 ) -> Response {
-    let Some(experiment) = state
-        .store
+    let repository = repository_for(&state, &principal);
+    let Some(experiment) = repository
         .get_evolution_experiment(&experiment_id)
         .await
         .ok()
@@ -448,18 +463,15 @@ async fn export_report(
             &format!("there is no experiment `{experiment_id}`"),
         );
     };
-    let candidates = state
-        .store
+    let candidates = repository
         .list_evolution_candidates(&experiment_id)
         .await
         .unwrap_or_default();
-    let evaluations = state
-        .store
+    let evaluations = repository
         .list_evolution_evaluations(&experiment_id)
         .await
         .unwrap_or_default();
-    let decisions = state
-        .store
+    let decisions = repository
         .list_evolution_decisions(&experiment_id)
         .await
         .unwrap_or_default();
@@ -494,6 +506,7 @@ async fn export_report(
 /// `POST /api/evolution` — start a run.
 async fn start_evolution(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<StartEvolution>,
 ) -> Response {
     let config = match run_config(&state, &body) {
@@ -535,7 +548,7 @@ async fn start_evolution(
     }
 
     let service = EvolutionService::new(
-        CandidateRegistry::new(Arc::new(state.store.clone())),
+        CandidateRegistry::new(repository_for(&state, &principal)),
         config,
         Some(state.models.clone()),
     );
@@ -586,10 +599,11 @@ async fn start_evolution(
 async fn approve_candidate(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
     Json(body): Json<ApproveBody>,
 ) -> Response {
     let decided_by = body.decided_by.clone().unwrap_or_else(|| "operator".into());
-    match service(&state)
+    match service(&state, &principal)
         .approve(
             &experiment_id,
             body.candidate_id.as_deref(),
@@ -613,10 +627,11 @@ async fn approve_candidate(
 async fn promote_candidate(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
     Json(body): Json<PromoteBody>,
 ) -> Response {
     let decided_by = body.decided_by.clone().unwrap_or_else(|| "operator".into());
-    match service(&state)
+    match service(&state, &principal)
         .promote(
             &experiment_id,
             body.candidate_id.as_deref(),
@@ -642,10 +657,11 @@ async fn promote_candidate(
 async fn rollback_target(
     State(state): State<AppState>,
     Path(experiment_id): Path<String>,
+    principal: Principal,
     Json(body): Json<RollbackBody>,
 ) -> Response {
     let decided_by = body.decided_by.clone().unwrap_or_else(|| "operator".into());
-    match service(&state)
+    match service(&state, &principal)
         .rollback(
             &experiment_id,
             body.version,
@@ -667,7 +683,11 @@ async fn rollback_target(
 }
 
 /// `GET /api/evolution/versions` — the version history of a target.
-async fn list_versions(State(state): State<AppState>, Query(query): Query<ListQuery>) -> Response {
+async fn list_versions(
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+    principal: Principal,
+) -> Response {
     let Some(kind) = query.kind.as_deref() else {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -687,7 +707,7 @@ async fn list_versions(State(state): State<AppState>, Query(query): Query<ListQu
         );
     };
     let target = EvolutionTarget::new(kind, name.to_string());
-    let registry = CandidateRegistry::new(Arc::new(state.store.clone()));
+    let registry = CandidateRegistry::new(repository_for(&state, &principal));
     match registry.versions(&target).await {
         Ok(versions) => {
             let data: Vec<Value> = versions

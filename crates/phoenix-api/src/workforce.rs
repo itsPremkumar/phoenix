@@ -6,20 +6,20 @@
 //! `phoenix-storage` so the same rules apply to the API, the worker and the tests.
 
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{delete, get, post},
-    Json, Router,
 };
 use phoenix_core::{BotState, Budget, GoalId, SwarmState};
 use phoenix_storage::{
     AgentMessageRow, BotPatch, BotRow, SwarmBudget, SwarmStrategy, WorkforceEventRow,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::{api_error, phoenix_error, AppState};
+use crate::{AppState, api_error, phoenix_error};
 
 const ACTOR: &str = "operator";
 
@@ -706,7 +706,7 @@ async fn send_dm(
         Err(response) => return response,
     };
     match state
-        .store
+        .agent_messages()
         .send_agent_message(
             input.swarm_id.as_deref(),
             None,
@@ -743,7 +743,7 @@ async fn bot_inbox(
         return response;
     }
     let rows = match state
-        .store
+        .agent_messages()
         .bot_inbox(
             &bot_id,
             query.unread_only.unwrap_or(true),
@@ -770,7 +770,7 @@ async fn read_message(
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
     match state
-        .store
+        .agent_messages()
         .mark_agent_message_read(&message_id, &bot_id)
         .await
     {
@@ -783,7 +783,7 @@ async fn ack_message(
     State(state): State<AppState>,
     Path((bot_id, message_id)): Path<(String, String)>,
 ) -> Response {
-    match state.store.ack_agent_message(&message_id, &bot_id).await {
+    match state.agent_messages().ack_agent_message(&message_id, &bot_id).await {
         Ok(row) => Json(json!({"data": message_json(&row)})).into_response(),
         Err(error) => phoenix_error(error),
     }
@@ -1337,7 +1337,7 @@ async fn swarm_messages(
         return response;
     }
     match state
-        .store
+        .agent_messages()
         .list_agent_messages(Some(&swarm_id), None, query.limit.unwrap_or(100))
         .await
     {
@@ -1385,7 +1385,7 @@ async fn post_swarm_message(
         None => None,
     };
     match state
-        .store
+        .agent_messages()
         .send_agent_message(
             Some(&swarm_id),
             input.topic.as_deref(),
@@ -1513,7 +1513,7 @@ async fn swarm_graph(State(state): State<AppState>, Path(swarm_id): Path<String>
 mod tests {
     use super::*;
     use crate::router;
-    use axum::body::{to_bytes, Body};
+    use axum::body::{Body, to_bytes};
     use http::Request;
     use phoenix_config::Config;
     use phoenix_models::build_router;
@@ -1566,9 +1566,11 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
                 .unwrap();
         let findings = body["data"].as_array().expect("the findings are listed");
-        assert!(findings
-            .iter()
-            .any(|finding| finding["finding"] == "shell_capable_on_the_real_host"));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding["finding"] == "shell_capable_on_the_real_host")
+        );
 
         // A template that holds a secret is refused at the door, and the refusal names
         // the field rather than repeating the value.

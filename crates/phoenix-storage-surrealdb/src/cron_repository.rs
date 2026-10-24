@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{engine::value, SurrealEngine};
+use crate::{SurrealEngine, engine::value};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct CronJobRecord {
@@ -217,10 +217,10 @@ impl CronRepository for SurrealCronRepository {
             record.session_mode = value;
         }
         if let Some(value) = update.model_id {
-            record.model_id = value;
+            record.model_id = Some(value);
         }
         if let Some(value) = update.deliver_to {
-            record.deliver_to = value;
+            record.deliver_to = Some(value);
         }
         if let Some(value) = update.enabled {
             record.enabled = value;

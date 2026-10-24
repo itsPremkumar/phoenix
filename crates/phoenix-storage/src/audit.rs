@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use phoenix_core::{AuditActor, AuditEvent, AuditKind, AuditOutcome, PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 /// One stored audit event.
 #[derive(Debug, Clone, PartialEq, Eq)]
