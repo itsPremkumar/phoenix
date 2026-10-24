@@ -23,6 +23,11 @@ use rusqlite::{OptionalExtension, Row, params};
 /// The transport reports itself unavailable until a real adapter is wired.
 pub const TRANSPORT_STATE: &str = "unavailable";
 
+/// Stable SurrealDB owner for the one peer network attached to a local installation.
+/// SQLite stores peers at installation scope, so authenticated account changes must
+/// not create a separate view of the same installation's network.
+pub const NETWORK_OWNER: &str = "__phoenix_network__";
+
 /// The pairing scopes, from narrowest to widest.
 pub const SCOPE_REPORTS: &str = "reports";
 pub const SCOPE_TRANSCRIPT: &str = "transcript";

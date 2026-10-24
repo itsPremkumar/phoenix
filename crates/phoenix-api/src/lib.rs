@@ -87,6 +87,15 @@ pub struct AppState {
     /// Optional persistence for scheduled jobs and occurrence records.
     pub(crate) scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+    /// Optional owner-scoped backend for cron API jobs and their run history.
+    pub(crate) cron_repository: Option<std::sync::Arc<dyn phoenix_storage::CronRepository>>,
+    /// Optional backend for owner-scoped operator notifications and preferences.
+    pub(crate) notification_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::NotificationRepository>>,
+    /// Optional owner-scoped backend for project CRUD.
+    pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
+    /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
+    pub(crate) peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
     pub(crate) health_repository:
         Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
@@ -350,6 +359,10 @@ pub fn router_with_automations(
             usage_repository: None,
             audit_repository: None,
             scheduled_job_repository: None,
+            cron_repository: None,
+            notification_repository: None,
+            project_repository: None,
+            peer_repository: None,
             health_repository: None,
         },
     )
@@ -406,6 +419,15 @@ pub struct Extras {
     /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+    /// Optional owner-scoped backend for cron API jobs and their run history.
+    pub cron_repository: Option<std::sync::Arc<dyn phoenix_storage::CronRepository>>,
+    /// Optional owner-scoped notification inbox backend.
+    pub notification_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::NotificationRepository>>,
+    /// Optional backend for owner-scoped project CRUD.
+    pub project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
+    /// Optional owner-scoped peer network persistence.
+    pub peer_repository: Option<std::sync::Arc<dyn phoenix_storage::PeerRepository>>,
     /// Health checks for the selected primary database.
     pub health_repository: Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
 }
@@ -723,6 +745,10 @@ pub fn router_with_extras(
             usage_repository: extras.usage_repository,
             audit_repository: extras.audit_repository,
             scheduled_job_repository: extras.scheduled_job_repository,
+            cron_repository: extras.cron_repository,
+            notification_repository: extras.notification_repository,
+            project_repository: extras.project_repository,
+            peer_repository: extras.peer_repository,
             health_repository: extras.health_repository,
             models: model_router,
             auth,

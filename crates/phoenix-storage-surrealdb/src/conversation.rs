@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use phoenix_storage::{
-    ConversationRepository, MessageRow, QueuedMessage, ThreadAgentMessageRow, ThreadArtifactRow,
-    ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow, ThreadScheduledTaskRow,
-    ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
+    ConversationRepository, MessageRow, QueuedMessage, ThreadAgentMessageRow, ThreadAgentRosterRow,
+    ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow,
+    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow,
 };
 use std::{str::FromStr, sync::Arc};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue, Value};
@@ -137,6 +137,18 @@ struct ThreadScheduledTaskRecord {
     due_at: Option<String>,
     last_run_at: Option<String>,
     created_at: Datetime,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ThreadAgentRosterRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    thread_id: RecordId,
+    agent_name: String,
+    role: Option<String>,
+    status: String,
+    updated_at: Datetime,
 }
 
 #[derive(Clone)]
@@ -298,6 +310,16 @@ impl SurrealConversationRepository {
             due_at: row.due_at,
             last_run_at: row.last_run_at,
             created_at: row.created_at.to_string(),
+        }
+    }
+
+    fn thread_agent_roster_row(row: ThreadAgentRosterRecord) -> ThreadAgentRosterRow {
+        ThreadAgentRosterRow {
+            thread_id: Self::record_key(&row.thread_id.key),
+            agent_name: row.agent_name,
+            role: row.role,
+            status: row.status,
+            updated_at: row.updated_at.to_string(),
         }
     }
 }
@@ -993,6 +1015,65 @@ impl ConversationRepository for SurrealConversationRepository {
         Ok(rows
             .into_iter()
             .map(Self::thread_scheduled_task_row)
+            .collect())
+    }
+
+    async fn upsert_thread_agent_roster(
+        &self,
+        thread_id: &str,
+        agent_name: &str,
+        role: Option<&str>,
+        status: &str,
+    ) -> Result<()> {
+        let id = ThreadId::from_str(thread_id)
+            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.to_string(),
+            });
+        }
+        let record_id = format!("{}__{}__{}", self.owner_id, id, agent_name);
+        let record = ThreadAgentRosterRecord {
+            id: RecordId::new("thread_agent_roster", record_id.as_str()),
+            record_id,
+            owner_id: self.owner_id.clone(),
+            thread_id: RecordId::new("thread", id.to_string()),
+            agent_name: agent_name.to_string(),
+            role: role.map(str::to_string),
+            status: status.to_string(),
+            updated_at: Datetime::now(),
+        };
+        let _: Option<ThreadAgentRosterRecord> = self
+            .core
+            .engine()
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(())
+    }
+
+    async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>> {
+        let id = ThreadId::from_str(thread_id)
+            .map_err(|error| PhoenixError::Invalid(error.to_string()))?;
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: thread_id.to_string(),
+            });
+        }
+        let rows: Vec<ThreadAgentRosterRecord> = self.core.engine().query_with(
+            "SELECT * FROM thread_agent_roster WHERE thread_id = $thread AND owner_id = $owner ORDER BY agent_name ASC;",
+            vec![
+                ("thread", crate::engine::value(RecordId::new("thread", id.to_string()))),
+                ("owner", crate::engine::value(self.owner_id.clone())),
+            ],
+        ).await.map_err(Self::storage_error)?;
+        Ok(rows
+            .into_iter()
+            .map(Self::thread_agent_roster_row)
             .collect())
     }
 

@@ -145,6 +145,22 @@ impl RunRepository for SurrealRunRepository {
             .map(|run| run.map(Self::run_row))
     }
 
+    async fn list_runs(&self, limit: usize) -> Result<Vec<RunRow>> {
+        let rows: Vec<RunRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM run WHERE owner_id = $owner ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("limit", value(limit.clamp(1, 10_000) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::run_row).collect())
+    }
+
     async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>> {
         let thread_id_string = thread_id.to_string();
         if self

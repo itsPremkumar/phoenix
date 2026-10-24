@@ -1,7 +1,7 @@
 use phoenix_core::ThreadId;
 use phoenix_storage::{
     ConversationRepository, MessageRow, ThreadAgentMessageRow, ThreadArtifactRow,
-    ThreadFeedbackRow, ThreadUploadRow,
+    ThreadFeedbackRow, ThreadScheduledTaskRow, ThreadUploadRow,
 };
 use phoenix_storage_surrealdb::{SurrealConversationRepository, SurrealCoreStore, SurrealEngine};
 
@@ -214,6 +214,52 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
             .unwrap(),
         vec![message]
     );
+    repository
+        .upsert_thread_agent_roster(&thread_id.to_string(), "builder", Some("worker"), "idle")
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .list_thread_agent_roster(&thread_id.to_string())
+            .await
+            .unwrap()[0]
+            .agent_name,
+        "builder"
+    );
+    repository
+        .upsert_thread_agent_roster(&thread_id.to_string(), "builder", None, "working")
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .list_thread_agent_roster(&thread_id.to_string())
+            .await
+            .unwrap()[0]
+            .status,
+        "working"
+    );
+
+    let scheduled = ThreadScheduledTaskRow {
+        id: "scheduled_a1".into(),
+        thread_id: thread_id.to_string(),
+        kind: "reminder".into(),
+        spec: r#"{"text":"check report"}"#.into(),
+        state: "armed".into(),
+        due_at: Some("2030-01-01T00:00:00Z".into()),
+        last_run_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    repository
+        .insert_thread_scheduled_task(&scheduled)
+        .await
+        .unwrap();
+    assert_eq!(
+        repository
+            .list_thread_scheduled_tasks(&thread_id.to_string())
+            .await
+            .unwrap(),
+        vec![scheduled]
+    );
 
     let other_owner = repository.scoped_to("owner-b");
     assert!(other_owner
@@ -234,6 +280,14 @@ async fn thread_attachments_feedback_and_agent_messages_are_owner_scoped() {
         .is_err());
     assert!(other_owner
         .list_thread_agent_messages(&thread_id.to_string(), None)
+        .await
+        .is_err());
+    assert!(other_owner
+        .list_thread_scheduled_tasks(&thread_id.to_string())
+        .await
+        .is_err());
+    assert!(other_owner
+        .list_thread_agent_roster(&thread_id.to_string())
         .await
         .is_err());
     assert!(!other_owner

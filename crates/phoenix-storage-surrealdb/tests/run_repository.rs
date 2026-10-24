@@ -24,6 +24,15 @@ async fn run_repository_persists_lifecycle_output_agent_and_cancellation() {
     let created = runs.get_run(run_id).await.unwrap().unwrap();
     assert_eq!(created.state, RunState::Created.as_str());
     assert_eq!(created.agent_id.as_deref(), Some("bot-alpha"));
+    let listed = runs.list_runs(1).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, run_id.to_string());
+    assert!(runs
+        .scoped_to("other-run-owner")
+        .list_runs(100)
+        .await
+        .unwrap()
+        .is_empty());
 
     runs.transition_state(run_id, RunState::Ready, None)
         .await

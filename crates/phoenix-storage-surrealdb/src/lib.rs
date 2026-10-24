@@ -50,6 +50,7 @@ pub mod backup;
 pub mod bot_repository;
 pub mod config;
 pub mod context_windows;
+pub mod cron_repository;
 pub mod conversation;
 pub mod core;
 pub mod cross_session;
@@ -60,6 +61,9 @@ pub mod goal_repository;
 pub mod identity;
 pub mod memory;
 pub mod migrate;
+pub mod notification_repository;
+pub mod peer_repository;
+pub mod project_repository;
 pub mod routing_repository;
 pub mod run_repository;
 pub mod runtime;
@@ -76,6 +80,7 @@ pub use automation::SurrealAutomationRepository;
 pub use bot_repository::SurrealBotRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use context_windows::SurrealContextWindowRepository;
+pub use cron_repository::SurrealCronRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalLoopRecord, GoalLoopTurnRecord, GoalRecord, MessageRecord,
@@ -96,6 +101,9 @@ pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
 pub use migrate::{migrate_sqlite, MigrationReport};
+pub use notification_repository::SurrealNotificationRepository;
+pub use peer_repository::SurrealPeerRepository;
+pub use project_repository::SurrealProjectRepository;
 pub use routing_repository::SurrealRoutingRepository;
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;

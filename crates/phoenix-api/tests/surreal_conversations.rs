@@ -8,8 +8,9 @@ use phoenix_storage::{
 };
 use phoenix_storage_surrealdb::{
     RunRecord, SurrealConversationRepository, SurrealCoreStore, SurrealEngine,
-    SurrealGoalContractRepository, SurrealMemoryStore, SurrealRunRepository, SurrealTaskRepository,
-    SurrealToolLedgerRepository, SurrealUsageRepository,
+    SurrealGoalContractRepository, SurrealMemoryStore, SurrealNotificationRepository,
+    SurrealRunRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
+    SurrealUsageRepository,
 };
 use phoenix_tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -41,6 +42,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     let memory = SurrealMemoryStore::new(engine.clone());
     let run_id = phoenix_core::RunId::new();
     let runs = SurrealRunRepository::new(core.clone(), "local-user");
+    let notifications = SurrealNotificationRepository::new(core.clone(), "local-user");
     let usage = SurrealUsageRepository::new(core.clone(), "local-user");
     let usage_run_id = phoenix_core::RunId::new();
     core.start_run(&RunRecord {
@@ -134,6 +136,7 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
             cross_session_repository: None,
             run_repository: Some(std::sync::Arc::new(runs.clone())),
             usage_repository: Some(std::sync::Arc::new(usage)),
+            notification_repository: Some(std::sync::Arc::new(notifications)),
             task_repository: None,
             ..Default::default()
         },
@@ -154,6 +157,51 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     .await;
     assert_eq!(status, StatusCode::OK, "{ready_response}");
     assert_eq!(ready_response["status"], "ready");
+
+    let (status, runtime) = request(
+        app.clone(),
+        Request::get("/api/ops/runtime")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    assert_eq!(runtime["active_runs"], 2);
+    assert_eq!(sqlite.list_runs(10).await.unwrap().len(), 0);
+
+    let (status, notification) = request(
+        app.clone(),
+        Request::post("/api/notifications")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"title":"Surreal notification"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{notification}");
+    let notification_id = notification["id"].as_str().unwrap();
+    assert_eq!(sqlite.list_notifications(None, 10).await.unwrap().len(), 0);
+
+    let (status, unread) = request(
+        app.clone(),
+        Request::get("/api/notifications/unread-count")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unread}");
+    assert_eq!(unread["unread_count"], 1);
+
+    let (status, marked_read) = request(
+        app.clone(),
+        Request::post(format!("/api/notifications/{notification_id}/read"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{marked_read}");
+    assert_eq!(marked_read["read"], true);
 
     let (status, memory) = request(
         app.clone(),
@@ -185,6 +233,17 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
     assert_eq!(status, StatusCode::OK, "{usage_response}");
     assert_eq!(usage_response["totals"]["input_tokens"], 31);
     assert_eq!(usage_response["data"][0]["output_tokens"], 9);
+
+    let (status, console_usage) = request(
+        app.clone(),
+        Request::get("/api/console/usage")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{console_usage}");
+    assert_eq!(console_usage["tokens_in"], 31);
+    assert_eq!(console_usage["tokens_out"], 9);
 
     let (status, evals_response) = request(
         app.clone(),
@@ -987,6 +1046,39 @@ async fn thread_attachments_feedback_and_agent_inbox_use_surreal_repository() {
         .await
         .unwrap()
         .is_empty());
+
+    let (status, registered) = request(
+        app.clone(),
+        Request::post(format!("/api/threads/{thread_id}/agent-messages/register"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"agent_name":"builder","role":"worker"}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let (status, roster) = request(
+        app.clone(),
+        Request::get(format!("/api/threads/{thread_id}/agent-messages/roster"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{roster}");
+    assert_eq!(roster["data"][0]["agent_name"], "builder");
+    let (status, roster_update) = request(
+        app.clone(),
+        Request::put(format!(
+            "/api/threads/{thread_id}/agent-messages/builder/status"
+        ))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"status":"working"}).to_string()))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{roster_update}");
+    assert_eq!(roster_update["status"], "working");
 
     let (status, scheduled) = request(
         app.clone(),

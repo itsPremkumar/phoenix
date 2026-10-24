@@ -19,7 +19,55 @@ use phoenix_storage::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
 
-use crate::AppState;
+use crate::{memory_owner_for_principal, AppState, Principal};
+
+fn notifications(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn phoenix_storage::NotificationRepository> {
+    let owner_id = memory_owner_for_principal(principal);
+    state
+        .notification_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&owner_id))
+        .unwrap_or_else(|| {
+            let repository: std::sync::Arc<dyn phoenix_storage::NotificationRepository> =
+                std::sync::Arc::new(state.store.clone());
+            repository.scoped_to(&owner_id)
+        })
+}
+
+async fn recent_runs(
+    state: &AppState,
+    principal: &Principal,
+    limit: usize,
+) -> Vec<phoenix_storage::RunRow> {
+    if let Some(repository) = state.run_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(principal))
+            .list_runs(limit)
+            .await
+            .unwrap_or_default()
+    } else {
+        state.store.list_runs(limit).await.unwrap_or_default()
+    }
+}
+
+async fn usage_totals(
+    state: &AppState,
+    principal: &Principal,
+    run_id: Option<String>,
+) -> phoenix_storage::UsageTotals {
+    if let Some(repository) = state.usage_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(principal))
+            .usage_totals(run_id)
+            .await
+            .unwrap_or_default()
+    } else {
+        state.store.usage_totals(run_id).await.unwrap_or_default()
+    }
+}
 
 /// The operations routes.
 pub fn router() -> Router<AppState> {
@@ -169,7 +217,7 @@ pub struct PolishInput {
 }
 
 async fn ops_status(State(state): State<AppState>) -> Response {
-    let health = state.store.health_check().await.is_ok();
+    let health = state.database_health().await.is_ok();
     Json(json!({
         "status": if health { "ok" } else { "degraded" },
         "version": phoenix_core::VERSION,
@@ -187,8 +235,8 @@ async fn ops_version(State(_state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn ops_runtime(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn ops_runtime(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let running = runs.iter().filter(|run| run.state == "running").count();
     Json(json!({
         "active_runs": runs.len(),
@@ -200,7 +248,7 @@ async fn ops_runtime(State(state): State<AppState>) -> Response {
 }
 
 async fn ops_readiness(State(state): State<AppState>) -> Response {
-    let database = state.store.health_check().await.is_ok();
+    let database = state.database_health().await.is_ok();
     let models = !state.config.models.is_empty();
     let mut checks = vec![
         ("database", database, "the database is reachable"),
@@ -223,8 +271,8 @@ async fn ops_readiness(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn ops_metrics(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn ops_metrics(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let tokens_in: i64 = runs.iter().map(|run| run.tokens_in).sum();
     let tokens_out: i64 = runs.iter().map(|run| run.tokens_out).sum();
     let cost_micros: i64 = runs.iter().map(|run| run.cost_micros).sum();
@@ -239,14 +287,25 @@ async fn ops_metrics(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn ops_resources(State(state): State<AppState>) -> Response {
+async fn ops_resources(State(state): State<AppState>, principal: Principal) -> Response {
     let memories = state
         .memory
         .list("workspace", 1000)
         .await
         .unwrap_or_default();
-    let threads = state.store.list_threads(1000).await.unwrap_or_default();
-    let notifications = state.store.count_unread_notifications().await.unwrap_or(0);
+    let threads = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .list_threads(1000)
+            .await
+            .unwrap_or_default()
+    } else {
+        state.store.list_threads(1000).await.unwrap_or_default()
+    };
+    let notifications = notifications(&state, &principal)
+        .count_unread_notifications()
+        .await
+        .unwrap_or(0);
     Json(json!({
         "threads": threads.len(),
         "memories": memories.len(),
@@ -256,8 +315,8 @@ async fn ops_resources(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn ops_event_loop(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn ops_event_loop(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let by_state: std::collections::BTreeMap<&str, usize> =
         runs.iter()
             .fold(std::collections::BTreeMap::new(), |mut acc, run| {
@@ -285,8 +344,8 @@ async fn ops_integration_health(State(state): State<AppState>) -> Response {
     Json(json!({"data": plugins})).into_response()
 }
 
-async fn ops_reliability(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn ops_reliability(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let failed = runs.iter().filter(|run| run.state == "failed").count();
     let cancelled = runs.iter().filter(|run| run.state == "cancelled").count();
     let completed = runs.iter().filter(|run| run.state == "completed").count();
@@ -301,7 +360,7 @@ async fn ops_reliability(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn ops_advice(State(state): State<AppState>) -> Response {
+async fn ops_advice(State(state): State<AppState>, principal: Principal) -> Response {
     let mut advice = Vec::new();
     if state.config.models.is_empty() {
         advice.push(
@@ -320,7 +379,10 @@ async fn ops_advice(State(state): State<AppState>) -> Response {
             "advice": "neither an api token nor account authentication is configured",
         }));
     }
-    let outstanding = state.store.count_unread_notifications().await.unwrap_or(0);
+    let outstanding = notifications(&state, &principal)
+        .count_unread_notifications()
+        .await
+        .unwrap_or(0);
     if outstanding > 0 {
         advice.push(json!({
             "severity": "info",
@@ -380,12 +442,22 @@ async fn ops_network_recheck(State(state): State<AppState>) -> Response {
     Json(json!({"checked": checked, "configured": reachable})).into_response()
 }
 
-async fn security_audit(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn security_audit(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let mut by_kind: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for run in &runs {
         let events = match RunId::from_str(&run.id) {
-            Ok(id) => state.store.list_events(id, 200).await.unwrap_or_default(),
+            Ok(id) => {
+                if let Some(repository) = state.run_repository.as_ref() {
+                    repository
+                        .scoped_to(&memory_owner_for_principal(&principal))
+                        .list_events_after(id, 0, 200)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    state.store.list_events(id, 200).await.unwrap_or_default()
+                }
+            }
             Err(_) => Vec::new(),
         };
         for event in events {
@@ -400,9 +472,17 @@ async fn security_audit(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn system_vitals(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
-    let threads = state.store.list_threads(1000).await.unwrap_or_default();
+async fn system_vitals(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
+    let threads = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .list_threads(1000)
+            .await
+            .unwrap_or_default()
+    } else {
+        state.store.list_threads(1000).await.unwrap_or_default()
+    };
     let memories = state
         .memory
         .list("workspace", 1000)
@@ -433,8 +513,8 @@ async fn system_capabilities(State(state): State<AppState>) -> Response {
     Json(json!({"data": tools})).into_response()
 }
 
-async fn system_history(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(200).await.unwrap_or_default();
+async fn system_history(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 200).await;
     let data = runs
         .iter()
         .map(|run| {
@@ -449,8 +529,8 @@ async fn system_history(State(state): State<AppState>) -> Response {
     Json(json!({"data": data})).into_response()
 }
 
-async fn system_alerts(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn system_alerts(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let failed = runs
         .iter()
         .filter(|run| run.state == "failed")
@@ -462,7 +542,10 @@ async fn system_alerts(State(state): State<AppState>) -> Response {
             })
         })
         .collect::<Vec<_>>();
-    let outstanding = state.store.count_unread_notifications().await.unwrap_or(0);
+    let outstanding = notifications(&state, &principal)
+        .count_unread_notifications()
+        .await
+        .unwrap_or(0);
     Json(json!({
         "data": failed,
         "unread_notifications": outstanding,
@@ -470,8 +553,8 @@ async fn system_alerts(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn system_processes(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn system_processes(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let data = runs
         .iter()
         .filter(|run| run.state == "running")
@@ -503,15 +586,23 @@ async fn system_interfaces(State(state): State<AppState>) -> Response {
     Json(json!({"data": data})).into_response()
 }
 
-async fn console_stats(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
-    let threads = state.store.list_threads(1000).await.unwrap_or_default();
+async fn console_stats(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
+    let threads = if let Some(repository) = state.conversation_repository.as_ref() {
+        repository
+            .scoped_to(&memory_owner_for_principal(&principal))
+            .list_threads(1000)
+            .await
+            .unwrap_or_default()
+    } else {
+        state.store.list_threads(1000).await.unwrap_or_default()
+    };
     let memories = state
         .memory
         .list("workspace", 1000)
         .await
         .unwrap_or_default();
-    let totals = state.store.usage_totals(None).await.unwrap_or_default();
+    let totals = usage_totals(&state, &principal, None).await;
     // The agent roster is the one counter that can arrive unreadable: it comes
     // from the roster rather than from a query. A failed read is reported
     // with its reason, never as a workspace with no agents.
@@ -542,22 +633,38 @@ async fn console_stats(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn console_runs(State(state): State<AppState>, Query(query): Query<RunQuery>) -> Response {
+async fn console_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<RunQuery>,
+) -> Response {
     let limit = query.limit.unwrap_or(30).clamp(1, 200);
-    let runs = state.store.list_runs(limit).await.unwrap_or_default();
+    let runs = recent_runs(&state, &principal, limit).await;
     let mut data = Vec::with_capacity(runs.len());
     for run in &runs {
         // The conversation's title is a join: the run holds the thread's id,
         // and the thread holds the title. A run whose conversation is gone
         // reports no title rather than an empty one.
         let thread_title = match phoenix_core::ThreadId::from_str(&run.thread_id) {
-            Ok(thread_id) => state
-                .store
-                .get_thread(thread_id)
-                .await
-                .ok()
-                .flatten()
-                .and_then(|thread| thread.title),
+            Ok(thread_id) => {
+                if let Some(repository) = state.conversation_repository.as_ref() {
+                    repository
+                        .scoped_to(&memory_owner_for_principal(&principal))
+                        .get_thread(thread_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|thread| thread.title)
+                } else {
+                    state
+                        .store
+                        .get_thread(thread_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .and_then(|thread| thread.title)
+                }
+            }
             Err(_) => None,
         };
         let row = phoenix_contracts::ConsoleRun {
@@ -575,8 +682,8 @@ async fn console_runs(State(state): State<AppState>, Query(query): Query<RunQuer
     Json(json!({"data": data})).into_response()
 }
 
-async fn console_usage(State(state): State<AppState>) -> Response {
-    let totals = state.store.usage_totals(None).await.unwrap_or_default();
+async fn console_usage(State(state): State<AppState>, principal: Principal) -> Response {
+    let totals = usage_totals(&state, &principal, None).await;
     Json(json!({
         "tokens_in": totals.input_tokens,
         "tokens_out": totals.output_tokens,
@@ -586,8 +693,8 @@ async fn console_usage(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn console_insights(State(state): State<AppState>) -> Response {
-    let runs = state.store.list_runs(1000).await.unwrap_or_default();
+async fn console_insights(State(state): State<AppState>, principal: Principal) -> Response {
+    let runs = recent_runs(&state, &principal, 1000).await;
     let by_model: std::collections::BTreeMap<String, usize> =
         runs.iter()
             .fold(std::collections::BTreeMap::new(), |mut acc, run| {
@@ -608,14 +715,37 @@ async fn console_insights(State(state): State<AppState>) -> Response {
 ///
 /// The supervisor reads the run's own event stream: it names the loops, the thrashing and
 /// the drift, with the rule that produced each finding. It never stops the run.
-async fn run_supervision(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn run_supervision(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let run_id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    let events = match state.store.list_events(run_id, 10_000).await {
-        Ok(events) => events,
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
+    let events = if let Some(repository) = state.run_repository.as_ref() {
+        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+        match repository.get_run(run_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            }
+        }
+        match repository.list_events_after(run_id, 0, 1000).await {
+            Ok(events) => events,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            }
+        }
+    } else {
+        match state.store.list_events(run_id, 10_000).await {
+            Ok(events) => events,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message());
+            }
+        }
     };
     let calls = phoenix_orchestrator::supervision::calls_from_events(&events);
     let findings = phoenix_orchestrator::supervision::supervise(&calls, None);
@@ -788,11 +918,11 @@ fn artifact_json(artifact: &phoenix_storage::artifacts::ArtifactLineage) -> Valu
 
 async fn list_notifications(
     State(state): State<AppState>,
+    principal: Principal,
     Query(query): Query<NotificationQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let notifications = state
-        .store
+    let notifications = notifications(&state, &principal)
         .list_notifications(query.state.as_deref(), limit)
         .await
         .unwrap_or_default();
@@ -841,6 +971,7 @@ async fn list_notifications(
 
 async fn create_notification(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<CreateNotification>,
 ) -> Response {
     if body.title.trim().is_empty() {
@@ -860,7 +991,10 @@ async fn create_notification(
         read_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_notification(&notification).await {
+    if let Err(error) = notifications(&state, &principal)
+        .insert_notification(&notification)
+        .await
+    {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (
@@ -870,9 +1004,8 @@ async fn create_notification(
         .into_response()
 }
 
-async fn list_preferences(State(state): State<AppState>) -> Response {
-    let preferences = state
-        .store
+async fn list_preferences(State(state): State<AppState>, principal: Principal) -> Response {
+    let preferences = notifications(&state, &principal)
         .list_notification_preferences()
         .await
         .unwrap_or_default();
@@ -884,8 +1017,10 @@ async fn list_preferences(State(state): State<AppState>) -> Response {
 
 async fn set_preferences(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<SetPreferences>,
 ) -> Response {
+    let repository = notifications(&state, &principal);
     for (kind, preference) in &body.preferences {
         let enabled = preference
             .get("enabled")
@@ -895,16 +1030,14 @@ async fn set_preferences(
             .get("channel")
             .and_then(Value::as_str)
             .unwrap_or("inapp");
-        if let Err(error) = state
-            .store
+        if let Err(error) = repository
             .set_notification_preference(kind, enabled, channel)
             .await
         {
             return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     }
-    let preferences = state
-        .store
+    let preferences = repository
         .list_notification_preferences()
         .await
         .unwrap_or_default();
@@ -914,8 +1047,11 @@ async fn set_preferences(
     .into_response()
 }
 
-async fn unread_count(State(state): State<AppState>) -> Response {
-    let count = state.store.count_unread_notifications().await.unwrap_or(0) as u64;
+async fn unread_count(State(state): State<AppState>, principal: Principal) -> Response {
+    let count = notifications(&state, &principal)
+        .count_unread_notifications()
+        .await
+        .unwrap_or(0) as u64;
     // The count the badge reads. The contract keeps the field optional so a
     // reader can tell a reported zero from an absent one, and it carries the
     // label so the browser does not have to invent the "99+" rule.
@@ -926,20 +1062,30 @@ async fn unread_count(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn read_all(State(state): State<AppState>) -> Response {
-    let read = state.store.read_all_notifications().await.unwrap_or(0) as u64;
+async fn read_all(State(state): State<AppState>, principal: Principal) -> Response {
+    let read = notifications(&state, &principal)
+        .read_all_notifications()
+        .await
+        .unwrap_or(0) as u64;
     Json(phoenix_contracts::notifications::MarkedRead { marked_read: read }).into_response()
 }
 
-async fn read_one(State(state): State<AppState>, Path(notification_id): Path<String>) -> Response {
-    match state.store.read_notification(&notification_id).await {
+async fn read_one(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(notification_id): Path<String>,
+) -> Response {
+    match notifications(&state, &principal)
+        .read_notification(&notification_id)
+        .await
+    {
         Ok(true) => Json(json!({"id": notification_id, "read": true})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "notification not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
-async fn test_notification(State(state): State<AppState>) -> Response {
+async fn test_notification(State(state): State<AppState>, principal: Principal) -> Response {
     let notification = NotificationRow {
         id: format!("ntf_{}", phoenix_core::MemoryId::new().simple()),
         kind: "test".into(),
@@ -950,7 +1096,10 @@ async fn test_notification(State(state): State<AppState>) -> Response {
         read_at: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(error) = state.store.insert_notification(&notification).await {
+    if let Err(error) = notifications(&state, &principal)
+        .insert_notification(&notification)
+        .await
+    {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     (

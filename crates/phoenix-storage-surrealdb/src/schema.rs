@@ -82,6 +82,16 @@ pub const META_TABLE: &str = "phoenix_meta";
 pub const SESSION_PEER_TABLE: &str = "session_peer";
 /// Durable messages exchanged between Phoenix sessions.
 pub const SESSION_MESSAGE_TABLE: &str = "session_message";
+/// User-owned Phoenix projects.
+pub const PROJECT_TABLE: &str = "phoenix_project";
+/// Owner-scoped installation identities participating in the peer network.
+pub const PEER_IDENTITY_TABLE: &str = "phoenix_peer_identity";
+/// Owner-scoped single-use peer invitations.
+pub const PEER_INVITE_TABLE: &str = "phoenix_peer_invite";
+/// Owner-scoped peer pairing state.
+pub const PEER_PAIRING_TABLE: &str = "phoenix_peer_pairing";
+/// Owner-scoped message delivery receipts.
+pub const PEER_RECEIPT_TABLE: &str = "phoenix_peer_receipt";
 
 /// The analyzer used by the memory and session full-text indexes.
 ///
@@ -137,6 +147,65 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS read_at ON TABLE session_message TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS session_message_inbox ON TABLE session_message COLUMNS to_session_id, created_at;
     DEFINE INDEX IF NOT EXISTS session_message_status ON TABLE session_message COLUMNS to_session_id, status;
+    "#,
+    // ------------------------------------------------------------- projects
+    r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_project SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS constitution ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS phase ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_project TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS archived_at ON TABLE phoenix_project TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_owner_name ON TABLE phoenix_project COLUMNS owner_id, name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_project_owner_created ON TABLE phoenix_project COLUMNS owner_id, created_at;
+    "#,
+    // -------------------------------------------------------------- peer network
+    r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_identity SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS addresses ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS transport_state ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_peer_identity TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_peer_identity TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_identity_owner_id ON TABLE phoenix_peer_identity COLUMNS owner_id, record_id UNIQUE;
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_invite SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS code ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS suggested_name ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_by ON TABLE phoenix_peer_invite TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_peer_invite TYPE string;
+    DEFINE FIELD IF NOT EXISTS accepted_by ON TABLE phoenix_peer_invite TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS accepted_at ON TABLE phoenix_peer_invite TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_invite_owner_code ON TABLE phoenix_peer_invite COLUMNS owner_id, code UNIQUE;
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_pairing SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS hide_from_ui ON TABLE phoenix_peer_pairing TYPE bool;
+    DEFINE FIELD IF NOT EXISTS paired_at ON TABLE phoenix_peer_pairing TYPE string;
+    DEFINE FIELD IF NOT EXISTS revoked_at ON TABLE phoenix_peer_pairing TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_pairing_owner_peer ON TABLE phoenix_peer_pairing COLUMNS owner_id, record_id UNIQUE;
+    DEFINE TABLE IF NOT EXISTS phoenix_peer_receipt SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS message_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_peer_id ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE phoenix_peer_receipt TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_peer_receipt TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_peer_receipt TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS phoenix_peer_receipt_owner_message_peer ON TABLE phoenix_peer_receipt COLUMNS owner_id, message_id, to_peer_id UNIQUE;
     "#,
     // ---------------------------------------------------------- memory records
     r#"
@@ -661,6 +730,17 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS thread_scheduled_task_owner_thread ON TABLE thread_scheduled_task FIELDS owner_id, thread_id, created_at;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS thread_agent_roster SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_agent_roster TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS agent_name ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS role ON TABLE thread_agent_roster TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE thread_agent_roster TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread_agent_roster TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_agent_roster_owner_agent ON TABLE thread_agent_roster FIELDS owner_id, thread_id, agent_name UNIQUE;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS automation SCHEMAFULL
         CHANGEFEED 30d
         PERMISSIONS NONE;
@@ -750,6 +830,43 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE scheduled_job TYPE datetime;
     DEFINE INDEX IF NOT EXISTS scheduled_job_due ON TABLE scheduled_job FIELDS state, next_run_at;
     DEFINE INDEX IF NOT EXISTS scheduled_job_owner ON TABLE scheduled_job FIELDS owner_id;
+    "#,
+    // Cron API jobs are distinct from the unattended scheduled-job task table.
+    // Both tables are owner scoped, and their run ledgers are deleted with the job.
+    r#"
+    DEFINE TABLE IF NOT EXISTS cron_job SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS expression ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS timezone ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS prompt ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS session_mode ON TABLE cron_job TYPE string DEFAULT 'new';
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model_id ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS deliver_to ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE cron_job TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS next_run_at ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_run_at ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_status ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_error ON TABLE cron_job TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_count ON TABLE cron_job TYPE int DEFAULT 0;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE cron_job TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE cron_job TYPE string;
+    DEFINE INDEX IF NOT EXISTS cron_job_owner_record ON TABLE cron_job FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS cron_job_due ON TABLE cron_job FIELDS owner_id, enabled, next_run_at;
+    DEFINE TABLE IF NOT EXISTS cron_job_run SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS job_id ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE cron_job_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE cron_job_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS error ON TABLE cron_job_run TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS started_at ON TABLE cron_job_run TYPE string;
+    DEFINE FIELD IF NOT EXISTS ended_at ON TABLE cron_job_run TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS cron_job_run_owner_job_started ON TABLE cron_job_run FIELDS owner_id, job_id, started_at;
+    DEFINE INDEX IF NOT EXISTS cron_job_run_owner_record ON TABLE cron_job_run FIELDS owner_id, record_id UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS scheduled_run SCHEMAFULL
@@ -1387,6 +1504,39 @@ pub const CORE_SCHEMA: &[&str] = &[
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS legacy_row_source ON TABLE legacy_row FIELDS source_table, source_digest;
+    "#,
+    // Operator notifications and preferences are scoped by authenticated owner.
+    r#"
+    DEFINE TABLE IF NOT EXISTS ops_notification SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS title ON TABLE ops_notification TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE ops_notification TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS subject ON TABLE ops_notification TYPE string DEFAULT '{}';
+    DEFINE FIELD IF NOT EXISTS state ON TABLE ops_notification TYPE string
+        ASSERT $value IN ['unread', 'read'];
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE ops_notification TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE ops_notification TYPE string;
+    DEFINE INDEX IF NOT EXISTS ops_notification_owner_record ON TABLE ops_notification
+        FIELDS owner_id, record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS ops_notification_owner_state_created ON TABLE ops_notification
+        FIELDS owner_id, state, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS ops_notification_preference SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE ops_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE ops_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE ops_notification_preference TYPE string;
+    DEFINE FIELD IF NOT EXISTS enabled ON TABLE ops_notification_preference TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS channel ON TABLE ops_notification_preference TYPE string DEFAULT 'inapp';
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE ops_notification_preference TYPE string;
+    DEFINE INDEX IF NOT EXISTS ops_notification_preference_owner_kind ON TABLE ops_notification_preference
+        FIELDS owner_id, kind UNIQUE;
     "#,
 ];
 

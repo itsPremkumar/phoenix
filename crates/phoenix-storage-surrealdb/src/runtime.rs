@@ -14,19 +14,20 @@ use std::sync::Arc;
 
 use phoenix_storage::{
     ApprovalRepository, AuditReadRepository, AutomationRepository, BotRepository,
-    ContextWindowRepository, ConversationRepository, CrossSessionRepository,
+    ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
     GoalContractRepository, GoalRepository, IdentityRepository, MemoryRepository,
-    OwnershipRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
-    SessionSearchRepository, StorageHealthRepository, TaskRepository, ToolLedgerRepository,
-    UsageRepository,
+    NotificationRepository, OwnershipRepository, PeerRepository, ProjectRepository,
+    RoutingRepository, RunRepository, ScheduledJobRepository, SessionSearchRepository,
+    StorageHealthRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
 };
 
 use crate::{
     SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository,
-    SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository,
+    SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository, SurrealCronRepository,
     SurrealConversationRepository, SurrealCoreStore, SurrealCrossSessionRepository, SurrealEngine,
     SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
-    SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
+    SurrealMemoryStore, SurrealNotificationRepository, SurrealPeerRepository,
+    SurrealProjectRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
     SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealTaskRepository,
     SurrealToolLedgerRepository, SurrealUsageRepository,
 };
@@ -72,6 +73,8 @@ pub struct SurrealRepositories {
     pub audit: Arc<dyn AuditReadRepository>,
     /// Scheduled jobs and their at-most-once occurrence ledger.
     pub scheduled_jobs: Arc<dyn ScheduledJobRepository>,
+    /// Owner-bound cron API jobs and execution history.
+    pub cron: Arc<dyn CronRepository>,
     /// Owner-bound provider usage journal and run accounting.
     pub usage: Arc<dyn UsageRepository>,
     /// Identity and ownership use the same database and schema.
@@ -81,6 +84,12 @@ pub struct SurrealRepositories {
     /// Automation persistence over the same engine. The repository's contract accepts
     /// owner ids per row/query rather than binding one owner at construction.
     pub automations: Arc<dyn AutomationRepository>,
+    /// Owner-bound operator notifications and preferences.
+    pub notifications: Arc<dyn NotificationRepository>,
+    /// Owner-bound peer identity, invite, pairing and delivery-receipt persistence.
+    pub peers: Arc<dyn PeerRepository>,
+    /// Owner-scoped project CRUD persistence.
+    pub projects: Arc<dyn ProjectRepository>,
 }
 
 impl SurrealRepositories {
@@ -141,10 +150,25 @@ impl SurrealRepositories {
             )),
             audit: Arc::new(SurrealAuditRepository::new(core.clone())),
             scheduled_jobs: Arc::new(SurrealScheduledJobRepository::new(engine.clone())),
-            usage: Arc::new(SurrealUsageRepository::new(core, owner_id)),
+            cron: Arc::new(SurrealCronRepository::new(engine.clone(), owner_id.clone())),
+            usage: Arc::new(SurrealUsageRepository::new(core.clone(), owner_id.clone())),
             identity: Arc::new(identity_adapter.clone()),
             ownership: Arc::new(identity_adapter),
-            automations: Arc::new(SurrealAutomationRepository::new(engine)),
+            automations: Arc::new(SurrealAutomationRepository::new(engine.clone())),
+            notifications: Arc::new(SurrealNotificationRepository::new(
+                core.clone(),
+                owner_id.clone(),
+            )),
+            // The legacy peer tables describe the local installation, not a signed-in
+            // account. Keep one stable owner across account-scoped API compositions.
+            peers: Arc::new(SurrealPeerRepository::new(
+                core.clone(),
+                phoenix_storage::peers::NETWORK_OWNER,
+            )),
+            projects: Arc::new(SurrealProjectRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
         }
     }
 
@@ -209,10 +233,20 @@ impl SurrealRepositories {
             )),
             audit: self.audit.clone(),
             scheduled_jobs: self.scheduled_jobs.clone(),
-            usage: Arc::new(SurrealUsageRepository::new(self.core.clone(), owner_id)),
+            cron: Arc::new(SurrealCronRepository::new(self.engine.clone(), owner_id.clone())),
+            usage: Arc::new(SurrealUsageRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
             identity: self.identity.clone(),
             ownership: self.ownership.clone(),
             automations: self.automations.clone(),
+            notifications: Arc::new(SurrealNotificationRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            peers: self.peers.clone(),
+            projects: Arc::new(SurrealProjectRepository::new(self.engine.clone(), owner_id)),
         }
     }
 }
@@ -220,7 +254,7 @@ impl SurrealRepositories {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::{MemoryRecordFilter, MemoryRow};
+    use phoenix_storage::{MemoryRecordFilter, MemoryRow, NotificationRepository};
 
     #[tokio::test]
     async fn in_memory_composition_opens_one_schema_and_binds_memory_owner() {
@@ -248,6 +282,8 @@ mod tests {
         let _bots: Arc<dyn BotRepository> = repositories.bots.clone();
         let _tasks: Arc<dyn TaskRepository> = repositories.tasks.clone();
         let _usage: Arc<dyn UsageRepository> = repositories.usage.clone();
+        let _notifications: Arc<dyn NotificationRepository> = repositories.notifications.clone();
+        let _peers: Arc<dyn PeerRepository> = repositories.peers.clone();
         let _identity: Arc<dyn IdentityRepository> = repositories.identity.clone();
     }
 
@@ -275,6 +311,8 @@ mod tests {
 
         assert_eq!(owner_a.engine.namespace(), owner_b.engine.namespace());
         assert_eq!(owner_a.engine.database(), owner_b.engine.database());
+        assert!(Arc::ptr_eq(&installation.peers, &owner_a.peers));
+        assert!(Arc::ptr_eq(&installation.peers, &owner_b.peers));
         assert_eq!(
             owner_a
                 .memory
@@ -284,14 +322,12 @@ mod tests {
                 .len(),
             1
         );
-        assert!(
-            owner_b
-                .memory
-                .list_memory_records(&MemoryRecordFilter::default(), 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(owner_b
+            .memory
+            .list_memory_records(&MemoryRecordFilter::default(), 10)
+            .await
+            .unwrap()
+            .is_empty());
         assert!(Arc::ptr_eq(&installation.identity, &owner_a.identity));
     }
 }

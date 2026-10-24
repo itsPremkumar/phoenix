@@ -14,10 +14,22 @@ use serde_json::{json, Value};
 use phoenix_storage::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
-    ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
+    ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRepository, ProjectRow,
+    ProjectTrajectoryRow,
 };
 
-use crate::AppState;
+use crate::{memory_owner_for_principal, AppState, Principal};
+
+fn project_repository(
+    state: &AppState,
+    principal: &Principal,
+) -> std::sync::Arc<dyn ProjectRepository> {
+    state
+        .project_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()))
+        .scoped_to(&memory_owner_for_principal(principal))
+}
 
 /// The project routes.
 pub fn router() -> Router<AppState> {
@@ -261,8 +273,11 @@ pub struct CreateGoal {
     pub parent_id: Option<String>,
 }
 
-async fn list_projects(State(state): State<AppState>) -> Response {
-    match state.store.list_projects(500).await {
+async fn list_projects(State(state): State<AppState>, principal: Principal) -> Response {
+    match project_repository(&state, &principal)
+        .list_projects(500)
+        .await
+    {
         Ok(projects) => {
             Json(json!({"data": projects.iter().map(project_json).collect::<Vec<_>>()}))
                 .into_response()
@@ -273,6 +288,7 @@ async fn list_projects(State(state): State<AppState>) -> Response {
 
 async fn create_project(
     State(state): State<AppState>,
+    principal: Principal,
     Json(body): Json<CreateProject>,
 ) -> Response {
     let name = body.name.trim();
@@ -293,12 +309,15 @@ async fn create_project(
             .unwrap_or_else(|| "{}".into()),
         phase: "planning".into(),
         state: "active".into(),
-        owner_id: None,
+        owner_id: Some(memory_owner_for_principal(&principal)),
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
         archived_at: None,
     };
-    if let Err(error) = state.store.insert_project(&project).await {
+    if let Err(error) = project_repository(&state, &principal)
+        .create_project(&project)
+        .await
+    {
         let message = error.to_string();
         let status = if message.contains("already exists") {
             StatusCode::CONFLICT
@@ -313,19 +332,29 @@ async fn create_project(
     (StatusCode::CREATED, Json(project_json(&project))).into_response()
 }
 
-async fn get_project(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    match resolve(&state, &project_id).await {
-        Ok(project) => Json(project_json(&project)).into_response(),
-        Err(response) => response,
+async fn get_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    principal: Principal,
+) -> Response {
+    match project_repository(&state, &principal)
+        .get_project(&project_id)
+        .await
+    {
+        Ok(Some(project)) => Json(project_json(&project)).into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "project not found"),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
 async fn update_project(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
+    principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+    let repository = project_repository(&state, &principal);
+    let Ok(Some(project)) = repository.get_project(&project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let name = body.get("name").and_then(Value::as_str);
@@ -333,8 +362,7 @@ async fn update_project(
     let constitution = body.get("constitution").map(|value| value.to_string());
     let phase = body.get("phase").and_then(Value::as_str);
     let state_value = body.get("state").and_then(Value::as_str);
-    match state
-        .store
+    match repository
         .update_project(
             &project.id,
             name,
@@ -351,12 +379,17 @@ async fn update_project(
     }
 }
 
-async fn delete_project(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
-    let Ok(project) = resolve(&state, &project_id).await else {
+async fn delete_project(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    principal: Principal,
+) -> Response {
+    let repository = project_repository(&state, &principal);
+    let Ok(Some(project)) = repository.get_project(&project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     // A project is archived rather than deleted, so its journal survives.
-    match state.store.set_project_archived(&project.id, true).await {
+    match repository.set_project_archived(&project.id, true).await {
         Ok(true) => (StatusCode::NO_CONTENT).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -366,15 +399,17 @@ async fn delete_project(State(state): State<AppState>, Path(project_id): Path<St
 async fn archive_project(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
+    principal: Principal,
 ) -> Response {
-    set_archived(&state, &project_id, true).await
+    set_archived(&state, &principal, &project_id, true).await
 }
 
 async fn restore_project(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
+    principal: Principal,
 ) -> Response {
-    set_archived(&state, &project_id, false).await
+    set_archived(&state, &principal, &project_id, false).await
 }
 
 async fn project_threads(
@@ -1737,15 +1772,17 @@ async fn war_room(State(state): State<AppState>, Path(project_id): Path<String>)
     .into_response()
 }
 
-async fn set_archived(state: &AppState, project_id: &str, archived: bool) -> Response {
-    let Ok(project) = resolve(state, project_id).await else {
+async fn set_archived(
+    state: &AppState,
+    principal: &Principal,
+    project_id: &str,
+    archived: bool,
+) -> Response {
+    let repository = project_repository(state, principal);
+    let Ok(Some(project)) = repository.get_project(project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
-    match state
-        .store
-        .set_project_archived(&project.id, archived)
-        .await
-    {
+    match repository.set_project_archived(&project.id, archived).await {
         Ok(true) => Json(json!({"id": project.id, "archived": archived})).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "project not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

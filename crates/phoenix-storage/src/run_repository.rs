@@ -5,7 +5,7 @@ use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    ChildRunActivity, EventRow, LEGACY_OWNER, OwnedResource, RunRecoverySummary, RunRow, Store,
+    ChildRunActivity, EventRow, OwnedResource, RunRecoverySummary, RunRow, Store, LEGACY_OWNER,
 };
 
 #[async_trait]
@@ -23,6 +23,8 @@ pub trait RunRepository: Send + Sync {
         parent_run_id: Option<RunId>,
     ) -> Result<()>;
     async fn get_run(&self, id: RunId) -> Result<Option<RunRow>>;
+    /// List recent runs visible to this repository owner, newest first.
+    async fn list_runs(&self, limit: usize) -> Result<Vec<RunRow>>;
     /// List runs in an owned thread, newest first, with a bounded result size.
     async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>>;
     /// List non-terminal runs, newest first, visible to this repository owner.
@@ -81,6 +83,10 @@ impl RunRepository for Store {
 
     async fn get_run(&self, id: RunId) -> Result<Option<RunRow>> {
         Store::get_run(self, id).await
+    }
+
+    async fn list_runs(&self, limit: usize) -> Result<Vec<RunRow>> {
+        Store::list_runs(self, limit).await
     }
 
     async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>> {
@@ -215,6 +221,22 @@ impl RunRepository for ScopedSqliteRunRepository {
         } else {
             Ok(None)
         }
+    }
+
+    async fn list_runs(&self, limit: usize) -> Result<Vec<RunRow>> {
+        let mut visible = Vec::new();
+        for run in self.store.list_runs(10_000).await? {
+            let Ok(run_id) = run.id.parse::<RunId>() else {
+                continue;
+            };
+            if self.can_read(run_id).await? {
+                visible.push(run);
+                if visible.len() >= limit.clamp(1, 10_000) {
+                    break;
+                }
+            }
+        }
+        Ok(visible)
     }
 
     async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>> {

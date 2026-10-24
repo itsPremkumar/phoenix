@@ -44,10 +44,13 @@ The automation helper documents the limit directly: its executor still receives 
 | Goal contract/integrity | `SurrealGoalContractRepository` (`goal_contract_repository.rs`). | API `Extras.goal_contract_repository`; goal completion and contract routes have repository-aware branches. | CLI passes `None`; core goal create/list/state and several goal-task graph paths remain Store-backed. |
 | Tool invocation ledger | `SurrealToolLedgerRepository` (`tool_ledger.rs`). | API extra and `AgentRunner::with_tool_ledger_repository`. | CLI injects SQLite Store; startup pending-invocation reconciliation and some API reads still use Store. |
 | Approval lifecycle | `SurrealApprovalRepository` now exposes owner-scoped pending reads, create with run checkpoint, decision, expiry, one-time consume and revoke. Core approval lifecycle operations use transactions to update run state and append run events. | API extras wires list/decision routes through caller-scoped repository; `AgentRunner` routes approval creation, lookup, expiry, consume and revalidation revoke through the injected repository. API-level list/decision test and storage-level checkpoint/decision/consume/expiry lifecycle test pass. | CLI still selects SQLite and Surreal server startup remains gated. Agent-initiated park/resume and revoke behavior still need end-to-end verification. |
+| Peer identities, invites, pairings and receipts | `SurrealPeerRepository` persists these records with installation ownership; invite acceptance transitions the invite, records identity and creates pairing in one SurrealDB transaction. | `/api/peers` accepts an injected `PeerRepository`; runtime composition anchors it to `NETWORK_OWNER` to preserve the installation-wide legacy semantics. Storage/API tests cover the lifecycle and empty-SQLite behavior. | The live CLI remains SQLite behind the serve gate. Peer transport is still reported unavailable, and message/DM transport is outside the current peer storage contract. |
+| Project CRUD | `SurrealProjectRepository` supports owner-scoped create/list/get/update/archive/restore. | API project CRUD routes consume `Extras.project_repository`; a Surreal API test checks the SQLite sentinel remains empty. | Serve still injects `None` because the Surreal runtime is gated. Project collaboration domains—decisions, goals, claims, approvals, crew, presence, events, locks, handoffs and related records—remain Store-backed. |
 | Identity and resource ownership | `SurrealIdentityRepository` implements both `IdentityRepository` and `OwnershipRepository` (`identity.rs`). | API `Extras.identity_repository` and `ownership_repository`; AuthService now uses only `IdentityRepository`, and router composition selects the injected identity repository. PAT resolution uses the same repository. | CLI passes `None`, so the compatibility `Store` adapters remain selected. |
 | Provider usage | `SurrealUsageRepository` (`usage_repository.rs`). | API `Extras.usage_repository`; `/api/usage`, diagnostics usage totals, and the usage sink have repository paths. | CLI serve still injects SQLite and constructs the compatibility usage sink; Surreal usage is not selected by the live server. |
 | Automations | `SurrealAutomationRepository` (`automation.rs`). | `AutomationService::new(Arc<dyn AutomationRepository>)`; CLI helper accepts an automation repository. | Serve passes Store. Even after repository selection, `RuntimeExecutor` uses Store for thread/message persistence. |
 | Scheduled jobs | `SurrealScheduledJobRepository` (`scheduled_repository.rs`) implements the scheduled-job repository contract, including an atomic occurrence ledger. | `phoenix_scheduler::Scheduler::with_repository` can use the contract. | API `AppState::scheduler()` and CLI serve still construct the scheduler from SQLite Store; it is not wired into the Surreal runtime. Cron jobs are a separate SQLite-backed family. |
+| Cron API jobs | `SurrealCronRepository` persists owner-scoped cron definitions and run history, and exposes due-job queries. | Cron CRUD/status/history routes accept `Extras.cron_repository`; the API repository branch is principal-scoped, and storage/API coverage checks owner isolation and the SQLite sentinel. | The cron dispatcher and worker still call concrete Store methods, so scheduled execution is not a SurrealDB runtime path yet. Keep the serve gate enabled until dispatch, retry and recovery are ported and verified. |
 | Audit reads | `SurrealAuditRepository` (`audit_repository.rs`) implements the cursor, kind-filter, recent, and detail read contract and is now part of `SurrealRepositories`. | API `Extras.audit_repository` and audit routes use the injected contract. | CLI serve does not supply it. Surreal audit appends are currently limited to a compatibility-shaped core event; general `AuditEvent` write/recovery parity is not complete. |
 
 These rows mean an adapter and a seam exist; they do **not** mean full route or runtime parity. In particular, a backend-neutral trait implementation can serve a route branch while another path in the same feature still bypasses it through `state.store`.
@@ -116,11 +119,31 @@ including foreign-owner denial and non-disclosure for thread and transcript sear
 
 The remaining direct Store calls in `routes/threads.rs` are a separate set of dependencies:
 run inspection/event reads use the optional `RunRepository` with a SQLite fallback;
-Thread artifact, feedback, upload, agent-message, and thread-scheduled-task operations plus
-suggestion listing now use owner-scoped `ConversationRepository` methods with SurrealDB records
-and schema definitions; the SQLite adapter remains the compatibility implementation.
+Thread artifact, feedback, upload, agent-message, agent-roster, and thread-scheduled-task
+operations plus suggestion listing now use owner-scoped `ConversationRepository` methods with
+SurrealDB records and schema definitions; the SQLite adapter remains the compatibility
+implementation.
 This route-level coverage does not remove the CLI serve gate or the SQLite Store required by
 `AppState` and AgentRunner.
+
+### Partial operations-route repository wiring
+
+`routes/operations.rs` now reads database health through `AppState::database_health` and reads
+recent runs through the owner-scoped `RunRepository` for runtime, metrics, resources thread
+counts, event-loop, reliability, security-audit summaries, system vitals/history/alerts/processes,
+console run summaries, run supervision, and reads usage aggregates through `UsageRepository` for
+console stats and usage. This is partial route wiring only:
+the notification endpoints and unread-count summaries now use the owner-scoped
+`NotificationRepository` (with a legacy SQLite adapter). Bot counters, provider usage detail,
+event/artifact/benchmark/credential/RSI data and several other operations handlers remain
+Store-backed. Most route families listed below still require repository contracts and Surreal
+parity.
+
+The notification repository is included in `SurrealRepositories`; its Surreal tables enforce
+owner-scoped inbox and preference reads/updates. The API integration coverage exercises create,
+unread-count, and mark-read against SurrealDB while checking that the SQLite compatibility store
+remains empty for those records. SQLite's existing notification tables have no owner column, so
+the compatibility adapter deliberately retains their single-operator global semantics.
 
 ## SQLite Store usage that remains in the request/runtime path
 
@@ -132,6 +155,7 @@ dependency and connection scan (`rg -l "rusqlite|sqlx" crates -g Cargo.toml` and
 
 | Component | SQLite usage | Cutover treatment |
 |---|---|---|
+| `apps/backend/packages/harness/alpha/peer_network` reference copy | Contains a Python `PeerNetworkStore` backed by SQLite, but `apps/backend/README.md` explicitly says the directory is not a service and nothing in it is started, imported, or served. `git ls-files apps/backend` confirms only the 15 contract-pin source files are checked in; the Python runtime/config/dependencies are absent. | **Not a live database and not part of the Rust runtime cutover.** Do not add a second Python runtime or SurrealDB database for this reference copy. Preserve its frontend contract pins while implementing the corresponding live peer-network surface in Rust. |
 | `phoenix-skill-evolution` | `src/registry.rs` implements a standalone SQLite registry used by its workflow tests. The live CLI/API evolution paths currently use `CandidateRegistry` backed by the primary `Store`. | No separate registry is opened by `phoenix serve`; the active evolution API still needs the primary Store operations ported. Keep the standalone registry clearly test/library-only or add an explicit Surreal-backed implementation before wiring it into runtime. |
 | `phoenix-turso-bench` | SQLite is one side of a comparative benchmark. | Keep SQLite as an explicitly test/benchmark-only dependency; it is not an application persistence database. |
 | `phoenix-storage` examples | Turso probing/conversion utilities read or write SQLite files. | Keep as explicit import/compatibility tools; they must not be part of the normal Surreal runtime. |
@@ -153,11 +177,11 @@ The direct-call scan `rg -n "state\\.store\\." crates/phoenix-api/src/lib.rs cra
 | Goals, task graph and task lifecycle | API root `lib.rs`; `routes/contracts.rs`; `routes/browser.rs`. Repository-aware task/contract branches already cover only part of these handlers. |
 | Threads, messages and browser run surfaces | API root `lib.rs`; `routes/threads.rs`; `routes/sessions.rs`; `routes/browser.rs`; `routes/assistants.rs`; `routes/projects.rs`. Conversation injection covers some transcript/thread operations, not the full route family. |
 | Workforce, swarms, groups and collaboration | `routes/workforce.rs`; `routes/workflows.rs`; `routes/groups.rs`; `routes/groups_nested.rs`; plus API-root task operations. These depend on SQLite-specific Store methods beyond the current task trait. |
-| Projects and project coordination | `routes/projects.rs`; `routes/project_instructions.rs`; `routes/company.rs`. Includes crews, goals, locks, handoffs, claims, evidence, checkpoints, conflicts, trajectories and project/thread linkage. |
+| Projects and project coordination | `routes/projects.rs`; `routes/project_instructions.rs`; `routes/company.rs`. Owner-scoped project CRUD (create/list/get/update/archive/restore) now has a `ProjectRepository`, Surreal adapter/schema, runtime composition and an API sentinel test. Decisions, project goals/claims/approvals, crew/presence, events/journal, locks/handoffs/conflicts/checkpoints/trajectories, and project/thread linkage remain Store-backed. |
 | Runtime operations, approvals, notifications and audit | `routes/operations.rs`; `routes/audit.rs`; `routes/effects.rs`; `routes/estop.rs`; `routes/repair.rs`; `routes/harness.rs`. Surreal core schema/facade coverage is not equivalent to these API behaviors. |
 | Skills, learning, knowledge and engines | `routes/skills.rs`; `routes/learning.rs`; `routes/engines.rs`; `routes/inventory.rs`; `routes/brain.rs`; `routes/recipes.rs`; `routes/capability_mesh.rs`; `routes/evolution.rs`. These still read/write Store-backed skill, feedback, belief, prospective-memory, brain, recipe, capability and evolution data. |
-| Channels, scheduling/cron and contracts/deliveries | `routes/channels.rs`; `routes/cron.rs`; `routes/contracts.rs`. Surreal automation repository coverage is not a replacement for the separate Phoenix scheduler, cron jobs, channel bindings, or deliveries. |
-| Assistant compatibility and cross-surface operations | `routes/assistants.rs`; `routes/operator.rs`; `routes/peers.rs`; `routes/tool_permissions.rs`; `routes/war_rooms.rs`. |
+| Channels, scheduling/cron and contracts/deliveries | `routes/channels.rs`; `routes/contracts.rs`. Cron API CRUD/history now has a Surreal repository branch, but the cron worker/dispatcher remains Store-backed. Surreal automation repository coverage is not a replacement for the separate Phoenix scheduler, channel bindings, or deliveries. |
+| Assistant compatibility and cross-surface operations | `routes/assistants.rs`; `routes/operator.rs`; `routes/tool_permissions.rs`; `routes/war_rooms.rs`. `/api/peers` now has a `PeerRepository` branch, but the served CLI does not inject it while SurrealDB startup remains gated. |
 
 Some API handlers now select an injected repository for the main operation and still perform Store reads/writes for adjacent operations, fallback behavior, graph assembly, run events, ownership metadata, or compatibility response construction. A route-by-route parity audit is necessary before replacing the Store field or removing the gate.
 
@@ -187,7 +211,7 @@ These are separate from `phoenix_storage::Store`; they should be explicitly incl
 5. **Agent execution ledger.** Wire run/event, tool-ledger, and usage adapters together. Port startup recovery and reconciliation, event streaming/replay, pending tool recovery, provider usage accounting, and their API readers so records remain consistent across interruption.
 6. **Goals, tasks and orchestrator.** Finish parity for goals/contracts, dependency graph, leases/claim lifecycle, cancellations, review, verification events, task-run linkage, swarm/assignment/budget/settlement operations. Replace Store inside `TaskScheduler`, `AgentTaskExecutor`, and corresponding API branches as one dependency group.
 7. **Automation and scheduler families.** Wire Surreal automation persistence and refactor `RuntimeExecutor` to repository contracts; separately port Phoenix scheduled jobs and cron jobs. Ensure both API-triggered and background executions share the same repositories.
-8. **Remaining application domains.** Port grouped Store-only API families (workforce/groups/projects, approvals and operations, audit, learning/skills, channels, capabilities/evolution, assistant compatibility, etc.) to typed repositories and verify each endpoint's ownership, failure, and deletion behavior. Schema-only/core-facade support does not satisfy this gate.
+8. **Remaining application domains.** Port grouped Store-only API families (workforce/groups/project collaboration, approvals and operations, audit, learning/skills, channels, capabilities/evolution, assistant compatibility, etc.) to typed repositories and verify each endpoint's ownership, failure, and deletion behavior. Project CRUD alone does not cover collaboration tables. Schema-only/core-facade support does not satisfy this gate.
 9. **Separate persistence decisions and local operations.** Document whether checkpoints, Letta state, and filesystem skill artifacts stay separate or move behind Surreal-backed interfaces. Verify local config, backup/restore, schema upgrades and recovery for the chosen boundary.
 10. **End-to-end cutover evidence.** Run the full local server with Surreal selected; prove it opens only the configured Surreal database, then exercise frontend/API flows for auth, memory graph/hybrid retrieval, conversations, runs/events, tools/usage, tasks/goals, automations, and the remaining enabled routes. Verify restart/recovery and backup/restore. Remove the startup gate only after this evidence is green and there is no SQLite fallback in the selected Surreal mode.
 

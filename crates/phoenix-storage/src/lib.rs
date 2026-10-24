@@ -22,6 +22,7 @@ pub mod context_windows;
 pub mod contracts;
 pub mod conversation_repository;
 pub mod cron;
+pub mod cron_repository;
 pub mod cross_session;
 pub mod effects;
 pub mod engines;
@@ -42,10 +43,13 @@ pub mod memory_repository;
 pub mod memory_search;
 pub mod mods;
 pub mod nested;
+pub mod notification_repository;
 pub mod operations;
 pub mod ownership;
+pub mod peer_repository;
 pub mod peers;
 pub mod project_instructions;
+pub mod project_repository;
 pub mod projects;
 pub mod queue;
 pub mod recipes;
@@ -88,6 +92,8 @@ pub use context_windows::{
     WindowReason,
 };
 pub use contracts::{GoalContract, GoalIntegrity};
+pub use cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
+pub use cron_repository::{CronRepository, StoreCronRepository};
 pub use conversation_repository::ConversationRepository;
 pub use cross_session::{
     CrossSessionRepository, MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow,
@@ -116,15 +122,19 @@ pub use memory_records::{
     MemoryRecordPatch, MemoryRelationRow, MemorySummaryRow, NativeMemoryHit, VectorCandidate,
 };
 pub use memory_repository::MemoryRepository;
+pub use notification_repository::NotificationRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
 pub use ownership::{LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository};
+pub use peer_repository::PeerRepository;
+pub use peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
     ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
 };
+pub use project_repository::ProjectRepository;
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};

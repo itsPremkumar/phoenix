@@ -5,9 +5,9 @@ use phoenix_core::{PhoenixError, Result, ThreadId};
 use std::sync::Arc;
 
 use crate::{
-    MessageRow, OwnedResource, QueuedMessage, Store, ThreadAgentMessageRow, ThreadArtifactRow,
-    ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow, ThreadScheduledTaskRow,
-    ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow, LEGACY_OWNER,
+    MessageRow, OwnedResource, QueuedMessage, Store, ThreadAgentMessageRow, ThreadAgentRosterRow,
+    ThreadArtifactRow, ThreadBranchRow, ThreadFeedbackRow, ThreadHistoryRow, ThreadRow,
+    ThreadScheduledTaskRow, ThreadStateRow, ThreadSuggestionRow, ThreadUploadRow, LEGACY_OWNER,
 };
 
 #[async_trait]
@@ -78,6 +78,14 @@ pub trait ConversationRepository: Send + Sync {
         &self,
         thread_id: &str,
     ) -> Result<Vec<ThreadScheduledTaskRow>>;
+    async fn upsert_thread_agent_roster(
+        &self,
+        thread_id: &str,
+        agent_name: &str,
+        role: Option<&str>,
+        status: &str,
+    ) -> Result<()>;
+    async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>>;
 
     /// Queue an instruction for the next turn of an owned thread.
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage>;
@@ -230,6 +238,18 @@ impl ConversationRepository for Store {
         thread_id: &str,
     ) -> Result<Vec<ThreadScheduledTaskRow>> {
         Store::list_thread_scheduled_tasks(self, thread_id).await
+    }
+    async fn upsert_thread_agent_roster(
+        &self,
+        thread_id: &str,
+        agent_name: &str,
+        role: Option<&str>,
+        status: &str,
+    ) -> Result<()> {
+        Store::upsert_thread_agent_roster(self, thread_id, agent_name, role, status).await
+    }
+    async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>> {
+        Store::list_thread_agent_roster(self, thread_id).await
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {
@@ -488,6 +508,22 @@ impl ConversationRepository for ScopedSqliteConversationRepository {
     ) -> Result<Vec<ThreadScheduledTaskRow>> {
         self.ensure_owned(thread_id).await?;
         self.store.list_thread_scheduled_tasks(thread_id).await
+    }
+    async fn upsert_thread_agent_roster(
+        &self,
+        thread_id: &str,
+        agent_name: &str,
+        role: Option<&str>,
+        status: &str,
+    ) -> Result<()> {
+        self.ensure_owned(thread_id).await?;
+        self.store
+            .upsert_thread_agent_roster(thread_id, agent_name, role, status)
+            .await
+    }
+    async fn list_thread_agent_roster(&self, thread_id: &str) -> Result<Vec<ThreadAgentRosterRow>> {
+        self.ensure_owned(thread_id).await?;
+        self.store.list_thread_agent_roster(thread_id).await
     }
 
     async fn queue_message(&self, id: ThreadId, content: &str) -> Result<QueuedMessage> {

@@ -1709,6 +1709,7 @@ async fn post_agent_message(
 
 async fn register_agent(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     Json(body): Json<RegisterAgent>,
 ) -> Response {
@@ -1719,8 +1720,7 @@ async fn register_agent(
     if body.agent_name.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the agent name must not be empty");
     }
-    if let Err(error) = state
-        .store
+    if let Err(error) = conversation_repository(&state, &principal)
         .upsert_thread_agent_roster(
             &id.to_string(),
             body.agent_name.trim(),
@@ -1729,7 +1729,7 @@ async fn register_agent(
         )
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     (
         StatusCode::CREATED,
@@ -1738,16 +1738,22 @@ async fn register_agent(
         .into_response()
 }
 
-async fn agent_roster(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn agent_roster(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match ThreadId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
-    let roster = state
-        .store
+    let roster = match conversation_repository(&state, &principal)
         .list_thread_agent_roster(&id.to_string())
         .await
-        .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(error) => return thread_error(error),
+    };
     Json(json!({
         "data": roster.iter().map(|entry| json!({
             "agent_name": entry.agent_name,
@@ -1761,6 +1767,7 @@ async fn agent_roster(State(state): State<AppState>, Path(raw_id): Path<String>)
 
 async fn set_agent_status(
     State(state): State<AppState>,
+    principal: Principal,
     Path((raw_id, agent_name)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -1769,12 +1776,11 @@ async fn set_agent_status(
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
     };
     let status = body.get("status").and_then(Value::as_str).unwrap_or("idle");
-    if let Err(error) = state
-        .store
+    if let Err(error) = conversation_repository(&state, &principal)
         .upsert_thread_agent_roster(&id.to_string(), &agent_name, None, status)
         .await
     {
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        return thread_error(error);
     }
     Json(json!({"agent_name": agent_name, "status": status})).into_response()
 }
