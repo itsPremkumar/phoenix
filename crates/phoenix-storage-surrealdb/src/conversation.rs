@@ -373,6 +373,16 @@ impl ConversationRepository for SurrealConversationRepository {
             .collect()
     }
 
+    async fn list_threads_page(&self, offset: usize, limit: usize) -> Result<Vec<ThreadRow>> {
+        self.core
+            .list_threads_page(&self.owner_id, offset, limit)
+            .await
+            .map_err(Self::storage_error)?
+            .into_iter()
+            .map(Self::thread_row)
+            .collect()
+    }
+
     async fn thread_mode(&self, id: ThreadId) -> Result<String> {
         Ok(self
             .core

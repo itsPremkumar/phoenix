@@ -45,6 +45,7 @@ pub mod mods;
 pub mod nested;
 pub mod notification_repository;
 pub mod operations;
+pub mod operations_repository;
 pub mod ownership;
 pub mod peer_repository;
 pub mod peers;
@@ -54,6 +55,7 @@ pub mod projects;
 pub mod queue;
 pub mod recipes;
 pub mod repair;
+pub mod repair_repository;
 pub mod restore;
 pub mod routing;
 pub mod routing_repository;
@@ -126,6 +128,8 @@ pub use notification_repository::NotificationRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
+pub use operations_repository::OperationsRepository;
+pub use repair_repository::RepairRepository;
 pub use ownership::{LEGACY_OWNER, OwnedResource, Ownership, OwnershipRepository};
 pub use peer_repository::PeerRepository;
 pub use peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
@@ -139,6 +143,7 @@ pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
 pub use routing_repository::RoutingRepository;
+pub use rsi::RecordedPrediction;
 pub use run_repository::RunRepository;
 pub use scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
@@ -170,6 +175,7 @@ pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,
 };
+pub use repair::{RepairAttempt, RepairHandoff};
 pub use workforce::{
     AgentMessageRow, BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow,
     BotUsageTotals, KillSwitchRow, SwarmBudget, SwarmBudgetState, SwarmMemberRow, SwarmRow,

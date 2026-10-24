@@ -47,13 +47,11 @@ async fn cron_repository_crud_due_runs_and_owner_isolation() {
         .await
         .unwrap();
     assert!(!updated.enabled);
-    assert!(
-        owner_a
-            .due_cron_jobs(Utc::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(owner_a
+        .due_cron_jobs(Utc::now(), 10)
+        .await
+        .unwrap()
+        .is_empty());
     owner_a
         .update_cron_job(
             &job.id,
@@ -87,23 +85,19 @@ async fn cron_repository_crud_due_runs_and_owner_isolation() {
     let owner_b = owner_a.scoped_to("owner-b");
     assert!(owner_b.list_cron_jobs(10).await.unwrap().is_empty());
     assert!(owner_b.get_cron_job(&job.id).await.unwrap().is_none());
-    assert!(
-        owner_b
-            .list_cron_runs(&job.id, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(owner_b
+        .list_cron_runs(&job.id, 10)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(!owner_b.delete_cron_job(&job.id).await.unwrap());
     assert!(owner_a.get_cron_job(&job.id).await.unwrap().is_some());
 
     assert!(owner_a.delete_cron_job(&job.id).await.unwrap());
     assert!(owner_a.get_cron_job(&job.id).await.unwrap().is_none());
-    assert!(
-        owner_a
-            .list_cron_runs(&job.id, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(owner_a
+        .list_cron_runs(&job.id, 10)
+        .await
+        .unwrap()
+        .is_empty());
 }

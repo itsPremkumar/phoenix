@@ -1538,6 +1538,67 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS ops_notification_preference_owner_kind ON TABLE ops_notification_preference
         FIELDS owner_id, kind UNIQUE;
     "#,
+    // Installation-level operator records. Credential values never enter this schema;
+    // only requests and their lifecycle are persisted here.
+    r#"
+    DEFINE TABLE IF NOT EXISTS benchmark_result SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE benchmark_result TYPE string;
+    DEFINE FIELD IF NOT EXISTS suite ON TABLE benchmark_result TYPE string;
+    DEFINE FIELD IF NOT EXISTS score ON TABLE benchmark_result TYPE float ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS cases ON TABLE benchmark_result TYPE string;
+    DEFINE FIELD IF NOT EXISTS passed ON TABLE benchmark_result TYPE int;
+    DEFINE FIELD IF NOT EXISTS failed ON TABLE benchmark_result TYPE int;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE benchmark_result TYPE string;
+    DEFINE INDEX IF NOT EXISTS benchmark_result_record_id ON TABLE benchmark_result FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS benchmark_result_suite_created ON TABLE benchmark_result FIELDS suite, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS credential_request SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE credential_request TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE credential_request TYPE string ASSERT $value IN ['pending', 'supplied', 'cleared'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE credential_request TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE credential_request TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS credential_request_record_id ON TABLE credential_request FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS credential_request_state_created ON TABLE credential_request FIELDS state, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS rsi_prediction SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE rsi_prediction TYPE string;
+    DEFINE FIELD IF NOT EXISTS predicted ON TABLE rsi_prediction TYPE float ASSERT $value >= 0 AND $value <= 1;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE rsi_prediction TYPE option<bool>;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE rsi_prediction TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE rsi_prediction TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE rsi_prediction TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS rsi_prediction_record_id ON TABLE rsi_prediction FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS rsi_prediction_created ON TABLE rsi_prediction FIELDS created_at;
+    DEFINE TABLE IF NOT EXISTS repair_attempt SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS loop_id ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS iteration ON TABLE repair_attempt TYPE int ASSERT $value >= 1;
+    DEFINE FIELD IF NOT EXISTS command ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS outcome ON TABLE repair_attempt TYPE string ASSERT $value IN ['passed', 'failed', 'error'];
+    DEFINE FIELD IF NOT EXISTS failure_class ON TABLE repair_attempt TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS detail ON TABLE repair_attempt TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE repair_attempt TYPE string;
+    DEFINE INDEX IF NOT EXISTS repair_attempt_record_id ON TABLE repair_attempt FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS repair_attempt_loop_iteration ON TABLE repair_attempt FIELDS loop_id, iteration;
+    DEFINE TABLE IF NOT EXISTS repair_handoff SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS loop_id ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS summary ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS attempts ON TABLE repair_handoff TYPE int;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE repair_handoff TYPE string ASSERT $value IN ['open', 'resolved'];
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE repair_handoff TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE repair_handoff TYPE string;
+    DEFINE FIELD IF NOT EXISTS resolved_at ON TABLE repair_handoff TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS resolution ON TABLE repair_handoff TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS repair_handoff_record_id ON TABLE repair_handoff FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS repair_handoff_state_created ON TABLE repair_handoff FIELDS state, created_at;
+    "#,
 ];
 
 /// The statements that create the event triggers.

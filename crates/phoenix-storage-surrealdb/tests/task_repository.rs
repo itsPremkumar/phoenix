@@ -183,6 +183,20 @@ async fn repository_links_runs_only_to_the_live_task_lease() {
         repo.list_task_run_ids(task_id).await.expect("list runs"),
         vec![run_id]
     );
+    assert_eq!(
+        repo.task_for_run(run_id)
+            .await
+            .expect("find task for run")
+            .unwrap()
+            .id,
+        task_id.to_string()
+    );
+    assert!(repo
+        .scoped_to("other-owner")
+        .task_for_run(run_id)
+        .await
+        .expect("owner-scoped task lookup")
+        .is_none());
     assert!(repo
         .scoped_to("other-owner")
         .list_task_run_ids(task_id)

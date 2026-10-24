@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::types::{RecordId, SurrealValue};
 
-use crate::{SurrealEngine, engine::value};
+use crate::{engine::value, SurrealEngine};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 struct CronJobRecord {
@@ -102,7 +102,9 @@ impl SurrealCronRepository {
     }
 
     fn record_key(owner_id: &str, id: &str) -> String {
-        format!("{owner_id}|{id}")
+        // Length prefixes keep the mapping injective even when either component
+        // contains punctuation used by a delimiter-based encoding.
+        format!("{}:{owner_id}{}:{id}", owner_id.len(), id.len())
     }
 
     fn storage(error: impl std::fmt::Display) -> PhoenixError {
@@ -318,11 +320,13 @@ impl CronRepository for SurrealCronRepository {
             .engine
             .query_with_at(
                 "BEGIN TRANSACTION; \
-                 LET $created = (CREATE $run_record_id CONTENT $run_record RETURN AFTER); \
-                 UPDATE cron_job SET last_run_at = $last_run_at, last_status = $last_status, \
+                 LET $updated = (UPDATE cron_job SET last_run_at = $last_run_at, last_status = $last_status, \
                      last_error = $last_error, run_count = run_count + 1, next_run_at = $next_run_at, \
                      updated_at = $last_run_at \
-                     WHERE id = $job_record_id AND owner_id = $owner AND record_id = $job_id; \
+                     WHERE id = $job_record_id AND owner_id = $owner AND record_id = $job_id RETURN AFTER); \
+                 LET $created = IF array::len($updated) > 0 { \
+                     CREATE $run_record_id CONTENT $run_record RETURN AFTER \
+                 } ELSE { [] }; \
                  RETURN $created; \
                  COMMIT TRANSACTION;",
                 vec![

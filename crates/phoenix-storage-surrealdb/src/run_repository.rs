@@ -4,10 +4,15 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
 use phoenix_storage::{ChildRunActivity, EventRow, RunRecoverySummary, RunRepository, RunRow};
 use std::sync::Arc;
-use surrealdb::types::{Datetime, RecordId, RecordIdKey};
+use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
 use crate::engine::value;
 use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
+
+#[derive(Debug, Clone, surrealdb::types::SurrealValue)]
+struct RunOutcomeCount {
+    total: i64,
+}
 
 #[derive(Clone)]
 pub struct SurrealRunRepository {
@@ -205,6 +210,31 @@ impl RunRepository for SurrealRunRepository {
         Ok(rows.into_iter().map(Self::run_row).collect())
     }
 
+    async fn count_run_outcomes(&self) -> Result<(i64, i64)> {
+        let completed: Vec<RunOutcomeCount> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT count() AS total FROM run WHERE owner_id = $owner AND state = 'completed' GROUP ALL;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        let unsuccessful: Vec<RunOutcomeCount> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT count() AS total FROM run WHERE owner_id = $owner AND state IN ['failed','cancelled'] GROUP ALL;",
+                vec![("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok((
+            completed.first().map_or(0, |row| row.total),
+            unsuccessful.first().map_or(0, |row| row.total),
+        ))
+    }
+
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
         self.core
             .set_run_agent_for_owner(&id.to_string(), &self.owner_id, agent_id)
@@ -300,6 +330,14 @@ impl RunRepository for SurrealRunRepository {
             .latest_run_event_seq_for_owner(&id.to_string(), &self.owner_id)
             .await
             .map_err(Self::storage_error)
+    }
+
+    async fn latest_event_kind(&self, id: RunId, kind: &str) -> Result<Option<EventRow>> {
+        self.core
+            .latest_run_event_kind_for_owner(&id.to_string(), &self.owner_id, kind)
+            .await
+            .map_err(Self::storage_error)
+            .map(|event| event.map(Self::event_row))
     }
 
     async fn list_child_run_activity(

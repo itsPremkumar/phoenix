@@ -33,7 +33,8 @@
 //!
 //! `SurrealRepositories` now composes owner-scoped adapters for conversations,
 //! transcripts, runs/events, tasks/goals, approvals, audit reads, usage, automation,
-//! scheduled jobs, identity, ownership, memory and related supported surfaces. This
+//! scheduled jobs, identity, ownership, memory, and installation-level operator
+//! records. This
 //! is not full application parity: the CLI server still requires a concrete SQLite
 //! `Store`, and other route/runtime families—including cross-session messaging,
 //! workforce/project operations, scheduler recovery and several operational tools—
@@ -50,9 +51,9 @@ pub mod backup;
 pub mod bot_repository;
 pub mod config;
 pub mod context_windows;
-pub mod cron_repository;
 pub mod conversation;
 pub mod core;
+pub mod cron_repository;
 pub mod cross_session;
 pub mod engine;
 pub mod error;
@@ -62,6 +63,8 @@ pub mod identity;
 pub mod memory;
 pub mod migrate;
 pub mod notification_repository;
+pub mod operations_repository;
+pub mod repair_repository;
 pub mod peer_repository;
 pub mod project_repository;
 pub mod routing_repository;
@@ -80,7 +83,6 @@ pub use automation::SurrealAutomationRepository;
 pub use bot_repository::SurrealBotRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use context_windows::SurrealContextWindowRepository;
-pub use cron_repository::SurrealCronRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{
     ApprovalRecord, BotRecord, GoalLoopRecord, GoalLoopTurnRecord, GoalRecord, MessageRecord,
@@ -91,6 +93,7 @@ pub use core::{
     TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolInvocationRecord,
     UsageRecordRow, UsageTotalsRecord,
 };
+pub use cron_repository::SurrealCronRepository;
 pub use cross_session::SurrealCrossSessionRepository;
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
@@ -102,6 +105,8 @@ pub use memory::{
 };
 pub use migrate::{migrate_sqlite, MigrationReport};
 pub use notification_repository::SurrealNotificationRepository;
+pub use operations_repository::SurrealOperationsRepository;
+pub use repair_repository::SurrealRepairRepository;
 pub use peer_repository::SurrealPeerRepository;
 pub use project_repository::SurrealProjectRepository;
 pub use routing_repository::SurrealRoutingRepository;

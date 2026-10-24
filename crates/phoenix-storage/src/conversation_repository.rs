@@ -24,6 +24,16 @@ pub trait ConversationRepository: Send + Sync {
 
     async fn get_thread(&self, id: ThreadId) -> Result<Option<ThreadRow>>;
     async fn list_threads(&self, limit: usize) -> Result<Vec<ThreadRow>>;
+    /// Return an owner-scoped page, ordered the same way as `list_threads`.
+    ///
+    /// The default preserves compatibility with adapters that only implement a
+    /// bounded list. Backends with native offset support should override it.
+    async fn list_threads_page(&self, offset: usize, limit: usize) -> Result<Vec<ThreadRow>> {
+        let limit = limit.clamp(1, 500);
+        let fetch = offset.saturating_add(limit).max(1);
+        let rows = self.list_threads(fetch).await?;
+        Ok(rows.into_iter().skip(offset).take(limit).collect())
+    }
     async fn thread_mode(&self, id: ThreadId) -> Result<String>;
     async fn set_thread_mode(&self, id: ThreadId, mode: &str) -> Result<bool>;
     async fn thread_session_name(&self, id: ThreadId) -> Result<Option<String>>;

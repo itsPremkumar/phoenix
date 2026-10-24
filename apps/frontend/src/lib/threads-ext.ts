@@ -43,9 +43,9 @@ export function threadTitle(t: Record<string, unknown>): string {
 }
 
 export async function searchThreads(query: string, limit = 20): Promise<Array<Record<string, unknown>>> {
-  // POST /threads/search has no title-query filter. Walk every offset page so
-  // older local conversations remain searchable instead of stopping at 100.
-  const pageSize = 500;
+  // The API pages owner-scoped rows in the active database (SurrealDB in the
+  // local alpha setup). Walk every bounded page before applying the UI query.
+  const pageSize = 200;
   const all: Array<Record<string, unknown>> = [];
   let offset = 0;
   let previousBoundary = "";

@@ -16,20 +16,22 @@ use phoenix_storage::{
     ApprovalRepository, AuditReadRepository, AutomationRepository, BotRepository,
     ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
     GoalContractRepository, GoalRepository, IdentityRepository, MemoryRepository,
-    NotificationRepository, OwnershipRepository, PeerRepository, ProjectRepository,
-    RoutingRepository, RunRepository, ScheduledJobRepository, SessionSearchRepository,
-    StorageHealthRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
+    NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
+    ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
+    SessionSearchRepository, StorageHealthRepository, TaskRepository, ToolLedgerRepository,
+    UsageRepository,
 };
 
 use crate::{
     SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository,
-    SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository, SurrealCronRepository,
-    SurrealConversationRepository, SurrealCoreStore, SurrealCrossSessionRepository, SurrealEngine,
-    SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
-    SurrealMemoryStore, SurrealNotificationRepository, SurrealPeerRepository,
-    SurrealProjectRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
-    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealTaskRepository,
-    SurrealToolLedgerRepository, SurrealUsageRepository,
+    SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository,
+    SurrealConversationRepository, SurrealCoreStore, SurrealCronRepository,
+    SurrealCrossSessionRepository, SurrealEngine, SurrealGoalContractRepository,
+    SurrealGoalRepository, SurrealIdentityRepository, SurrealMemoryStore,
+    SurrealNotificationRepository, SurrealOperationsRepository, SurrealPeerRepository,
+    SurrealProjectRepository, SurrealRepairRepository, SurrealResult, SurrealRoutingRepository,
+    SurrealRunRepository, SurrealScheduledJobRepository, SurrealSessionSearchRepository,
+    SurrealTaskRepository, SurrealToolLedgerRepository, SurrealUsageRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -86,6 +88,10 @@ pub struct SurrealRepositories {
     pub automations: Arc<dyn AutomationRepository>,
     /// Owner-bound operator notifications and preferences.
     pub notifications: Arc<dyn NotificationRepository>,
+    /// Installation-level benchmark, credential-request, and RSI calibration records.
+    pub operations: Arc<dyn OperationsRepository>,
+    /// Durable operator repair attempts and handoffs.
+    pub repair: Arc<dyn RepairRepository>,
     /// Owner-bound peer identity, invite, pairing and delivery-receipt persistence.
     pub peers: Arc<dyn PeerRepository>,
     /// Owner-scoped project CRUD persistence.
@@ -159,6 +165,8 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            operations: Arc::new(SurrealOperationsRepository::new(engine.clone())),
+            repair: Arc::new(SurrealRepairRepository::new(engine.clone())),
             // The legacy peer tables describe the local installation, not a signed-in
             // account. Keep one stable owner across account-scoped API compositions.
             peers: Arc::new(SurrealPeerRepository::new(
@@ -233,7 +241,10 @@ impl SurrealRepositories {
             )),
             audit: self.audit.clone(),
             scheduled_jobs: self.scheduled_jobs.clone(),
-            cron: Arc::new(SurrealCronRepository::new(self.engine.clone(), owner_id.clone())),
+            cron: Arc::new(SurrealCronRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
             usage: Arc::new(SurrealUsageRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
@@ -245,6 +256,8 @@ impl SurrealRepositories {
                 self.core.clone(),
                 owner_id.clone(),
             )),
+            operations: self.operations.clone(),
+            repair: self.repair.clone(),
             peers: self.peers.clone(),
             projects: Arc::new(SurrealProjectRepository::new(self.engine.clone(), owner_id)),
         }
@@ -254,7 +267,9 @@ impl SurrealRepositories {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::{MemoryRecordFilter, MemoryRow, NotificationRepository};
+    use phoenix_storage::{
+        MemoryRecordFilter, MemoryRow, NotificationRepository, OperationsRepository,
+    };
 
     #[tokio::test]
     async fn in_memory_composition_opens_one_schema_and_binds_memory_owner() {
@@ -283,6 +298,7 @@ mod tests {
         let _tasks: Arc<dyn TaskRepository> = repositories.tasks.clone();
         let _usage: Arc<dyn UsageRepository> = repositories.usage.clone();
         let _notifications: Arc<dyn NotificationRepository> = repositories.notifications.clone();
+        let _operations: Arc<dyn OperationsRepository> = repositories.operations.clone();
         let _peers: Arc<dyn PeerRepository> = repositories.peers.clone();
         let _identity: Arc<dyn IdentityRepository> = repositories.identity.clone();
     }

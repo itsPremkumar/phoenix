@@ -214,6 +214,15 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
     assert_eq!(joined["state"], "completed");
     assert_eq!(joined["output"], "Surreal run output");
 
+    let (status, supervision) =
+        get_json(app.clone(), format!("/api/runs/{run_id}/supervision")).await;
+    assert_eq!(status, StatusCode::OK, "{supervision}");
+
+    let (status, security_audit) = get_json(app.clone(), "/api/security/audit".into()).await;
+    assert_eq!(status, StatusCode::OK, "{security_audit}");
+    assert_eq!(security_audit["events"]["task.evidence.recorded"], 1);
+    assert_eq!(security_audit["events"]["turn.diff"], 1);
+
     let response = app
         .oneshot(
             Request::post(format!("{root}/verification/recheck"))

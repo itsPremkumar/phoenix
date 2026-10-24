@@ -170,10 +170,11 @@ test("a tool result is filed against its call, not shown as an answer", () => {
   assert.equal(row.content.content, "");
 });
 
-test("the searched conversations are paged by the relay, because the runtime does not page", () => {
+test("the searched conversations forward database pagination and avoid paging twice", () => {
   const request = transform.searchThreadsRequest({ limit: 200, offset: 0 });
   assert.equal(request.q, "");
   assert.equal(request.limit, 200);
+  assert.equal(request.offset, 0);
 
   const body = {
     data: Array.from({ length: 5 }, (_, index) => ({ id: `thread-${index}`, title: `T${index}` })),
@@ -192,6 +193,13 @@ test("the searched conversations are paged by the relay, because the runtime doe
   assert.equal(past.threads.length, 1);
   const beyond = transform.searchThreadsResponse(body, { body: { limit: 2, offset: 99 } });
   assert.equal(beyond.threads.length, 0);
+
+  const alreadyPaged = transform.searchThreadsResponse({
+    data: [{ id: "thread-2", title: "T2" }], offset: 2, limit: 2, has_more: true,
+  }, { body: { limit: 2, offset: 2 } });
+  assert.equal(alreadyPaged.threads.length, 1);
+  assert.equal(alreadyPaged.threads[0].thread_id, "thread-2");
+  assert.equal(alreadyPaged.has_more, true);
 });
 
 test("the model catalog is published under the name the picker reads", () => {

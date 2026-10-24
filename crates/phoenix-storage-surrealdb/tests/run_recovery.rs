@@ -128,13 +128,12 @@ async fn startup_recovery_pauses_only_resumable_owner_chats_and_fails_closed() {
         runs.get_run(parked).await.unwrap().unwrap().state,
         "running"
     );
-    assert!(
-        runs.list_events_after(resumable, 0, 20)
-            .await
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "run.recovered")
-    );
+    assert!(runs
+        .list_events_after(resumable, 0, 20)
+        .await
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == "run.recovered"));
 
     let other_owner = runs.scoped_to("owner-b");
     let foreign = RunId::new();

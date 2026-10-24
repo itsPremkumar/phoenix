@@ -92,6 +92,32 @@ async fn session_search_api_uses_owner_scoped_surreal_fulltext_repository() {
         .as_str()
         .unwrap()
         .contains("SurrealDB"));
+
+    let content_search = app
+        .clone()
+        .oneshot(
+            Request::post("/api/threads/search/content")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"q": "SurrealDB FULLTEXT", "limit": 10}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(content_search.status(), StatusCode::OK);
+    let content_search: Value = serde_json::from_slice(
+        &to_bytes(content_search.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(content_search["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["thread_id"] == thread_id.to_string()));
+
     assert!(sqlite
         .search_sessions(&SearchQuery {
             query: Some("SurrealDB FULLTEXT".into()),

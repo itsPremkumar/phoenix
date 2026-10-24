@@ -29,6 +29,8 @@ pub trait RunRepository: Send + Sync {
     async fn list_runs_for_thread(&self, thread_id: ThreadId, limit: usize) -> Result<Vec<RunRow>>;
     /// List non-terminal runs, newest first, visible to this repository owner.
     async fn list_active_runs(&self) -> Result<Vec<RunRow>>;
+    /// Count completed and unsuccessful runs visible to this repository owner.
+    async fn count_run_outcomes(&self) -> Result<(i64, i64)>;
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()>;
     /// Record Phoenix's coarse failure classification on a terminal run.
     async fn classify_run_failure(&self, id: RunId, class: &str) -> Result<bool>;
@@ -50,6 +52,8 @@ pub trait RunRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<EventRow>>;
     async fn latest_event_seq(&self, id: RunId) -> Result<i64>;
+    /// Read the newest journal event of one kind, if present.
+    async fn latest_event_kind(&self, id: RunId, kind: &str) -> Result<Option<EventRow>>;
     /// List direct child runs and each child's latest bounded progress event.
     async fn list_child_run_activity(
         &self,
@@ -97,6 +101,10 @@ impl RunRepository for Store {
         Store::list_active_runs(self).await
     }
 
+    async fn count_run_outcomes(&self) -> Result<(i64, i64)> {
+        Store::count_run_outcomes(self).await
+    }
+
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
         Store::set_run_agent(self, id, agent_id).await
     }
@@ -142,6 +150,10 @@ impl RunRepository for Store {
 
     async fn latest_event_seq(&self, id: RunId) -> Result<i64> {
         Store::latest_event_seq(self, id).await
+    }
+
+    async fn latest_event_kind(&self, id: RunId, kind: &str) -> Result<Option<EventRow>> {
+        Store::latest_run_event_kind(self, id, kind).await
     }
 
     async fn list_child_run_activity(
@@ -280,6 +292,12 @@ impl RunRepository for ScopedSqliteRunRepository {
         Ok(visible)
     }
 
+    async fn count_run_outcomes(&self) -> Result<(i64, i64)> {
+        self.store
+            .count_run_outcomes_for_owner(&self.owner_id)
+            .await
+    }
+
     async fn set_run_agent(&self, id: RunId, agent_id: &str) -> Result<()> {
         if !self.can_read(id).await? {
             return Err(PhoenixError::NotFound {
@@ -376,6 +394,16 @@ impl RunRepository for ScopedSqliteRunRepository {
             });
         }
         self.store.latest_event_seq(id).await
+    }
+
+    async fn latest_event_kind(&self, id: RunId, kind: &str) -> Result<Option<EventRow>> {
+        if !self.can_read(id).await? {
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
+        }
+        self.store.latest_run_event_kind(id, kind).await
     }
 
     async fn list_child_run_activity(

@@ -396,13 +396,54 @@ async fn frontend_thread_routes_use_injected_surreal_repository() {
         .unwrap()
         .is_none());
 
+    conversations
+        .scoped_to("local-user")
+        .create_thread(
+            phoenix_core::ThreadId::new(),
+            Some("second Surreal UI thread"),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let (status, first_thread_page) = request(
+        app.clone(),
+        Request::post("/api/threads/search")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"q": "", "limit": 1, "offset": 0}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first_thread_page}");
+    assert_eq!(first_thread_page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(first_thread_page["has_more"], true);
+    let (status, second_thread_page) = request(
+        app.clone(),
+        Request::post("/api/threads/search")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"q": "", "limit": 1, "offset": 1}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second_thread_page}");
+    assert_eq!(second_thread_page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(second_thread_page["has_more"], false);
+
     let (status, listed) = request(
         app.clone(),
         Request::get("/api/threads").body(Body::empty()).unwrap(),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(listed["data"][0]["id"], id);
+    assert!(listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|thread| thread["id"] == id));
 
     let (status, detail) = request(
         app.clone(),

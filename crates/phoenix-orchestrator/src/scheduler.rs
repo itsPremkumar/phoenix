@@ -25,7 +25,7 @@ use chrono::{DateTime, Utc};
 use phoenix_agent::AgentRunner;
 use phoenix_core::{PhoenixError, Result, ThreadId};
 use phoenix_cron::CronSchedule;
-use phoenix_storage::{CronJobRow, Store};
+use phoenix_storage::{CronJobRow, CronJobUpdate, CronRepository, Store};
 use tokio_util::sync::CancellationToken;
 
 /// The settings the scheduler runs with.
@@ -72,6 +72,7 @@ pub struct SchedulerTick {
 /// The scheduler.
 pub struct CronScheduler {
     store: Store,
+    cron_repository: Option<Arc<dyn CronRepository>>,
     agent: Arc<AgentRunner>,
     settings: SchedulerSettings,
 }
@@ -81,6 +82,25 @@ impl CronScheduler {
     pub fn new(store: Store, agent: Arc<AgentRunner>, settings: SchedulerSettings) -> Self {
         Self {
             store,
+            cron_repository: None,
+            agent,
+            settings,
+        }
+    }
+
+    /// Build a scheduler whose cron definitions and run history use a selected backend.
+    ///
+    /// Thread creation and agent execution still use `store`; this constructor only
+    /// replaces cron persistence and is not a full SurrealDB runtime by itself.
+    pub fn with_repository(
+        store: Store,
+        cron_repository: Arc<dyn CronRepository>,
+        agent: Arc<AgentRunner>,
+        settings: SchedulerSettings,
+    ) -> Self {
+        Self {
+            store,
+            cron_repository: Some(cron_repository),
             agent,
             settings,
         }
@@ -114,7 +134,10 @@ impl CronScheduler {
     /// Evaluate the due jobs once.
     pub async fn tick_once(&self) -> Result<SchedulerTick> {
         let now = Utc::now();
-        let jobs = self.store.due_cron_jobs(now, 100).await?;
+        let jobs = match &self.cron_repository {
+            Some(repository) => repository.due_cron_jobs(now, 100).await?,
+            None => self.store.due_cron_jobs(now, 100).await?,
+        };
         if jobs.is_empty() {
             return Ok(SchedulerTick::default());
         }
@@ -131,12 +154,14 @@ impl CronScheduler {
                 Err(_) => break,
             };
             let store = self.store.clone();
+            let cron_repository = self.cron_repository.clone();
             let agent = self.agent.clone();
             let settings = self.settings.clone();
             handles.push(tokio::spawn(async move {
                 let _permit = permit;
                 let job_id = job.id.clone();
-                let outcome = run_job(&store, &agent, &settings, job).await;
+                let outcome =
+                    run_job(&store, cron_repository.as_deref(), &agent, &settings, job).await;
                 (job_id, outcome)
             }));
         }
@@ -160,6 +185,7 @@ impl CronScheduler {
 /// Run one job.
 async fn run_job(
     store: &Store,
+    cron_repository: Option<&dyn CronRepository>,
     agent: &AgentRunner,
     settings: &SchedulerSettings,
     job: CronJobRow,
@@ -179,34 +205,40 @@ async fn run_job(
         .is_some();
     if overdue && !settings.catch_up {
         let next = schedule.next_after(now);
-        store
-            .record_cron_run(
-                &job.id,
-                None,
-                None,
-                "skipped",
-                Some("the job was overdue and catch-up is off"),
-                next.map(|at| at.to_rfc3339()),
-            )
-            .await?;
+        record_cron_run(
+            store,
+            cron_repository,
+            &job.id,
+            None,
+            None,
+            "skipped",
+            Some("the job was overdue and catch-up is off"),
+            next.map(|at| at.to_rfc3339()),
+        )
+        .await?;
         return Ok(());
     }
 
     // The next fire time is written before the job runs, so a crash cannot make it fire
     // twice.
     let next = schedule.next_after(now);
-    store
-        .update_cron_job(
-            &job.id,
-            phoenix_storage::CronJobUpdate {
-                next_run_at: Some(next.map(|at| at.to_rfc3339())),
-                ..phoenix_storage::CronJobUpdate::default()
-            },
-        )
-        .await?;
+    update_cron_job(
+        store,
+        cron_repository,
+        &job.id,
+        CronJobUpdate {
+            next_run_at: Some(next.map(|at| at.to_rfc3339())),
+            ..CronJobUpdate::default()
+        },
+    )
+    .await?;
 
     let thread_id = match job.session_mode.as_str() {
-        "reuse" => match job.thread_id.as_deref().and_then(|value| value.parse().ok()) {
+        "reuse" => match job
+            .thread_id
+            .as_deref()
+            .and_then(|value| value.parse().ok())
+        {
             Some(thread) => thread,
             None => create_thread(store, &job).await?,
         },
@@ -214,7 +246,10 @@ async fn run_job(
     };
 
     let cancellation = CancellationToken::new();
-    let timeout = tokio::time::timeout(settings.run_timeout, agent.execute_turn(thread_id, &job.prompt));
+    let timeout = tokio::time::timeout(
+        settings.run_timeout,
+        agent.execute_turn(thread_id, &job.prompt),
+    );
     let outcome = match timeout.await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(error)) => Err(error),
@@ -227,24 +262,71 @@ async fn run_job(
 
     match &outcome {
         Ok(()) => {
-            store
-                .record_cron_run(&job.id, Some(thread_id), None, "completed", None, None)
-                .await?;
+            record_cron_run(
+                store,
+                cron_repository,
+                &job.id,
+                Some(thread_id),
+                None,
+                "completed",
+                None,
+                None,
+            )
+            .await?;
         }
         Err(error) => {
-            store
-                .record_cron_run(
-                    &job.id,
-                    Some(thread_id),
-                    None,
-                    "failed",
-                    Some(&error.to_string()),
-                    None,
-                )
-                .await?;
+            record_cron_run(
+                store,
+                cron_repository,
+                &job.id,
+                Some(thread_id),
+                None,
+                "failed",
+                Some(&error.to_string()),
+                None,
+            )
+            .await?;
         }
     }
     outcome
+}
+
+async fn update_cron_job(
+    store: &Store,
+    cron_repository: Option<&dyn CronRepository>,
+    job_id: &str,
+    update: CronJobUpdate,
+) -> Result<()> {
+    match cron_repository {
+        Some(repository) => repository.update_cron_job(job_id, update).await?,
+        None => store.update_cron_job(job_id, update).await?,
+    };
+    Ok(())
+}
+
+async fn record_cron_run(
+    store: &Store,
+    cron_repository: Option<&dyn CronRepository>,
+    job_id: &str,
+    thread_id: Option<ThreadId>,
+    run_id: Option<String>,
+    status: &str,
+    error: Option<&str>,
+    next_run_at: Option<String>,
+) -> Result<()> {
+    match cron_repository {
+        Some(repository) => {
+            repository
+                .record_cron_run(job_id, thread_id, run_id, status, error, next_run_at)
+                .await?;
+        }
+        None => {
+            store
+                .record_cron_run(job_id, thread_id, run_id, status, error, next_run_at)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Create the thread a scheduled run writes into.

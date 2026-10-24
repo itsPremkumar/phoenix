@@ -143,6 +143,33 @@ impl crate::Store {
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
+
+    /// Count run outcomes visible to an owner, including unclaimed legacy runs.
+    pub async fn count_run_outcomes_for_owner(&self, owner_id: &str) -> Result<(i64, i64)> {
+        let pool = self.pool.clone();
+        let owner_id = owner_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|connection| {
+                let wins: i64 = connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM runs WHERE state = 'completed' AND (owner_id = ?1 OR owner_id IS NULL OR owner_id = ?2)",
+                        params![owner_id, crate::LEGACY_OWNER],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                let losses: i64 = connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM runs WHERE state IN ('failed','cancelled') AND (owner_id = ?1 OR owner_id IS NULL OR owner_id = ?2)",
+                        params![owner_id, crate::LEGACY_OWNER],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok((wins, losses))
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
 }
 
 #[cfg(test)]
@@ -156,12 +183,10 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("rsi.db")).unwrap();
         let prediction = store.record_rsi_prediction(0.75, None).await.unwrap();
         assert_eq!(prediction.outcome, None);
-        assert!(
-            store
-                .resolve_rsi_prediction(&prediction.id, true)
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .resolve_rsi_prediction(&prediction.id, true)
+            .await
+            .unwrap());
         let recorded = store.list_rsi_predictions(10).await.unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].outcome, Some(true));

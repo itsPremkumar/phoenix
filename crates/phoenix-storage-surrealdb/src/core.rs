@@ -1793,8 +1793,27 @@ impl SurrealCoreStore {
         self.engine
             .query_with(
                 "SELECT * FROM thread WHERE owner_id = $owner \
-                 ORDER BY created_at DESC LIMIT $limit;",
+                 ORDER BY created_at DESC, id DESC LIMIT $limit;",
                 vec![("owner", value(owner_id)), ("limit", value(limit as i64))],
+            )
+            .await
+    }
+
+    /// List one stable, owner-scoped page of threads.
+    pub async fn list_threads_page(
+        &self,
+        owner_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> SurrealResult<Vec<ThreadRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM thread WHERE owner_id = $owner ORDER BY created_at DESC, id DESC LIMIT $limit START $offset;",
+                vec![
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                    ("offset", value(offset.min(i64::MAX as usize) as i64)),
+                ],
             )
             .await
     }
@@ -3137,6 +3156,28 @@ impl SurrealCoreStore {
         Ok(rows.first().map_or(0, |row| row.seq))
     }
 
+    /// Read the newest event of a kind for an owner-visible run.
+    pub async fn latest_run_event_kind_for_owner(
+        &self,
+        run_id: &str,
+        owner_id: &str,
+        kind: &str,
+    ) -> SurrealResult<Option<RunEventRecord>> {
+        let rows: Vec<RunEventRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM run_event WHERE run_id = $run AND owner_id = $owner AND run_id IN (SELECT VALUE id FROM run WHERE record_id = $run_id AND owner_id = $owner) AND kind = $kind ORDER BY seq DESC LIMIT 1;",
+                vec![
+                    ("run", value(Self::id("run", run_id))),
+                    ("run_id", value(run_id)),
+                    ("owner", value(owner_id)),
+                    ("kind", value(kind)),
+                ],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
     /// The changes made to the run journal, from a versionstamp.
     ///
     /// This is SurrealDB's changefeed: the journal can be replayed exactly, from a
@@ -3444,6 +3485,25 @@ impl SurrealCoreStore {
             .query_with(
                 "SELECT * FROM task WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
                 vec![("id", value(record_id)), ("owner", value(owner_id))],
+            )
+            .await?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Find the owner-scoped task associated with a run.
+    pub async fn task_for_run_for_owner(
+        &self,
+        run_id: &str,
+        owner_id: &str,
+    ) -> SurrealResult<Option<TaskRecord>> {
+        let rows: Vec<TaskRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM task WHERE id IN (SELECT VALUE in FROM task_run WHERE out = $run AND owner_id = $owner) AND owner_id = $owner LIMIT 1;",
+                vec![
+                    ("run", value(Self::id("run", run_id))),
+                    ("owner", value(owner_id)),
+                ],
             )
             .await?;
         Ok(rows.into_iter().next())

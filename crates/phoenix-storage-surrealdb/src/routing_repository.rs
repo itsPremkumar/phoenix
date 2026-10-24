@@ -1,7 +1,7 @@
 //! SurrealDB routing decision repository.
 
-use crate::SurrealCoreStore;
 use crate::core::RoutingDecisionRecord;
+use crate::SurrealCoreStore;
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_storage::{RoutingDecision, RoutingDecisionRow, RoutingMethod, RoutingRepository};

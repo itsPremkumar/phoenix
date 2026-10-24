@@ -195,6 +195,8 @@ pub struct SearchThreads {
     pub q: String,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 /// Body of `POST /api/threads/search/content`.
@@ -314,23 +316,21 @@ async fn search_threads(
 ) -> Response {
     let needle = body.q.trim().to_lowercase();
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
-    let threads = if let Some(repository) = state.conversation_repository.as_ref() {
-        match repository
-            .scoped_to(&memory_owner_for_principal(&principal))
-            .list_threads(500)
-            .await
-        {
-            Ok(threads) => threads,
-            Err(error) => {
-                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
-            }
-        }
-    } else {
-        match state.store.list_threads(500).await {
-            Ok(threads) => threads,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    let offset = body.offset.unwrap_or(0);
+    let repository = conversation_repository(&state, &principal);
+    // Fetch one lookahead row so `has_more` is accurate even when the final
+    // page is exactly `limit` rows long.
+    let mut threads = match repository
+        .list_threads_page(offset, limit.saturating_add(1))
+        .await
+    {
+        Ok(threads) => threads,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
         }
     };
+    let has_more = threads.len() > limit;
+    threads.truncate(limit);
     let data = threads
         .into_iter()
         .filter(|thread| {
@@ -344,10 +344,10 @@ async fn search_threads(
                     .as_deref()
                     .is_some_and(|workspace| workspace.to_lowercase().contains(&needle))
         })
-        .take(limit)
         .map(thread_json)
         .collect::<Vec<_>>();
-    Json(json!({"data": data})).into_response()
+    Json(json!({"data": data, "offset": offset, "limit": limit, "has_more": has_more}))
+        .into_response()
 }
 
 async fn search_content(
@@ -357,62 +357,81 @@ async fn search_content(
 ) -> Response {
     let needle = body.q.trim().to_lowercase();
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
-    let repository = state
-        .conversation_repository
-        .as_ref()
-        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)));
-    let threads = if let Some(repository) = repository.as_ref() {
-        match repository.list_threads(200).await {
+    if needle.is_empty() {
+        return Json(json!({"data": []})).into_response();
+    }
+
+    if let Some(search_repository) = state.session_search_repository.as_ref() {
+        let repository = search_repository.scoped_to(&memory_owner_for_principal(&principal));
+        let results = match repository
+            .search_sessions(&phoenix_storage::SearchQuery {
+                query: Some(body.q.trim().to_string()),
+                limit: Some(limit),
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(results) => results,
+            Err(error) => {
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
+            }
+        };
+        let data = results
+            .hits
+            .into_iter()
+            .map(|hit| {
+                json!({
+                    "thread_id": hit.thread_id,
+                    "message_id": hit.message_id,
+                    "role": hit.role,
+                    "created_at": hit.created_at,
+                })
+            })
+            .collect::<Vec<_>>();
+        return Json(json!({"data": data})).into_response();
+    }
+
+    let repository = conversation_repository(&state, &principal);
+    let mut data = Vec::new();
+    let page_size = 200;
+    let mut offset = 0;
+    loop {
+        let threads = match repository.list_threads_page(offset, page_size).await {
             Ok(threads) => threads,
             Err(error) => {
                 return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
             }
-        }
-    } else {
-        match state.store.list_threads(200).await {
-            Ok(threads) => threads,
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-        }
-    };
-    let mut data = Vec::new();
-    for thread in threads {
-        let Ok(thread_id) = ThreadId::from_str(&thread.id) else {
-            continue;
         };
-        let messages = if let Some(repository) = repository.as_ref() {
-            match repository.list_messages(thread_id, 500).await {
+        let page_len = threads.len();
+        for thread in threads {
+            let Ok(thread_id) = ThreadId::from_str(&thread.id) else {
+                continue;
+            };
+            let messages = match repository.list_messages(thread_id, 500).await {
                 Ok(messages) => messages,
                 Err(error) => {
                     return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message());
                 }
-            }
-        } else {
-            match state.store.list_messages(thread_id, 500).await {
-                Ok(messages) => messages,
-                Err(error) => {
-                    return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-                }
-            }
-        };
-        for message in messages {
-            if needle.is_empty() {
-                continue;
-            }
-            if message.parts.to_lowercase().contains(&needle) {
-                data.push(json!({
-                    "thread_id": thread.id,
-                    "message_id": message.id,
-                    "role": message.role,
-                    "created_at": message.created_at,
-                }));
-                if data.len() >= limit {
-                    break;
+            };
+            for message in messages {
+                if message.parts.to_lowercase().contains(&needle) {
+                    data.push(json!({
+                        "thread_id": thread.id,
+                        "message_id": message.id,
+                        "role": message.role,
+                        "created_at": message.created_at,
+                    }));
+                    if data.len() >= limit {
+                        return Json(json!({"data": data})).into_response();
+                    }
                 }
             }
         }
-        if data.len() >= limit {
+
+        if page_len < page_size {
             break;
         }
+        offset = offset.saturating_add(page_len);
     }
     Json(json!({"data": data})).into_response()
 }

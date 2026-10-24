@@ -75,6 +75,18 @@ async fn run_repository_persists_lifecycle_output_agent_and_cancellation() {
         runs.latest_event_seq(run_id).await.unwrap(),
         events.last().unwrap().seq
     );
+    let directive = runs
+        .latest_event_kind(run_id, "lifecycle.directive")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(directive.message, "test directive");
+    assert!(runs
+        .scoped_to("other-run-owner")
+        .latest_event_kind(run_id, "lifecycle.directive")
+        .await
+        .unwrap()
+        .is_none());
 
     let child_id = RunId::new();
     runs.create_run_with_parent(child_id, thread_id, "child work", Some(run_id))
@@ -136,6 +148,14 @@ async fn run_repository_persists_lifecycle_output_agent_and_cancellation() {
     let failed_run = runs.get_run(failed).await.unwrap().unwrap();
     assert_eq!(failed_run.failure_class.as_deref(), Some("provider"));
     assert!(!runs.classify_run_failure(run_id, "provider").await.unwrap());
+    assert_eq!(runs.count_run_outcomes().await.unwrap(), (1, 2));
+    assert_eq!(
+        runs.scoped_to("other-run-owner")
+            .count_run_outcomes()
+            .await
+            .unwrap(),
+        (0, 0)
+    );
 
     let other = runs.scoped_to("other-run-owner");
     assert!(other.get_run(run_id).await.unwrap().is_none());

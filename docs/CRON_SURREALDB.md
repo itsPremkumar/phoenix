@@ -15,7 +15,7 @@ The SurrealDB repository and API route use the same `SurrealRepositories` engine
 
 ## Runtime boundary
 
-This repository slice does **not** switch the cron dispatcher or its worker recovery path to SurrealDB. `AppState::scheduler` currently dispatches the separate scheduled-job abstraction, while the cron tick worker still depends on concrete `Store` cron operations. Therefore, SurrealDB cron CRUD and history are available when the API is explicitly injected with `CronRepository`, but cron dispatch is not yet a complete SurrealDB runtime path. Keep the global SurrealDB serve gate enabled until the worker consumes this repository and its cross-owner due-job policy, retries, and crash recovery are implemented and verified.
+`CronScheduler::with_repository` can now read due jobs and write next-fire metadata and run history through `CronRepository`. The scheduler still uses SQLite `Store` to create threads, and `AgentRunner` still uses Store-backed operations. The CLI serve path does not construct this scheduler or inject the Surreal cron repository. Therefore cron dispatch is not yet a complete SurrealDB runtime path. Keep the global SurrealDB serve gate enabled until the live worker, agent execution, owner policy, retries, and crash recovery are wired and verified.
 
 The `POST /api/cron/jobs/{job_id}/run` endpoint only recalculates and stores the next fire time, as its response says; it does not synchronously execute a job or create a run-history row. Preview parsing and timezone behavior remain in the shared `phoenix-cron` library, outside the database.
 

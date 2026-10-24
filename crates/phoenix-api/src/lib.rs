@@ -6,15 +6,15 @@ pub mod routes;
 mod workforce;
 
 use axum::{
-    Json, Router,
     extract::{FromRequestParts, Path, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
-        Html, IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
+        Html, IntoResponse, Response, Sse,
     },
     routing::get,
+    Json, Router,
 };
 use futures_util::StreamExt;
 use phoenix_agent::AgentRunner;
@@ -29,7 +29,7 @@ use phoenix_storage::{
 };
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -92,6 +92,11 @@ pub struct AppState {
     /// Optional backend for owner-scoped operator notifications and preferences.
     pub(crate) notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage::NotificationRepository>>,
+    /// Optional backend for installation-level benchmarks and operator credential requests.
+    pub(crate) operations_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::OperationsRepository>>,
+    /// Optional persistence for repair attempts and human handoffs.
+    pub(crate) repair_repository: Option<std::sync::Arc<dyn phoenix_storage::RepairRepository>>,
     /// Optional owner-scoped backend for project CRUD.
     pub(crate) project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
     /// Owner-scoped backend for peer identities, invitations, pairings and receipts.
@@ -184,6 +189,22 @@ impl AppState {
 
     pub(crate) fn audit_events(&self) -> std::sync::Arc<dyn phoenix_storage::AuditReadRepository> {
         self.audit_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn operations_repository(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage::OperationsRepository> {
+        self.operations_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn repair_repository(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage::RepairRepository> {
+        self.repair_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
@@ -361,6 +382,8 @@ pub fn router_with_automations(
             scheduled_job_repository: None,
             cron_repository: None,
             notification_repository: None,
+            operations_repository: None,
+            repair_repository: None,
             project_repository: None,
             peer_repository: None,
             health_repository: None,
@@ -424,6 +447,10 @@ pub struct Extras {
     /// Optional owner-scoped notification inbox backend.
     pub notification_repository:
         Option<std::sync::Arc<dyn phoenix_storage::NotificationRepository>>,
+    /// Optional backend for installation-level benchmarks and operator credential requests.
+    pub operations_repository: Option<std::sync::Arc<dyn phoenix_storage::OperationsRepository>>,
+    /// Optional persistence for repair attempts and human handoffs.
+    pub repair_repository: Option<std::sync::Arc<dyn phoenix_storage::RepairRepository>>,
     /// Optional backend for owner-scoped project CRUD.
     pub project_repository: Option<std::sync::Arc<dyn phoenix_storage::ProjectRepository>>,
     /// Optional owner-scoped peer network persistence.
@@ -747,6 +774,8 @@ pub fn router_with_extras(
             scheduled_job_repository: extras.scheduled_job_repository,
             cron_repository: extras.cron_repository,
             notification_repository: extras.notification_repository,
+            operations_repository: extras.operations_repository,
+            repair_repository: extras.repair_repository,
             project_repository: extras.project_repository,
             peer_repository: extras.peer_repository,
             health_repository: extras.health_repository,
@@ -3828,12 +3857,12 @@ pub(crate) fn api_error(status: StatusCode, detail: impl Into<String>) -> Respon
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use axum::body::{Body, to_bytes};
+    use axum::body::{to_bytes, Body};
     use http::Request;
     use phoenix_core::{FinishReason, ProviderKind};
     use phoenix_models::{
-        ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
-        UpstreamModel, build_router,
+        build_router, ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream,
+        ModelRegistry, UpstreamModel,
     };
     use std::path::PathBuf;
     use tempfile::tempdir;
@@ -4211,12 +4240,10 @@ mod tests {
         assert_eq!(body["workflow"]["roots"].as_array().unwrap().len(), 2);
         assert_eq!(body["workflow"]["terminals"], json!(["draft"]));
         assert_eq!(body["workflow"]["paths"].as_array().unwrap().len(), 2);
-        assert!(
-            body["workflow"]["dot"]
-                .as_str()
-                .unwrap()
-                .contains("fact_check")
-        );
+        assert!(body["workflow"]["dot"]
+            .as_str()
+            .unwrap()
+            .contains("fact_check"));
         assert_eq!(store.list_tasks_by_goal(goal_id).await.unwrap().len(), 3);
 
         let persisted_analysis = app
@@ -4464,15 +4491,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(
-            response
-                .headers()
-                .get("content-type")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with("text/event-stream")
-        );
+        assert!(response
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream"));
         assert_eq!(response.headers().get("cache-control").unwrap(), "no-cache");
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
@@ -4639,13 +4664,11 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
         let active: Value = serde_json::from_slice(&body).unwrap();
-        assert!(
-            active["data"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|run| run["id"] == run_id.to_string())
-        );
+        assert!(active["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|run| run["id"] == run_id.to_string()));
 
         let response = app
             .clone()
@@ -4700,12 +4723,10 @@ mod tests {
             .create_run_with_parent(child_id, thread_id, "child", Some(parent_id))
             .await
             .unwrap();
-        assert!(
-            store
-                .append_agent_progress(child_id, "Reviewing the source tree")
-                .await
-                .unwrap()
-        );
+        assert!(store
+            .append_agent_progress(child_id, "Reviewing the source tree")
+            .await
+            .unwrap());
         let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
@@ -5552,12 +5573,10 @@ mod tests {
                 .len(),
             1
         );
-        assert!(
-            analysis["workflow"]["dot"]
-                .as_str()
-                .unwrap()
-                .contains("contains:continue")
-        );
+        assert!(analysis["workflow"]["dot"]
+            .as_str()
+            .unwrap()
+            .contains("contains:continue"));
 
         // The swarm graph is scoped to the swarm's own task assignment.
         let bot = store
@@ -5622,13 +5641,11 @@ mod tests {
         assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
         assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
         assert_eq!(graph["workflow"]["node_count"], 3);
-        assert!(
-            graph["edges"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|edge| edge["condition"] == "contains:continue")
-        );
+        assert!(graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["condition"] == "contains:continue"));
 
         // Routing decisions are reviewable without exposing the task text.
         let thread_id = ThreadId::new();
