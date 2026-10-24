@@ -340,6 +340,12 @@ pub struct LearningConfig {
     /// Require approval before background review memories affect future retrieval.
     #[serde(default = "default_true")]
     pub memory_write_approval: bool,
+    /// File a turn scorecard after every reviewed turn: the self-review verdict,
+    // three efficacy scores and the one improvement the next turn should attempt.
+    // Off by default; it costs one auxiliary call per turn and needs a scorecard
+    // repository to record into.
+    #[serde(default)]
+    pub scorecards_enabled: bool,
     /// Periodically archive stale, unpinned, agent-managed skills.
     #[serde(default)]
     pub curator_enabled: bool,
@@ -387,6 +393,7 @@ impl Default for LearningConfig {
             review_model: None,
             review_max_turns: default_review_max_turns(),
             curated_memory_enabled: true,
+            scorecards_enabled: false,
         }
     }
 }

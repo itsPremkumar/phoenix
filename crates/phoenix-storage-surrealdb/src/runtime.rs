@@ -16,8 +16,8 @@ use phoenix_storage::{
     ApprovalRepository, AuditReadRepository, AutomationRepository, ContextWindowRepository,
     ConversationRepository, DelegationRepository, GoalContractRepository, GoalRepository,
     IdentityRepository, MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
-    ScheduledJobRepository, SessionSearchRepository, TaskRepository, ToolLedgerRepository,
-    UsageRepository,
+    ScheduledJobRepository, ScorecardRepository, SessionSearchRepository, TaskRepository,
+    ToolLedgerRepository, UsageRepository,
 };
 
 use crate::{
@@ -26,8 +26,8 @@ use crate::{
     SurrealDelegationRepository, SurrealEngine, SurrealGoalContractRepository,
     SurrealGoalRepository, SurrealIdentityRepository, SurrealMemoryStore, SurrealResult,
     SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
-    SurrealSessionSearchRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository,
+    SurrealScorecardRepository, SurrealSessionSearchRepository, SurrealTaskRepository,
+    SurrealToolLedgerRepository, SurrealUsageRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -58,6 +58,9 @@ pub struct SurrealRepositories {
     /// Owner-bound delegation route audit: one row per delegated task, recording
     /// the backend that resolved it, the route the child ran on, and how it settled.
     pub delegations: Arc<dyn DelegationRepository>,
+    /// Owner-bound turn scorecards: the self-review verdict and efficacy scores
+    /// the review fork files after each reviewed turn.
+    pub scorecards: Arc<dyn ScorecardRepository>,
     /// Owner-bound goal-integrity persistence.
     pub goal_contracts: Arc<dyn GoalContractRepository>,
     /// Owner-bound tool invocation ledger.
@@ -118,6 +121,10 @@ impl SurrealRepositories {
             )),
             goals: Arc::new(SurrealGoalRepository::new(core.clone(), owner_id.clone())),
             delegations: Arc::new(SurrealDelegationRepository::new(
+                engine.clone(),
+                owner_id.clone(),
+            )),
+            scorecards: Arc::new(SurrealScorecardRepository::new(
                 engine.clone(),
                 owner_id.clone(),
             )),

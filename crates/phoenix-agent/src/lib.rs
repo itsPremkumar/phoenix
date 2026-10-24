@@ -41,6 +41,7 @@ pub mod middleware;
 pub mod personality;
 pub mod presets;
 pub mod recipes;
+pub mod scorecard;
 pub mod tool_progress;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
@@ -303,6 +304,9 @@ pub struct AgentRunner {
     delegation_switch: Arc<delegation::DelegationSwitch>,
     /// The durable per-task delegation route audit, when one is configured.
     delegation_repository: Option<Arc<dyn phoenix_storage::DelegationRepository>>,
+    /// The turn scorecard store, when one is configured: the self-review
+    /// verdict and efficacy scores the review fork files after each turn.
+    scorecard_repository: Option<Arc<dyn phoenix_storage::ScorecardRepository>>,
     /// Ancestor run trackers receive this run's actual usage and enforce their own limits.
     budget_observers: Vec<Arc<phoenix_core::BudgetTracker>>,
     /// The durable audit stream.
@@ -369,6 +373,7 @@ impl AgentRunner {
             delegated_child: false,
             delegation_switch: Arc::new(delegation::DelegationSwitch::new(delegation_backend)),
             delegation_repository: None,
+            scorecard_repository: None,
             budget_observers: Vec::new(),
             audit,
             middleware: MiddlewareStack::new(),
@@ -429,6 +434,10 @@ impl AgentRunner {
             .map(|repository| repository.scoped_to(owner_id));
         runner.delegation_repository = runner
             .delegation_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.scorecard_repository = runner
+            .scorecard_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.audit = runner.audit.scoped_to(owner_id);
@@ -525,6 +534,20 @@ impl AgentRunner {
     /// backend, per-session pins, and pending one-shot tool rebuild requests.
     pub fn delegation_switch(&self) -> Arc<delegation::DelegationSwitch> {
         self.delegation_switch.clone()
+    }
+
+    /// Persist the per-turn self-review scorecards to the selected durable
+    /// database. Without one, scorecards are still judged but never recorded.
+    pub fn with_scorecard_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::ScorecardRepository>,
+    ) -> Self {
+        self.scorecard_repository = Some(repository);
+        self
+    }
+
+    fn scorecards(&self) -> Option<Arc<dyn phoenix_storage::ScorecardRepository>> {
+        self.scorecard_repository.clone()
     }
 
     fn delegations(&self) -> Option<Arc<dyn phoenix_storage::DelegationRepository>> {
@@ -4128,12 +4151,24 @@ impl AgentRunner {
         // A request to be reminded of is captured whether or not the background review is
         // enabled: the user asked for it.
         self.capture_reminder(&user_text);
-        if !self.config.learning.background_review_enabled {
-            return;
-        }
         let Some(assistant_text) = assistant_text else {
             return;
         };
+        // The scorecard runs independently of the learning fork: a turn with
+        // nothing to save is still scored.
+        if self.config.learning.scorecards_enabled {
+            let runner = self.clone();
+            let user_text = user_text.clone();
+            let assistant_text = assistant_text.clone();
+            tokio::spawn(async move {
+                runner
+                    .file_turn_scorecard(thread_id, user_text, assistant_text)
+                    .await;
+            });
+        }
+        if !self.config.learning.background_review_enabled {
+            return;
+        }
         let runner = self.clone();
         tokio::spawn(async move {
             runner
@@ -4345,6 +4380,89 @@ impl AgentRunner {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// File the turn scorecard: the second question the review asks. Beyond
+    /// Hermes, whose fork never records how well a turn went — only what to
+    /// save from it. Runs independently of the learning fork, so a turn with
+    /// nothing to save is still scored. The judge is advisory and fail-open:
+    /// a malformed or failed scorecard records nothing and never reaches the
+    /// user.
+    async fn file_turn_scorecard(
+        &self,
+        thread_id: ThreadId,
+        user_text: String,
+        assistant_text: String,
+    ) {
+        let Some(repository) = self.scorecards() else {
+            return;
+        };
+        let model = match self.config.default_model.as_deref() {
+            Some(value) => self
+                .config
+                .resolve_model_id(value)
+                .unwrap_or_else(|| value.to_owned()),
+            None => return,
+        };
+        let review_model = self
+            .config
+            .learning
+            .review_model
+            .clone()
+            .unwrap_or_else(|| model.clone());
+        let request = phoenix_models::ChatRequest::new(
+            review_model.clone(),
+            vec![
+                phoenix_core::Message::system(scorecard::SCORECARD_SYSTEM_PROMPT),
+                phoenix_core::Message::user(scorecard::build_scorecard_prompt(
+                    &user_text,
+                    &assistant_text,
+                )),
+            ],
+        )
+        .with_max_tokens(1024);
+        let started = std::time::Instant::now();
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            self.models.complete_auxiliary(&request, Some(&model)),
+        )
+        .await
+        {
+            Ok(Ok(response)) => {
+                let text = response.content;
+                let mut scorecard = scorecard::parse_scorecard(
+                    &text,
+                    "",
+                    &thread_id.to_string(),
+                    Some(&review_model),
+                );
+                if let Some(scorecard) = scorecard.as_mut() {
+                    scorecard.duration_ms =
+                        started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                    match repository.record_scorecard(scorecard).await {
+                        Ok(id) => {
+                            tracing::info!(
+                                scorecard=%id,
+                                thread_id=%thread_id,
+                                verdict=scorecard.verdict.as_str(),
+                                "filed the turn scorecard"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::debug!(
+                                %error,
+                                thread_id=%thread_id,
+                                "the turn scorecard was not recorded"
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "the turn scorecard judge failed; nothing recorded")
+            }
+            Err(_) => tracing::debug!("the turn scorecard judge timed out; nothing recorded"),
         }
     }
 

@@ -166,3 +166,20 @@ says where the capability lives; each planned row names its seam.
 
 The plan follows the parity program's rules: one seam per row, a test per row,
 fail closed, and no vendor plumbing.
+
+---
+
+## 8. Phase 2 — Self-Review v2: the turn scorecard loop (implemented)
+
+The self-improvement work continued in
+[`SELF_IMPROVEMENT_MASTERY_PLAN.md`](SELF_IMPROVEMENT_MASTERY_PLAN.md), built
+on the complete read of Hermes's self-improvement runtime. Phase 1 is
+implemented on this branch:
+
+| # | Feature | Hermes source | Phoenix target | Status |
+|---|---|---|---|---|
+| 8.1 | Turn scorecards: verdict + three efficacy scores + what worked/failed + next-turn improvement, per reviewed turn | — (C.1: no structured post-turn verdict exists upstream) | `phoenix-storage/src/scorecard_repository.rs` (trait + types; **SurrealDB-only store** per the storage rule) | IMPLEMENTED (parse/clamp tests) |
+| 8.2 | SurrealDB scorecard store (`review_scorecard` table, CHANGEFEED, owner indexes) | — (C.2: upstream persistence is file-shaped JSON) | `phoenix-storage-surrealdb/src/scorecard_repository.rs` + `schema.rs`; wired into `SurrealRepositories` | IMPLEMENTED (in-memory round-trip test) |
+| 8.3 | The scorecard judge: fail-open auxiliary call, independent of the learning fork, `[learning] scorecards_enabled` (default off) | `background_review.py` (fork) — exceeded: upstream never scores the turn | `phoenix-agent/src/scorecard.rs` + `file_turn_scorecard` | IMPLEMENTED (parse/clamp tests) |
+| 8.4 | The self-awareness surface: rolling efficacy, the live next-turn improvement cue, staged proposals, learning posture, delegation picture | — (C.5: no aggregate self-view upstream) | `phoenix-api/src/routes/self_status.rs`: `GET /api/self/status`, `GET /api/threads/{id}/scorecards` | IMPLEMENTED |
+| 8.5 | Phases 2–5 (improvement nudges riding the next turn, efficacy-linked curation, temporal learning graph, goal+scorecard roll-up, evolution consuming ineffective turns) | — | sequenced in the mastery plan | PLANNED |

@@ -56,6 +56,7 @@ pub mod rsi;
 pub mod run_repository;
 pub mod scheduled;
 pub mod search;
+pub mod scorecard_repository;
 pub mod search_repository;
 pub mod skills;
 pub mod store;
@@ -124,6 +125,7 @@ pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, RoutingMethod};
 pub use routing_repository::RoutingRepository;
 pub use run_repository::RunRepository;
+pub use scorecard_repository::{ScorecardAverages, ScorecardRepository, ScorecardVerdict, TurnScorecard};
 pub use delegation_repository::{
     DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
 };
