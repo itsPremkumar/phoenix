@@ -3,6 +3,14 @@
 **Reference:** <https://github.com/NousResearch/hermes-agent> @ `0b10b9f8`
 **Program:** [`docs/HERMES_AGENT_PARITY_PROGRAM.md`](HERMES_AGENT_PARITY_PROGRAM.md)
 
+> **v0.22.5 update:** the matrix below is complete against the pinned `0b10b9f8`
+> snapshot. Upstream moved on (1,124 commits to `cb757fac59`,
+> v0.22.5+canary); the follow-up porting ledger for that window — delegation v3
+> (pluggable backends, routes, speed tiers, session pinning), MCP cost metering
+> and live `tool.progress`, the browser URL policy, usage gauges and the token
+> memo — lives in [`HERMES_V022_DELTA.md`](HERMES_V022_DELTA.md), with the same
+> evidence rules.
+
 Status vocabulary — identical to the Codex program:
 
 | Status | Meaning |

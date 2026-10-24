@@ -28,6 +28,7 @@ pub mod conversation_repository;
 pub mod cron;
 pub mod cron_repository;
 pub mod cross_session;
+pub mod delegation_repository;
 pub mod effects;
 pub mod engines;
 pub mod epistemic;
@@ -161,8 +162,10 @@ pub use project_repository::ProjectRepository;
 pub use projects::{
     ProjectApprovalRow, ProjectCheckpointRow, ProjectClaimRow, ProjectConflictRow, ProjectCrewRow,
     ProjectDecisionRow, ProjectEventRow, ProjectEvidenceRow, ProjectGoalRow, ProjectHandoffRow,
-    ProjectLockRequestRow, ProjectLockRow, ProjectPresenceRow, ProjectRow, ProjectTrajectoryRow,
+    ProjectLockRequestRow, ProjectLockRow, ProjectPatch, ProjectPresenceRow, ProjectRow,
+    ProjectTrajectoryRow,
 };
+pub use project_repository::ProjectRepository;
 pub use queue::QueuedMessage;
 pub use recipes::{RecipeRunRow, RecipeStepState};
 pub use repair::{RepairAttempt, RepairHandoff};
@@ -171,11 +174,17 @@ pub use routing::{RoutingCandidate, RoutingDecision, RoutingDecisionRow, Routing
 pub use routing_repository::RoutingRepository;
 pub use rsi::RecordedPrediction;
 pub use run_repository::RunRepository;
+pub use delegation_repository::{
+    DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,
+};
 pub use scheduled::{
     ClaimedOccurrence, JobState, NewScheduledJob, ScheduledJob, ScheduledJobRepository,
     ScheduledRun,
 };
-pub use search::{SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary};
+pub use search::{
+    SearchHit, SearchMode, SearchQuery, SearchResults, SessionSummary, DEMOTED_SOURCES,
+    DISCOVER_MAX_RESULTS, DISCOVER_SCAN_LIMIT, HIDDEN_SOURCES, READ_MAX_CONTENT,
+};
 pub use search_repository::SessionSearchRepository;
 pub use skill_repository::SkillRepository;
 pub use skills::{

@@ -455,6 +455,7 @@ fn bot(record_id: &str, owner: &str) -> BotRecord {
         heartbeat_task_id: None,
         heartbeat_details: None,
         version: 1,
+        event_seq: 1,
         metadata: None,
         created_at: surrealdb::types::Datetime::now(),
         updated_at: surrealdb::types::Datetime::now(),

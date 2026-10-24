@@ -628,5 +628,6 @@ fn surreal_owner_table(resource: OwnedResource) -> &'static str {
         OwnedResource::Runs => "run",
         OwnedResource::Approvals => "approval",
         OwnedResource::Automations => "automation",
+        OwnedResource::Projects => "project",
     }
 }

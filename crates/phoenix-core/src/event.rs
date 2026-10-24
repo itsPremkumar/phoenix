@@ -60,6 +60,9 @@ pub enum EventKind {
     ToolCallCompleted,
     ToolCallDenied,
     ToolCallFailed,
+    /// Live progress of a tool that is still running — the MCP
+    /// `notifications/progress` relay, throttled.
+    ToolProgress,
     TurnDiff,
     ApprovalRequested,
     ApprovalDecided,
@@ -119,6 +122,7 @@ impl EventKind {
             EventKind::ToolCallCompleted => "tool.completed",
             EventKind::ToolCallDenied => "tool.denied",
             EventKind::ToolCallFailed => "tool.failed",
+            EventKind::ToolProgress => "tool.progress",
             EventKind::TurnDiff => "turn.diff",
             EventKind::ApprovalRequested => "approval.requested",
             EventKind::ApprovalDecided => "approval.decided",
@@ -172,6 +176,7 @@ impl EventKind {
             "tool.completed" => EventKind::ToolCallCompleted,
             "tool.denied" => EventKind::ToolCallDenied,
             "tool.failed" => EventKind::ToolCallFailed,
+            "tool.progress" => EventKind::ToolProgress,
             "turn.diff" => EventKind::TurnDiff,
             "approval.requested" => EventKind::ApprovalRequested,
             "approval.decided" => EventKind::ApprovalDecided,
