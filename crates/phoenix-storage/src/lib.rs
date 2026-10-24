@@ -1,16 +1,17 @@
 pub mod affective;
+pub mod agent_message_repository;
 pub mod approval_repository;
 pub mod artifacts;
 pub mod assistant_repository;
 pub mod assistants;
 pub mod audit;
 pub mod audit_recorder;
-pub mod agent_message_repository;
 pub mod audit_repository;
 pub mod automations;
 pub mod backup;
 pub mod batches;
 pub mod board;
+pub mod bot_config_repository;
 pub mod bot_led;
 pub mod bot_repository;
 pub mod brain;
@@ -38,8 +39,8 @@ pub mod export;
 pub mod feedback;
 pub mod goal_contract_repository;
 pub mod goal_repository;
-pub mod group_graph_repository;
 pub mod goals;
+pub mod group_graph_repository;
 pub mod groups;
 pub mod harness;
 pub mod health_repository;
@@ -49,6 +50,7 @@ pub mod memory_records;
 pub mod memory_repository;
 pub mod memory_search;
 pub mod mod_repository;
+pub mod managed_subagent_repository;
 pub mod mods;
 pub mod nested;
 pub mod notification_repository;
@@ -87,17 +89,18 @@ pub mod workflow_repository;
 pub mod workforce;
 pub mod workforce_surface;
 
+pub use agent_message_repository::AgentMessageRepository;
 pub use approval_repository::ApprovalRepository;
 pub use assistant_repository::AssistantRepository;
 pub use audit::AuditRow;
 pub use audit_recorder::AuditRecorder;
-pub use agent_message_repository::AgentMessageRepository;
 pub use audit_repository::AuditReadRepository;
 pub use automations::{
     AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
 };
 pub use backup::{BackupManifest, MANIFEST_NAME, MANIFEST_VERSION};
 pub use board::BoardMessage;
+pub use bot_config_repository::BotConfigRepository;
 pub use bot_repository::{BotRepository, SwarmRepository};
 pub use capability::{CapabilityCompositionRow, CapabilityProfileRow, CapabilityRecordRow};
 pub use capability_repository::CapabilityRepository;
@@ -126,8 +129,8 @@ pub use feedback::{
 };
 pub use goal_contract_repository::GoalContractRepository;
 pub use goal_repository::GoalRepository;
-pub use group_graph_repository::GroupGraphRepository;
 pub use goals::{GoalLoop, GoalLoopTurn, GoalState, Judgement, Verdict};
+pub use group_graph_repository::GroupGraphRepository;
 pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
@@ -145,6 +148,7 @@ pub use memory_records::{
 };
 pub use memory_repository::MemoryRepository;
 pub use mod_repository::ModRepository;
+pub use managed_subagent_repository::ManagedSubagentRepository;
 pub use notification_repository::NotificationRepository;
 pub use operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,

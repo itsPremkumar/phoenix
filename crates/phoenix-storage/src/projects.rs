@@ -5,11 +5,12 @@
 
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
 
 /// A project.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectRow {
     pub id: String,
     pub name: String,
@@ -24,7 +25,7 @@ pub struct ProjectRow {
 }
 
 /// A recorded decision.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectDecisionRow {
     pub id: String,
     pub project_id: String,
@@ -38,7 +39,7 @@ pub struct ProjectDecisionRow {
 }
 
 /// A held resource lock.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectLockRow {
     pub id: String,
     pub project_id: String,
@@ -51,7 +52,7 @@ pub struct ProjectLockRow {
 }
 
 /// A request for a lock.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectLockRequestRow {
     pub id: String,
     pub project_id: String,
@@ -64,7 +65,7 @@ pub struct ProjectLockRequestRow {
 }
 
 /// A handoff between agents.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectHandoffRow {
     pub id: String,
     pub project_id: String,
@@ -78,7 +79,7 @@ pub struct ProjectHandoffRow {
 }
 
 /// A conflict between agents or artefacts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectConflictRow {
     pub id: String,
     pub project_id: String,
@@ -92,7 +93,7 @@ pub struct ProjectConflictRow {
 }
 
 /// A restorable checkpoint.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectCheckpointRow {
     pub id: String,
     pub project_id: String,
@@ -103,7 +104,7 @@ pub struct ProjectCheckpointRow {
 }
 
 /// An epistemic claim.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectClaimRow {
     pub id: String,
     pub project_id: String,
@@ -116,7 +117,7 @@ pub struct ProjectClaimRow {
 }
 
 /// Evidence attached to a claim.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectEvidenceRow {
     pub id: String,
     pub project_id: String,
@@ -128,7 +129,7 @@ pub struct ProjectEvidenceRow {
 }
 
 /// An approval request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectApprovalRow {
     pub id: String,
     pub project_id: String,
@@ -143,7 +144,7 @@ pub struct ProjectApprovalRow {
 }
 
 /// A crew member.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectCrewRow {
     pub project_id: String,
     pub agent: String,
@@ -153,7 +154,7 @@ pub struct ProjectCrewRow {
 }
 
 /// A presence record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectPresenceRow {
     pub project_id: String,
     pub agent: String,
@@ -162,7 +163,7 @@ pub struct ProjectPresenceRow {
 }
 
 /// A journal event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectEventRow {
     pub id: String,
     pub project_id: String,
@@ -175,7 +176,7 @@ pub struct ProjectEventRow {
 }
 
 /// A project goal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectGoalRow {
     pub id: String,
     pub project_id: String,
@@ -189,7 +190,7 @@ pub struct ProjectGoalRow {
 }
 
 /// A recorded trajectory step.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectTrajectoryRow {
     pub id: String,
     pub project_id: String,

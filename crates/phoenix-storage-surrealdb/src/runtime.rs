@@ -13,29 +13,31 @@
 use std::sync::Arc;
 
 use phoenix_storage::{
-    AgentMessageRepository, ApprovalRepository, AssistantRepository, AuditReadRepository, AutomationRepository,
-    BotRepository, CapabilityRepository, ContextWindowRepository, ConversationRepository,
-    CronRepository, CrossSessionRepository, EstopRepository, EvolutionRepository,
-    GoalContractRepository, GoalRepository, IdentityRepository, LearningRepository,
-    MemoryRepository, ModRepository, NotificationRepository, OperationsRepository,
-    OwnershipRepository, PeerRepository, ProjectRepository, RepairRepository, RoutingRepository,
-    RunRepository, ScheduledJobRepository, SessionSearchRepository, SkillRepository,
-    StorageHealthRepository, TaskRepository, ToolLedgerRepository, UsageRepository,
-    WorkflowRepository,
+    AgentMessageRepository, ApprovalRepository, AssistantRepository, AuditReadRepository,
+    AutomationRepository, BotConfigRepository, BotRepository, CapabilityRepository,
+    ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
+    EstopRepository, EvolutionRepository, GoalContractRepository, GoalRepository,
+    GroupGraphRepository, IdentityRepository, LearningRepository, ManagedSubagentRepository, MemoryRepository, ModRepository,
+    NotificationRepository, OperationsRepository, OwnershipRepository, PeerRepository,
+    ProjectRepository, RepairRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
+    SessionSearchRepository, SkillRepository, StorageHealthRepository, TaskRepository,
+    ToolLedgerRepository, UsageRepository, WorkflowRepository,
 };
 
 use crate::{
-    SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealAssistantRepository, SurrealAuditRepository,
-    SurrealAutomationRepository, SurrealBotRepository, SurrealCapabilityRepository, SurrealConfig,
+    SurrealAgentMessageRepository, SurrealApprovalRepository, SurrealAssistantRepository,
+    SurrealAuditRepository, SurrealAutomationRepository, SurrealBotConfigRepository,
+    SurrealBotRepository, SurrealCapabilityRepository, SurrealConfig,
     SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
     SurrealEvolutionRepository, SurrealGoalContractRepository, SurrealGoalRepository,
-    SurrealIdentityRepository, SurrealLearningRepository, SurrealMemoryStore, SurrealModRepository,
-    SurrealNotificationRepository, SurrealOperationsRepository, SurrealPeerRepository,
-    SurrealProjectRepository, SurrealRepairRepository, SurrealResult, SurrealRoutingRepository,
-    SurrealRunRepository, SurrealScheduledJobRepository, SurrealSessionSearchRepository,
-    SurrealSkillRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository, SurrealWorkflowRepository,
+    SurrealGroupGraphRepository, SurrealIdentityRepository, SurrealLearningRepository,
+    SurrealMemoryStore, SurrealManagedSubagentRepository, SurrealModRepository, SurrealNotificationRepository,
+    SurrealOperationsRepository, SurrealPeerRepository, SurrealProjectRepository,
+    SurrealRepairRepository, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
+    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealSkillRepository,
+    SurrealTaskRepository, SurrealToolLedgerRepository, SurrealUsageRepository,
+    SurrealWorkflowRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -65,6 +67,10 @@ pub struct SurrealRepositories {
     pub bots: Arc<dyn BotRepository>,
     /// Owner-bound direct and swarm messages for the workforce control plane.
     pub agent_messages: Arc<dyn AgentMessageRepository>,
+    /// Owner-bound bot model settings and routines.
+    pub bot_config: Arc<dyn BotConfigRepository>,
+    /// Owner-bound adopted-subagent checkpoints and results.
+    pub managed_subagents: Arc<dyn ManagedSubagentRepository>,
     /// Owner-bound task persistence.
     pub tasks: Arc<dyn TaskRepository>,
     /// Owner-bound routing decision persistence.
@@ -118,6 +124,8 @@ pub struct SurrealRepositories {
     pub capabilities: Arc<dyn CapabilityRepository>,
     /// Installation-level durable workflow plans, runs, events and triggers.
     pub workflows: Arc<dyn WorkflowRepository>,
+    /// Nested-group parent links and relay provenance.
+    pub group_graph: Arc<dyn GroupGraphRepository>,
 }
 
 impl SurrealRepositories {
@@ -158,7 +166,18 @@ impl SurrealRepositories {
             context_windows: Arc::new(SurrealContextWindowRepository::new(engine.clone())),
             runs: Arc::new(SurrealRunRepository::new(core.clone(), owner_id.clone())),
             bots: Arc::new(SurrealBotRepository::new(core.clone(), owner_id.clone())),
-            agent_messages: Arc::new(SurrealAgentMessageRepository::new(core.clone(), owner_id.clone())),
+            agent_messages: Arc::new(SurrealAgentMessageRepository::new(
+                core.clone(),
+                owner_id.clone(),
+            )),
+            bot_config: Arc::new(SurrealBotConfigRepository::new(
+                core.clone(),
+                owner_id.clone(),
+            )),
+            managed_subagents: Arc::new(SurrealManagedSubagentRepository::new(
+                core.clone(),
+                owner_id.clone(),
+            )),
             tasks: Arc::new(SurrealTaskRepository::new(core.clone(), owner_id.clone())),
             routing: Arc::new(SurrealRoutingRepository::new(
                 core.clone(),
@@ -217,6 +236,7 @@ impl SurrealRepositories {
             )),
             capabilities: Arc::new(SurrealCapabilityRepository::new(engine.clone())),
             workflows: Arc::new(SurrealWorkflowRepository::new(engine.clone())),
+            group_graph: Arc::new(SurrealGroupGraphRepository::new(engine.clone())),
         }
     }
 
@@ -255,7 +275,18 @@ impl SurrealRepositories {
                 self.core.clone(),
                 owner_id.clone(),
             )),
-            agent_messages: Arc::new(SurrealAgentMessageRepository::new(self.core.clone(), owner_id.clone())),
+            agent_messages: Arc::new(SurrealAgentMessageRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            bot_config: Arc::new(SurrealBotConfigRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            managed_subagents: Arc::new(SurrealManagedSubagentRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
             tasks: Arc::new(SurrealTaskRepository::new(
                 self.core.clone(),
                 owner_id.clone(),
@@ -318,6 +349,7 @@ impl SurrealRepositories {
             )),
             capabilities: self.capabilities.clone(),
             workflows: self.workflows.clone(),
+            group_graph: self.group_graph.clone(),
         }
     }
 }

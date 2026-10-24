@@ -44,12 +44,13 @@
 //! closed and an end-to-end Surreal-only local run proves that the selected database
 //! is the sole application persistence source.
 
-pub mod approval_repository;
 pub mod agent_message_repository;
+pub mod approval_repository;
 pub mod assistant_repository;
 pub mod audit_repository;
 pub mod automation;
 pub mod backup;
+pub mod bot_config_repository;
 pub mod bot_repository;
 pub mod capability_repository;
 pub mod config;
@@ -64,11 +65,13 @@ pub mod estop_repository;
 pub mod evolution_repository;
 pub mod goal_contract_repository;
 pub mod goal_repository;
+pub mod group_graph_repository;
 pub mod identity;
 pub mod learning_repository;
 pub mod memory;
 pub mod migrate;
 pub mod mod_repository;
+pub mod managed_subagent_repository;
 pub mod notification_repository;
 pub mod operations_repository;
 pub mod peer_repository;
@@ -86,11 +89,12 @@ pub mod tool_ledger;
 pub mod usage_repository;
 pub mod workflow_repository;
 
-pub use approval_repository::SurrealApprovalRepository;
 pub use agent_message_repository::SurrealAgentMessageRepository;
+pub use approval_repository::SurrealApprovalRepository;
 pub use assistant_repository::SurrealAssistantRepository;
 pub use audit_repository::SurrealAuditRepository;
 pub use automation::SurrealAutomationRepository;
+pub use bot_config_repository::SurrealBotConfigRepository;
 pub use bot_repository::SurrealBotRepository;
 pub use capability_repository::SurrealCapabilityRepository;
 pub use config::{SurrealConfig, SurrealEndpoint};
@@ -113,6 +117,7 @@ pub use estop_repository::SurrealEstopRepository;
 pub use evolution_repository::SurrealEvolutionRepository;
 pub use goal_contract_repository::SurrealGoalContractRepository;
 pub use goal_repository::SurrealGoalRepository;
+pub use group_graph_repository::SurrealGroupGraphRepository;
 pub use identity::SurrealIdentityRepository;
 pub use learning_repository::SurrealLearningRepository;
 pub use memory::{
@@ -120,6 +125,7 @@ pub use memory::{
 };
 pub use migrate::{MigrationReport, migrate_sqlite};
 pub use mod_repository::SurrealModRepository;
+pub use managed_subagent_repository::SurrealManagedSubagentRepository;
 pub use notification_repository::SurrealNotificationRepository;
 pub use operations_repository::SurrealOperationsRepository;
 pub use peer_repository::SurrealPeerRepository;

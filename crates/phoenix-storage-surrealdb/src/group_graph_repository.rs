@@ -2,13 +2,18 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{GroupGraphRepository, groups::GroupRow, nested::{GroupParentRow, GroupRelayRow, KIND_AUTHORITY, KIND_VISIBILITY}};
+use phoenix_storage::{
+    GroupGraphRepository,
+    groups::GroupRow,
+    nested::{GroupParentRow, GroupRelayRow, KIND_AUTHORITY, KIND_VISIBILITY},
+};
 use surrealdb::types::{RecordId, SurrealValue};
 
 use crate::SurrealEngine;
 
 #[derive(Debug, Clone, SurrealValue)]
 struct GroupRecord {
+    id: RecordId,
     record_id: String,
     name: String,
     parent_id: Option<String>,
@@ -24,7 +29,19 @@ struct GroupRecord {
 
 impl GroupRecord {
     fn into_row(self) -> GroupRow {
-        GroupRow { id: self.record_id, name: self.name, parent_id: self.parent_id, project_id: self.project_id, description: self.description, state: self.state, policy: self.policy, owner_id: self.owner_id, created_at: self.created_at, updated_at: self.updated_at, archived_at: self.archived_at }
+        GroupRow {
+            id: self.record_id,
+            name: self.name,
+            parent_id: self.parent_id,
+            project_id: self.project_id,
+            description: self.description,
+            state: self.state,
+            policy: self.policy,
+            owner_id: self.owner_id,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            archived_at: self.archived_at,
+        }
     }
 }
 
@@ -35,6 +52,15 @@ struct ParentRecord {
     parent_id: String,
     kind: String,
     authority_scope: Option<String>,
+    created_at: String,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
+struct ParentWriteRecord {
+    id: RecordId,
+    group_id: String,
+    parent_id: String,
+    kind: String,
     created_at: String,
 }
 
@@ -50,57 +76,564 @@ struct RelayRecord {
     created_at: String,
 }
 
+#[derive(Debug, Clone, SurrealValue)]
+struct GroupDocument {
+    id: RecordId,
+    record_id: String,
+    domain: String,
+    group_id: Option<String>,
+    key1: Option<String>,
+    key2: Option<String>,
+    key3: Option<String>,
+    status: Option<String>,
+    order_num: Option<i64>,
+    created_at: String,
+    payload: String,
+}
+
 #[derive(Clone)]
 pub struct SurrealGroupGraphRepository {
     engine: SurrealEngine,
 }
 
 impl SurrealGroupGraphRepository {
-    pub fn new(engine: SurrealEngine) -> Self { Self { engine } }
+    pub fn new(engine: SurrealEngine) -> Self {
+        Self { engine }
+    }
 
-    fn storage(error: impl std::fmt::Display) -> PhoenixError { PhoenixError::Storage(error.to_string()) }
+    fn storage(error: impl std::fmt::Display) -> PhoenixError {
+        PhoenixError::Storage(error.to_string())
+    }
+
+    fn stable_id(domain: &str, key: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(domain.as_bytes());
+        hash.update([0]);
+        hash.update(key.as_bytes());
+        hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    async fn group_by_id(&self, id: &str) -> Result<Option<GroupRecord>> {
+        let rows: Vec<GroupRecord> = self.engine.query_with(
+            "SELECT * FROM phoenix_group WHERE record_id = $id LIMIT 1;",
+            vec![("id", crate::engine::value(id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        Ok(rows.into_iter().next())
+    }
+
+    async fn save_group(&self, row: &GroupRow) -> Result<()> {
+        let record = GroupRecord {
+            id: RecordId::new("phoenix_group", row.id.as_str()), record_id: row.id.clone(), name: row.name.clone(),
+            parent_id: row.parent_id.clone(), project_id: row.project_id.clone(), description: row.description.clone(),
+            state: row.state.clone(), policy: row.policy.clone(), owner_id: row.owner_id.clone(), created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(), archived_at: row.archived_at.clone(),
+        };
+        let _: Option<GroupRecord> = self.engine.db().upsert(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        Ok(())
+    }
+
+    fn encode<T: serde::Serialize>(row: &T) -> Result<String> {
+        serde_json::to_string(row).map_err(Self::storage)
+    }
+
+    fn decode<T: serde::de::DeserializeOwned>(row: GroupDocument) -> Result<T> {
+        serde_json::from_str(&row.payload).map_err(Self::storage)
+    }
+
+    fn document<T: serde::Serialize>(domain: &str, id: &str, group_id: Option<&str>, key1: Option<&str>, key2: Option<&str>, key3: Option<&str>, status: Option<&str>, order_num: Option<i64>, created_at: &str, row: &T) -> Result<GroupDocument> {
+        Ok(GroupDocument {
+            id: RecordId::new("phoenix_group_document", format!("{domain}-{id}")),
+            record_id: id.to_owned(), domain: domain.to_owned(), group_id: group_id.map(str::to_owned),
+            key1: key1.map(str::to_owned), key2: key2.map(str::to_owned), key3: key3.map(str::to_owned),
+            status: status.map(str::to_owned), order_num, created_at: created_at.to_owned(), payload: Self::encode(row)?,
+        })
+    }
+
+    async fn save(&self, record: GroupDocument) -> Result<()> {
+        let _: Option<GroupDocument> = self.engine.db().upsert(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        Ok(())
+    }
+
+    async fn find<T: serde::de::DeserializeOwned>(&self, domain: &str, record_id: &str) -> Result<Option<T>> {
+        let rows: Vec<GroupDocument> = self.engine.query_with(
+            "SELECT * FROM phoenix_group_document WHERE domain = $domain AND record_id = $record_id LIMIT 1;",
+            vec![("domain", crate::engine::value(domain.to_owned())), ("record_id", crate::engine::value(record_id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        rows.into_iter().next().map(Self::decode).transpose()
+    }
+
+    async fn list_docs<T: serde::de::DeserializeOwned>(&self, domain: &str, group_id: &str) -> Result<Vec<T>> {
+        let rows: Vec<GroupDocument> = self.engine.query_with(
+            "SELECT * FROM phoenix_group_document WHERE domain = $domain AND group_id = $group ORDER BY created_at ASC, record_id ASC;",
+            vec![("domain", crate::engine::value(domain.to_owned())), ("group", crate::engine::value(group_id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        rows.into_iter().map(Self::decode).collect()
+    }
+
+    async fn list_key<T: serde::de::DeserializeOwned>(&self, domain: &str, key1: &str) -> Result<Vec<T>> {
+        let rows: Vec<GroupDocument> = self.engine.query_with(
+            "SELECT * FROM phoenix_group_document WHERE domain = $domain AND key1 = $key ORDER BY created_at ASC, record_id ASC;",
+            vec![("domain", crate::engine::value(domain.to_owned())), ("key", crate::engine::value(key1.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        rows.into_iter().map(Self::decode).collect()
+    }
+
+    async fn delete_doc(&self, domain: &str, id: &str) -> Result<bool> {
+        let rows: Vec<GroupDocument> = self.engine.query_with(
+            "DELETE phoenix_group_document WHERE domain = $domain AND record_id = $record_id RETURN BEFORE;",
+            vec![("domain", crate::engine::value(domain.to_owned())), ("record_id", crate::engine::value(id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
 }
 
 #[async_trait]
 impl GroupGraphRepository for SurrealGroupGraphRepository {
     async fn get_group_by_name(&self, name: &str) -> Result<Option<GroupRow>> {
-        let rows: Vec<GroupRecord> = self.engine.query_with(
-            "SELECT * FROM phoenix_group WHERE name = $name LIMIT 1;",
-            vec![("name", crate::engine::value(name.to_owned()))],
-        ).await.map_err(Self::storage)?;
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE name = $name LIMIT 1;",
+                vec![("name", crate::engine::value(name.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
         Ok(rows.into_iter().next().map(GroupRecord::into_row))
+    }
+
+    async fn insert_group(&self, group: &GroupRow) -> Result<()> {
+        let record = GroupRecord {
+            id: RecordId::new("phoenix_group", group.id.as_str()),
+            record_id: group.id.clone(), name: group.name.clone(), parent_id: group.parent_id.clone(),
+            project_id: group.project_id.clone(), description: group.description.clone(), state: group.state.clone(),
+            policy: group.policy.clone(), owner_id: group.owner_id.clone(), created_at: group.created_at.clone(),
+            updated_at: group.updated_at.clone(), archived_at: group.archived_at.clone(),
+        };
+        let _: Option<GroupRecord> = self.engine.db().create(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        Ok(())
+    }
+
+    async fn list_groups(&self, parent_id: Option<&str>, limit: usize) -> Result<Vec<GroupRow>> {
+        let limit = limit.min(10_000) as i64;
+        let rows: Vec<GroupRecord> = match parent_id {
+            Some(parent) => self.engine.query_with(
+                "SELECT * FROM phoenix_group WHERE parent_id = $parent ORDER BY created_at ASC LIMIT $limit;",
+                vec![("parent", crate::engine::value(parent.to_owned())), ("limit", crate::engine::value(limit))],
+            ).await.map_err(Self::storage)?,
+            None => self.engine.query_with(
+                "SELECT * FROM phoenix_group WHERE parent_id IS NONE ORDER BY created_at ASC LIMIT $limit;",
+                vec![("limit", crate::engine::value(limit))],
+            ).await.map_err(Self::storage)?,
+        };
+        Ok(rows.into_iter().map(GroupRecord::into_row).collect())
+    }
+
+    async fn list_groups_by_project(&self, project_id: &str) -> Result<Vec<GroupRow>> {
+        let rows: Vec<GroupRecord> = self.engine.query_with(
+            "SELECT * FROM phoenix_group WHERE project_id = $project ORDER BY created_at ASC;",
+            vec![("project", crate::engine::value(project_id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        Ok(rows.into_iter().map(GroupRecord::into_row).collect())
+    }
+
+    async fn update_group(&self, id: &str, name: Option<&str>, description: Option<&str>, policy: Option<&str>, state: Option<&str>) -> Result<bool> {
+        let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
+        if let Some(name) = name { row.name = name.to_owned(); }
+        if let Some(description) = description { row.description = Some(description.to_owned()); }
+        if let Some(policy) = policy { row.policy = policy.to_owned(); }
+        if let Some(state) = state { row.state = state.to_owned(); }
+        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        self.save_group(&row).await?;
+        Ok(true)
+    }
+
+    async fn set_group_project(&self, id: &str, project_id: Option<&str>) -> Result<bool> {
+        let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
+        row.project_id = project_id.map(str::to_owned);
+        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        self.save_group(&row).await?;
+        Ok(true)
+    }
+
+    async fn move_group(&self, id: &str, parent_id: Option<&str>) -> Result<bool> {
+        if let Some(parent) = parent_id {
+            if parent == id || self.is_descendant(parent, id).await? {
+                return Err(PhoenixError::Invalid("a group cannot be moved under itself or one of its descendants".into()));
+            }
+        }
+        let Some(mut row) = self.group_by_id(id).await? else { return Ok(false) };
+        row.parent_id = parent_id.map(str::to_owned);
+        row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        self.save_group(&row).await?;
+        Ok(true)
+    }
+
+    async fn delete_group(&self, id: &str) -> Result<bool> {
+        let rows: Vec<GroupRecord> = self.engine.query_with(
+            "DELETE phoenix_group WHERE record_id = $id RETURN BEFORE;",
+            vec![("id", crate::engine::value(id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        if rows.is_empty() { return Ok(false); }
+        self.engine.execute_with("DELETE phoenix_group_document WHERE group_id = $id; DELETE phoenix_group_parent WHERE group_id = $id OR parent_id = $id; DELETE phoenix_group_relay WHERE from_group_id = $id OR to_group_id = $id;", vec![("id", crate::engine::value(id.to_owned()))]).await.map_err(Self::storage)?;
+        Ok(true)
+    }
+
+    async fn is_descendant(&self, candidate: &str, ancestor: &str) -> Result<bool> {
+        let mut current = Some(candidate.to_owned());
+        for _ in 0..64 {
+            let Some(id) = current else { return Ok(false) };
+            let Some(row) = self.group_by_id(&id).await? else { return Ok(false) };
+            current = row.parent_id;
+            if current.as_deref() == Some(ancestor) { return Ok(true); }
+        }
+        Ok(false)
+    }
+
+    async fn group_ancestors(&self, id: &str) -> Result<Vec<GroupRow>> {
+        let mut output = Vec::new();
+        let mut current = self.group_by_id(id).await?;
+        for _ in 0..64 {
+            let Some(row) = current else { break };
+            current = match row.parent_id.as_deref() { Some(parent) => self.group_by_id(parent).await?, None => None };
+            if let Some(parent) = current.clone() { output.push(parent.into_row()); }
+        }
+        output.reverse();
+        Ok(output)
+    }
+
+    async fn group_descendants(&self, id: &str) -> Result<Vec<GroupRow>> {
+        let mut output = Vec::new();
+        let mut frontier = vec![id.to_owned()];
+        for _ in 0..64 {
+            let Some(parent) = frontier.pop() else { break };
+            let children = self.list_groups(Some(&parent), 1000).await?;
+            frontier.extend(children.iter().map(|row| row.id.clone()));
+            output.extend(children);
+        }
+        Ok(output)
+    }
+
+    async fn add_group_member(&self, group_id: &str, bot_name: &str, role: Option<&str>) -> Result<()> {
+        let natural = format!("{group_id}\u{1f}{bot_name}");
+        let id = Self::stable_id("member", &natural);
+        let old: Option<GroupMemberRow> = self.find("member", &id).await?;
+        let row = GroupMemberRow { group_id: group_id.to_owned(), bot_name: bot_name.to_owned(), role: role.map(str::to_owned), state: "active".into(), joined_at: old.map(|row| row.joined_at).unwrap_or_else(|| chrono::Utc::now().to_rfc3339()) };
+        let record = Self::document("member", &id, Some(group_id), Some(bot_name), None, None, Some("active"), None, &row.joined_at, &row)?;
+        self.save(record).await
+    }
+
+    async fn remove_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
+        self.delete_doc("member", &Self::stable_id("member", &format!("{group_id}\u{1f}{bot_name}"))).await
+    }
+
+    async fn exclude_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
+        let id = Self::stable_id("member", &format!("{group_id}\u{1f}{bot_name}"));
+        let Some(mut row): Option<GroupMemberRow> = self.find("member", &id).await? else { return Ok(false) };
+        row.state = "excluded".into();
+        let record = Self::document("member", &id, Some(group_id), Some(bot_name), None, None, Some("excluded"), None, &row.joined_at, &row)?;
+        self.save(record).await?;
+        Ok(true)
+    }
+
+    async fn list_group_members(&self, group_id: &str) -> Result<Vec<GroupMemberRow>> {
+        let mut rows: Vec<GroupMemberRow> = self.list_docs("member", group_id).await?;
+        rows.sort_by(|a, b| a.bot_name.cmp(&b.bot_name));
+        Ok(rows)
+    }
+
+    async fn is_group_member(&self, group_id: &str, bot_name: &str) -> Result<bool> {
+        Ok(self.list_group_members(group_id).await?.iter().any(|row| row.bot_name == bot_name && row.state == "active"))
+    }
+
+    async fn insert_group_message(&self, row: &GroupMessageRow) -> Result<()> {
+        let record = Self::document("message", &row.id, Some(&row.group_id), Some(&row.from_bot), row.to_bot.as_deref(), Some(&row.kind), Some(&row.status), None, &row.created_at, row)?;
+        self.save(record).await
+    }
+
+    async fn list_group_messages(&self, group_id: &str, limit: usize) -> Result<Vec<GroupMessageRow>> {
+        let mut rows: Vec<GroupMessageRow> = self.list_docs("message", group_id).await?;
+        rows.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        rows.truncate(limit);
+        Ok(rows)
+    }
+
+    async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>> { self.find("message", id).await }
+
+    async fn update_group_message(&self, id: &str, status: Option<&str>, pinned: Option<bool>, read_at: Option<Option<String>>) -> Result<bool> {
+        let Some(mut row): Option<GroupMessageRow> = self.find("message", id).await? else { return Ok(false) };
+        if let Some(status) = status { row.status = status.to_owned(); }
+        if let Some(pinned) = pinned { row.pinned = pinned; }
+        if let Some(Some(read_at)) = read_at { row.read_at = Some(read_at); }
+        let record = Self::document("message", id, Some(&row.group_id), Some(&row.from_bot), row.to_bot.as_deref(), Some(&row.kind), Some(&row.status), None, &row.created_at, &row)?;
+        self.save(record).await?;
+        Ok(true)
+    }
+
+    async fn delete_group_message(&self, id: &str) -> Result<bool> {
+        if !self.delete_doc("message", id).await? { return Ok(false); }
+        for domain in ["reaction", "read"] {
+            let rows: Vec<GroupDocument> = self.engine.query_with(
+                "DELETE phoenix_group_document WHERE domain = $domain AND key1 = $message RETURN BEFORE;",
+                vec![("domain", crate::engine::value(domain.to_owned())), ("message", crate::engine::value(id.to_owned()))],
+            ).await.map_err(Self::storage)?;
+            let _ = rows;
+        }
+        let _: Vec<RelayRecord> = self.engine.query_with(
+            "DELETE phoenix_group_relay WHERE message_id = $message RETURN BEFORE;",
+            vec![("message", crate::engine::value(id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        Ok(true)
+    }
+
+    async fn count_group_unread(&self, group_id: &str, bot_name: &str) -> Result<usize> {
+        Ok(self.list_group_messages(group_id, usize::MAX).await?.iter().filter(|row| row.to_bot.as_deref() == Some(bot_name) && row.status == "unread").count())
+    }
+
+    async fn react_to_group_message(&self, message_id: &str, bot_name: &str, reaction: &str) -> Result<()> {
+        let id = Self::stable_id("reaction", &format!("{message_id}\u{1f}{bot_name}\u{1f}{reaction}"));
+        if self.find::<serde_json::Value>("reaction", &id).await?.is_some() { return Ok(()); }
+        let now = chrono::Utc::now().to_rfc3339();
+        let payload = serde_json::json!({"bot_name": bot_name, "reaction": reaction});
+        let record = Self::document("reaction", &id, None, Some(message_id), Some(bot_name), Some(reaction), None, None, &now, &payload)?;
+        self.save(record).await
+    }
+
+    async fn group_message_reactions(&self, message_id: &str) -> Result<Vec<(String, String)>> {
+        let rows: Vec<GroupDocument> = self.engine.query_with(
+            "SELECT * FROM phoenix_group_document WHERE domain = 'reaction' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
+            vec![("message", crate::engine::value(message_id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        rows.into_iter().map(|row| {
+            let data: serde_json::Value = serde_json::from_str(&row.payload).map_err(Self::storage)?;
+            Ok((data["bot_name"].as_str().unwrap_or_default().to_owned(), data["reaction"].as_str().unwrap_or_default().to_owned()))
+        }).collect()
+    }
+
+    async fn mark_group_message_read(&self, message_id: &str, bot_name: &str) -> Result<()> {
+        let id = Self::stable_id("read", &format!("{message_id}\u{1f}{bot_name}"));
+        if self.find::<serde_json::Value>("read", &id).await?.is_some() { return Ok(()); }
+        let now = chrono::Utc::now().to_rfc3339();
+        let payload = serde_json::json!({"bot_name": bot_name});
+        let record = Self::document("read", &id, None, Some(message_id), Some(bot_name), None, None, None, &now, &payload)?;
+        self.save(record).await
+    }
+
+    async fn group_message_readers(&self, message_id: &str) -> Result<Vec<String>> {
+        let rows: Vec<GroupDocument> = self.engine.query_with(
+            "SELECT * FROM phoenix_group_document WHERE domain = 'read' AND key1 = $message ORDER BY created_at ASC, record_id ASC;",
+            vec![("message", crate::engine::value(message_id.to_owned()))],
+        ).await.map_err(Self::storage)?;
+        rows.into_iter().map(|row| {
+            let data: serde_json::Value = serde_json::from_str(&row.payload).map_err(Self::storage)?;
+            Ok(data["bot_name"].as_str().unwrap_or_default().to_owned())
+        }).collect()
+    }
+
+    async fn set_group_presence(&self, group_id: &str, bot_name: &str, status: &str, note: Option<&str>) -> Result<()> {
+        let id = Self::stable_id("presence", &format!("{group_id}\u{1f}{bot_name}"));
+        let now = chrono::Utc::now().to_rfc3339();
+        let row = GroupPresenceRow { group_id: group_id.to_owned(), bot_name: bot_name.to_owned(), status: status.to_owned(), note: note.map(str::to_owned), last_seen_at: now.clone() };
+        let record = Self::document("presence", &id, Some(group_id), Some(bot_name), None, None, Some(status), None, &now, &row)?;
+        self.save(record).await
+    }
+
+    async fn list_group_presence(&self, group_id: &str) -> Result<Vec<GroupPresenceRow>> {
+        let mut rows: Vec<GroupPresenceRow> = self.list_docs("presence", group_id).await?;
+        rows.sort_by(|a, b| a.bot_name.cmp(&b.bot_name));
+        Ok(rows)
+    }
+
+    async fn insert_group_activity(&self, row: &GroupActivityRow) -> Result<()> {
+        let record = Self::document("activity", &row.id, Some(&row.group_id), Some(&row.bot_name), Some(&row.kind), None, None, None, &row.created_at, row)?;
+        self.save(record).await
+    }
+
+    async fn list_group_activity(&self, group_id: &str, bot_name: Option<&str>, limit: usize) -> Result<Vec<GroupActivityRow>> {
+        let mut rows: Vec<GroupActivityRow> = self.list_docs("activity", group_id).await?;
+        if let Some(bot) = bot_name { rows.retain(|row| row.bot_name == bot); }
+        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        rows.truncate(limit);
+        Ok(rows)
+    }
+
+    async fn claim_group_resource(&self, id: &str, group_id: &str, bot_name: &str, resource: &str, detail: Option<&str>) -> Result<()> {
+        let key = format!("{group_id}\u{1f}{resource}");
+        let natural = Self::stable_id("claim", &key);
+        let existing: Option<GroupClaimRow> = self.find("claim", &natural).await?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let row = GroupClaimRow { id: existing.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| id.to_owned()), group_id: group_id.to_owned(), bot_name: bot_name.to_owned(), resource: resource.to_owned(), detail: detail.map(str::to_owned), state: "held".into(), claimed_at: existing.map(|r| r.claimed_at).unwrap_or(now.clone()), released_at: None };
+        let record = Self::document("claim", &natural, Some(group_id), Some(resource), Some(bot_name), None, Some("held"), None, &row.claimed_at, &row)?;
+        self.save(record).await
+    }
+
+    async fn release_group_claim(&self, group_id: &str, resource: &str) -> Result<bool> {
+        let id = Self::stable_id("claim", &format!("{group_id}\u{1f}{resource}"));
+        let Some(mut row): Option<GroupClaimRow> = self.find("claim", &id).await? else { return Ok(false) };
+        if row.state != "held" { return Ok(false); }
+        row.state = "released".into(); row.released_at = Some(chrono::Utc::now().to_rfc3339());
+        let record = Self::document("claim", &id, Some(group_id), Some(resource), Some(&row.bot_name), None, Some("released"), None, &row.claimed_at, &row)?;
+        self.save(record).await?;
+        Ok(true)
+    }
+
+    async fn list_group_claims(&self, group_id: &str) -> Result<Vec<GroupClaimRow>> { self.list_docs("claim", group_id).await }
+
+    async fn insert_group_rule(&self, row: &GroupRuleRow) -> Result<()> {
+        let record = Self::document("rule", &row.id, Some(&row.group_id), Some(&row.kind), Some(&row.pattern), None, Some(if row.enabled { "enabled" } else { "disabled" }), None, &row.created_at, row)?;
+        self.save(record).await
+    }
+
+    async fn list_group_rules(&self, group_id: &str) -> Result<Vec<GroupRuleRow>> { self.list_docs("rule", group_id).await }
+    async fn delete_group_rule(&self, id: &str) -> Result<bool> { self.delete_doc("rule", id).await }
+
+    async fn insert_group_link(&self, row: &GroupLinkRow) -> Result<()> {
+        let natural = Self::stable_id("link", &format!("{}\u{1f}{}", row.group_id, row.target_group_id));
+        let existing: Option<GroupLinkRow> = self.find("link", &natural).await?;
+        let mut row = row.clone();
+        if let Some(old) = existing { row.id = old.id; row.position = old.position; row.created_at = old.created_at; }
+        let record = Self::document("link", &natural, Some(&row.group_id), Some(&row.target_group_id), Some(&row.kind), None, None, Some(row.position), &row.created_at, &row)?;
+        self.save(record).await
+    }
+
+    async fn list_group_links(&self, group_id: &str) -> Result<Vec<GroupLinkRow>> {
+        let mut rows: Vec<GroupLinkRow> = self.list_docs("link", group_id).await?;
+        rows.sort_by_key(|row| row.position);
+        Ok(rows)
+    }
+
+    async fn delete_group_link(&self, id: &str) -> Result<bool> { self.delete_doc("link", id).await }
+
+    async fn insert_group_goal(&self, row: &GroupGoalRow) -> Result<()> {
+        let record = Self::document("goal", &row.id, Some(&row.group_id), Some(&row.title), row.owner_bot.as_deref(), None, Some(&row.state), None, &row.created_at, row)?;
+        self.save(record).await
+    }
+
+    async fn list_group_goals(&self, group_id: &str) -> Result<Vec<GroupGoalRow>> { self.list_docs("goal", group_id).await }
+
+    async fn update_group_goal_state(&self, id: &str, state: &str) -> Result<bool> {
+        let Some(mut row): Option<GroupGoalRow> = self.find("goal", id).await? else { return Ok(false) };
+        row.state = state.to_owned(); row.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        let record = Self::document("goal", id, Some(&row.group_id), Some(&row.title), row.owner_bot.as_deref(), None, Some(state), None, &row.created_at, &row)?;
+        self.save(record).await?;
+        Ok(true)
+    }
+
+    async fn append_group_event(&self, event: &GroupEventRow) -> Result<i64> {
+        let existing: Vec<GroupDocument> = self.engine.query_with(
+            "SELECT * FROM phoenix_group_document WHERE domain = 'event' AND group_id = $group ORDER BY order_num DESC LIMIT 1;",
+            vec![("group", crate::engine::value(event.group_id.clone()))],
+        ).await.map_err(Self::storage)?;
+        let seq = existing.first().and_then(|row| row.order_num).unwrap_or(0) + 1;
+        let mut row = event.clone(); row.seq = seq;
+        let record = Self::document("event", &row.id, Some(&row.group_id), Some(&row.kind), row.actor.as_deref(), None, None, Some(seq), &row.created_at, &row)?;
+        self.save(record).await?;
+        Ok(seq)
+    }
+
+    async fn list_group_events(&self, group_id: &str, limit: usize) -> Result<Vec<GroupEventRow>> {
+        let mut rows: Vec<GroupEventRow> = self.list_docs("event", group_id).await?;
+        rows.sort_by_key(|row| row.seq);
+        rows.truncate(limit);
+        Ok(rows)
     }
 
     async fn add_group_parent(&self, group_id: &str, parent_id: &str, kind: &str) -> Result<bool> {
         let group_id = group_id.trim();
         let parent_id = parent_id.trim();
-        if group_id.is_empty() || parent_id.is_empty() { return Err(PhoenixError::Invalid("a parent link needs a group and a parent".into())); }
-        if kind != KIND_VISIBILITY && kind != KIND_AUTHORITY { return Err(PhoenixError::Invalid(format!("a parent link must be `{KIND_VISIBILITY}` or `{KIND_AUTHORITY}`"))); }
-        if group_id == parent_id { return Err(PhoenixError::Invalid("a group cannot be its own parent".into())); }
+        if group_id.is_empty() || parent_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "a parent link needs a group and a parent".into(),
+            ));
+        }
+        if kind != KIND_VISIBILITY && kind != KIND_AUTHORITY {
+            return Err(PhoenixError::Invalid(format!(
+                "a parent link must be `{KIND_VISIBILITY}` or `{KIND_AUTHORITY}`"
+            )));
+        }
+        if group_id == parent_id {
+            return Err(PhoenixError::Invalid(
+                "a group cannot be its own parent".into(),
+            ));
+        }
+        let groups: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE record_id IN $ids;",
+                vec![(
+                    "ids",
+                    crate::engine::value(vec![group_id.to_owned(), parent_id.to_owned()]),
+                )],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if groups.len() != 2 {
+            return Err(PhoenixError::Storage(
+                "FOREIGN KEY constraint failed".into(),
+            ));
+        }
         if kind == KIND_AUTHORITY {
             let parents: Vec<ParentRecord> = self.engine.query_with(
                 "SELECT * FROM phoenix_group_parent WHERE group_id = $group AND kind = 'authority' LIMIT 1;",
                 vec![("group", crate::engine::value(group_id.to_owned()))],
             ).await.map_err(Self::storage)?;
-            if !parents.is_empty() { return Err(PhoenixError::Invalid(format!("the group `{group_id}` already has an authority parent"))); }
+            if !parents.is_empty() {
+                return Err(PhoenixError::Invalid(format!(
+                    "the group `{group_id}` already has an authority parent"
+                )));
+            }
         }
-        let record = ParentRecord {
+        let record = ParentWriteRecord {
             id: RecordId::new("phoenix_group_parent", uuid::Uuid::now_v7().to_string()),
-            group_id: group_id.to_owned(), parent_id: parent_id.to_owned(), kind: kind.to_owned(),
-            authority_scope: (kind == KIND_AUTHORITY).then(|| group_id.to_owned()),
+            group_id: group_id.to_owned(),
+            parent_id: parent_id.to_owned(),
+            kind: kind.to_owned(),
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        let created: Vec<ParentRecord> = self.engine.query_with(
-            "INSERT IGNORE INTO phoenix_group_parent $record RETURN AFTER;",
-            vec![("record", crate::engine::value(record))],
-        ).await.map_err(|error| {
-            let message = error.to_string();
-            if message.contains("authority_scope") || message.contains("unique") { PhoenixError::Invalid(format!("the group `{group_id}` already has an authority parent")) } else { Self::storage(message) }
-        })?;
+        let created: Vec<ParentRecord> = self
+            .engine
+            .query_with(
+                "INSERT IGNORE INTO phoenix_group_parent $record RETURN AFTER;",
+                vec![("record", crate::engine::value(record))],
+            )
+            .await
+            .map_err(|error| {
+                let message = error.to_string();
+                if message.contains("authority_scope")
+                    || message.contains("phoenix_group_parent_authority")
+                    || message.contains("unique")
+                {
+                    PhoenixError::Invalid(format!(
+                        "the group `{group_id}` already has an authority parent"
+                    ))
+                } else {
+                    Self::storage(message)
+                }
+            })?;
+        if created.is_empty() && kind == KIND_AUTHORITY {
+            let parents: Vec<ParentRecord> = self
+                .engine
+                .query_with(
+                    "SELECT * FROM phoenix_group_parent WHERE group_id = $group AND kind = 'authority' LIMIT 1;",
+                    vec![("group", crate::engine::value(group_id.to_owned()))],
+                )
+                .await
+                .map_err(Self::storage)?;
+            if !parents.is_empty() {
+                return Err(PhoenixError::Invalid(format!(
+                    "the group `{group_id}` already has an authority parent"
+                )));
+            }
+        }
         Ok(!created.is_empty())
     }
 
-    async fn remove_group_parent(&self, group_id: &str, parent_id: &str, kind: &str) -> Result<bool> {
+    async fn remove_group_parent(
+        &self,
+        group_id: &str,
+        parent_id: &str,
+        kind: &str,
+    ) -> Result<bool> {
         let removed: Vec<ParentRecord> = self.engine.query_with(
             "DELETE phoenix_group_parent WHERE group_id = $group AND parent_id = $parent AND kind = $kind RETURN BEFORE;",
             vec![("group", crate::engine::value(group_id.trim().to_owned())), ("parent", crate::engine::value(parent_id.trim().to_owned())), ("kind", crate::engine::value(kind.to_owned()))],
@@ -113,37 +646,214 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             "SELECT * FROM phoenix_group_parent WHERE group_id = $group ORDER BY kind ASC, created_at ASC, parent_id ASC;",
             vec![("group", crate::engine::value(group_id.trim().to_owned()))],
         ).await.map_err(Self::storage)?;
-        Ok(records.into_iter().map(|row| GroupParentRow { group_id: row.group_id, parent_id: row.parent_id, kind: row.kind, created_at: row.created_at }).collect())
+        Ok(records
+            .into_iter()
+            .map(|row| GroupParentRow {
+                group_id: row.group_id,
+                parent_id: row.parent_id,
+                kind: row.kind,
+                created_at: row.created_at,
+            })
+            .collect())
     }
 
     async fn authority_parent(&self, group_id: &str) -> Result<Option<String>> {
-        Ok(self.list_group_parents(group_id).await?.into_iter().find(|row| row.kind == KIND_AUTHORITY).map(|row| row.parent_id))
+        Ok(self
+            .list_group_parents(group_id)
+            .await?
+            .into_iter()
+            .find(|row| row.kind == KIND_AUTHORITY)
+            .map(|row| row.parent_id))
     }
 
     async fn visibility_parents(&self, group_id: &str) -> Result<Vec<String>> {
-        Ok(self.list_group_parents(group_id).await?.into_iter().filter(|row| row.kind == KIND_VISIBILITY).map(|row| row.parent_id).collect())
+        Ok(self
+            .list_group_parents(group_id)
+            .await?
+            .into_iter()
+            .filter(|row| row.kind == KIND_VISIBILITY)
+            .map(|row| row.parent_id)
+            .collect())
     }
 
     async fn list_group_relays(&self, message_id: &str) -> Result<Vec<GroupRelayRow>> {
-        let records: Vec<RelayRecord> = self.engine.query_with(
-            "SELECT * FROM phoenix_group_relay WHERE message_id = $message ORDER BY hops ASC;",
-            vec![("message", crate::engine::value(message_id.trim().to_owned()))],
-        ).await.map_err(Self::storage)?;
-        Ok(records.into_iter().map(|row| GroupRelayRow { id: row.record_id, message_id: row.message_id, from_group_id: row.from_group_id, to_group_id: row.to_group_id, forwarded_from: row.forwarded_from, hops: row.hops, created_at: row.created_at }).collect())
+        let records: Vec<RelayRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group_relay WHERE message_id = $message ORDER BY hops ASC;",
+                vec![(
+                    "message",
+                    crate::engine::value(message_id.trim().to_owned()),
+                )],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(records
+            .into_iter()
+            .map(|row| GroupRelayRow {
+                id: row.record_id,
+                message_id: row.message_id,
+                from_group_id: row.from_group_id,
+                to_group_id: row.to_group_id,
+                forwarded_from: row.forwarded_from,
+                hops: row.hops,
+                created_at: row.created_at,
+            })
+            .collect())
     }
 
-    async fn relay_group_message(&self, message_id: &str, from_group_id: &str, to_group_id: &str, max_hops: usize) -> Result<GroupRelayRow> {
+    async fn relay_group_message(
+        &self,
+        message_id: &str,
+        from_group_id: &str,
+        to_group_id: &str,
+        max_hops: usize,
+    ) -> Result<GroupRelayRow> {
         let message_id = message_id.trim();
         let from_group_id = from_group_id.trim();
         let to_group_id = to_group_id.trim();
-        if message_id.is_empty() { return Err(PhoenixError::Invalid("a relay needs a message".into())); }
-        if from_group_id == to_group_id { return Err(PhoenixError::Invalid("a message cannot be relayed to the group it is already in".into())); }
+        if message_id.is_empty() {
+            return Err(PhoenixError::Invalid("a relay needs a message".into()));
+        }
+        if from_group_id == to_group_id {
+            return Err(PhoenixError::Invalid(
+                "a message cannot be relayed to the group it is already in".into(),
+            ));
+        }
         let previous = self.list_group_relays(message_id).await?;
         let hops = previous.len() as i64 + 1;
-        if hops > max_hops.max(1) as i64 { return Err(PhoenixError::Invalid(format!("the message has already made {} hops; the guard stops it at {}", previous.len(), max_hops.max(1)))); }
-        let row = GroupRelayRow { id: uuid::Uuid::now_v7().to_string(), message_id: message_id.to_owned(), from_group_id: from_group_id.to_owned(), to_group_id: to_group_id.to_owned(), forwarded_from: previous.last().map(|relay| relay.from_group_id.clone()), hops, created_at: chrono::Utc::now().to_rfc3339() };
-        let record = RelayRecord { id: RecordId::new("phoenix_group_relay", row.id.as_str()), record_id: row.id.clone(), message_id: row.message_id.clone(), from_group_id: row.from_group_id.clone(), to_group_id: row.to_group_id.clone(), forwarded_from: row.forwarded_from.clone(), hops, created_at: row.created_at.clone() };
-        let _: Option<RelayRecord> = self.engine.db().create(record.id.clone()).content(record).await.map_err(Self::storage)?;
+        if hops > max_hops.max(1) as i64 {
+            return Err(PhoenixError::Invalid(format!(
+                "the message has already made {} hops; the guard stops it at {}",
+                previous.len(),
+                max_hops.max(1)
+            )));
+        }
+        let row = GroupRelayRow {
+            id: uuid::Uuid::now_v7().to_string(),
+            message_id: message_id.to_owned(),
+            from_group_id: from_group_id.to_owned(),
+            to_group_id: to_group_id.to_owned(),
+            forwarded_from: previous.last().map(|relay| relay.from_group_id.clone()),
+            hops,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let record = RelayRecord {
+            id: RecordId::new("phoenix_group_relay", row.id.as_str()),
+            record_id: row.id.clone(),
+            message_id: row.message_id.clone(),
+            from_group_id: row.from_group_id.clone(),
+            to_group_id: row.to_group_id.clone(),
+            forwarded_from: row.forwarded_from.clone(),
+            hops,
+            created_at: row.created_at.clone(),
+        };
+        let _: Option<RelayRecord> = self
+            .engine
+            .db()
+            .create(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
         Ok(row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SurrealEngine;
+
+    async fn seed_group(engine: &SurrealEngine, id: &str) {
+        let row = GroupRecord {
+            id: RecordId::new("phoenix_group", id),
+            record_id: id.to_owned(),
+            name: format!("group-{id}"),
+            parent_id: None,
+            project_id: None,
+            description: None,
+            state: "active".into(),
+            policy: "{}".into(),
+            owner_id: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: None,
+            archived_at: None,
+        };
+        let _: Option<GroupRecord> = engine
+            .db()
+            .create(RecordId::new("phoenix_group", id))
+            .content(row)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn visibility_fans_out_but_authority_is_unique_and_relays_keep_provenance() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealGroupGraphRepository::new(engine.clone());
+        for id in ["child", "p1", "p2", "p3"] {
+            seed_group(&engine, id).await;
+        }
+
+        assert!(
+            repository
+                .add_group_parent("child", "p1", KIND_VISIBILITY)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repository
+                .add_group_parent("child", "p1", KIND_VISIBILITY)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repository
+                .add_group_parent("child", "p2", KIND_VISIBILITY)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            repository.visibility_parents("child").await.unwrap().len(),
+            2
+        );
+        assert!(
+            repository
+                .add_group_parent("child", "p1", KIND_AUTHORITY)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repository
+                .add_group_parent("child", "p2", KIND_AUTHORITY)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            repository
+                .authority_parent("child")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("p1")
+        );
+
+        let first = repository
+            .relay_group_message("m1", "p1", "p2", 2)
+            .await
+            .unwrap();
+        assert_eq!(first.hops, 1);
+        let second = repository
+            .relay_group_message("m1", "p2", "p3", 2)
+            .await
+            .unwrap();
+        assert_eq!(second.hops, 2);
+        assert_eq!(second.forwarded_from.as_deref(), Some("p1"));
+        assert!(
+            repository
+                .relay_group_message("m1", "p3", "p1", 2)
+                .await
+                .is_err()
+        );
     }
 }

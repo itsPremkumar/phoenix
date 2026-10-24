@@ -1,7 +1,7 @@
 //! Phoenix run read and event replay contract backed by SurrealDB.
 
 use async_trait::async_trait;
-use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
+use phoenix_core::{EventId, PhoenixError, Result, RunId, ThreadId};
 use phoenix_storage::{ChildRunActivity, EventRow, RunRecoverySummary, RunRepository, RunRow};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
@@ -107,6 +107,22 @@ impl SurrealRunRepository {
             created_at: event.created_at.to_string(),
         }
     }
+}
+
+#[derive(surrealdb::types::SurrealValue)]
+struct ProgressEventCursor {
+    seq: i64,
+    created_at: Option<Datetime>,
+}
+
+#[derive(surrealdb::types::SurrealValue)]
+struct ProgressSeq {
+    seq: i64,
+}
+
+#[derive(surrealdb::types::SurrealValue)]
+struct ProgressRunOwner {
+    owner_id: String,
 }
 
 #[async_trait]
@@ -377,5 +393,109 @@ impl RunRepository for SurrealRunRepository {
             });
         }
         Ok(activities)
+    }
+
+    async fn append_agent_progress(&self, id: RunId, note: &str) -> Result<bool> {
+        const MAX_NOTE_BYTES: usize = 1024;
+        const MAX_NOTES_PER_RUN: usize = 32;
+        const MIN_INTERVAL_MS: i64 = 1000;
+        if note.trim().is_empty() || note.len() > MAX_NOTE_BYTES {
+            return Err(PhoenixError::Invalid(format!(
+                "progress note must contain 1..={MAX_NOTE_BYTES} non-whitespace bytes"
+            )));
+        }
+
+        let owner = self.owner_id.clone();
+        let run_id = id.to_string();
+        let event_id = EventId::new().to_string();
+        let payload = serde_json::json!({ "note": note }).to_string();
+        self.core
+            .engine()
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let run_record = RecordId::new("run", run_id.clone());
+                    let mut run_response = transaction
+                        .query("SELECT owner_id FROM $run;")
+                        .bind(("run", value(run_record.clone())))
+                        .await
+                        .map_err(SurrealRunRepository::storage_error)?
+                        .check()
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    let runs: Vec<ProgressRunOwner> = run_response
+                        .take(0)
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    if runs.first().is_none_or(|run| run.owner_id != owner) {
+                        return Err(crate::SurrealError::Record("run not found".into()));
+                    }
+
+                    let mut progress_response = transaction
+                        .query("SELECT seq, created_at FROM run_event WHERE run_id = $run AND owner_id = $owner AND kind = 'agent.progress' ORDER BY seq DESC LIMIT 32;")
+                        .bind(("run", value(run_record.clone())))
+                        .bind(("owner", value(owner.clone())))
+                        .await
+                        .map_err(SurrealRunRepository::storage_error)?
+                        .check()
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    let progress: Vec<ProgressEventCursor> = progress_response
+                        .take(0)
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    if progress.len() >= MAX_NOTES_PER_RUN {
+                        return Ok(false);
+                    }
+                    if let Some(last) = progress.first().and_then(|event| event.created_at.as_ref()) {
+                        let last = last.to_string();
+                        if chrono::DateTime::parse_from_rfc3339(&last)
+                            .ok()
+                            .is_some_and(|last| {
+                                (chrono::Utc::now() - last.with_timezone(&chrono::Utc))
+                                    .num_milliseconds()
+                                    < MIN_INTERVAL_MS
+                            })
+                        {
+                            return Ok(false);
+                        }
+                    }
+
+                    let mut latest_response = transaction
+                        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
+                        .bind(("run", value(run_record.clone())))
+                        .await
+                        .map_err(SurrealRunRepository::storage_error)?
+                        .check()
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    let latest: Vec<ProgressSeq> = latest_response
+                        .take(0)
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    let seq = latest.first().map_or(1, |event| event.seq + 1);
+                    let record = RunEventRecord {
+                        id: RecordId::new("run_event", event_id.clone()),
+                        record_id: event_id,
+                        owner_id: owner,
+                        run_id: run_record,
+                        seq,
+                        kind: "agent.progress".to_owned(),
+                        payload: Some(
+                            serde_json::json!({
+                                "severity": "info",
+                                "message": "Delegated agent progress",
+                                "payload": payload,
+                            })
+                            .to_string(),
+                        ),
+                        created_at: Datetime::now(),
+                    };
+                    transaction
+                        .query("CREATE $id CONTENT $event;")
+                        .bind(("id", value(record.id.clone())))
+                        .bind(("event", value(record)))
+                        .await
+                        .map_err(SurrealRunRepository::storage_error)?
+                        .check()
+                        .map_err(SurrealRunRepository::storage_error)?;
+                    Ok(true)
+                })
+            })
+            .await
+            .map_err(Self::storage_error)
     }
 }

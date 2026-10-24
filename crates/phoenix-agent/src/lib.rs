@@ -23,7 +23,7 @@ use serde_json::json;
 use sha2::Digest as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
@@ -41,8 +41,8 @@ pub mod personality;
 pub mod presets;
 pub mod recipes;
 pub use approvals::{
-    approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
-    ReviewDecision,
+    ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer, ReviewDecision, approval_keys,
+    parse_review_answer,
 };
 pub use middleware::{AgentMiddleware, MiddlewareContext, MiddlewareStack, ToolGate};
 pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
@@ -2313,7 +2313,7 @@ impl AgentRunner {
         let note = phoenix_security::Redactor::new()
             .with_secrets(&configured_secrets)
             .redact(note);
-        match self.store.append_agent_progress(run_id, &note).await {
+        match self.runs().append_agent_progress(run_id, &note).await {
             Ok(true) => finish(ToolOutput::ok("Progress recorded.")),
             Ok(false) => finish(ToolOutput::ok(
                 "Progress was rate limited or the run note limit was reached.",
@@ -8254,8 +8254,8 @@ mod tests {
     use phoenix_config::Config;
     use phoenix_core::{FinishReason, GoalId, GoalState, ProviderKind, TaskState, Usage};
     use phoenix_models::{
-        build_router, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
-        UpstreamModel,
+        ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry, UpstreamModel,
+        build_router,
     };
     use phoenix_plugins::PhoenixTool;
     use phoenix_storage::{GoalRow, TaskRow};
@@ -9116,10 +9116,12 @@ mod tests {
             })
             .expect("unresolved call must receive an indeterminate result");
         let parts: Vec<ContentPart> = serde_json::from_str(&unresolved_result.parts).unwrap();
-        assert!(parts[0]
-            .as_text()
-            .unwrap()
-            .contains("not repeated automatically"));
+        assert!(
+            parts[0]
+                .as_text()
+                .unwrap()
+                .contains("not repeated automatically")
+        );
         let resumed_request = requests.lock().unwrap();
         assert!(resumed_request[0].messages.iter().any(|message| {
             message.role == Role::Tool
@@ -9469,14 +9471,18 @@ mod tests {
         assert!(answer.parts.contains("done"));
         assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), 0);
         let requests = requests.lock().unwrap();
-        assert!(!requests[0]
-            .tools
-            .iter()
-            .any(|tool| tool.name == "network_probe"));
+        assert!(
+            !requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "network_probe")
+        );
         let messages = store.list_messages(thread, 20).await.unwrap();
-        assert!(messages
-            .iter()
-            .any(|message| message.role == "tool" && message.parts.contains("toolsets")));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.role == "tool" && message.parts.contains("toolsets"))
+        );
     }
 
     struct SafeSideEffect(Arc<std::sync::atomic::AtomicUsize>);
@@ -10270,9 +10276,11 @@ mod tests {
             .execute_turn(thread, "Research this topic")
             .await
             .unwrap();
-        assert!(extract_message_text(&parent_answer.parts)
-            .unwrap()
-            .contains("Specialist result: verified facts."));
+        assert!(
+            extract_message_text(&parent_answer.parts)
+                .unwrap()
+                .contains("Specialist result: verified facts.")
+        );
         assert_eq!(
             requests.lock().unwrap().len(),
             2,
@@ -10391,14 +10399,18 @@ mod tests {
             .execute_turn(thread, "Review the database query code for vulnerabilities")
             .await
             .unwrap();
-        assert!(extract_message_text(&response.parts)
-            .unwrap()
-            .contains("Security review complete"));
+        assert!(
+            extract_message_text(&response.parts)
+                .unwrap()
+                .contains("Security review complete")
+        );
         let requests = requests.lock().unwrap();
-        assert!(requests[0]
-            .tools
-            .iter()
-            .any(|tool| tool.name == "route_to_best_agent"));
+        assert!(
+            requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "route_to_best_agent")
+        );
         drop(requests);
 
         let parent_run: RunId = response.run_id.as_deref().unwrap().parse().unwrap();
@@ -10616,9 +10628,11 @@ mod tests {
             .execute_turn(thread, "Classify an astrolabe calibration protocol")
             .await
             .unwrap();
-        assert!(extract_message_text(&response.parts)
-            .unwrap()
-            .contains("Routed to the arbitrated specialist"));
+        assert!(
+            extract_message_text(&response.parts)
+                .unwrap()
+                .contains("Routed to the arbitrated specialist")
+        );
 
         // The arbitration request offered exactly the capability-filtered candidates.
         let requests = requests.lock().unwrap();
@@ -11145,9 +11159,11 @@ mod tests {
             .execute_turn(thread, "Analyze the question")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Parent synthesis"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Parent synthesis")
+        );
         assert_eq!(requests.lock().unwrap().len(), 4);
         let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
         let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
@@ -11165,9 +11181,11 @@ mod tests {
         assert!(!progress.payload.contains("sk-abcdefghijklmnop"));
         assert!(!progress.payload.contains("phoenix-private-secret-123"));
         let parent_messages = store.list_messages(thread, 20).await.unwrap();
-        assert!(parent_messages
-            .iter()
-            .any(|message| message.role == "tool" && message.parts.contains("Subagent analysis")));
+        assert!(
+            parent_messages.iter().any(
+                |message| message.role == "tool" && message.parts.contains("Subagent analysis")
+            )
+        );
     }
 
     #[tokio::test]
@@ -11275,9 +11293,11 @@ mod tests {
             .execute_turn(thread, "Analyze the question")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Parent synthesis"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Parent synthesis")
+        );
         let parent_run_id = answer.run_id.as_deref().unwrap().parse::<RunId>().unwrap();
         let children = store.list_child_runs(parent_run_id, 10).await.unwrap();
         assert_eq!(children.len(), 1);
@@ -11338,9 +11358,11 @@ mod tests {
             .execute_turn(thread, "Analyze the question")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Parent synthesis"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Parent synthesis")
+        );
         let requests = requests.lock().unwrap();
         // The parent keeps its model; only the child switches. A request carries the
         // upstream model name, after the configured model id has been resolved.
@@ -11653,16 +11675,20 @@ mod tests {
             .execute_turn(thread, "Complete this investigation")
             .await
             .unwrap();
-        assert!(extract_message_text(&answer.parts)
-            .unwrap()
-            .contains("Final result"));
+        assert!(
+            extract_message_text(&answer.parts)
+                .unwrap()
+                .contains("Final result")
+        );
 
         {
             let requests = requests.lock().unwrap();
-            assert!(requests[1]
-                .tools
-                .iter()
-                .any(|tool| tool.name == delegation_tool_name("delegate_to_", &second)));
+            assert!(
+                requests[1]
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == delegation_tool_name("delegate_to_", &second))
+            );
             assert!(!requests[2].tools.iter().any(|tool| {
                 tool.name.starts_with("delegate_to_") || tool.name.starts_with("transfer_to_")
             }));
@@ -12154,12 +12180,17 @@ mod tests {
         assert_eq!(run.state, "cancelled");
         assert!(run.cancel_requested);
         let events = store.list_events(run_id, 20).await.unwrap();
-        assert!(events
-            .iter()
-            .any(|event| event.kind == "run.cancel_requested"));
-        assert!(events
-            .iter()
-            .any(|event| event.kind == "run.state_changed" && event.payload.contains("cancelled")));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "run.cancel_requested")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "run.state_changed"
+                    && event.payload.contains("cancelled"))
+        );
     }
 
     #[tokio::test]
@@ -12325,14 +12356,18 @@ mod tests {
 
         let assistant = runner.execute_turn(thread, "Read note.txt").await.unwrap();
         assert_eq!(assistant.role, "assistant");
-        assert!(assistant
-            .parts
-            .contains("The project fact is project fact."));
+        assert!(
+            assistant
+                .parts
+                .contains("The project fact is project fact.")
+        );
         let messages = store.list_messages(thread, 10).await.unwrap();
         assert_eq!(messages.len(), 4);
-        assert!(messages
-            .iter()
-            .any(|message| message.role == "tool" && message.parts.contains("project fact")));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.role == "tool" && message.parts.contains("project fact"))
+        );
         let run_id = assistant
             .run_id
             .as_deref()
@@ -12418,9 +12453,11 @@ mod tests {
             .unwrap();
         assert!(task_result.parts.contains("Task output recorded."));
         let task_events = store.list_task_events(task_id, 10).await.unwrap();
-        assert!(task_events
-            .iter()
-            .any(|event| event.kind == "task.run_linked"));
+        assert!(
+            task_events
+                .iter()
+                .any(|event| event.kind == "task.run_linked")
+        );
         let linked_run = task_events
             .iter()
             .find(|event| event.kind == "task.run_linked")
@@ -12863,11 +12900,13 @@ mod tests {
         let memory = phoenix_memory::MemoryService::new(Arc::new(store));
         let pending = memory.pending_proposals().await.unwrap();
         assert_eq!(pending.len(), 1);
-        assert!(memory
-            .search("concise updates", None, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            memory
+                .search("concise updates", None, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             pending[0].reason,
             "The user explicitly stated a durable preference."
@@ -12936,11 +12975,13 @@ mod tests {
         );
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].content, "The user prefers concise updates.");
-        assert!(memory
-            .search("concise updates", None, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            memory
+                .search("concise updates", None, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -13815,15 +13856,19 @@ mod tests {
             .await
             .unwrap();
         let window = vec![message.clone()];
-        assert!(runner
-            .archive_context_window(thread, run_id, &window, "summary", &settings)
-            .await
-            .is_some());
+        assert!(
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .is_some()
+        );
         // The conversation has not moved on, so the same window is not archived twice.
-        assert!(runner
-            .archive_context_window(thread, run_id, &window, "summary", &settings)
-            .await
-            .is_none());
+        assert!(
+            runner
+                .archive_context_window(thread, run_id, &window, "summary", &settings)
+                .await
+                .is_none()
+        );
         let windows = store
             .list_context_windows(&thread.to_string(), 10)
             .await
@@ -13937,16 +13982,18 @@ mod tests {
         let mut config = Config::default();
         config.agent.context_archive.enabled = false;
         let runner = runner(store.clone(), config);
-        assert!(runner
-            .archive_context_window(
-                thread,
-                RunId::new(),
-                &[Message::user("hello")],
-                "summary",
-                &settings
-            )
-            .await
-            .is_some());
+        assert!(
+            runner
+                .archive_context_window(
+                    thread,
+                    RunId::new(),
+                    &[Message::user("hello")],
+                    "summary",
+                    &settings
+                )
+                .await
+                .is_some()
+        );
         // The archive is off, so the model may not read it back.
         let outcome = runner
             .resolve_context_archive(&ToolCall::new("context_history", json!({})), thread)

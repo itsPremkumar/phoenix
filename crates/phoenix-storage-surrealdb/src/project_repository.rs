@@ -57,6 +57,21 @@ impl ProjectRecord {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+struct ProjectDomainRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    project_id: String,
+    sequence: Option<i64>,
+    payload: String,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
+struct ProjectSequenceRecord {
+    sequence: i64,
+}
+
 #[derive(Clone)]
 pub struct SurrealProjectRepository {
     engine: SurrealEngine,
@@ -88,6 +103,28 @@ impl SurrealProjectRepository {
             vec![("id", value(id)), ("owner", value(self.owner_id.clone()))],
         ).await.map_err(Self::storage)?;
         Ok(rows.into_iter().next())
+    }
+
+    fn domain_table(kind: &str) -> Result<&'static str> {
+        match kind {
+            "decisions" => Ok("phoenix_project_decision"),
+            "locks" => Ok("phoenix_project_lock"),
+            "lock_requests" => Ok("phoenix_project_lock_request"),
+            "handoffs" => Ok("phoenix_project_handoff"),
+            "conflicts" => Ok("phoenix_project_conflict"),
+            "checkpoints" => Ok("phoenix_project_checkpoint"),
+            "claims" => Ok("phoenix_project_claim"),
+            "evidence" => Ok("phoenix_project_evidence"),
+            "approvals" => Ok("phoenix_project_approval"),
+            "crew" => Ok("phoenix_project_crew"),
+            "presence" => Ok("phoenix_project_presence"),
+            "events" => Ok("phoenix_project_event"),
+            "goals" => Ok("phoenix_project_goal"),
+            "trajectories" => Ok("phoenix_project_trajectory"),
+            _ => Err(PhoenixError::Invalid(format!(
+                "unknown project row family: {kind}"
+            ))),
+        }
     }
 }
 
@@ -190,5 +227,189 @@ impl ProjectRepository for SurrealProjectRepository {
             .await
             .map_err(Self::storage)?;
         Ok(true)
+    }
+
+    async fn list_domain_rows(
+        &self,
+        kind: &str,
+        project_id: &str,
+    ) -> Result<Vec<serde_json::Value>> {
+        if self.get_record(project_id).await?.is_none() {
+            return Ok(Vec::new());
+        }
+        let table = Self::domain_table(kind)?;
+        let ordering = if kind == "events" { "sequence ASC" } else { "record_id ASC" };
+        let query = format!(
+            "SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project ORDER BY {ordering};"
+        );
+        let rows = self
+            .engine
+            .query_with::<ProjectDomainRecord>(
+                &query,
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("project", value(project_id)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        let mut values = rows.into_iter().map(|row| {
+            let mut value: serde_json::Value = serde_json::from_str(&row.payload)
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+            if let Some(sequence) = row.sequence {
+                value["seq"] = serde_json::Value::Number(sequence.into());
+            }
+            Ok(value)
+        }).collect::<Result<Vec<_>>>()?;
+        if kind != "events" {
+            let date = |value: &serde_json::Value| value.get("created_at")
+                .or_else(|| value.get("joined_at")).or_else(|| value.get("last_seen_at"))
+                .and_then(serde_json::Value::as_str).unwrap_or("");
+            values.sort_by(|a, b| date(a).cmp(date(b)));
+        }
+        Ok(values)
+    }
+
+    async fn put_domain_row(&self, kind: &str, mut row: serde_json::Value) -> Result<()> {
+        let project_id = row
+            .get("project_id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if self.get_record(&project_id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "project",
+                id: project_id,
+            });
+        }
+        let table = Self::domain_table(kind)?;
+        let record_id = row
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| {
+                row.get("agent")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| PhoenixError::Invalid("project row requires a stable id".into()))?;
+        let record_id = if matches!(kind, "crew" | "presence") {
+            format!("{project_id}:{record_id}")
+        } else {
+            record_id
+        };
+        row.as_object_mut().map(|obj| obj.remove("owner_id"));
+        let record = ProjectDomainRecord {
+            id: RecordId::new(table, record_id.as_str()),
+            record_id: record_id.clone(),
+            owner_id: self.owner_id.clone(),
+            project_id,
+            payload: serde_json::to_string(&row)
+                .map_err(|e| PhoenixError::Storage(e.to_string()))?,
+        };
+        let _: Option<ProjectDomainRecord> = self
+            .engine
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
+        Ok(())
+    }
+
+    async fn update_domain_row(
+        &self,
+        kind: &str,
+        project_id: &str,
+        id: &str,
+        patch: serde_json::Value,
+    ) -> Result<bool> {
+        let table = Self::domain_table(kind)?;
+        if self.get_record(project_id).await?.is_none() {
+            return Ok(false);
+        }
+        let query = format!(
+            "SELECT * FROM {table} WHERE owner_id = $owner AND project_id = $project AND record_id = $id LIMIT 1;"
+        );
+        let Some(mut record) = self
+            .engine
+            .query_with::<ProjectDomainRecord>(
+                &query,
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("project", value(project_id)),
+                    ("id", value(id)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?
+            .into_iter()
+            .next()
+        else {
+            return Ok(false);
+        };
+        let mut payload: serde_json::Value = serde_json::from_str(&record.payload)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        if let (Some(dst), Some(src)) = (payload.as_object_mut(), patch.as_object()) {
+            for (key, value) in src {
+                dst.insert(key.clone(), value.clone());
+            }
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        match kind {
+            "decisions" => payload["decided_at"] = serde_json::Value::String(now),
+            "locks" => payload["released_at"] = serde_json::Value::String(now),
+            "lock_requests" => payload["resolved_at"] = serde_json::Value::String(now),
+            "handoffs" => payload["accepted_at"] = serde_json::Value::String(now),
+            "conflicts" => {
+                payload["state"] = serde_json::Value::String("resolved".into());
+                payload["resolved_at"] = serde_json::Value::String(now);
+            }
+            "approvals" => {
+                payload["state"] = serde_json::Value::String("resolved".into());
+                payload["decided_at"] = serde_json::Value::String(now);
+            }
+            "goals" => {
+                payload["updated_at"] = serde_json::Value::String(now.clone());
+                if payload["state"] == "completed" {
+                    payload["completed_at"] = serde_json::Value::String(now);
+                }
+            }
+            _ => {}
+        }
+        record.payload =
+            serde_json::to_string(&payload).map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let _: Option<ProjectDomainRecord> = self
+            .engine
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
+        Ok(true)
+    }
+
+    async fn remove_domain_row(&self, kind: &str, project_id: &str, id: &str) -> Result<bool> {
+        if self.get_record(project_id).await?.is_none() {
+            return Ok(false);
+        }
+        let table = Self::domain_table(kind)?;
+        let id = if kind == "crew" { format!("{project_id}:{id}") } else { id.to_owned() };
+        let query = format!(
+            "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project AND record_id = $id RETURN BEFORE;"
+        );
+        let rows = self
+            .engine
+            .query_with::<ProjectDomainRecord>(
+                &query,
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("project", value(project_id)),
+                    ("id", value(id)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
     }
 }

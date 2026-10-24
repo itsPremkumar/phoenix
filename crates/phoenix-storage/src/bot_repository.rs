@@ -373,7 +373,22 @@ pub trait SwarmRepository: Send + Sync {
     ) -> Result<Vec<SwarmRow>>;
     async fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<SwarmMemberRow>>;
     async fn list_swarm_tasks(&self, swarm_id: &str) -> Result<Vec<SwarmTaskRow>>;
+    async fn add_swarm_member(
+        &self,
+        swarm_id: &str,
+        bot_id: &str,
+        role: Option<&str>,
+        actor: &str,
+    ) -> Result<SwarmMemberRow>;
     async fn start_swarm(&self, id: &str, actor: &str) -> Result<(SwarmRow, usize)>;
+    async fn transition_swarm_state(
+        &self,
+        id: &str,
+        next: SwarmState,
+        actor: &str,
+        reason: Option<&str>,
+    ) -> Result<SwarmRow>;
+    async fn swarm_events(&self, id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>>;
     async fn remove_swarm_member(&self, swarm_id: &str, bot_id: &str) -> Result<()>;
     async fn settle_swarms_for_goal(&self, goal_id: GoalId) -> Result<Vec<(String, SwarmState)>>;
 }
@@ -433,8 +448,32 @@ impl SwarmRepository for Store {
         Store::list_swarm_tasks(self, swarm_id).await
     }
 
+    async fn add_swarm_member(
+        &self,
+        swarm_id: &str,
+        bot_id: &str,
+        role: Option<&str>,
+        actor: &str,
+    ) -> Result<SwarmMemberRow> {
+        Store::add_swarm_member(self, swarm_id, bot_id, role, actor).await
+    }
+
     async fn start_swarm(&self, id: &str, actor: &str) -> Result<(SwarmRow, usize)> {
         Store::start_swarm(self, id, actor).await
+    }
+
+    async fn transition_swarm_state(
+        &self,
+        id: &str,
+        next: SwarmState,
+        actor: &str,
+        reason: Option<&str>,
+    ) -> Result<SwarmRow> {
+        Store::transition_swarm_state(self, id, next, actor, reason).await
+    }
+
+    async fn swarm_events(&self, id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>> {
+        Store::swarm_events(self, id, limit).await
     }
 
     async fn remove_swarm_member(&self, swarm_id: &str, bot_id: &str) -> Result<()> {
@@ -586,9 +625,41 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
         self.store.list_swarm_tasks(swarm_id).await
     }
 
+    async fn add_swarm_member(
+        &self,
+        swarm_id: &str,
+        bot_id: &str,
+        role: Option<&str>,
+        actor: &str,
+    ) -> Result<SwarmMemberRow> {
+        self.ensure_swarm_owned(swarm_id).await?;
+        self.ensure_bot_owned(bot_id).await?;
+        self.store
+            .add_swarm_member(swarm_id, bot_id, role, actor)
+            .await
+    }
+
     async fn start_swarm(&self, id: &str, actor: &str) -> Result<(SwarmRow, usize)> {
         self.ensure_swarm_owned(id).await?;
         self.store.start_swarm(id, actor).await
+    }
+
+    async fn transition_swarm_state(
+        &self,
+        id: &str,
+        next: SwarmState,
+        actor: &str,
+        reason: Option<&str>,
+    ) -> Result<SwarmRow> {
+        self.ensure_swarm_owned(id).await?;
+        self.store
+            .transition_swarm_state(id, next, actor, reason)
+            .await
+    }
+
+    async fn swarm_events(&self, id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>> {
+        self.ensure_swarm_owned(id).await?;
+        self.store.swarm_events(id, limit).await
     }
 
     async fn remove_swarm_member(&self, swarm_id: &str, bot_id: &str) -> Result<()> {
