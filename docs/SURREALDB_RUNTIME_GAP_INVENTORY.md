@@ -1,12 +1,12 @@
 # SurrealDB runtime gap inventory
 
-**Snapshot:** 2026-10-23, based on the current workspace source. This is a runtime cutover inventory, not a data migration plan. The local alpha currently refuses `database.engine = "surreal"`; this is an intentional fail-closed gate, not proof that the full runtime has SurrealDB parity.
+**Snapshot:** 2026-10-24, based on the current workspace source. This is a runtime cutover inventory, not a data migration plan. The local alpha currently refuses `database.engine = "surreal"`; this is an intentional fail-closed gate, not proof that the full runtime has SurrealDB parity.
 
 ## Executive status
 
 `phoenix serve` is still composed around the concrete SQLite `phoenix_storage::Store`. The SurrealDB crate already opens one engine and implements a meaningful set of backend-neutral repositories, but the live CLI either injects SQLite `Store` adapters or passes `None` for those seams. Many API handlers, runtime services, and workers still call `Store` directly. The current composition therefore cannot switch its primary database just by opening `SurrealRepositories` and filling the existing API `Extras`.
 
-The most important structural blocker is the concrete `Store` in `phoenix_api::AppState`, `AgentRunner`, `RuntimeExecutor`, `TaskScheduler`/`AgentTaskExecutor`, the Phoenix scheduler, tooling setup, recovery, and usage startup. The API also has a broad direct-Store surface across its route modules. Repository traits cover useful slices, but are not yet a complete application-storage contract.
+The most important structural blocker is the concrete `Store` in `phoenix_api::AppState`, `AgentRunner`, `RuntimeExecutor`, `TaskScheduler`/`AgentTaskExecutor`, the Phoenix scheduler, tooling setup, recovery, and usage startup. The API also has a broad direct-Store surface across its route modules. Repository traits cover useful slices, but are not yet a complete application-storage contract. Current work adds Surreal-aware usage/jobs/automation management and CLI read paths for trace and audit, owner-scoped run messages, semantic-memory relationship edges in the Rust API/frontend, and frontend run API alignment; these slices do not change the full-runtime status.
 
 ## Serve composition: current wiring
 
@@ -16,9 +16,10 @@ Evidence: `crates/phoenix-cli/src/serve.rs`.
 |---|---|---|
 | Engine selection | `run` returns an error immediately for `DatabaseEngine::Surreal` (line 13). | Explicit blocker; no Surreal server startup is currently reachable. |
 | Primary store | `Store::new(&database)` (line 43) opens SQLite. | SQLite-only runtime root. |
+| API health/readiness | `/api/health` and `/api/ready` use `StorageHealthRepository`; SurrealEngine implements it and `SurrealRepositories.health` exposes the shared connection. | Serve currently injects SQLite because Surreal startup is still gated. Surreal health also checks the engine marker so a reachable but uninitialized/mismatched datastore is not reported ready. The API probes can query the selected database once Surreal composition is wired. |
 | Memory | `memory_repository = Arc::new(store.clone())` (line 44); same repo is used for expiry, agent, API, maintenance and sentinel. | The memory seam exists, but serve supplies SQLite. |
 | Task/run/tool ledger | The three repository trait objects are all `Arc::new(store.clone())` (lines 48–51), then passed to workers/API. | Seams exist, but serve supplies SQLite. |
-| Recovery | Startup calls `store.recover_in_flight_runs()` (line 68). | Direct SQLite startup dependency; no equivalent repository is used here. |
+| Recovery | Startup calls `run_repository.recover_in_flight_runs()` (line 68). | Backend-neutral recovery contract; current serve injects SQLite. Surreal adapter is implemented for installation-wide recovery, but is not yet selected by serve. |
 | Provider usage | `StoreUsageSink::new(store.clone())` (line 80). | Sink has a repository constructor, but serve uses SQLite. |
 | Tool/plugin setup | `setup::build_tooling(&config, store.clone(), ...)` (line 94). | Tooling setup takes concrete `Store`. |
 | Automations | `build_automation_service_with_repositories` receives `Arc::new(store.clone())` for automations (around line 119); the builder also passes `Store` to its executor. | Automation repository adapter exists, but is not selected; execution still persists threads/messages through Store. |
@@ -35,21 +36,51 @@ The automation helper documents the limit directly: its executor still receives 
 |---|---|---|---|
 | Agent memory and memory graph | `SurrealMemoryStore` implements `MemoryRepository` (`memory.rs`). | API `Extras.memory_repository`; `AgentRunner::with_memory_repository`; serve workers accept `MemoryRepository`. | Serve injects SQLite `Store`. Memory-specific endpoints can use `MemoryService`, but API analytics/other operations still include direct Store calls. |
 | Conversations and transcripts | `SurrealConversationRepository` (`conversation.rs`) also persists thread state, ordered thread history using an atomic per-thread sequence, and thread branches. | API `Extras.conversation_repository`; `AgentRunner::with_conversation_repository`; owner-scoped repository paths cover thread create/list/detail/search/update/move/delete, transcripts and queues, paginated messages, state, history, goals, compaction, undo, and branch creation. The Surreal API integration test exercises these paths and checks the SQLite sentinel remains empty. | CLI passes `None`; run summaries, browser/session/project routes and many adjacent thread/run endpoints still use Store. |
-| Transcript discovery/scroll/read/browse | `SurrealSessionSearchRepository` (`session_search.rs`) uses the `message.search_text` FULLTEXT BM25 index. | API `/api/sessions/search` accepts `Extras.session_search_repository`; local integration coverage exercises discovery, read, scroll and browse with an empty SQLite sentinel and a second owner. | CLI currently passes `None` because Surreal serve is still gated; the SQLite-backed compatibility path remains the default. |
+| Transcript discovery/scroll/read/browse | `SurrealSessionSearchRepository` (`session_search.rs`) uses the `message.search_text` FULLTEXT BM25 index. | API `/api/sessions/search` accepts `Extras.session_search_repository`; local integration coverage exercises discovery, read, scroll and browse with an empty SQLite sentinel and a second owner. The agent `session_search` tool now accepts the same injected repository and scopes it per authenticated owner. The SQLite compatibility repository applies owner constraints within discovery, read, scroll and browse queries. | CLI currently passes `None` because Surreal serve is still gated; the SQLite-backed compatibility path remains the default. |
 | Context windows | `SurrealContextWindowRepository` (`context_windows.rs`). | API `Extras.context_window_repository`; `AppState::context_windows()` centralizes optional fallback. | CLI passes `None`, so the helper falls back to SQLite Store. |
-| Runs and run events | `SurrealRunRepository` (`run_repository.rs`). | API `Extras.run_repository`; agent and API use `with_run_repository`/repository branches. Thread-scoped run listing/inspection, active-run listing, AgentRunner child-run activity, and `GET /api/threads/{thread_id}/runs/{run_id}/events` use the owner-scoped repository. The event page supports cursor, event-type and task filters, returning legacy fields plus frontend aliases. | CLI injects SQLite Store. Streaming, browser, recovery and other handlers still call Store directly. |
-| Workforce bots | `SurrealBotRepository` (`bot_repository.rs`) now persists owner-scoped bot profiles, revisions, workforce events, usage/inbox views, and the shared fleet kill switch. | It is exported through `SurrealRepositories.bots`; storage-level lifecycle and owner-isolation coverage has been added. | `phoenix serve` still injects SQLite, and API workforce handlers still call `Store`; swarms and the remaining workforce surface are not covered by this adapter. |
+| Runs and run events | `SurrealRunRepository` (`run_repository.rs`) now includes installation-wide interrupted-run recovery, reconciled atomically per owner. | API `Extras.run_repository`; agent and API use `with_run_repository`/repository branches. Thread-scoped run listing/inspection, active-run listing, AgentRunner child-run activity, startup recovery, and `GET /api/threads/{thread_id}/runs/{run_id}/events` use the contract. Surreal startup recovery enumerates owners and reconciles each in a transaction. It reconciles eligible runs, journals transitions, expires approvals on terminal runs, and marks pending tool intents indeterminate in one transaction. | CLI still injects SQLite Store and the Surreal serve gate remains. Surreal recovery currently resumes only proven root chats; interrupted subagent resumption parity is not implemented. Streaming, browser and other handlers still call Store directly. |
+| Workforce bots | `SurrealBotRepository` (`bot_repository.rs`) now persists owner-scoped bot profiles, revisions, workforce events, usage/inbox views, and the shared fleet kill switch. | It is exported through `SurrealRepositories.bots`; storage-level lifecycle and owner-isolation coverage has been added. API and AgentRunner now accept/inject it for bot profile reads, lifecycle operations, usage, events, and catalog listings. | `phoenix serve` still injects SQLite; tool/model config, routines, managed subagents, swarms and the remaining workforce surface are still Store-backed. |
 | Tasks and dependency edges | `SurrealTaskRepository` (`task_repository.rs`); core facade also has owner-scoped task, lease, dependency and event operations. | API `Extras.task_repository`; agent, task routes and `TaskScheduler::with_repository` consume the trait. | CLI injects SQLite Store. Rich task/workforce paths continue to call Store directly; scheduler/executor also retain Store for assignment, dispatch, budget, result and swarm behavior. |
 | Goal contract/integrity | `SurrealGoalContractRepository` (`goal_contract_repository.rs`). | API `Extras.goal_contract_repository`; goal completion and contract routes have repository-aware branches. | CLI passes `None`; core goal create/list/state and several goal-task graph paths remain Store-backed. |
 | Tool invocation ledger | `SurrealToolLedgerRepository` (`tool_ledger.rs`). | API extra and `AgentRunner::with_tool_ledger_repository`. | CLI injects SQLite Store; startup pending-invocation reconciliation and some API reads still use Store. |
 | Approval lifecycle | `SurrealApprovalRepository` now exposes owner-scoped pending reads, create with run checkpoint, decision, expiry, one-time consume and revoke. Core approval lifecycle operations use transactions to update run state and append run events. | API extras wires list/decision routes through caller-scoped repository; `AgentRunner` routes approval creation, lookup, expiry, consume and revalidation revoke through the injected repository. API-level list/decision test and storage-level checkpoint/decision/consume/expiry lifecycle test pass. | CLI still selects SQLite and Surreal server startup remains gated. Agent-initiated park/resume and revoke behavior still need end-to-end verification. |
 | Identity and resource ownership | `SurrealIdentityRepository` implements both `IdentityRepository` and `OwnershipRepository` (`identity.rs`). | API `Extras.identity_repository` and `ownership_repository`; AuthService now uses only `IdentityRepository`, and router composition selects the injected identity repository. PAT resolution uses the same repository. | CLI passes `None`, so the compatibility `Store` adapters remain selected. |
-| Provider usage | `SurrealUsageRepository` (`usage_repository.rs`). | API `Extras.usage_repository`; the usage sink has a repository constructor. | CLI passes no API usage repo and constructs `StoreUsageSink::new`; usage observation sink remains SQLite-backed. |
+| Provider usage | `SurrealUsageRepository` (`usage_repository.rs`). | API `Extras.usage_repository`; `/api/usage`, diagnostics usage totals, and the usage sink have repository paths. | CLI serve still injects SQLite and constructs the compatibility usage sink; Surreal usage is not selected by the live server. |
 | Automations | `SurrealAutomationRepository` (`automation.rs`). | `AutomationService::new(Arc<dyn AutomationRepository>)`; CLI helper accepts an automation repository. | Serve passes Store. Even after repository selection, `RuntimeExecutor` uses Store for thread/message persistence. |
 | Scheduled jobs | `SurrealScheduledJobRepository` (`scheduled_repository.rs`) implements the scheduled-job repository contract, including an atomic occurrence ledger. | `phoenix_scheduler::Scheduler::with_repository` can use the contract. | API `AppState::scheduler()` and CLI serve still construct the scheduler from SQLite Store; it is not wired into the Surreal runtime. Cron jobs are a separate SQLite-backed family. |
 | Audit reads | `SurrealAuditRepository` (`audit_repository.rs`) implements the cursor, kind-filter, recent, and detail read contract and is now part of `SurrealRepositories`. | API `Extras.audit_repository` and audit routes use the injected contract. | CLI serve does not supply it. Surreal audit appends are currently limited to a compatibility-shaped core event; general `AuditEvent` write/recovery parity is not complete. |
 
 These rows mean an adapter and a seam exist; they do **not** mean full route or runtime parity. In particular, a backend-neutral trait implementation can serve a route branch while another path in the same feature still bypasses it through `state.store`.
+
+## CLI commands now selecting Surreal repositories
+
+The CLI `trace` command uses `SurrealRepositories.runs` for thread run listing and
+cursor-pages the run event journal. The CLI `audit list` and `audit show` commands
+use `SurrealRepositories.audit`. These are read paths over the configured Surreal
+database; they do not enable `phoenix serve` or prove server-side Surreal usage
+recording. CLI config loading for these paths treats a missing config as defaults,
+but propagates malformed or invalid config instead of silently selecting SQLite.
+
+The CLI `threads` commands now use the configured conversation and run repositories
+for listing, display, archive/unarchive, deletion, import, and export. API thread
+export and token-usage reads use the same owner-scoped repositories. Surreal thread
+posture and session-name metadata now lives on the Surreal thread record, with a
+database unique index for session names, and the API, agent runner and CLI read/write
+it through `ConversationRepository`. Cross-session peer registration, inbox queries,
+message decisions, expiry, and unread state now have a backend-neutral repository
+and a SurrealDB adapter. The API routes, `phoenix sessions` CLI, and agent peer
+registration accept that repository. The live server still supplies SQLite and the
+agent runtime still has other direct Store operations, so this adapter alone does
+not unblock server cutover.
+
+The semantic memory endpoint now adds an `edges` array to its existing `data`
+envelope. Each edge is a subject–predicate–object projection of a returned
+owner/scope-filtered semantic row. It is intentionally not queried from
+`memory_relation`: that table links generic `memory_item` ids, while semantic
+beliefs have separate `memory_semantic` ids. The frontend accepts old responses
+without `edges` and renders relationships when the API provides them. Serve still
+injects SQLite memory, so this API change is not evidence that the served UI is
+already reading SurrealDB.
 
 ## Frontend boundary and remaining contract issue
 
@@ -85,9 +116,9 @@ including foreign-owner denial and non-disclosure for thread and transcript sear
 
 The remaining direct Store calls in `routes/threads.rs` are a separate set of dependencies:
 run inspection/event reads use the optional `RunRepository` with a SQLite fallback;
-`insert_thread_scheduled_task`, `insert_thread_artifact`, thread feedback insert/delete,
-`insert_thread_agent_message`, and `insert_thread_upload` have no methods on
-`ConversationRepository` and remain SQLite-only until their domain repositories are added.
+Thread artifact, feedback, upload, agent-message, and thread-scheduled-task operations plus
+suggestion listing now use owner-scoped `ConversationRepository` methods with SurrealDB records
+and schema definitions; the SQLite adapter remains the compatibility implementation.
 This route-level coverage does not remove the CLI serve gate or the SQLite Store required by
 `AppState` and AgentRunner.
 
@@ -137,7 +168,7 @@ Some API handlers now select an injected repository for the main operation and s
 * `crates/phoenix-cli/src/automation_runtime.rs`: concrete Store for automation thread/message persistence.
 * `crates/phoenix-cli/src/usage.rs`: Store constructor exists alongside repository constructor; the live serve path uses the Store constructor.
 * `crates/phoenix-cli/src/setup.rs` (called by serve): tooling setup is passed Store. Inspect/port its persisted tool permissions and related startup state before cutover.
-* `crates/phoenix-agent/src/lib.rs`: `AgentRunner::new` requires Store. Repository setters cover memory, conversation, context windows, runs, tasks and tool ledger; child-run activity now reads through `RunRepository`. Other agent state and operations still depend on Store.
+* `crates/phoenix-agent/src/lib.rs`: `AgentRunner::new` requires Store. Repository setters cover memory, conversation, context windows, runs, tasks, goal loops, tool ledger, and cross-session messaging; child-run activity now reads through `RunRepository`. The thread goal-loop API and interactive/scheduled agent continuation loops use the injected owner-scoped `GoalRepository`; SQLite remains their compatibility fallback. Other agent state and operations still depend on Store, and CLI serve currently supplies SQLite adapters.
 
 ## Separate persistence that a Surreal engine switch would not automatically absorb
 

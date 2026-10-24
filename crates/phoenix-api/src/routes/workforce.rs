@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_storage::{BotModelConfigRow, BotRoutineRow, ManagedSubagentRow, SwarmIncidentRow};
 
@@ -196,7 +196,7 @@ pub struct LimitQuery {
 // ---- bot configuration ----------------------------------------------------
 
 async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -215,7 +215,7 @@ async fn set_bot_capabilities(
     Path(bot_id): Path<String>,
     Json(body): Json<Capabilities>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let patch = phoenix_storage::BotPatch {
@@ -224,7 +224,7 @@ async fn set_bot_capabilities(
         skills: Some(body.skills.clone()),
         ..Default::default()
     };
-    match state.store.patch_bot(&bot_id, patch, "operator").await {
+    match state.bots().patch_bot(&bot_id, patch, "operator").await {
         Ok(_) => Json(json!({
             "bot_id": bot_id,
             "capabilities": body.capabilities,
@@ -360,7 +360,7 @@ async fn delete_bot_routine(
 }
 
 async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -383,7 +383,7 @@ async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
 }
 
 async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let usage = state.store.bot_usage_totals(&bot_id).await.ok();
+    let usage = state.bots().bot_usage_totals(&bot_id).await.ok();
     let routines = state
         .store
         .list_bot_routines(&bot_id)
@@ -419,7 +419,7 @@ async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -
 }
 
 async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -433,7 +433,7 @@ async fn bot_working(State(state): State<AppState>, Path(bot_id): Path<String>) 
 }
 
 async fn bot_smoke(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     // A smoke check reports what the bot is configured to do; it never runs the bot.
@@ -458,7 +458,7 @@ async fn bot_escalate(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
@@ -466,7 +466,7 @@ async fn bot_escalate(
         return api_error(StatusCode::BAD_REQUEST, "the reason is required");
     }
     // An escalation pauses the bot and records the reason; it never grants a capability.
-    let _ = state.store.pause_bot(&bot_id, reason, "operator").await;
+    let _ = state.bots().pause_bot(&bot_id, reason, "operator").await;
     Json(json!({"bot_id": bot_id, "escalated": true, "reason": reason})).into_response()
 }
 
@@ -475,7 +475,7 @@ async fn bot_evolve(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     // Evolution proposes a new soul; it does not change the active one.
@@ -493,7 +493,7 @@ async fn bot_evolve(
 }
 
 async fn bot_ensure(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    match state.store.get_bot(&bot_id).await {
+    match state.bots().get_bot(&bot_id).await {
         Ok(Some(bot)) => {
             Json(json!({"bot_id": bot.id, "exists": true, "state": bot.state})).into_response()
         }
@@ -507,7 +507,7 @@ async fn clone_bot(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let name = body
@@ -570,7 +570,7 @@ async fn clone_bot_engine(
     Json(body): Json<Value>,
 ) -> Response {
     // The clone engine reports what a clone would carry, without creating one.
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let count = body
@@ -628,7 +628,7 @@ async fn bot_route_task(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let role = body.get("role").and_then(Value::as_str).unwrap_or("");
@@ -645,7 +645,7 @@ async fn bot_record_task(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let title = body.get("title").and_then(Value::as_str).unwrap_or("");
@@ -660,7 +660,7 @@ async fn bot_workflow(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let steps = body
@@ -672,7 +672,7 @@ async fn bot_workflow(
 }
 
 async fn bot_soul_backfill(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let has_soul = bot
@@ -692,7 +692,7 @@ async fn bot_handoff(
     Path(bot_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if state.store.get_bot(&bot_id).await.ok().flatten().is_none() {
+    if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
     let to_bot = body.get("to_bot").and_then(Value::as_str).unwrap_or("");
@@ -703,7 +703,7 @@ async fn bot_handoff(
 }
 
 async fn bot_chat(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let Some(bot) = state.store.get_bot(&bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
@@ -863,7 +863,7 @@ async fn bot_quality_gate_verify(
     Json(body): Json<Value>,
 ) -> Response {
     let bot_id = body.get("bot_id").and_then(Value::as_str).unwrap_or("");
-    let Some(bot) = state.store.get_bot(bot_id).await.ok().flatten() else {
+    let Some(bot) = state.bots().get_bot(bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     let checks = vec![

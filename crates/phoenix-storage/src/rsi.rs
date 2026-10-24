@@ -156,10 +156,12 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("rsi.db")).unwrap();
         let prediction = store.record_rsi_prediction(0.75, None).await.unwrap();
         assert_eq!(prediction.outcome, None);
-        assert!(store
-            .resolve_rsi_prediction(&prediction.id, true)
-            .await
-            .unwrap());
+        assert!(
+            store
+                .resolve_rsi_prediction(&prediction.id, true)
+                .await
+                .unwrap()
+        );
         let recorded = store.list_rsi_predictions(10).await.unwrap();
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].outcome, Some(true));

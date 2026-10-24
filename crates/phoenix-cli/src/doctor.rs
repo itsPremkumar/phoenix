@@ -819,16 +819,12 @@ mod tests {
         ] {
             assert_eq!(status_of(&report, id).status, CheckStatus::Ok, "{id}");
         }
-        assert!(
-            status_of(&report, "workspace.roots")
-                .summary
-                .contains("workspace root(s) jailed")
-        );
-        assert!(
-            status_of(&report, "storage.open")
-                .summary
-                .contains("migrations applied")
-        );
+        assert!(status_of(&report, "workspace.roots")
+            .summary
+            .contains("workspace root(s) jailed"));
+        assert!(status_of(&report, "storage.open")
+            .summary
+            .contains("migrations applied"));
     }
     #[tokio::test]
     async fn missing_configuration_fails_the_report() {

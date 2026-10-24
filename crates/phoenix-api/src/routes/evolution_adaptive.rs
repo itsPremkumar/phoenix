@@ -9,11 +9,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use phoenix_evolution::avo::{CompilerFeedback, Operator, mutate};
+use phoenix_evolution::avo::{mutate, CompilerFeedback, Operator};
 use phoenix_evolution::bundles::{Bundle, BundleFile};
 use phoenix_evolution::metacompiler::{apply as apply_plan, compile as compile_task};
-use phoenix_evolution::recursion::{RecursionState, decide as decide_recursion};
-use phoenix_evolution::self_tuning::{TuningInputs, TuningPolicy, decide as decide_tuning};
+use phoenix_evolution::recursion::{decide as decide_recursion, RecursionState};
+use phoenix_evolution::self_tuning::{decide as decide_tuning, TuningInputs, TuningPolicy};
 use serde::Deserialize;
 use serde_json::json;
 

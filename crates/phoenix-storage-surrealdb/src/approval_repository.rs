@@ -287,7 +287,10 @@ mod tests {
             .execute_with(
                 "UPDATE $id SET state = 'approved' WHERE owner_id = $owner;",
                 vec![
-                    ("id", value(SurrealCoreStore::id("approval", "test-approval-1"))),
+                    (
+                        "id",
+                        value(SurrealCoreStore::id("approval", "test-approval-1")),
+                    ),
                     ("owner", value("test-owner")),
                 ],
             )

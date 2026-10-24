@@ -673,6 +673,10 @@ pub struct ToolRegistry {
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage::Store>>,
+    /// Backend-neutral transcript search used by the agent `session_search` tool.
+    session_search_repository: Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
+    cross_session_repository: Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
+    conversation_repository: Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
     /// The scheduler used by the `cronjob_manage` tool.
     scheduler: Option<std::sync::Arc<phoenix_scheduler::Scheduler>>,
     /// The environment the shell tools run in. `None` means the local machine.
@@ -759,6 +763,54 @@ impl ToolRegistry {
         self.store.as_ref()
     }
 
+    pub fn with_session_repositories(
+        mut self,
+        cross_session: Arc<dyn phoenix_storage::CrossSessionRepository>,
+        conversations: Arc<dyn phoenix_storage::ConversationRepository>,
+    ) -> Self {
+        self.cross_session_repository = Some(cross_session);
+        self.conversation_repository = Some(conversations);
+        self
+    }
+
+    /// Use the selected database for transcript search instead of the SQLite store.
+    pub fn with_session_search_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::SessionSearchRepository>,
+    ) -> Self {
+        self.session_search_repository = Some(repository);
+        self
+    }
+
+    /// Return a clone of this registry whose transcript search is restricted to one owner.
+    pub fn scoped_session_search_to(&self, owner_id: &str) -> Self {
+        let mut scoped = self.clone();
+        if let Some(repository) = &self.session_search_repository {
+            scoped.session_search_repository = Some(repository.scoped_to(owner_id));
+        }
+        scoped
+    }
+
+    pub fn cross_session_repository(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage::CrossSessionRepository>> {
+        self.cross_session_repository.clone().or_else(|| {
+            self.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::CrossSessionRepository>
+            })
+        })
+    }
+
+    pub fn conversation_repository(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage::ConversationRepository>> {
+        self.conversation_repository.clone().or_else(|| {
+            self.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::ConversationRepository>
+            })
+        })
+    }
+
     /// The cross-session messaging policy.
     pub fn messaging(&self) -> &phoenix_trust::MessagingPolicy {
         &self.messaging
@@ -775,8 +827,9 @@ impl ToolRegistry {
     /// trust layer does not recognise is treated as `default` too, because an unknown
     /// posture must not be a permissive one.
     pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_trust::SessionMode> {
-        let store = self.store.as_ref()?;
-        let raw = store.thread_mode(session_id).await.ok()?;
+        let repository = self.conversation_repository()?;
+        let thread_id = session_id.parse().ok()?;
+        let raw = repository.thread_mode(thread_id).await.ok()?;
         Some(phoenix_trust::SessionMode::parse(&raw).unwrap_or(phoenix_trust::SessionMode::Default))
     }
 
@@ -819,6 +872,11 @@ impl ToolRegistry {
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
+            session_search_repository: config.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
+            }),
+            cross_session_repository: None,
+            conversation_repository: None,
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
             external_plugins: config.external_plugins.clone(),
@@ -1294,6 +1352,11 @@ impl ToolRegistry {
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
+            session_search_repository: config.store.as_ref().map(|store| {
+                Arc::new((**store).clone()) as Arc<dyn phoenix_storage::SessionSearchRepository>
+            }),
+            cross_session_repository: None,
+            conversation_repository: None,
             scheduler: config.scheduler.clone(),
             environment: config.environment.clone(),
             external_plugins: config.external_plugins.clone(),
@@ -2479,10 +2542,10 @@ impl ToolRegistry {
                 {
                     Ok(Ok(result)) => result,
                     Ok(Err(error)) => {
-                        return ToolOutput::error(format!("could not list directory: {error}"))
+                        return ToolOutput::error(format!("could not list directory: {error}"));
                     }
                     Err(error) => {
-                        return ToolOutput::error(format!("filesystem worker failed: {error}"))
+                        return ToolOutput::error(format!("filesystem worker failed: {error}"));
                     }
                 };
                 let rows = entries
@@ -2575,7 +2638,7 @@ impl ToolRegistry {
             _ => {
                 return ToolOutput::error(
                     "`path` must name a PNG, JPEG, GIF, WebP or BMP image".to_string(),
-                )
+                );
             }
         };
         let bytes = match std::fs::read(&resolved) {
@@ -2631,7 +2694,7 @@ impl ToolRegistry {
                 _ => {
                     return ToolOutput::error(
                         "every plan step needs a `status` of pending, in_progress or completed",
-                    )
+                    );
                 }
             };
             rendered.push(format!("[{status}] {text}"));
@@ -3749,7 +3812,7 @@ impl ToolRegistry {
                 None => {
                     return ToolOutput::error(format!(
                         "`{name}` is not a known memory type; use `memory_read` without a type to search every type"
-                    ))
+                    ));
                 }
             },
             None => Vec::new(),
@@ -3931,7 +3994,7 @@ impl ToolRegistry {
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };
-        let Some(store) = &self.store else {
+        let Some(repository) = self.session_search_repository.as_ref() else {
             return ToolOutput::error("session search is not configured for this run");
         };
         let request = phoenix_storage::SearchQuery {
@@ -3964,7 +4027,7 @@ impl ToolRegistry {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         };
-        let results = match store.search_sessions(&request).await {
+        let results = match repository.search_sessions(&request).await {
             Ok(results) => results,
             Err(error) => return ToolOutput::error(format!("session search failed: {error}")),
         };
@@ -4132,7 +4195,7 @@ impl ToolRegistry {
                 None => {
                     return ToolOutput::error(format!(
                         "`{name}` is not a known memory type; omit `type` for a plain note"
-                    ))
+                    ));
                 }
             },
             None => phoenix_memory::MemoryType::Note,
@@ -4557,7 +4620,7 @@ impl ToolRegistry {
                         None => {
                             return ToolOutput::error(format!(
                                 "`{name}` is not a known sensitivity; use public, normal, private or secret"
-                            ))
+                            ));
                         }
                     },
                     None => phoenix_memory::Sensitivity::Normal,
@@ -4587,7 +4650,7 @@ impl ToolRegistry {
                 let applicable = match preferences.applicable(&scope).await {
                     Ok(preferences) => preferences,
                     Err(error) => {
-                        return ToolOutput::error(format!("cannot read the preferences: {error}"))
+                        return ToolOutput::error(format!("cannot read the preferences: {error}"));
                     }
                 };
                 if applicable.is_empty() {
@@ -5042,7 +5105,7 @@ impl ToolRegistry {
                 Err(error) => {
                     return ToolOutput::error(format!(
                         "sandbox refused to run `{program}`: {error}"
-                    ))
+                    ));
                 }
             },
         };
@@ -5555,7 +5618,7 @@ async fn run_allowlisted_command(
         Some(runtime) => match runtime.wrap(program, args) {
             Ok((wrapped_program, wrapped_args, env)) => (wrapped_program, wrapped_args, env),
             Err(error) => {
-                return ToolOutput::error(format!("sandbox refused to run `{program}`: {error}"))
+                return ToolOutput::error(format!("sandbox refused to run `{program}`: {error}"));
             }
         },
     };
@@ -5912,7 +5975,10 @@ impl PhoenixTool for SkillManageTool {
                 .map(|skills| serde_json::to_value(skills).unwrap_or(Value::Null)),
             "create" => {
                 let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
-                let content = arguments.get("content").and_then(Value::as_str).unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 let project = arguments
                     .get("project")
                     .and_then(Value::as_bool)
@@ -5923,7 +5989,10 @@ impl PhoenixTool for SkillManageTool {
             }
             "update" => {
                 let name = arguments.get("name").and_then(Value::as_str).unwrap_or("");
-                let content = arguments.get("content").and_then(Value::as_str).unwrap_or("");
+                let content = arguments
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 let hash = arguments
                     .get("expected_sha256")
                     .and_then(Value::as_str)
@@ -5951,7 +6020,10 @@ impl PhoenixTool for SkillManageTool {
                     .map(|id| json!({"name":name,"archive_id":id,"recoverable":true}))
             }
             "restore" => {
-                let id = arguments.get("archive_id").and_then(Value::as_str).unwrap_or("");
+                let id = arguments
+                    .get("archive_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 library
                     .restore(id)
                     .map(|name| json!({"name":name,"restored":true}))
@@ -5971,7 +6043,7 @@ impl PhoenixTool for SkillManageTool {
             _ => {
                 return ToolOutput::error(
                     "action must be list, create, update, adopt, pin, unpin, archive, restore, or curate",
-                )
+                );
             }
         };
         match result {
@@ -8766,6 +8838,47 @@ mod tests {
     }
 
     // --- Session search ---
+
+    #[derive(Clone)]
+    struct OwnerEchoSearchRepository(String);
+
+    #[async_trait]
+    impl phoenix_storage::SessionSearchRepository for OwnerEchoSearchRepository {
+        fn scoped_to(&self, owner_id: &str) -> Arc<dyn phoenix_storage::SessionSearchRepository> {
+            Arc::new(Self(owner_id.to_string()))
+        }
+
+        async fn search_sessions(
+            &self,
+            _request: &phoenix_storage::SearchQuery,
+        ) -> phoenix_core::Result<phoenix_storage::SearchResults> {
+            Err(phoenix_core::PhoenixError::Storage(format!(
+                "repository owner: {}",
+                self.0
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn session_search_uses_injected_owner_scoped_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            store: Some(Arc::new(store)),
+            ..Default::default()
+        })
+        .unwrap()
+        .with_session_search_repository(Arc::new(OwnerEchoSearchRepository("global".into())))
+        .scoped_session_search_to("owner-42");
+
+        let output = registry
+            .execute("session_search", &json!({"query": "private context"}))
+            .await;
+        assert!(output.is_error);
+        assert!(output.content.contains("owner-42"), "{}", output.content);
+        assert!(!output.content.contains("global"), "{}", output.content);
+    }
 
     #[tokio::test]
     async fn session_search_is_advertised_only_when_a_store_is_configured() {

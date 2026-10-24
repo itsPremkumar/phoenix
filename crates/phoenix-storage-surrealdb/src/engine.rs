@@ -27,6 +27,7 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use surrealdb::opt::auth::Root;
@@ -351,10 +352,38 @@ impl SurrealEngine {
 
     /// Check that the datastore answers.
     pub async fn health_check(&self) -> SurrealResult<()> {
-        self.query::<i64>("RETURN 1;")
+        let result = self
+            .query::<i64>("RETURN 1;")
             .await
-            .map(|_| ())
-            .map_err(|error| SurrealError::Health(error.to_string()))
+            .map_err(|error| SurrealError::Health(error.to_string()))?;
+        if result.first() != Some(&1) {
+            return Err(SurrealError::Health(
+                "the database returned an unexpected health-probe result".into(),
+            ));
+        }
+        let marker = self
+            .read_marker()
+            .await
+            .map_err(|error| SurrealError::Health(error.to_string()))?;
+        if marker.as_deref() != Some("surrealdb") {
+            return Err(SurrealError::Health(
+                "the selected datastore is missing Phoenix's SurrealDB engine marker".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl phoenix_storage::StorageHealthRepository for SurrealEngine {
+    fn scoped_to(&self, _owner_id: &str) -> Arc<dyn phoenix_storage::StorageHealthRepository> {
+        Arc::new(self.clone())
+    }
+
+    async fn health_check(&self) -> phoenix_core::Result<()> {
+        SurrealEngine::health_check(self)
+            .await
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))
     }
 }
 

@@ -5,7 +5,7 @@
 //! index are queried, and the graph is walked.
 
 use phoenix_memory::{HybridRetriever, MemoryService, MemoryWrite, RetrievalOptions};
-use phoenix_storage::MemoryRepository;
+use phoenix_storage::{MemoryRepository, StorageHealthRepository};
 use phoenix_storage_surrealdb::{
     MemoryRecord, RecallQuery, RunRecord, SurrealCoreStore, SurrealEngine, SurrealMemoryStore,
 };
@@ -77,8 +77,30 @@ async fn the_schema_applies_and_the_engine_answers() {
         .await
         .expect("the engine opens");
     engine.health_check().await.expect("the engine is healthy");
+    StorageHealthRepository::health_check(&engine)
+        .await
+        .expect("the selected database health repository is healthy");
     let marker = engine.read_marker().await.expect("the marker reads");
     assert_eq!(marker.as_deref(), Some("surrealdb"));
+}
+
+#[tokio::test]
+async fn health_probe_rejects_a_reachable_unmarked_datastore() {
+    let engine = SurrealEngine::open_in_memory()
+        .await
+        .expect("the engine opens");
+    engine
+        .db()
+        .query("DELETE meta:engine;")
+        .await
+        .expect("the marker is removed")
+        .check()
+        .expect("the marker deletion succeeds");
+
+    assert!(engine.health_check().await.is_err());
+    assert!(StorageHealthRepository::health_check(&engine)
+        .await
+        .is_err());
 }
 
 #[tokio::test]

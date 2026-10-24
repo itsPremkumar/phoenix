@@ -236,13 +236,13 @@ impl ApprovalRepository for ScopedSqliteApprovalRepository {
         note: Option<&str>,
         scope: Option<&str>,
     ) -> Result<ApprovalRow> {
-        let approval = self
-            .get_approval(approval_id)
-            .await?
-            .ok_or_else(|| PhoenixError::NotFound {
-                entity: "approval",
-                id: approval_id.to_string(),
-            })?;
+        let approval =
+            self.get_approval(approval_id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "approval",
+                    id: approval_id.to_string(),
+                })?;
         self.ensure_owned(&approval.run_id).await?;
         let id = approval_id
             .parse()
@@ -291,13 +291,13 @@ impl ApprovalRepository for ScopedSqliteApprovalRepository {
     }
 
     async fn revoke_tool_approval(&self, approval_id: &str, reason: &str) -> Result<()> {
-        let approval = self
-            .get_approval(approval_id)
-            .await?
-            .ok_or_else(|| PhoenixError::NotFound {
-                entity: "approval",
-                id: approval_id.to_string(),
-            })?;
+        let approval =
+            self.get_approval(approval_id)
+                .await?
+                .ok_or_else(|| PhoenixError::NotFound {
+                    entity: "approval",
+                    id: approval_id.to_string(),
+                })?;
         self.ensure_owned(&approval.run_id).await?;
         let id = approval_id
             .parse()

@@ -1,9 +1,9 @@
 pub mod affective;
+pub mod approval_repository;
 pub mod artifacts;
 pub mod assistants;
 pub mod audit;
 pub mod audit_recorder;
-pub mod approval_repository;
 pub mod audit_repository;
 pub mod automations;
 pub mod backup;
@@ -34,6 +34,7 @@ pub mod goal_contract_repository;
 pub mod goal_repository;
 pub mod goals;
 pub mod groups;
+pub mod health_repository;
 pub mod harness;
 pub mod identity;
 pub mod memory_records;
@@ -70,10 +71,10 @@ pub mod workflow;
 pub mod workforce;
 pub mod workforce_surface;
 
+pub use approval_repository::ApprovalRepository;
 pub use audit::AuditRow;
 pub use audit_recorder::AuditRecorder;
 pub use audit_repository::AuditReadRepository;
-pub use approval_repository::ApprovalRepository;
 pub use automations::{
     AutomationReceiptRow, AutomationRepository, AutomationRow, AutomationRunRow,
 };
@@ -88,11 +89,14 @@ pub use context_windows::{
 };
 pub use contracts::{GoalContract, GoalIntegrity};
 pub use conversation_repository::ConversationRepository;
-pub use cross_session::{MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow};
+pub use cross_session::{
+    CrossSessionRepository, MessageStatus, PeerResolution, SessionMessageRow, SessionPeerRow,
+};
 pub use epistemic::{BeliefRow, ExperienceRow, FailureKind};
 pub use export::{
-    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport, build_export, export_thread,
-    import_thread, parse_export, render_html, render_markdown,
+    ExportFormat, ExportedMessage, ExportedToolCall, ThreadExport, build_export,
+    build_export_from_repositories, export_thread, export_thread_from_repositories, import_thread,
+    import_thread_from_repository, parse_export, render_html, render_markdown,
 };
 pub use goal_contract_repository::GoalContractRepository;
 pub use goal_repository::GoalRepository;
@@ -101,6 +105,7 @@ pub use groups::{
     GroupActivityRow, GroupClaimRow, GroupEventRow, GroupGoalRow, GroupLinkRow, GroupMemberRow,
     GroupMessageRow, GroupPresenceRow, GroupRow, GroupRuleRow,
 };
+pub use health_repository::StorageHealthRepository;
 pub use harness::{HarnessLessonRow, HarnessRunRow, HarnessSelectionRow};
 pub use identity::{
     IdentityRepository, PersonalAccessTokenRow, PersonalAccessTokenSummary, SessionRow, UserRow,
@@ -150,7 +155,7 @@ pub use threads::{
 };
 pub use tool_ledger::{ToolInvocationRow, ToolInvocationStatus, ToolLedgerRepository};
 pub use tool_permissions::ToolPermissionRow;
-pub use usage_repository::UsageRepository;
+pub use usage_repository::{UsageDashboardData, UsageRepository};
 pub use workflow::{
     WorkflowPlanRow, WorkflowQuarantineRow, WorkflowRow, WorkflowRunEventRow, WorkflowRunRow,
     WorkflowTriggerRow, WorkflowWorktreeRow,

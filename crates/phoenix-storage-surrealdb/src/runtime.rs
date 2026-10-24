@@ -14,20 +14,21 @@ use std::sync::Arc;
 
 use phoenix_storage::{
     ApprovalRepository, AuditReadRepository, AutomationRepository, BotRepository,
-    ContextWindowRepository, ConversationRepository, GoalContractRepository, GoalRepository,
-    IdentityRepository, MemoryRepository, OwnershipRepository, RoutingRepository, RunRepository,
-    ScheduledJobRepository, SessionSearchRepository, TaskRepository, ToolLedgerRepository,
+    ContextWindowRepository, ConversationRepository, CrossSessionRepository,
+    GoalContractRepository, GoalRepository, IdentityRepository, MemoryRepository,
+    OwnershipRepository, RoutingRepository, RunRepository, ScheduledJobRepository,
+    SessionSearchRepository, StorageHealthRepository, TaskRepository, ToolLedgerRepository,
     UsageRepository,
 };
 
 use crate::{
     SurrealApprovalRepository, SurrealAuditRepository, SurrealAutomationRepository,
     SurrealBotRepository, SurrealConfig, SurrealContextWindowRepository,
-    SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealGoalContractRepository,
-    SurrealGoalRepository, SurrealIdentityRepository, SurrealMemoryStore, SurrealResult,
-    SurrealRoutingRepository, SurrealRunRepository, SurrealScheduledJobRepository,
-    SurrealSessionSearchRepository, SurrealTaskRepository, SurrealToolLedgerRepository,
-    SurrealUsageRepository,
+    SurrealConversationRepository, SurrealCoreStore, SurrealCrossSessionRepository, SurrealEngine,
+    SurrealGoalContractRepository, SurrealGoalRepository, SurrealIdentityRepository,
+    SurrealMemoryStore, SurrealResult, SurrealRoutingRepository, SurrealRunRepository,
+    SurrealScheduledJobRepository, SurrealSessionSearchRepository, SurrealTaskRepository,
+    SurrealToolLedgerRepository, SurrealUsageRepository,
 };
 
 /// Repository adapters that share one opened SurrealDB engine.
@@ -35,6 +36,8 @@ use crate::{
 pub struct SurrealRepositories {
     /// The common database engine, useful for native SurrealQL and database features.
     pub engine: SurrealEngine,
+    /// Database liveness/readiness checks on the same engine.
+    pub health: Arc<dyn StorageHealthRepository>,
     /// The transactional storage facade used by the typed repositories.
     pub core: SurrealCoreStore,
     /// Native memory and graph API, including SurrealDB-specific hybrid retrieval.
@@ -43,6 +46,8 @@ pub struct SurrealRepositories {
     pub memory: Arc<dyn MemoryRepository>,
     /// Owner-bound conversation persistence.
     pub conversations: Arc<dyn ConversationRepository>,
+    /// Cross-session presence registry and durable message plane.
+    pub cross_session: Arc<dyn CrossSessionRepository>,
     /// Owner-bound FULLTEXT/BM25 search over the conversation transcript.
     pub session_search: Arc<dyn SessionSearchRepository>,
     /// Context-window persistence.
@@ -100,6 +105,7 @@ impl SurrealRepositories {
 
         Self {
             engine: engine.clone(),
+            health: Arc::new(engine.clone()),
             core: core.clone(),
             memory_store: memory_store.clone(),
             memory: memory_store.scoped_to(&owner_id),
@@ -107,6 +113,7 @@ impl SurrealRepositories {
                 core.clone(),
                 owner_id.clone(),
             )),
+            cross_session: Arc::new(SurrealCrossSessionRepository::new(core.clone())),
             session_search: Arc::new(SurrealSessionSearchRepository::new(
                 engine.clone(),
                 owner_id.clone(),
@@ -140,12 +147,80 @@ impl SurrealRepositories {
             automations: Arc::new(SurrealAutomationRepository::new(engine)),
         }
     }
+
+    /// Bind a fresh set of owner-aware adapters to an authenticated Phoenix owner.
+    ///
+    /// Identity, ownership, automations, audit and the shared engine are installation
+    /// scoped and therefore remain shared. Data repositories are rebuilt over the same
+    /// engine and schema with the supplied owner, so callers do not have to reopen the
+    /// local SurrealKV directory or accidentally create a second database connection.
+    pub fn scoped_to(&self, owner_id: &str) -> Self {
+        let owner_id = owner_id.to_owned();
+        let core = self.core.clone();
+        let memory_store = self.memory_store.clone();
+
+        Self {
+            engine: self.engine.clone(),
+            health: self.health.clone(),
+            core,
+            memory_store: memory_store.clone(),
+            memory: memory_store.scoped_to(&owner_id),
+            conversations: Arc::new(SurrealConversationRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            cross_session: self.cross_session.clone(),
+            session_search: Arc::new(SurrealSessionSearchRepository::new(
+                self.engine.clone(),
+                owner_id.clone(),
+            )),
+            context_windows: self.context_windows.clone(),
+            runs: Arc::new(SurrealRunRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            bots: Arc::new(SurrealBotRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            tasks: Arc::new(SurrealTaskRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            routing: Arc::new(SurrealRoutingRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            goals: Arc::new(SurrealGoalRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            goal_contracts: Arc::new(SurrealGoalContractRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            tool_ledger: Arc::new(SurrealToolLedgerRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            approvals: Arc::new(SurrealApprovalRepository::new(
+                self.core.clone(),
+                owner_id.clone(),
+            )),
+            audit: self.audit.clone(),
+            scheduled_jobs: self.scheduled_jobs.clone(),
+            usage: Arc::new(SurrealUsageRepository::new(self.core.clone(), owner_id)),
+            identity: self.identity.clone(),
+            ownership: self.ownership.clone(),
+            automations: self.automations.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_storage::MemoryRecordFilter;
+    use phoenix_storage::{MemoryRecordFilter, MemoryRow};
 
     #[tokio::test]
     async fn in_memory_composition_opens_one_schema_and_binds_memory_owner() {
@@ -174,5 +249,49 @@ mod tests {
         let _tasks: Arc<dyn TaskRepository> = repositories.tasks.clone();
         let _usage: Arc<dyn UsageRepository> = repositories.usage.clone();
         let _identity: Arc<dyn IdentityRepository> = repositories.identity.clone();
+    }
+
+    #[tokio::test]
+    async fn scoped_compositions_share_engine_but_isolate_owner_data() {
+        let installation = SurrealRepositories::open_in_memory("bootstrap-owner")
+            .await
+            .expect("one installation database opens");
+        let owner_a = installation.scoped_to("owner-a");
+        let owner_b = installation.scoped_to("owner-b");
+
+        let mut memory = MemoryRow::new(
+            "owner-a-memory",
+            "semantic",
+            "default",
+            "private owner a record",
+        );
+        memory.importance = 0.9;
+        memory.salience = 0.8;
+        owner_a
+            .memory
+            .insert_memory_record(&memory, "private owner a record")
+            .await
+            .expect("owner a can persist a memory record");
+
+        assert_eq!(owner_a.engine.namespace(), owner_b.engine.namespace());
+        assert_eq!(owner_a.engine.database(), owner_b.engine.database());
+        assert_eq!(
+            owner_a
+                .memory
+                .list_memory_records(&MemoryRecordFilter::default(), 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            owner_b
+                .memory
+                .list_memory_records(&MemoryRecordFilter::default(), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(Arc::ptr_eq(&installation.identity, &owner_a.identity));
     }
 }

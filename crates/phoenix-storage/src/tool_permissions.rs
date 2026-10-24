@@ -11,7 +11,7 @@
 //! the operator's policy can change under an override that was written earlier.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 /// One stored override.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,11 +212,13 @@ mod tests {
             .set_tool_permission(&row("user-1", "shell_exec"))
             .await
             .unwrap();
-        assert!(store
-            .get_tool_permission("user-2", "shell_exec")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            store
+                .get_tool_permission("user-2", "shell_exec")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             store.list_tool_permissions("user-2").await.unwrap().len(),
             0
@@ -231,13 +233,17 @@ mod tests {
             .set_tool_permission(&row("user-1", "shell_exec"))
             .await
             .unwrap();
-        assert!(store
-            .remove_tool_permission("user-1", "shell_exec")
-            .await
-            .unwrap());
-        assert!(!store
-            .remove_tool_permission("user-1", "shell_exec")
-            .await
-            .unwrap());
+        assert!(
+            store
+                .remove_tool_permission("user-1", "shell_exec")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .remove_tool_permission("user-1", "shell_exec")
+                .await
+                .unwrap()
+        );
     }
 }

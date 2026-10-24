@@ -4,10 +4,10 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{
-    IntoResponse, Response, Sse,
     sse::{Event, KeepAlive},
+    IntoResponse, Response, Sse,
 };
 use axum::routing::get;
 use axum::{Json, Router};
@@ -16,7 +16,7 @@ use phoenix_identity::{Action, Permission, Principal, Resource};
 use phoenix_models::PublicDiagnostic;
 use phoenix_storage::{EventRow, OwnedResource, Ownership, RunRow};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::AppState;
 

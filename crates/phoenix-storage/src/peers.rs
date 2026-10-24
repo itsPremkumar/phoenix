@@ -18,7 +18,7 @@
 //! peer is reachable is told no, not yes-quietly.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 /// The transport reports itself unavailable until a real adapter is wired.
 pub const TRANSPORT_STATE: &str = "unavailable";
@@ -625,10 +625,12 @@ mod tests {
         assert_eq!(pairing.state, "paired");
 
         // A second acceptance of the same code is refused.
-        assert!(store
-            .accept_peer_invite(&invite.code, "remote-fp-2", "neighbour")
-            .await
-            .is_err());
+        assert!(
+            store
+                .accept_peer_invite(&invite.code, "remote-fp-2", "neighbour")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -649,10 +651,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert!(store
-            .accept_peer_invite(&invite.code, "remote-fp", "neighbour")
-            .await
-            .is_err());
+        assert!(
+            store
+                .accept_peer_invite(&invite.code, "remote-fp", "neighbour")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -673,10 +677,12 @@ mod tests {
         let revoked = store.peer_pairing("fp-x").await.unwrap().unwrap();
         assert_eq!(revoked.state, "revoked");
         // A revoked pairing is not re-paired; it is deleted first.
-        assert!(store
-            .pair_with_peer("fp-x", SCOPE_FULL, false)
-            .await
-            .is_err());
+        assert!(
+            store
+                .pair_with_peer("fp-x", SCOPE_FULL, false)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -703,9 +709,11 @@ mod tests {
         assert_eq!(receipt.state, "failed");
         assert_eq!(receipt.detail.as_deref(), Some("the peer vanished"));
         // A receipt whose state is not one of the four is refused.
-        assert!(store
-            .record_peer_receipt("m1", "fp-1", "eaten", None)
-            .await
-            .is_err());
+        assert!(
+            store
+                .record_peer_receipt("m1", "fp-1", "eaten", None)
+                .await
+                .is_err()
+        );
     }
 }

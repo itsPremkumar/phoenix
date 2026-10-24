@@ -143,11 +143,13 @@ mod tests {
 
         let taken = store.take_queued_messages(thread).await.unwrap();
         assert_eq!(taken.len(), 2);
-        assert!(store
-            .list_queued_messages(thread, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_queued_messages(thread, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
@@ -53,6 +53,7 @@ async fn add_message_drains_and_persists_the_injected_surreal_queue() {
         Vec::new(),
         phoenix_api::Extras {
             conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
+            cross_session_repository: None,
             run_repository: Some(std::sync::Arc::new(runs)),
             ..Default::default()
         },
@@ -74,13 +75,11 @@ async fn add_message_drains_and_persists_the_injected_surreal_queue() {
     assert_ne!(response.status(), StatusCode::CREATED);
     let _ = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
 
-    assert!(
-        conversations
-            .take_queued_messages(thread_id)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(conversations
+        .take_queued_messages(thread_id)
+        .await
+        .unwrap()
+        .is_empty());
     let sqlite_queue = sqlite.take_queued_messages(thread_id).await.unwrap();
     assert_eq!(sqlite_queue.len(), 1);
     assert_eq!(sqlite_queue[0].content, "legacy sqlite sentinel");

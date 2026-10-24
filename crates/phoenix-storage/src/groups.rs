@@ -4,7 +4,7 @@
 //! the tree operations are cycle-checked so a group can never become its own ancestor.
 
 use phoenix_core::{PhoenixError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 use crate::store::Store;
 

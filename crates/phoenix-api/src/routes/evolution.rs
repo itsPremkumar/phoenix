@@ -20,11 +20,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_evolution::{
-    CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionService, EvolutionTarget,
-    TargetKind, build_dataset,
+    build_dataset, CandidateRegistry, DatasetSource, EvolutionConfig, EvolutionService,
+    EvolutionTarget, TargetKind,
 };
 use phoenix_skills::default_skill_dirs;
 

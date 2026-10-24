@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use phoenix_identity::{SessionId, TokenId, UserId};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 use crate::store::Store;
 
@@ -802,7 +802,7 @@ impl IdentityRepository for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ownership::{OwnedResource, Ownership, LEGACY_OWNER};
+    use crate::ownership::{LEGACY_OWNER, OwnedResource, Ownership};
     use phoenix_core::ThreadId;
     use phoenix_identity::{Principal, PrincipalKind, Role};
     use std::collections::BTreeSet;
@@ -954,14 +954,18 @@ mod tests {
         assert_eq!(found.scopes, vec!["threads:read".to_string()]);
 
         // A different owner cannot revoke it.
-        assert!(!store
-            .revoke_personal_access_token(token, other)
-            .await
-            .unwrap());
-        assert!(store
-            .revoke_personal_access_token(token, user)
-            .await
-            .unwrap());
+        assert!(
+            !store
+                .revoke_personal_access_token(token, other)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .revoke_personal_access_token(token, user)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

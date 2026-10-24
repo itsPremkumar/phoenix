@@ -31,19 +31,20 @@
 //!
 //! # What this crate does not do yet
 //!
-//! The transactional core — threads, messages, runs, tasks, goals, bots, swarms,
-//! approvals, audit — is *defined* in [`schema::CORE_SCHEMA`] with real referential
-//! integrity, and it is the part that still runs on SQLite. The port of those
-//! repositories is the next stage, and it follows the same order as the rest: the
-//! memory and retrieval layer first, because that is where the engine's advantage is
-//! largest and the data is most document-shaped, and the relational core last,
-//! because it is the part where the risk is highest.
+//! `SurrealRepositories` now composes owner-scoped adapters for conversations,
+//! transcripts, runs/events, tasks/goals, approvals, audit reads, usage, automation,
+//! scheduled jobs, identity, ownership, memory and related supported surfaces. This
+//! is not full application parity: the CLI server still requires a concrete SQLite
+//! `Store`, and other route/runtime families—including cross-session messaging,
+//! workforce/project operations, scheduler recovery and several operational tools—
+//! still call Store directly. An adapter existing does not mean every path uses it.
 //!
-//! SQLite remains the complete alpha runtime and migration source until the
-//! application repositories have been ported and the API/frontend parity gate passes.
+//! SQLite remains the served alpha runtime until the route/runtime inventory is
+//! closed and an end-to-end Surreal-only local run proves that the selected database
+//! is the sole application persistence source.
 
-pub mod audit_repository;
 pub mod approval_repository;
+pub mod audit_repository;
 pub mod automation;
 pub mod backup;
 pub mod bot_repository;
@@ -51,6 +52,7 @@ pub mod config;
 pub mod context_windows;
 pub mod conversation;
 pub mod core;
+pub mod cross_session;
 pub mod engine;
 pub mod error;
 pub mod goal_contract_repository;
@@ -62,17 +64,17 @@ pub mod routing_repository;
 pub mod run_repository;
 pub mod runtime;
 pub mod scheduled_repository;
-pub mod session_search;
 pub mod schema;
+pub mod session_search;
 pub mod task_repository;
 pub mod tool_ledger;
 pub mod usage_repository;
 
-pub use audit_repository::SurrealAuditRepository;
 pub use approval_repository::SurrealApprovalRepository;
+pub use audit_repository::SurrealAuditRepository;
 pub use automation::SurrealAutomationRepository;
-pub use config::{SurrealConfig, SurrealEndpoint};
 pub use bot_repository::SurrealBotRepository;
+pub use config::{SurrealConfig, SurrealEndpoint};
 pub use context_windows::SurrealContextWindowRepository;
 pub use conversation::SurrealConversationRepository;
 pub use core::{
@@ -80,10 +82,11 @@ pub use core::{
     ProjectCheckpointRecord, ProjectConflictRecord, ProjectCrewRecord, ProjectDecisionRecord,
     ProjectHandoffRecord, ProjectJournalRecord, ProjectLockRecord, ProjectLockRequestRecord,
     ProjectPresenceRecord, ProjectRecord, ProjectTrajectoryRecord, RoutingDecisionRecord,
-    RunEventRecord, RunRecord,
-    SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord, TaskEventRecord, TaskRecord,
-    TaskRouteRecord, ThreadRecord, ToolInvocationRecord, UsageRecordRow, UsageTotalsRecord,
+    RunEventRecord, RunRecord, SurrealCoreStore, SwarmRecord, TaskDependencyEdgeRecord,
+    TaskEventRecord, TaskRecord, TaskRouteRecord, ThreadRecord, ToolInvocationRecord,
+    UsageRecordRow, UsageTotalsRecord,
 };
+pub use cross_session::SurrealCrossSessionRepository;
 pub use engine::SurrealEngine;
 pub use error::{SurrealError, SurrealResult};
 pub use goal_contract_repository::SurrealGoalContractRepository;
@@ -92,7 +95,7 @@ pub use identity::SurrealIdentityRepository;
 pub use memory::{
     MemoryEdge, MemoryHit, MemoryRecord, RecallQuery, RecallResult, RecallTrace, SurrealMemoryStore,
 };
-pub use migrate::{MigrationReport, migrate_sqlite};
+pub use migrate::{migrate_sqlite, MigrationReport};
 pub use routing_repository::SurrealRoutingRepository;
 pub use run_repository::SurrealRunRepository;
 pub use runtime::SurrealRepositories;

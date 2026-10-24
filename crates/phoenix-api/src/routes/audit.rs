@@ -11,7 +11,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use phoenix_core::AuditKind;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::AppState;
 

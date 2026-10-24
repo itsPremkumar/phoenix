@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
@@ -67,6 +67,7 @@ async fn session_search_api_uses_owner_scoped_surreal_fulltext_repository() {
         Vec::new(),
         phoenix_api::Extras {
             conversation_repository: Some(repositories.conversations.clone()),
+            cross_session_repository: None,
             session_search_repository: Some(repositories.session_search.clone()),
             ..Default::default()
         },
@@ -87,23 +88,19 @@ async fn session_search_api_uses_owner_scoped_surreal_fulltext_repository() {
             .unwrap();
     assert_eq!(body["data"]["strategy"], "fulltext_bm25");
     assert_eq!(body["data"]["hits"][0]["thread_id"], thread_id.to_string());
-    assert!(
-        body["data"]["hits"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("SurrealDB")
-    );
-    assert!(
-        sqlite
-            .search_sessions(&SearchQuery {
-                query: Some("SurrealDB FULLTEXT".into()),
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-            .hits
-            .is_empty()
-    );
+    assert!(body["data"]["hits"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("SurrealDB"));
+    assert!(sqlite
+        .search_sessions(&SearchQuery {
+            query: Some("SurrealDB FULLTEXT".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .hits
+        .is_empty());
 
     let read = app
         .clone()
@@ -157,15 +154,13 @@ async fn session_search_api_uses_owner_scoped_surreal_fulltext_repository() {
     // The repository's explicit owner binding prevents another account from seeing this thread.
     let other_owner: std::sync::Arc<dyn SessionSearchRepository> =
         repositories.session_search.scoped_to("other-user");
-    assert!(
-        other_owner
-            .search_sessions(&SearchQuery {
-                query: Some("SurrealDB FULLTEXT".into()),
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-            .hits
-            .is_empty()
-    );
+    assert!(other_owner
+        .search_sessions(&SearchQuery {
+            query: Some("SurrealDB FULLTEXT".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .hits
+        .is_empty());
 }

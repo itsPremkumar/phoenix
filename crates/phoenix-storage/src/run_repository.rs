@@ -4,11 +4,16 @@ use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, RunState, ThreadId};
 use std::sync::Arc;
 
-use crate::{ChildRunActivity, EventRow, LEGACY_OWNER, OwnedResource, RunRow, Store};
+use crate::{
+    ChildRunActivity, EventRow, LEGACY_OWNER, OwnedResource, RunRecoverySummary, RunRow, Store,
+};
 
 #[async_trait]
 pub trait RunRepository: Send + Sync {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn RunRepository>;
+
+    /// Reconcile non-terminal runs left behind by a stopped process before accepting work.
+    async fn recover_in_flight_runs(&self) -> Result<RunRecoverySummary>;
 
     async fn create_run_with_parent(
         &self,
@@ -44,7 +49,11 @@ pub trait RunRepository: Send + Sync {
     ) -> Result<Vec<EventRow>>;
     async fn latest_event_seq(&self, id: RunId) -> Result<i64>;
     /// List direct child runs and each child's latest bounded progress event.
-    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>>;
+    async fn list_child_run_activity(
+        &self,
+        id: RunId,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>>;
 }
 
 #[async_trait]
@@ -54,6 +63,10 @@ impl RunRepository for Store {
             store: self.clone(),
             owner_id: owner_id.to_string(),
         })
+    }
+
+    async fn recover_in_flight_runs(&self) -> Result<RunRecoverySummary> {
+        Store::recover_in_flight_runs(self).await
     }
 
     async fn create_run_with_parent(
@@ -125,7 +138,11 @@ impl RunRepository for Store {
         Store::latest_event_seq(self, id).await
     }
 
-    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>> {
+    async fn list_child_run_activity(
+        &self,
+        id: RunId,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
         Store::list_child_run_activity(self, id, limit).await
     }
 }
@@ -153,6 +170,12 @@ impl RunRepository for ScopedSqliteRunRepository {
             store: self.store.clone(),
             owner_id: owner_id.to_string(),
         })
+    }
+
+    async fn recover_in_flight_runs(&self) -> Result<RunRecoverySummary> {
+        // Startup recovery is installation-wide, not request-scoped. Keep the
+        // SQLite compatibility behavior until the runtime has one recovery owner.
+        Store::recover_in_flight_runs(&self.store).await
     }
 
     async fn create_run_with_parent(
@@ -333,14 +356,23 @@ impl RunRepository for ScopedSqliteRunRepository {
         self.store.latest_event_seq(id).await
     }
 
-    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>> {
+    async fn list_child_run_activity(
+        &self,
+        id: RunId,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
         if !self.can_read(id).await? {
-            return Err(PhoenixError::NotFound { entity: "run", id: id.to_string() });
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
         }
         let mut children = self.store.list_child_run_activity(id, limit).await?;
         let mut visible = Vec::with_capacity(children.len());
         for child in children.drain(..) {
-            let Ok(child_id) = child.run.id.parse::<RunId>() else { continue };
+            let Ok(child_id) = child.run.id.parse::<RunId>() else {
+                continue;
+            };
             if self.can_read(child_id).await? {
                 visible.push(child);
             }

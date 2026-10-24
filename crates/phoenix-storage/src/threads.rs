@@ -430,6 +430,30 @@ impl Store {
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
     }
 
+    /// Delete feedback only when it belongs to the specified thread.
+    pub async fn delete_thread_feedback_for_thread(
+        &self,
+        thread_id: &str,
+        id: &str,
+    ) -> Result<bool> {
+        let pool = self.pool.clone();
+        let thread_id = thread_id.to_string();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.with_conn(|conn| {
+                let changed = conn
+                    .execute(
+                        "DELETE FROM thread_feedback WHERE id = ?1 AND thread_id = ?2",
+                        params![id, thread_id],
+                    )
+                    .map_err(|error| PhoenixError::Storage(error.to_string()))?;
+                Ok(changed > 0)
+            })
+        })
+        .await
+        .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+
     // ---- uploads and artifacts --------------------------------------------
 
     /// Record an upload.

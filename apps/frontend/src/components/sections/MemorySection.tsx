@@ -27,6 +27,7 @@ import {
   CognitiveOverview,
   RecallResult,
   WorkingMemoryItem,
+  SemanticEdgeItem,
   SemanticNodeItem,
   ProceduralSkillItem,
   ProspectiveMemoryItem,
@@ -211,6 +212,7 @@ export function MemorySection() {
   const [cognitive, setCognitive] = useState<CognitiveOverview | null>(null);
   const [workingItems, setWorkingItems] = useState<WorkingMemoryItem[]>([]);
   const [semanticNodes, setSemanticNodes] = useState<SemanticNodeItem[]>([]);
+  const [semanticEdges, setSemanticEdges] = useState<SemanticEdgeItem[]>([]);
   const [proceduralSkills, setProceduralSkills] = useState<ProceduralSkillItem[]>([]);
   const [prospectiveItems, setProspectiveItems] = useState<ProspectiveMemoryItem[]>([]);
 
@@ -266,6 +268,7 @@ export function MemorySection() {
     try {
       const result = await fetchSemanticGraph();
       setSemanticNodes(result.nodes);
+      setSemanticEdges(result.edges);
       setBeliefsError(null);
     } catch (e) {
       setBeliefsError(errMsg(e));
@@ -475,6 +478,7 @@ export function MemorySection() {
     try {
       await deleteSemanticBelief(nodeId);
       setSemanticNodes((prev) => prev.filter((node) => node.id !== nodeId));
+      setSemanticEdges((prev) => prev.filter((edge) => edge.id !== nodeId));
       flash("Semantic belief removed.");
     } catch (e) {
       setError(errMsg(e));
@@ -879,6 +883,35 @@ export function MemorySection() {
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+                {!beliefsError && semanticNodes.length > 0 && (
+                  <div className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-foreground">Relationships</span>
+                      <Badge tone="gray">{semanticEdges.length}</Badge>
+                    </div>
+                    {semanticEdges.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No complete subject–predicate–object relationships are available.</p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {semanticEdges.map((edge) => {
+                          return (
+                            <li key={edge.id} className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="text-foreground">{edge.from_id}</span>
+                              <span className="text-primary font-mono">{edge.relation}</span>
+                              <span className="text-foreground">{edge.to_id}</span>
+                              {edge.weight !== null && (
+                                <span className="text-[10px] text-muted-foreground">weight {edge.weight}</span>
+                              )}
+                              {edge.valid_to && (
+                                <span className="text-[10px] text-muted-foreground">valid until {timeText(edge.valid_to)}</span>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
                 )}
               </div>

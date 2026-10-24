@@ -259,7 +259,13 @@ fn render_cost(micros: i64) -> String {
 
 /// Run `phoenix insights`.
 pub async fn run(args: InsightsArgs) -> Result<()> {
-    let config = phoenix_config::Config::load().unwrap_or_default();
+    // Keep the default config when no file exists, but never treat a malformed file as
+    // an instruction to select the default SQLite database.
+    let config = match phoenix_config::Config::load() {
+        Ok(config) => config,
+        Err(phoenix_config::ConfigError::NotFound(_)) => phoenix_config::Config::default(),
+        Err(error) => return Err(error.into()),
+    };
     let records = match config.database.engine {
         phoenix_config::DatabaseEngine::Sqlite => {
             let store = phoenix_storage::Store::new(std::path::Path::new(&config.database.url))
@@ -432,11 +438,9 @@ mod tests {
         );
         assert_eq!(report.slowest.len(), 5);
         assert_eq!(report.slowest[0].latency_ms, 100);
-        assert!(
-            report
-                .slowest
-                .windows(2)
-                .all(|pair| pair[0].latency_ms >= pair[1].latency_ms)
-        );
+        assert!(report
+            .slowest
+            .windows(2)
+            .all(|pair| pair[0].latency_ms >= pair[1].latency_ms));
     }
 }

@@ -2,12 +2,12 @@
 
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result, RunId, ThreadId};
-use phoenix_storage::{ChildRunActivity, EventRow, RunRepository, RunRow};
+use phoenix_storage::{ChildRunActivity, EventRow, RunRecoverySummary, RunRepository, RunRow};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey};
 
-use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
 use crate::engine::value;
+use crate::{RunEventRecord, RunRecord, SurrealCoreStore};
 
 #[derive(Clone)]
 pub struct SurrealRunRepository {
@@ -108,6 +108,13 @@ impl SurrealRunRepository {
 impl RunRepository for SurrealRunRepository {
     fn scoped_to(&self, owner_id: &str) -> Arc<dyn RunRepository> {
         Arc::new(Self::new(self.core.clone(), owner_id))
+    }
+
+    async fn recover_in_flight_runs(&self) -> Result<RunRecoverySummary> {
+        self.core
+            .recover_all_in_flight_runs()
+            .await
+            .map_err(Self::storage_error)
     }
 
     async fn create_run_with_parent(
@@ -279,9 +286,16 @@ impl RunRepository for SurrealRunRepository {
             .map_err(Self::storage_error)
     }
 
-    async fn list_child_run_activity(&self, id: RunId, limit: usize) -> Result<Vec<ChildRunActivity>> {
+    async fn list_child_run_activity(
+        &self,
+        id: RunId,
+        limit: usize,
+    ) -> Result<Vec<ChildRunActivity>> {
         if self.get_run(id).await?.is_none() {
-            return Err(PhoenixError::NotFound { entity: "run", id: id.to_string() });
+            return Err(PhoenixError::NotFound {
+                entity: "run",
+                id: id.to_string(),
+            });
         }
         let children: Vec<RunRecord> = self.core.engine().query_with(
             "SELECT * FROM run WHERE parent_run_id = $parent AND owner_id = $owner ORDER BY created_at ASC LIMIT $limit;",
@@ -294,12 +308,11 @@ impl RunRepository for SurrealRunRepository {
         let mut activities = Vec::with_capacity(children.len());
         for child in children {
             let run = Self::run_row(child);
-            let progress = self.core.list_run_events_for_owner(
-                &run.id,
-                &self.owner_id,
-                0,
-                256,
-            ).await.map_err(Self::storage_error)?
+            let progress = self
+                .core
+                .list_run_events_for_owner(&run.id, &self.owner_id, 0, 256)
+                .await
+                .map_err(Self::storage_error)?
                 .into_iter()
                 .filter(|event| event.kind == "agent.progress")
                 .max_by_key(|event| event.seq);

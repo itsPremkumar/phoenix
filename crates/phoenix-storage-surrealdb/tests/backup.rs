@@ -1,8 +1,8 @@
 //! Backup and restore against the persistent local SurrealKV engine.
 
 use phoenix_storage_surrealdb::{
-    SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
     backup::{restore_backup, write_backup},
+    SurrealConfig, SurrealCoreStore, SurrealEndpoint, SurrealEngine, ThreadRecord,
 };
 use surrealdb::types::{Datetime, RecordId};
 

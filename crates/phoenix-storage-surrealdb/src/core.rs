@@ -56,6 +56,12 @@ pub struct ThreadRecord {
     pub title: Option<String>,
     /// The workspace the thread belongs to.
     pub workspace: Option<String>,
+    /// The session's permission posture.
+    #[serde(default)]
+    pub mode: String,
+    /// A unique local name other sessions may use to address this thread.
+    #[serde(default)]
+    pub session_name: Option<String>,
     /// When it was created.
     pub created_at: Datetime,
     /// When it was last changed.
@@ -463,6 +469,8 @@ pub struct BotRecord {
     pub heartbeat_details: Option<String>,
     /// The profile version.
     pub version: i64,
+    /// Monotonic sequence for the bot's workforce event stream.
+    pub event_seq: Option<i64>,
     /// Free-form structured profile metadata.
     pub metadata: Option<surrealdb::types::Value>,
     /// When it was created.
@@ -895,23 +903,38 @@ async fn append_run_event_tx(
     payload: serde_json::Value,
     created_at: Datetime,
 ) -> SurrealResult<()> {
-    let mut cursor_response = transaction.query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
+    let mut cursor_response = transaction
+        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
         .bind(("run", value(run_id.clone())))
-        .await.map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?
-        .check().map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?;
-    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode run journal cursor: {error}")))?;
+        .await
+        .map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?
+        .check()
+        .map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?;
+    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| {
+        SurrealError::Query(format!("cannot decode run journal cursor: {error}"))
+    })?;
     let seq = prior.first().map_or(1, |entry| entry.seq + 1);
     let record_id = format!("event_{}", uuid::Uuid::now_v7());
     let event = RunEventRecord {
-        id: RecordId::new("run_event", record_id.clone()), record_id: record_id.clone(),
-        owner_id: owner_id.to_string(), run_id: run_id.clone(), seq, kind: kind.to_string(),
-        payload: Some(payload.to_string()), created_at,
+        id: RecordId::new("run_event", record_id.clone()),
+        record_id: record_id.clone(),
+        owner_id: owner_id.to_string(),
+        run_id: run_id.clone(),
+        seq,
+        kind: kind.to_string(),
+        payload: Some(payload.to_string()),
+        created_at,
     };
-    transaction.query("CREATE $id CONTENT $event;")
+    transaction
+        .query("CREATE $id CONTENT $event;")
         .bind(("id", value(RecordId::new("run_event", record_id))))
         .bind(("event", value(event)))
-        .await.map_err(|error| SurrealError::Query(format!("cannot append run journal event: {error}")))?
-        .check().map_err(|error| SurrealError::Query(format!("cannot append run journal event: {error}")))?;
+        .await
+        .map_err(|error| SurrealError::Query(format!("cannot append run journal event: {error}")))?
+        .check()
+        .map_err(|error| {
+            SurrealError::Query(format!("cannot append run journal event: {error}"))
+        })?;
     Ok(())
 }
 
@@ -1917,6 +1940,29 @@ impl SurrealCoreStore {
             .await
     }
 
+    /// List messages attributed to a run, restricted to the owner's records.
+    pub async fn list_run_messages_for_owner(
+        &self,
+        run_id: &str,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<MessageRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM message WHERE run_id = $run AND owner_id = $owner \
+                 AND thread_id IN (SELECT VALUE thread_id FROM run \
+                                  WHERE record_id = $run_id AND owner_id = $owner) \
+                 ORDER BY created_at ASC LIMIT $limit;",
+                vec![
+                    ("run", value(Self::id("run", run_id))),
+                    ("run_id", value(run_id)),
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit.clamp(1, 5000) as i64)),
+                ],
+            )
+            .await
+    }
+
     // --------------------------------------------------------------------- runs
 
     /// Create a run owned by the caller, linked to an owned thread and optional
@@ -2104,6 +2150,187 @@ impl SurrealCoreStore {
         .await
     }
 
+    /// Recover interrupted runs for every owner in the installation.
+    ///
+    /// Each owner's reconciliation is one transaction, so an error cannot leave a
+    /// partially reconciled owner. Owners already reconciled remain durable and a
+    /// subsequent startup safely continues with the remaining owners.
+    pub async fn recover_all_in_flight_runs(
+        &self,
+    ) -> SurrealResult<phoenix_storage::RunRecoverySummary> {
+        #[derive(Deserialize, SurrealValue)]
+        struct RunOwnerId {
+            owner_id: String,
+        }
+        let rows: Vec<RunOwnerId> = self
+            .engine
+            .query("SELECT owner_id FROM run WHERE state NOT IN ['completed','failed','cancelled','paused'];")
+            .await?;
+        let mut owners = rows
+            .into_iter()
+            .map(|row| row.owner_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut total = phoenix_storage::RunRecoverySummary::default();
+        for owner in std::mem::take(&mut owners) {
+            let summary = self.recover_in_flight_runs_for_owner(&owner).await?;
+            total.failed += summary.failed;
+            total.cancelled += summary.cancelled;
+            total.resumable += summary.resumable;
+        }
+        Ok(total)
+    }
+
+    /// Reconcile interrupted owner runs and uncertain tool intents in one transaction.
+    ///
+    /// A run is resumable only when it is a root, unclaimed interactive chat with a
+    /// persisted user message and no active approval. Every other interrupted run is
+    /// failed closed (or cancelled if cancellation was already requested).
+    pub async fn recover_in_flight_runs_for_owner(
+        &self,
+        owner_id: &str,
+    ) -> SurrealResult<phoenix_storage::RunRecoverySummary> {
+        #[derive(Deserialize, SurrealValue)]
+        struct InterruptedRun {
+            id: RecordId,
+            record_id: String,
+            state: String,
+            cancel_requested: bool,
+            parent_run_id: Option<RecordId>,
+            goal_id: Option<RecordId>,
+            agent_id: Option<String>,
+            thread_id: Option<RecordId>,
+        }
+        #[derive(Deserialize, SurrealValue)]
+        struct Count {
+            total: i64,
+        }
+
+        let owner = owner_id.to_string();
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM run WHERE owner_id = $owner AND state NOT IN ['completed','failed','cancelled','paused'] ORDER BY created_at ASC;")
+                        .bind(("owner", value(owner.clone())))
+                        .await
+                        .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?
+                        .check()
+                        .map_err(|error| SurrealError::Query(format!("cannot list interrupted runs: {error}")))?;
+                    let runs: Vec<InterruptedRun> = response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted runs: {error}")))?;
+                    let mut summary = phoenix_storage::RunRecoverySummary::default();
+                    for run in runs {
+                        let state = phoenix_core::RunState::parse(&run.state)
+                            .ok_or_else(|| SurrealError::Record(format!("invalid persisted run state: {}", run.state)))?;
+                        let run_id = run.id.clone();
+
+                        // A pending or accepted approval is an explicit parked checkpoint;
+                        // leave it for the approval lifecycle to expire or resume.
+                        let mut approval_response = transaction
+                            .query("SELECT count() AS total FROM approval WHERE owner_id = $owner AND run_id = $run AND state IN ['pending','approved'] GROUP ALL;")
+                            .bind(("owner", value(owner.clone())))
+                            .bind(("run", value(run_id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run approvals: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run approvals: {error}")))?;
+                        let approvals: Vec<Count> = approval_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run approvals: {error}")))?;
+                        if approvals.first().is_some_and(|count| count.total > 0) {
+                            continue;
+                        }
+
+                        let resumable = if state == phoenix_core::RunState::Running
+                            && !run.cancel_requested
+                            && run.parent_run_id.is_none()
+                            && run.goal_id.is_none()
+                            && run.agent_id.is_none()
+                        {
+                            if let Some(thread) = run.thread_id.as_ref() {
+                                let mut message_response = transaction
+                                    .query("SELECT count() AS total FROM message WHERE owner_id = $owner AND thread_id = $thread AND run_id = $run AND role = 'user' GROUP ALL;")
+                                    .bind(("owner", value(owner.clone())))
+                                    .bind(("thread", value(thread.clone())))
+                                    .bind(("run", value(run_id.clone())))
+                                    .await
+                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run transcript: {error}")))?
+                                    .check()
+                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run transcript: {error}")))?;
+                                let messages: Vec<Count> = message_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run transcript: {error}")))?;
+
+                                let mut task_response = transaction
+                                    .query("SELECT count() AS total FROM task_run WHERE owner_id = $owner AND out = $run GROUP ALL;")
+                                    .bind(("owner", value(owner.clone())))
+                                    .bind(("run", value(run_id.clone())))
+                                    .await
+                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run task links: {error}")))?
+                                    .check()
+                                    .map_err(|error| SurrealError::Query(format!("cannot inspect interrupted run task links: {error}")))?;
+                                let task_links: Vec<Count> = task_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode interrupted run task links: {error}")))?;
+                                messages.first().is_some_and(|count| count.total > 0)
+                                    && task_links.first().is_none_or(|count| count.total == 0)
+                            } else { false }
+                        } else { false };
+
+                        let target = if resumable {
+                            phoenix_core::RunState::Paused
+                        } else if run.cancel_requested {
+                            phoenix_core::RunState::Cancelled
+                        } else {
+                            phoenix_core::RunState::Failed
+                        };
+                        state.transition_to(target).map_err(|error| SurrealError::Record(error.to_string()))?;
+                        let reason = if resumable {
+                            "process stopped during a resumable root chat run"
+                        } else if run.cancel_requested {
+                            "cancellation was requested before the process stopped"
+                        } else {
+                            "process stopped while the run was in flight"
+                        };
+                        transaction
+                            .query("UPDATE $run SET state = $target, updated_at = time::now(), ended_at = IF $target = 'paused' THEN NONE ELSE time::now() END, finished_at = IF $target = 'paused' THEN NONE ELSE time::now() END, error = IF $target = 'paused' OR error != NONE THEN error ELSE $reason END, checkpoint = IF $target = 'paused' THEN checkpoint ELSE NONE END WHERE owner_id = $owner;")
+                            .bind(("run", value(run_id.clone())))
+                            .bind(("owner", value(owner.clone())))
+                            .bind(("target", value(target.as_str().to_string())))
+                            .bind(("reason", value(reason.to_string())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot recover interrupted run: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot recover interrupted run: {error}")))?;
+                        if target != phoenix_core::RunState::Paused {
+                            transaction
+                                .query("UPDATE approval SET state = 'expired', arguments = NONE WHERE owner_id = $owner AND run_id = $run AND state IN ['pending','approved'] RETURN NONE;")
+                                .bind(("owner", value(owner.clone())))
+                                .bind(("run", value(run_id.clone())))
+                                .await
+                                .map_err(|error| SurrealError::Query(format!("cannot expire interrupted run approvals: {error}")))?
+                                .check()
+                                .map_err(|error| SurrealError::Query(format!("cannot expire interrupted run approvals: {error}")))?;
+                        }
+                        transaction
+                            .query("UPDATE tool_invocation SET status = 'indeterminate', finished_at = time::now() WHERE owner_id = $owner AND run_id = $run AND status = 'pending' RETURN NONE;")
+                            .bind(("owner", value(owner.clone())))
+                            .bind(("run", value(run_id.clone())))
+                            .await
+                            .map_err(|error| SurrealError::Query(format!("cannot reconcile interrupted tool intents: {error}")))?
+                            .check()
+                            .map_err(|error| SurrealError::Query(format!("cannot reconcile interrupted tool intents: {error}")))?;
+                        append_run_event_tx(
+                            transaction,
+                            &run_id,
+                            &owner,
+                            "run.recovered",
+                            serde_json::json!({"from": state.as_str(), "to": target.as_str(), "reason": reason, "resumable": resumable, "run_id": run.record_id}),
+                            Datetime::now(),
+                        ).await?;
+                        if target == phoenix_core::RunState::Paused { summary.resumable += 1; }
+                        else if target == phoenix_core::RunState::Cancelled { summary.cancelled += 1; }
+                        else { summary.failed += 1; }
+                    }
+                    Ok(summary)
+                })
+            })
+            .await
+    }
+
     /// Validate and persist an owner-bound state transition together with its
     /// journal event in one SurrealDB transaction.
     pub async fn transition_run_state_for_owner(
@@ -2286,6 +2513,7 @@ impl SurrealCoreStore {
         steps: u64,
     ) -> SurrealResult<()> {
         let owner_id = owner_id.to_string();
+        let created_at = parse_datetime(&record.ts)?;
         let record = record.clone();
         let steps = steps.min(i64::MAX as u64) as i64;
         self.engine
@@ -2333,7 +2561,7 @@ impl SurrealCoreStore {
                              provider: $provider, model: $model, tokens_in: $tokens_in, \
                              tokens_out: $tokens_out, cached: $cached, reasoning: $reasoning, \
                              cost_micros: $cost_micros, latency_ms: $latency_ms, ok: $ok, \
-                             error_kind: $error_kind, created_at: time::now() };",
+                             error_kind: $error_kind, created_at: $created_at };",
                         )
                         .bind(("record_id", value(record.id.clone())))
                         .bind(("owner", value(owner_id.clone())))
@@ -2348,6 +2576,7 @@ impl SurrealCoreStore {
                         .bind(("latency_ms", value(record.latency_ms.max(0))))
                         .bind(("ok", value(record.ok)))
                         .bind(("error_kind", optional(record.error_kind.clone())))
+                        .bind(("created_at", value(created_at)))
                         .await
                         .map_err(|error| {
                             SurrealError::Query(format!("cannot record provider usage: {error}"))
@@ -4013,10 +4242,7 @@ impl SurrealCoreStore {
     }
 
     /// Create an approval for a specific owner.
-    pub async fn create_approval_for_owner(
-        &self,
-        approval: &ApprovalRecord,
-    ) -> SurrealResult<()> {
+    pub async fn create_approval_for_owner(&self, approval: &ApprovalRecord) -> SurrealResult<()> {
         let id = Self::id("approval", &approval.record_id);
         let mut body = approval.clone();
         body.id = id.clone();
@@ -4130,7 +4356,7 @@ impl SurrealCoreStore {
                     let runs: Vec<ApprovalRunContext> = run_response.take(0).map_err(|error| SurrealError::Query(format!("cannot decode expired approval run: {error}")))?;
                     if let Some(run) = runs.into_iter().next().filter(|run| matches!(run.state.as_str(), "awaiting_approval" | "ready")) {
                         let target = if run.cancel_requested { "cancelled" } else { "failed" };
-                        transaction.query("UPDATE $run SET state = $target, ended_at = time::now(), updated_at = time::now(), error = COALESCE(error, 'approval request expired'), checkpoint = NONE WHERE owner_id = $owner AND state IN ['awaiting_approval','ready'];")
+                        transaction.query("UPDATE $run SET state = $target, ended_at = time::now(), updated_at = time::now(), error = IF error = NONE THEN 'approval request expired' ELSE error END, checkpoint = NONE WHERE owner_id = $owner AND state IN ['awaiting_approval','ready'];")
                             .bind(("run", value(run_id.clone()))).bind(("owner", value(owner_id.clone())))
                             .bind(("target", value(target))).await
                             .map_err(|error| SurrealError::Query(format!("cannot finish expired approval run: {error}")))?
@@ -4156,16 +4382,32 @@ impl SurrealCoreStore {
         approval: &ApprovalRecord,
         checkpoint_json: &str,
     ) -> SurrealResult<ApprovalRecord> {
-        if approval.call_id.is_empty() || approval.call_id.len() > 256
-            || approval.tool_name.is_empty() || approval.tool_name.len() > 128
-            || approval.arguments.as_ref().is_none_or(|args| args.len() > 2 * 1024 * 1024)
+        if approval.call_id.is_empty()
+            || approval.call_id.len() > 256
+            || approval.tool_name.is_empty()
+            || approval.tool_name.len() > 128
+            || approval
+                .arguments
+                .as_ref()
+                .is_none_or(|args| args.len() > 2 * 1024 * 1024)
             || checkpoint_json.len() > 16 * 1024
-            || approval.reason.as_ref().is_some_and(|reason| reason.len() > 4096)
+            || approval
+                .reason
+                .as_ref()
+                .is_some_and(|reason| reason.len() > 4096)
         {
-            return Err(SurrealError::Record("approval request exceeds its identity or size limits".into()));
+            return Err(SurrealError::Record(
+                "approval request exceeds its identity or size limits".into(),
+            ));
         }
-        let run_id = approval.run_id.clone().ok_or_else(|| SurrealError::Record("approval requires a run".into()))?;
-        let thread_id = approval.thread_id.clone().ok_or_else(|| SurrealError::Record("approval requires a thread".into()))?;
+        let run_id = approval
+            .run_id
+            .clone()
+            .ok_or_else(|| SurrealError::Record("approval requires a run".into()))?;
+        let thread_id = approval
+            .thread_id
+            .clone()
+            .ok_or_else(|| SurrealError::Record("approval requires a thread".into()))?;
         let approval = approval.clone();
         let owner_id = approval.owner_id.clone();
         let checkpoint_json = checkpoint_json.to_string();
@@ -4220,16 +4462,29 @@ impl SurrealCoreStore {
 
     /// Apply an owner-scoped operator decision and resume the parked run.
     pub async fn decide_tool_approval_for_owner(
-        &self, approval_id: &str, owner_id: &str, allow: bool,
-        actor: &str, note: Option<&str>, scope: Option<&str>,
+        &self,
+        approval_id: &str,
+        owner_id: &str,
+        allow: bool,
+        actor: &str,
+        note: Option<&str>,
+        scope: Option<&str>,
     ) -> SurrealResult<ApprovalRecord> {
         let actor = actor.trim();
-        if actor.is_empty() || actor.len() > 128 || note.is_some_and(|s| s.len() > 1024)
-            || scope.is_some_and(|s| s != "session") {
-            return Err(SurrealError::Record("approval actor, note, or scope is invalid".into()));
+        if actor.is_empty()
+            || actor.len() > 128
+            || note.is_some_and(|s| s.len() > 1024)
+            || scope.is_some_and(|s| s != "session")
+        {
+            return Err(SurrealError::Record(
+                "approval actor, note, or scope is invalid".into(),
+            ));
         }
-        let approval_id = approval_id.to_string(); let owner_id = owner_id.to_string();
-        let actor = actor.to_string(); let note = note.map(str::to_string); let scope = scope.map(str::to_string);
+        let approval_id = approval_id.to_string();
+        let owner_id = owner_id.to_string();
+        let actor = actor.to_string();
+        let note = note.map(str::to_string);
+        let scope = scope.map(str::to_string);
         let rid = Self::id("approval", &approval_id);
         self.engine.transaction(move |transaction| {
             Box::pin(async move {
@@ -4307,9 +4562,12 @@ impl SurrealCoreStore {
 
     /// Consume an approval once and return the exact authorized arguments to the caller.
     pub async fn consume_tool_approval_for_owner_record(
-        &self, owner_id: &str, approval_id: &str,
+        &self,
+        owner_id: &str,
+        approval_id: &str,
     ) -> SurrealResult<ApprovalRecord> {
-        let owner_id = owner_id.to_string(); let approval_id = approval_id.to_string();
+        let owner_id = owner_id.to_string();
+        let approval_id = approval_id.to_string();
         let rid = Self::id("approval", &approval_id);
         self.engine.transaction(move |transaction| {
             Box::pin(async move {
@@ -4355,13 +4613,20 @@ impl SurrealCoreStore {
 
     /// Revoke an approval when resume-time policy validation no longer matches it.
     pub async fn revoke_tool_approval_for_owner(
-        &self, owner_id: &str, approval_id: &str, reason: &str,
+        &self,
+        owner_id: &str,
+        approval_id: &str,
+        reason: &str,
     ) -> SurrealResult<()> {
         if reason.is_empty() || reason.len() > 1024 {
-            return Err(SurrealError::Record("approval revocation reason is invalid".into()));
+            return Err(SurrealError::Record(
+                "approval revocation reason is invalid".into(),
+            ));
         }
-        let owner_id = owner_id.to_string(); let approval_id = approval_id.to_string();
-        let reason = reason.to_string(); let rid = Self::id("approval", &approval_id);
+        let owner_id = owner_id.to_string();
+        let approval_id = approval_id.to_string();
+        let reason = reason.to_string();
+        let rid = Self::id("approval", &approval_id);
         self.engine.transaction(move |transaction| {
             Box::pin(async move {
                 let mut response = transaction.query("SELECT * FROM $id WHERE owner_id = $owner AND state = 'approved';")
@@ -4527,11 +4792,19 @@ impl SurrealCoreStore {
             id: Self::id("routing_decision", &record_id),
             record_id: record_id.clone(),
             owner_id: owner_id.to_string(),
-            run_id: decision.run_id.as_ref().map(|r| Self::id("run", &r.to_string())),
-            parent_run_id: decision.parent_run_id.as_ref().map(|r| Self::id("run", &r.to_string())),
+            run_id: decision
+                .run_id
+                .as_ref()
+                .map(|r| Self::id("run", &r.to_string())),
+            parent_run_id: decision
+                .parent_run_id
+                .as_ref()
+                .map(|r| Self::id("run", &r.to_string())),
             task_digest: decision.task_digest.clone(),
-            required_capabilities: serde_json::to_string(&decision.required_capabilities).unwrap_or_else(|_| "[]".into()),
-            candidates_json: serde_json::to_string(&decision.candidates).unwrap_or_else(|_| "[]".into()),
+            required_capabilities: serde_json::to_string(&decision.required_capabilities)
+                .unwrap_or_else(|_| "[]".into()),
+            candidates_json: serde_json::to_string(&decision.candidates)
+                .unwrap_or_else(|_| "[]".into()),
             selected_bot_id: decision.selected_bot_id.clone(),
             selected_bot_name: decision.selected_bot_name.clone(),
             method: decision.method.as_str().to_string(),
@@ -4680,11 +4953,16 @@ impl SurrealCoreStore {
             .engine
             .query_with::<GoalLoopRecord>(
                 "SELECT * FROM $id WHERE owner_id = $owner;",
-                vec![("id", value(goal_id.clone())), ("owner", value(owner_id.clone()))],
+                vec![
+                    ("id", value(goal_id.clone())),
+                    ("owner", value(owner_id.clone())),
+                ],
             )
             .await?;
         let Some(mut goal) = goal_response.into_iter().next() else {
-            return Err(SurrealError::Record("goal loop does not exist for owner".into()));
+            return Err(SurrealError::Record(
+                "goal loop does not exist for owner".into(),
+            ));
         };
 
         let current_state = phoenix_storage::GoalState::parse(&goal.state);

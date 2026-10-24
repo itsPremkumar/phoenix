@@ -59,15 +59,15 @@ function toRun(r: Record<string, unknown>): RunInfo {
   return {
     run_id: String(pick(r, ["run_id", "id"], "")),
     thread_id: String(pick(r, ["thread_id"], "")),
-    status: String(pick(r, ["status"], "unknown")),
+    status: String(pick(r, ["status", "state"], "unknown")),
     assistant_id: String(pick(r, ["assistant_id", "assistant"], "")),
     model: String(pick(r, ["model", "model_name"], "—")),
     created_at: String(pick(r, ["created_at"], "")),
     updated_at: String(pick(r, ["updated_at"], "")),
     error: (r.error as string | null) ?? null,
     stop_reason: (r.stop_reason as string | null) ?? null,
-    total_input_tokens: count(r.total_input_tokens),
-    total_output_tokens: count(r.total_output_tokens),
+    total_input_tokens: count(pick(r, ["total_input_tokens", "tokens_in"], null)),
+    total_output_tokens: count(pick(r, ["total_output_tokens", "tokens_out"], null)),
     total_tokens: count(r.total_tokens),
     llm_call_count: count(r.llm_call_count),
     lead_agent_tokens: count(r.lead_agent_tokens),
@@ -83,23 +83,21 @@ export async function listThreadRuns(threadId: string): Promise<RunInfo[]> {
   return asList(d, ["runs", "data"]).map((r) => toRun(r));
 }
 
-export async function fetchRun(threadId: string, runId: string): Promise<RunInfo> {
-  const d = await get<Record<string, unknown>>(
-    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}`
-  );
+export async function fetchRun(_threadId: string, runId: string): Promise<RunInfo> {
+  const d = await get<Record<string, unknown>>(`/runs/${encodeURIComponent(runId)}`);
   return toRun(d);
 }
 
-export async function cancelRun(threadId: string, runId: string): Promise<void> {
-  await send(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/cancel`, "POST", {});
+export async function cancelRun(_threadId: string, runId: string): Promise<void> {
+  await send(`/runs/${encodeURIComponent(runId)}/cancel`, "POST", {});
 }
 
 export async function fetchRunMessages(
-  threadId: string,
+  _threadId: string,
   runId: string
 ): Promise<Array<Record<string, unknown>>> {
   const d = await get<unknown>(
-    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/messages`
+    `/runs/${encodeURIComponent(runId)}/messages`
   );
   return asList(d, ["messages", "data"]);
 }
@@ -152,7 +150,10 @@ function toRunEvent(raw: Record<string, unknown>): RunEvent {
     seq: count(raw.seq),
     event_type: text(raw.event_type, text(raw.kind, "unknown")),
     category: text(raw.category, text(raw.severity, "unknown")),
-    content: raw.content ?? raw.message,
+    // Preserve a reported null payload as null. Falling through on null made
+    // JSON.stringify(undefined) return undefined, which the timeline rendered
+    // as if it were a string and then crashed while reading `.length`.
+    content: raw.content !== undefined ? raw.content : raw.message ?? null,
     metadata,
     created_at: typeof raw.created_at === "string" ? raw.created_at : null,
     task_id:

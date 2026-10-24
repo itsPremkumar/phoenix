@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use phoenix_storage::{EpisodicRow, ProceduralRow, ProspectiveRow, SemanticRow, WorkingRow};
 
@@ -482,13 +482,17 @@ async fn list_semantic(
 ) -> Response {
     let scope = scope_of(&query);
     let limit = query.limit.unwrap_or(100).clamp(1, 1000);
-    let rows = state
-        .memory
-        .repository()
-        .list_semantic(&scope, limit)
-        .await
-        .unwrap_or_default();
-    Json(json!({"data": rows.iter().map(semantic_json).collect::<Vec<_>>()})).into_response()
+    let rows = match state.memory.repository().list_semantic(&scope, limit).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+    };
+    Json(json!({
+        "data": rows.iter().map(semantic_json).collect::<Vec<_>>(),
+        "edges": rows.iter().filter_map(semantic_edge_json).collect::<Vec<_>>(),
+    }))
+    .into_response()
 }
 
 async fn create_semantic(
@@ -940,6 +944,25 @@ fn semantic_json(row: &SemanticRow) -> Value {
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     })
+}
+
+fn semantic_edge_json(row: &SemanticRow) -> Option<Value> {
+    let predicate = row.predicate.as_deref()?.trim();
+    let object = row.object.as_deref()?.trim();
+    if row.subject.trim().is_empty() || predicate.is_empty() || object.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": row.id,
+        "from_id": row.subject,
+        "to_id": object,
+        "relation": predicate,
+        "weight": row.confidence,
+        "metadata": {"scope": row.scope, "state": row.state},
+        "valid_from": null,
+        "valid_to": null,
+        "created_at": row.created_at,
+    }))
 }
 
 fn procedural_json(row: &ProceduralRow) -> Value {

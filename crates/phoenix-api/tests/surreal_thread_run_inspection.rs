@@ -108,6 +108,7 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
         Vec::new(),
         phoenix_api::Extras {
             conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
+            cross_session_repository: None,
             run_repository: Some(std::sync::Arc::new(runs.clone())),
             ..Default::default()
         },
@@ -139,6 +140,7 @@ async fn thread_run_inspection_routes_read_the_injected_surreal_run_repository()
         Vec::new(),
         phoenix_api::Extras {
             conversation_repository: Some(std::sync::Arc::new(conversations.clone())),
+            cross_session_repository: None,
             ..Default::default()
         },
     );

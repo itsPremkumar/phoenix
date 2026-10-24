@@ -284,10 +284,12 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("restore.db")).unwrap();
         let mut export = an_export();
         export.version = "9.9.9".to_string();
-        assert!(store
-            .restore_export(&export, &RestoreOptions::default())
-            .await
-            .is_err());
+        assert!(
+            store
+                .restore_export(&export, &RestoreOptions::default())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -296,9 +298,11 @@ mod tests {
         let store = crate::Store::new(&dir.path().join("restore.db")).unwrap();
         let mut export = an_export();
         export.messages.clear();
-        assert!(store
-            .restore_export(&export, &RestoreOptions::default())
-            .await
-            .is_err());
+        assert!(
+            store
+                .restore_export(&export, &RestoreOptions::default())
+                .await
+                .is_err()
+        );
     }
 }

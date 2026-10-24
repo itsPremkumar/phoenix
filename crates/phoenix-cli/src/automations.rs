@@ -8,18 +8,36 @@ use chrono::{DateTime, Duration, Utc};
 use phoenix_automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
+use phoenix_config::{Config, ConfigError, DatabaseEngine};
 
 use crate::cli::{AutomationAddArgs, AutomationsArgs, AutomationsSubcommand};
 
 /// Run the `phoenix automations` command.
 pub async fn run(args: AutomationsArgs) -> Result<()> {
-    let config = phoenix_config::Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
-    // The command that runs a job needs the runtime, so the executor is built for it. The
-    // other commands only read and write the schedule.
-    let service = match &args.command {
-        AutomationsSubcommand::Run { .. } => runtime_service(&config, store).await?,
-        _ => AutomationService::new(std::sync::Arc::new(store)),
+    let config = load_config()?;
+    // Running an automation needs AgentRunner and its tool runtime. Schedule management
+    // only needs the backend-neutral repository and is supported by SurrealDB.
+    let service = match config.database.engine {
+        DatabaseEngine::Sqlite => {
+            let (store, _) = crate::exec::open_store(&config, false)?;
+            match &args.command {
+                AutomationsSubcommand::Run { .. } => runtime_service(&config, store).await?,
+                _ => AutomationService::new(std::sync::Arc::new(store)),
+            }
+        }
+        DatabaseEngine::Surreal => {
+            if matches!(&args.command, AutomationsSubcommand::Run { .. }) {
+                bail!(
+                    "SurrealDB automations can be managed, but cannot be executed until `phoenix serve` supports the SurrealDB agent runtime"
+                );
+            }
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                    .map_err(anyhow::Error::msg)?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            AutomationService::new(repositories.automations.clone())
+        }
     };
     match args.command {
         AutomationsSubcommand::List { all, json } => list(&service, all, json).await,
@@ -30,6 +48,14 @@ pub async fn run(args: AutomationsArgs) -> Result<()> {
         AutomationsSubcommand::Remove { id } => remove(&service, &id).await,
         AutomationsSubcommand::Run { id } => run_now(&service, &id).await,
         AutomationsSubcommand::Runs { id, json } => runs(&service, &id, json).await,
+    }
+}
+
+fn load_config() -> Result<Config> {
+    match Config::load() {
+        Ok(config) => Ok(config),
+        Err(ConfigError::NotFound(_)) => Ok(Config::default()),
+        Err(error) => Err(error.into()),
     }
 }
 

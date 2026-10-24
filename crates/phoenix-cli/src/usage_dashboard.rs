@@ -4,15 +4,19 @@
 //! It groups the usage by model, by day, and by the kind of work the session did, and it
 //! reports the share of the tokens that came from the prompt cache.
 
-use anyhow::{bail, Result};
-use phoenix_config::Config;
+use anyhow::{Result, bail};
+use phoenix_config::{Config, ConfigError};
 use phoenix_observability::UsagePeriod;
+use phoenix_storage::UsageRepository;
 
 use crate::cli::UsageArgs;
 
 pub async fn run(args: UsageArgs) -> Result<()> {
-    let config = Config::load().unwrap_or_default();
-    let (store, _) = crate::exec::open_store(&config, false)?;
+    let config = match Config::load() {
+        Ok(config) => config,
+        Err(ConfigError::NotFound(_)) => Config::default(),
+        Err(error) => return Err(error.into()),
+    };
     let Some(period) = UsagePeriod::parse(&args.period) else {
         bail!(
             "{:?} is not a period; use today, week, month or all",
@@ -21,10 +25,23 @@ pub async fn run(args: UsageArgs) -> Result<()> {
     };
     let now = chrono::Utc::now();
     let since = period.start(now);
-
-    let model_rows = store.usage_by_model(since).await?;
-    let daily_rows = store.usage_by_day(since).await?;
-    let sessions = store.session_usage(since, 500).await?;
+    let dashboard = match config.database.engine {
+        phoenix_config::DatabaseEngine::Sqlite => {
+            let (store, _) = crate::exec::open_store(&config, false)?;
+            store.dashboard(since, 500).await?
+        }
+        phoenix_config::DatabaseEngine::Surreal => {
+            let surreal =
+                phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(&config.database)
+                    .map_err(anyhow::Error::msg)?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+            repositories.usage.dashboard(since, 500).await?
+        }
+    };
+    let model_rows = dashboard.by_model;
+    let daily_rows = dashboard.by_day;
+    let sessions = dashboard.sessions;
 
     let input_tokens: i64 = model_rows.iter().map(|row| row.input_tokens).sum();
     let output_tokens: i64 = model_rows.iter().map(|row| row.output_tokens).sum();
@@ -89,7 +106,8 @@ pub async fn run(args: UsageArgs) -> Result<()> {
             row.requests,
             row.input_tokens,
             row.output_tokens,
-            phoenix_observability::cache_efficiency(row.input_tokens, row.cached_input_tokens) * 100.0,
+            phoenix_observability::cache_efficiency(row.input_tokens, row.cached_input_tokens)
+                * 100.0,
             format!("${:.4}", row.cost_micros as f64 / 1_000_000.0),
         );
     }

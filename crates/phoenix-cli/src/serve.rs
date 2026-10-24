@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{future::IntoFuture, net::ToSocketAddrs, path::PathBuf};
 
-use futures_util::FutureExt;
-use phoenix_config::{Config, DatabaseEngine};
 use crate::setup;
 use crate::usage;
+use futures_util::FutureExt;
+use phoenix_config::{Config, DatabaseEngine};
 
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if config.database.engine == DatabaseEngine::Surreal {
@@ -52,8 +52,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // The SQLite compatibility path still supplies the backend-neutral repository
     // seams, so a SurrealDB runtime can replace them without changing the API.
     let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = Arc::new(store.clone());
-    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> =
-        Arc::new(store.clone());
+    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> = Arc::new(store.clone());
     let expired_memories = memory_repository.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -70,7 +69,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             "tool invocations interrupted by an earlier process stop are indeterminate"
         );
     }
-    let recovery = store.recover_in_flight_runs().await?;
+    let recovery = run_repository.recover_in_flight_runs().await?;
     if recovery.total() > 0 {
         tracing::warn!(
             failed = recovery.failed,
@@ -101,6 +100,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         setup::build_tooling(&config, store.clone(), /*ignore_rules*/ false)
             .await
             .map_err(|error| error.to_string())?;
+    let tools = tools.with_session_repositories(Arc::new(store.clone()), Arc::new(store.clone()));
     // The stateful-agent layer is opt-in. When it is off, the routes that need it
     // answer "unavailable" and the agent is not offered the memory tools.
     let letta = match phoenix_letta::service_from_config(&config).await {
@@ -125,6 +125,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         store.clone(),
         Arc::new(store.clone()),
         memory_repository.clone(),
+        Arc::new(store.clone()),
         models.clone(),
         tools.clone(),
     );
@@ -185,8 +186,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         // repository as the scheduler. On SQLite this is the compatibility
         // implementation; a SurrealDB runtime can supply its owner-scoped adapter.
         let agent = agent.with_task_repository(task_repository.clone());
+        let agent = agent.with_goal_repository(Arc::new(store.clone()));
         let agent = agent.with_run_repository(run_repository.clone());
+        let agent = agent.with_routing_repository(Arc::new(store.clone()));
         let agent = agent.with_tool_ledger_repository(tool_ledger_repository.clone());
+        let agent = agent.with_cross_session_repository(Arc::new(store.clone()));
+        let agent = agent.with_bot_repository(Arc::new(store.clone()));
         let verifier = phoenix_orchestrator::acceptance::AcceptanceTaskVerifier::new(
             Arc::new(phoenix_orchestrator::acceptance::NoEvidenceCollector),
             "phoenix.no_evidence_configured",
@@ -226,10 +231,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 letta,
                 memory_repository: Some(memory_repository.clone()),
                 conversation_repository: None,
+                cross_session_repository: Some(Arc::new(store.clone())),
                 session_search_repository: None,
                 context_window_repository: None,
                 run_repository: Some(run_repository),
+                routing_repository: Some(Arc::new(store.clone())),
+                bot_repository: Some(Arc::new(store.clone())),
                 task_repository: Some(task_repository),
+                goal_repository: Some(Arc::new(store.clone())),
                 goal_contract_repository: None,
                 tool_ledger_repository: Some(tool_ledger_repository),
                 approval_repository: Some(Arc::new(store.clone())),
@@ -238,6 +247,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 usage_repository: Some(usage_repository),
                 audit_repository: Some(audit_repository),
                 scheduled_job_repository: Some(Arc::new(store.clone())),
+                health_repository: Some(Arc::new(store.clone())),
             },
         ),
     )
@@ -280,12 +290,14 @@ pub fn build_automation_service_with_repositories(
     store: phoenix_storage::Store,
     automation_repository: std::sync::Arc<dyn phoenix_storage::AutomationRepository>,
     memory_repository: std::sync::Arc<dyn phoenix_storage::MemoryRepository>,
+    goal_repository: std::sync::Arc<dyn phoenix_storage::GoalRepository>,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> phoenix_automations::AutomationService {
     let agent =
         phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
             .with_memory_repository(memory_repository)
+            .with_goal_repository(goal_repository)
             .with_run_repository(std::sync::Arc::new(store.clone()))
             .with_task_repository(std::sync::Arc::new(store.clone()))
             .with_tool_ledger_repository(std::sync::Arc::new(store.clone()))

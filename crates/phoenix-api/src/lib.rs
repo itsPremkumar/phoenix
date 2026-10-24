@@ -51,6 +51,9 @@ pub struct AppState {
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub(crate) conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional cross-session registry and message backend.
+    pub(crate) cross_session_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
     /// Optional owner-scoped session search backed by the selected database.
     pub(crate) session_search_repository:
         Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
@@ -59,8 +62,14 @@ pub struct AppState {
         Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
     /// Optional backend for run status and replayable event journals.
     pub(crate) run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional backend for persisted model-routing decisions.
+    pub(crate) routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub(crate) task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional backend for bot profiles and operator-visible agent catalogs.
+    pub(crate) bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
+    /// Optional owner-scoped goal loop repository shared with agent turns.
+    pub(crate) goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
     pub(crate) goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
@@ -78,6 +87,9 @@ pub struct AppState {
     /// Optional persistence for scheduled jobs and occurrence records.
     pub(crate) scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+    /// Health checks for the selected primary database.
+    pub(crate) health_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
     /// The universal provider abstraction.
     ///
     /// The self-evolution subsystem uses it to generate and judge candidates, so it shares
@@ -99,6 +111,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) async fn database_health(&self) -> phoenix_core::Result<()> {
+        match self.health_repository.as_ref() {
+            Some(repository) => repository.health_check().await,
+            None => self.store.health_check().await,
+        }
+    }
+
     /// The scheduler, built over the shared store.
     pub(crate) fn scheduler(&self) -> phoenix_scheduler::Scheduler {
         let config = phoenix_scheduler::SchedulerConfig {
@@ -136,6 +155,20 @@ impl AppState {
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage::ContextWindowRepository> {
         self.context_window_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn cross_sessions(
+        &self,
+    ) -> std::sync::Arc<dyn phoenix_storage::CrossSessionRepository> {
+        self.cross_session_repository
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
+    }
+
+    pub(crate) fn bots(&self) -> std::sync::Arc<dyn phoenix_storage::BotRepository> {
+        self.bot_repository
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
@@ -301,10 +334,14 @@ pub fn router_with_automations(
             letta: None,
             memory_repository: None,
             conversation_repository: None,
+            cross_session_repository: None,
             session_search_repository: None,
             context_window_repository: None,
             run_repository: None,
+            routing_repository: None,
+            bot_repository: None,
             task_repository: None,
+            goal_repository: None,
             goal_contract_repository: None,
             tool_ledger_repository: None,
             approval_repository: None,
@@ -313,6 +350,7 @@ pub fn router_with_automations(
             usage_repository: None,
             audit_repository: None,
             scheduled_job_repository: None,
+            health_repository: None,
         },
     )
 }
@@ -331,6 +369,9 @@ pub struct Extras {
     /// Optional backend for threads and transcripts, shared with the agent runtime.
     pub conversation_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional backend for cross-session presence and messaging.
+    pub cross_session_repository:
+        Option<std::sync::Arc<dyn phoenix_storage::CrossSessionRepository>>,
     /// Optional owner-scoped session search backend.
     pub session_search_repository:
         Option<std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>>,
@@ -339,8 +380,14 @@ pub struct Extras {
         Option<std::sync::Arc<dyn phoenix_storage::ContextWindowRepository>>,
     /// Optional backend for run status and replayable event journals.
     pub run_repository: Option<std::sync::Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional backend for persisted model-routing decisions.
+    pub routing_repository: Option<std::sync::Arc<dyn phoenix_storage::RoutingRepository>>,
+    /// Optional backend for agent profile and delegation target reads.
+    pub bot_repository: Option<std::sync::Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional owner-scoped durable goal/task repository.
     pub task_repository: Option<std::sync::Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional owner-scoped goal loop repository shared with agent turns.
+    pub goal_repository: Option<std::sync::Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional owner-scoped goal contract and evidence repository.
     pub goal_contract_repository:
         Option<std::sync::Arc<dyn phoenix_storage::GoalContractRepository>>,
@@ -359,6 +406,8 @@ pub struct Extras {
     /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+    /// Health checks for the selected primary database.
+    pub health_repository: Option<std::sync::Arc<dyn phoenix_storage::StorageHealthRepository>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -366,10 +415,13 @@ pub fn router_with_extras(
     store: Store,
     config: Config,
     model_router: ModelRouter,
-    tools: ToolRegistry,
+    mut tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
     extras: Extras,
 ) -> Router {
+    if let Some(repository) = extras.session_search_repository.clone() {
+        tools = tools.with_session_search_repository(repository);
+    }
     let origins = config
         .server
         .cors_origins
@@ -436,6 +488,7 @@ pub fn router_with_extras(
         )
         .route("/api/runs", get(list_active_runs))
         .route("/api/runs/{run_id}", get(get_run))
+        .route("/api/runs/{run_id}/messages", get(list_run_messages))
         .route("/api/runs/{run_id}/children", get(list_child_runs))
         .route("/api/runs/{run_id}/cancel", axum::routing::post(cancel_run))
         .route(
@@ -608,6 +661,10 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_conversation_repository(repository),
                     None => runner,
                 };
+                let runner = match extras.cross_session_repository.clone() {
+                    Some(repository) => runner.with_cross_session_repository(repository),
+                    None => runner,
+                };
                 let runner = match extras.context_window_repository.clone() {
                     Some(repository) => runner.with_context_window_repository(repository),
                     None => runner,
@@ -616,8 +673,20 @@ pub fn router_with_extras(
                     Some(repository) => runner.with_run_repository(repository),
                     None => runner,
                 };
+                let runner = match extras.routing_repository.clone() {
+                    Some(repository) => runner.with_routing_repository(repository),
+                    None => runner,
+                };
+                let runner = match extras.bot_repository.clone() {
+                    Some(repository) => runner.with_bot_repository(repository),
+                    None => runner,
+                };
                 let runner = match extras.task_repository.clone() {
                     Some(repository) => runner.with_task_repository(repository),
+                    None => runner,
+                };
+                let runner = match extras.goal_repository.clone() {
+                    Some(repository) => runner.with_goal_repository(repository),
                     None => runner,
                 };
                 let runner = match extras.tool_ledger_repository.clone() {
@@ -639,10 +708,14 @@ pub fn router_with_extras(
             memory_repository_injected: extras.memory_repository.is_some(),
             memory,
             conversation_repository: extras.conversation_repository,
+            cross_session_repository: extras.cross_session_repository,
             session_search_repository: extras.session_search_repository,
             context_window_repository: extras.context_window_repository,
             run_repository: extras.run_repository,
+            routing_repository: extras.routing_repository,
             task_repository: extras.task_repository,
+            bot_repository: extras.bot_repository,
+            goal_repository: extras.goal_repository,
             goal_contract_repository: extras.goal_contract_repository,
             tool_ledger_repository: extras.tool_ledger_repository,
             approval_repository: approval_repository.clone(),
@@ -650,6 +723,7 @@ pub fn router_with_extras(
             usage_repository: extras.usage_repository,
             audit_repository: extras.audit_repository,
             scheduled_job_repository: extras.scheduled_job_repository,
+            health_repository: extras.health_repository,
             models: model_router,
             auth,
             automations: extras.automations.unwrap_or_else(|| {
@@ -883,7 +957,7 @@ async fn web_asset(Path(relative): Path<String>) -> Response {
 }
 
 async fn health(State(state): State<AppState>) -> Response {
-    match state.store.health_check().await {
+    match state.database_health().await {
         Ok(()) => Json(json!({"status":"ok", "version": phoenix_core::VERSION})).into_response(),
         Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     }
@@ -904,7 +978,7 @@ async fn live() -> Response {
 /// cannot. The supervisor reads the difference: a server that is alive but not ready is
 /// a server that is starting up or is broken, and both are worth knowing about.
 async fn ready(State(state): State<AppState>) -> Response {
-    match state.store.health_check().await {
+    match state.database_health().await {
         Ok(()) => {
             Json(json!({"status": "ready", "version": phoenix_core::VERSION})).into_response()
         }
@@ -1066,11 +1140,20 @@ async fn create_job(State(state): State<AppState>, body: axum::Json<Value>) -> J
 }
 
 /// The goal loops of a thread.
-async fn list_goal_loops(State(state): State<AppState>, Path(raw_id): Path<String>) -> Json<Value> {
+async fn list_goal_loops(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Json<Value> {
     let Ok(id) = ThreadId::from_str(&raw_id) else {
         return Json(json!({"error": "invalid thread id"}));
     };
-    match state.store.list_goal_loops(&id.to_string()).await {
+    let repository = state
+        .goal_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+    match repository.list_goal_loops(&id.to_string()).await {
         Ok(goals) => Json(json!({"data": goals})),
         Err(error) => Json(json!({"error": error.public_message()})),
     }
@@ -1079,6 +1162,7 @@ async fn list_goal_loops(State(state): State<AppState>, Path(raw_id): Path<Strin
 /// Start a goal loop on a thread.
 async fn create_goal_loop(
     State(state): State<AppState>,
+    principal: Principal,
     Path(raw_id): Path<String>,
     body: axum::Json<Value>,
 ) -> Json<Value> {
@@ -1111,12 +1195,16 @@ async fn create_goal_loop(
         .and_then(Value::as_u64)
         .unwrap_or(8)
         .clamp(1, 100) as u32;
-    match state
-        .store
+    let repository = state
+        .goal_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
+    match repository
         .create_goal_loop(&id.to_string(), &objective, &acceptance, max_turns, None)
         .await
     {
-        Ok(goal_id) => match state.store.get_goal_loop(&goal_id).await {
+        Ok(goal_id) => match repository.get_goal_loop(&goal_id).await {
             Ok(Some(goal)) => Json(json!({"data": goal})),
             _ => Json(json!({"data": {"id": goal_id}})),
         },
@@ -1160,7 +1248,10 @@ async fn run_evals(State(state): State<AppState>) -> Json<Value> {
         phoenix_evals::provider::check(&phoenix_evals::provider::FallbackPolicy::default());
 
     // The token harness: the recorded usage must be complete.
-    let usage = state.store.usage_totals(None).await;
+    let usage = match state.usage_repository.as_ref() {
+        Some(repository) => repository.usage_totals(None).await,
+        None => state.store.usage_totals(None).await,
+    };
     let tokens = phoenix_evals::tokens::check(&[]);
 
     Json(json!({
@@ -1202,13 +1293,12 @@ async fn search_sessions(
         before: params.before,
         include_demoted: params.include_demoted.unwrap_or(false),
     };
-    let result = match state.session_search_repository.as_ref() {
-        Some(repository) => {
-            let owner = memory_owner_for_principal(&principal);
-            repository.scoped_to(&owner).search_sessions(&request).await
-        }
-        None => state.store.search_sessions(&request).await,
-    };
+    let repository = state.session_search_repository.clone().unwrap_or_else(|| {
+        std::sync::Arc::new(state.store.clone())
+            as std::sync::Arc<dyn phoenix_storage::SessionSearchRepository>
+    });
+    let owner = memory_owner_for_principal(&principal);
+    let result = repository.scoped_to(&owner).search_sessions(&request).await;
     match result {
         Ok(results) => Json(json!({"data": results})),
         Err(error) => Json(json!({"error": error.to_string()})),
@@ -1552,7 +1642,11 @@ async fn list_routing_decisions(
     axum::extract::Query(query): axum::extract::Query<RoutingQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    match state.store.list_routing_decisions(limit).await {
+    let repository = state
+        .routing_repository
+        .clone()
+        .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
+    match repository.list_routing_decisions(limit).await {
         Ok(decisions) => Json(json!({
             "data": decisions.into_iter().map(|decision| json!({
                 "id": decision.id,
@@ -1710,12 +1804,20 @@ async fn list_active_runs(State(state): State<AppState>, principal: Principal) -
     }
 }
 
-async fn cancel_run(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
+async fn cancel_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
     let id = match RunId::from_str(&raw_id) {
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    match state.agent.request_run_cancellation(id).await {
+    let agent = state
+        .agent
+        .clone()
+        .with_memory_owner(&memory_owner_for_principal(&principal));
+    match agent.request_run_cancellation(id).await {
         Ok(()) => (
             StatusCode::ACCEPTED,
             Json(json!({"run_id":id,"cancel_requested":true})),
@@ -1752,7 +1854,8 @@ async fn list_pending_approvals(State(state): State<AppState>, principal: Princi
         .approval_repository
         .scoped_to(&memory_owner_for_principal(&principal));
     match repository.list_pending_approvals(100).await {
-        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()})).into_response(),
+        Ok(rows) => Json(json!({"data":rows.into_iter().map(approval_json).collect::<Vec<_>>()}))
+            .into_response(),
         Err(error) => phoenix_error(error),
     }
 }
@@ -1827,21 +1930,15 @@ async fn get_run(
         Ok(id) => id,
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
-    if let Some(repository) = state.run_repository.as_ref() {
-        let repository = repository.scoped_to(&memory_owner_for_principal(&principal));
-        return match repository.get_run(id).await {
-            Ok(Some(run)) => Json(json!({
-                "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,
-                "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
-                "steps":run.steps,"tokens_in":run.tokens_in,"tokens_out":run.tokens_out,
-                "cost_micros":run.cost_micros,"error":run.error,"failure_class":run.failure_class,
-                "failure_rule":run.failure_class.as_deref().and_then(phoenix_core::NodeFailureClass::parse).map(|class| class.rule()),
-            })).into_response(),
-            Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
-            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        };
-    }
-    match state.store.get_run(id).await {
+    let repository: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+        .run_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&memory_owner_for_principal(&principal)))
+        .unwrap_or_else(|| {
+            std::sync::Arc::new(state.store.clone())
+                .scoped_to(&memory_owner_for_principal(&principal))
+        });
+    match repository.get_run(id).await {
         Ok(Some(run)) => Json(json!({
             "id":run.id,"thread_id":run.thread_id,"state":run.state,"model":run.model,
             "created_at":run.created_at,"started_at":run.started_at,"ended_at":run.ended_at,
@@ -1855,6 +1952,52 @@ async fn get_run(
         .into_response(),
         Ok(None) => api_error(StatusCode::NOT_FOUND, "run not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+}
+
+async fn list_run_messages(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(raw_id): Path<String>,
+) -> Response {
+    let id = match RunId::from_str(&raw_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let owner_id = memory_owner_for_principal(&principal);
+    if state.run_repository.is_some() != state.conversation_repository.is_some() {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run and conversation storage repositories must be configured together",
+        );
+    }
+    let runs: std::sync::Arc<dyn phoenix_storage::RunRepository> = state
+        .run_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&owner_id))
+        .unwrap_or_else(|| {
+            let repository: std::sync::Arc<dyn phoenix_storage::RunRepository> =
+                std::sync::Arc::new(state.store.clone());
+            repository.scoped_to(&owner_id)
+        });
+    match runs.get_run(id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
+    }
+    let conversations: std::sync::Arc<dyn phoenix_storage::ConversationRepository> = state
+        .conversation_repository
+        .as_ref()
+        .map(|repository| repository.scoped_to(&owner_id))
+        .unwrap_or_else(|| {
+            let repository: std::sync::Arc<dyn phoenix_storage::ConversationRepository> =
+                std::sync::Arc::new(state.store.clone());
+            repository.scoped_to(&owner_id)
+        });
+    match conversations.list_run_messages(&id.to_string(), 5000).await {
+        Ok(rows) => Json(json!({"data":rows.into_iter().map(message_json).collect::<Vec<_>>()}))
+            .into_response(),
+        Err(error) => phoenix_error(error),
     }
 }
 

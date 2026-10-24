@@ -271,7 +271,7 @@ pub async fn search_tool(web: &LiveWeb, arguments: &Value) -> ToolOutput {
             None => {
                 return ToolOutput::error(format!(
                     "`{provider}` is not a backend; use `web_sources` for the list"
-                ))
+                ));
             }
         }
     }

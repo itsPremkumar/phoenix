@@ -6,10 +6,10 @@
 //! conversation summaries, the detected conflicts, and the per-type retention policy.
 
 use phoenix_core::{PhoenixError, Result};
+use rusqlite::OptionalExtension;
 use rusqlite::params;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
-use rusqlite::OptionalExtension;
 
 use crate::store::{MemoryRow, Store};
 

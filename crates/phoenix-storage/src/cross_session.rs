@@ -11,8 +11,10 @@
 //! once existed. A session that has not been seen for a while is stale, and a stale
 //! session is a session a message would vanish into.
 
+use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
 use rusqlite::params;
+use std::sync::Arc;
 
 use crate::store::Store;
 
@@ -106,6 +108,41 @@ pub enum PeerResolution {
     NotFound,
     /// More than one session answers to the name, so the name is ambiguous.
     Ambiguous(Vec<String>),
+}
+
+/// Durable storage for the cross-session peer registry and message plane.
+///
+/// Implementations must keep registration, address resolution, and message state in
+/// one selected database. This contract lets the API and agent runtime use SurrealDB
+/// without silently falling back to the SQLite `Store`.
+#[async_trait]
+pub trait CrossSessionRepository: Send + Sync {
+    fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CrossSessionRepository>;
+    async fn register_session_peer(&self, peer: &SessionPeerRow) -> Result<()>;
+    async fn list_session_peers(&self, only_bound: bool) -> Result<Vec<SessionPeerRow>>;
+    async fn resolve_session_peer(&self, name: &str) -> Result<PeerResolution>;
+    async fn touch_session_peer(&self, name: &str, status: &str) -> Result<bool>;
+    async fn unregister_session_peer(&self, name: &str) -> Result<bool>;
+    async fn reap_stale_session_peers(&self, older_than: &str) -> Result<usize>;
+    async fn insert_session_message(&self, message: &SessionMessageRow) -> Result<()>;
+    async fn list_session_messages(
+        &self,
+        to_session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<SessionMessageRow>>;
+    async fn list_unread_session_messages(
+        &self,
+        to_session_id: &str,
+    ) -> Result<Vec<SessionMessageRow>>;
+    async fn set_session_message_status(
+        &self,
+        id: &str,
+        status: MessageStatus,
+        reason: Option<&str>,
+    ) -> Result<bool>;
+    async fn mark_session_message_read(&self, id: &str) -> Result<bool>;
+    async fn expire_held_session_messages(&self, now: &str) -> Result<usize>;
+    async fn count_held_session_messages(&self, to_session_id: &str) -> Result<i64>;
 }
 
 impl Store {
@@ -496,6 +533,65 @@ impl Store {
         })
         .await
         .map_err(|error| PhoenixError::Internal(error.to_string()))?
+    }
+}
+
+#[async_trait]
+impl CrossSessionRepository for Store {
+    fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CrossSessionRepository> {
+        Arc::new(self.clone())
+    }
+
+    async fn register_session_peer(&self, peer: &SessionPeerRow) -> Result<()> {
+        Store::register_session_peer(self, peer).await
+    }
+    async fn list_session_peers(&self, only_bound: bool) -> Result<Vec<SessionPeerRow>> {
+        Store::list_session_peers(self, only_bound).await
+    }
+    async fn resolve_session_peer(&self, name: &str) -> Result<PeerResolution> {
+        Store::resolve_session_peer(self, name).await
+    }
+    async fn touch_session_peer(&self, name: &str, status: &str) -> Result<bool> {
+        Store::touch_session_peer(self, name, status).await
+    }
+    async fn unregister_session_peer(&self, name: &str) -> Result<bool> {
+        Store::unregister_session_peer(self, name).await
+    }
+    async fn reap_stale_session_peers(&self, older_than: &str) -> Result<usize> {
+        Store::reap_stale_session_peers(self, older_than).await
+    }
+    async fn insert_session_message(&self, message: &SessionMessageRow) -> Result<()> {
+        Store::insert_session_message(self, message).await
+    }
+    async fn list_session_messages(
+        &self,
+        to_session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<SessionMessageRow>> {
+        Store::list_session_messages(self, to_session_id, limit).await
+    }
+    async fn list_unread_session_messages(
+        &self,
+        to_session_id: &str,
+    ) -> Result<Vec<SessionMessageRow>> {
+        Store::list_unread_session_messages(self, to_session_id).await
+    }
+    async fn set_session_message_status(
+        &self,
+        id: &str,
+        status: MessageStatus,
+        reason: Option<&str>,
+    ) -> Result<bool> {
+        Store::set_session_message_status(self, id, status, reason).await
+    }
+    async fn mark_session_message_read(&self, id: &str) -> Result<bool> {
+        Store::mark_session_message_read(self, id).await
+    }
+    async fn expire_held_session_messages(&self, now: &str) -> Result<usize> {
+        Store::expire_held_session_messages(self, now).await
+    }
+    async fn count_held_session_messages(&self, to_session_id: &str) -> Result<i64> {
+        Store::count_held_session_messages(self, to_session_id).await
     }
 }
 

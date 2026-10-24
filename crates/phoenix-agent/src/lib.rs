@@ -265,12 +265,20 @@ pub struct AgentRunner {
     store: Store,
     /// Optional backend for the conversation and transcript source of truth.
     conversation_repository: Option<Arc<dyn phoenix_storage::ConversationRepository>>,
+    /// Optional backend for session presence and cross-session messages.
+    cross_session_repository: Option<Arc<dyn phoenix_storage::CrossSessionRepository>>,
     /// Optional archive backend for context windows, shared with the API.
     context_window_repository: Option<Arc<dyn phoenix_storage::ContextWindowRepository>>,
     /// Optional run status/journal backend for task attempts and lifecycle reads.
     run_repository: Option<Arc<dyn phoenix_storage::RunRepository>>,
+    /// Optional backend for durable model-routing decisions.
+    routing_repository: Option<Arc<dyn phoenix_storage::RoutingRepository>>,
+    /// Optional backend for agent profile and delegation target reads.
+    bot_repository: Option<Arc<dyn phoenix_storage::BotRepository>>,
     /// Optional task backend for lease-fenced run linkage and retry context.
     task_repository: Option<Arc<dyn phoenix_storage::TaskRepository>>,
+    /// Optional durable backend for agentic goal loops and turn judgements.
+    goal_repository: Option<Arc<dyn phoenix_storage::GoalRepository>>,
     /// Optional write-ahead ledger for tool invocations.
     tool_ledger_repository: Option<Arc<dyn phoenix_storage::ToolLedgerRepository>>,
     /// Optional durable approval lifecycle backend.
@@ -338,9 +346,13 @@ impl AgentRunner {
         Self {
             store,
             conversation_repository: None,
+            cross_session_repository: None,
             context_window_repository: None,
             run_repository: None,
+            routing_repository: None,
+            bot_repository: None,
             task_repository: None,
+            goal_repository: None,
             tool_ledger_repository: None,
             approval_repository: None,
             config,
@@ -396,17 +408,34 @@ impl AgentRunner {
     pub fn with_memory_owner(self, owner_id: &str) -> Self {
         let repository = self.memory.store().scoped_to(owner_id);
         let mut runner = self.with_memory_repository(repository);
+        runner.tools = runner.tools.scoped_session_search_to(owner_id);
         let conversations = runner
             .conversation_repository
             .clone()
             .unwrap_or_else(|| Arc::new(runner.store.clone()));
         runner.conversation_repository = Some(conversations.scoped_to(owner_id));
+        runner.cross_session_repository = runner
+            .cross_session_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
         runner.run_repository = runner
             .run_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
+        runner.routing_repository = runner
+            .routing_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.bot_repository = runner
+            .bot_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
         runner.task_repository = runner
             .task_repository
+            .as_ref()
+            .map(|repository| repository.scoped_to(owner_id));
+        runner.goal_repository = runner
+            .goal_repository
             .as_ref()
             .map(|repository| repository.scoped_to(owner_id));
         runner.tool_ledger_repository = runner
@@ -442,6 +471,15 @@ impl AgentRunner {
         self
     }
 
+    /// Route session registration and messaging through the selected database.
+    pub fn with_cross_session_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::CrossSessionRepository>,
+    ) -> Self {
+        self.cross_session_repository = Some(repository);
+        self
+    }
+
     /// Route context archive persistence through a backend-neutral repository.
     pub fn with_context_window_repository(
         mut self,
@@ -467,6 +505,24 @@ impl AgentRunner {
         self
     }
 
+    /// Route model-routing decisions through the selected database.
+    pub fn with_routing_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::RoutingRepository>,
+    ) -> Self {
+        self.routing_repository = Some(repository);
+        self
+    }
+
+    /// Route bot profile reads through the selected database.
+    pub fn with_bot_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::BotRepository>,
+    ) -> Self {
+        self.bot_repository = Some(repository);
+        self
+    }
+
     /// Route task lease and attempt linkage through a backend-neutral repository.
     pub fn with_task_repository(
         mut self,
@@ -474,6 +530,21 @@ impl AgentRunner {
     ) -> Self {
         self.task_repository = Some(repository);
         self
+    }
+
+    /// Route goal loop reads and turn judgements through the selected database.
+    pub fn with_goal_repository(
+        mut self,
+        repository: Arc<dyn phoenix_storage::GoalRepository>,
+    ) -> Self {
+        self.goal_repository = Some(repository);
+        self
+    }
+
+    fn goals(&self) -> Arc<dyn phoenix_storage::GoalRepository> {
+        self.goal_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()))
     }
 
     /// Route write-ahead tool invocation journaling through a backend-neutral
@@ -1006,7 +1077,7 @@ impl AgentRunner {
                 Some(value) => match value.as_str().and_then(DelegationMode::parse) {
                     Some(mode) => mode,
                     None => {
-                        return failure("`mode` must be `delegate`, `transfer` or `spawn`".into())
+                        return failure("`mode` must be `delegate`, `transfer` or `spawn`".into());
                     }
                 },
             };
@@ -1091,7 +1162,7 @@ impl AgentRunner {
                             "could not verify whether this tool call was already attempted: {}",
                             error.public_message()
                         ),
-                    )
+                    );
                 }
             };
             if let Some(prior) = prior {
@@ -1118,7 +1189,10 @@ impl AgentRunner {
                     {
                         return tool_ledger_error_outcome(
                             call,
-                            format!("the guarded retry was refused, but its ledger result could not be persisted: {}", error.public_message()),
+                            format!(
+                                "the guarded retry was refused, but its ledger result could not be persisted: {}",
+                                error.public_message()
+                            ),
                         );
                     }
                     return ToolOutcome {
@@ -1161,7 +1235,10 @@ impl AgentRunner {
         {
             return tool_ledger_error_outcome(
                 call,
-                format!("tool execution finished, but its result could not be persisted; inspect current state before retrying: {}", error.public_message()),
+                format!(
+                    "tool execution finished, but its result could not be persisted; inspect current state before retrying: {}",
+                    error.public_message()
+                ),
             );
         }
         outcome
@@ -1556,8 +1633,11 @@ impl AgentRunner {
         thread_id: ThreadId,
         run_id: RunId,
     ) -> Vec<phoenix_storage::SessionMessageRow> {
-        let messages = match self
-            .store
+        let repository = self
+            .cross_session_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()));
+        let messages = match repository
             .list_unread_session_messages(&thread_id.to_string())
             .await
         {
@@ -1569,8 +1649,7 @@ impl AgentRunner {
         };
         let mut taken = Vec::new();
         for message in messages {
-            if self
-                .store
+            if repository
                 .mark_session_message_read(&message.id)
                 .await
                 .unwrap_or(false)
@@ -1634,7 +1713,7 @@ impl AgentRunner {
         thread_id: ThreadId,
         mode: phoenix_tools::SessionMode,
     ) {
-        let Ok(Some(name)) = self.store.thread_session_name(&thread_id.to_string()).await else {
+        let Ok(Some(name)) = self.conversations().thread_session_name(thread_id).await else {
             return;
         };
         if name.trim().is_empty() {
@@ -1657,7 +1736,11 @@ impl AgentRunner {
             last_seen_at: String::new(),
             created_at: String::new(),
         };
-        if let Err(error) = self.store.register_session_peer(&peer).await {
+        let result = match self.cross_session_repository.as_ref() {
+            Some(repository) => repository.register_session_peer(&peer).await,
+            None => self.store.register_session_peer(&peer).await,
+        };
+        if let Err(error) = result {
             tracing::warn!(%error, "the session could not register itself as a peer");
         }
     }
@@ -1669,8 +1752,8 @@ impl AgentRunner {
     /// `default` too, because an unknown posture must not be a permissive one.
     async fn session_mode(&self, thread_id: ThreadId) -> phoenix_tools::SessionMode {
         let raw = self
-            .store
-            .thread_mode(&thread_id.to_string())
+            .conversations()
+            .thread_mode(thread_id)
             .await
             .unwrap_or_else(|_| "default".to_string());
         phoenix_tools::SessionMode::parse(&raw).unwrap_or(phoenix_tools::SessionMode::Default)
@@ -1793,8 +1876,8 @@ impl AgentRunner {
         let previous = *mode;
         *mode = next;
         if let Err(error) = self
-            .store
-            .set_thread_mode(&thread_id.to_string(), next.as_str())
+            .conversations()
+            .set_thread_mode(thread_id, next.as_str())
             .await
         {
             return mode_switch_outcome(
@@ -2079,7 +2162,11 @@ impl AgentRunner {
                     .and_then(|parent| parent.parse::<RunId>().ok());
             }
         }
-        if let Err(error) = self.store.record_routing_decision(decision).await {
+        let repository = self
+            .routing_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()));
+        if let Err(error) = repository.record_routing_decision(decision).await {
             tracing::warn!(error = %error, "routing decision could not be recorded");
         }
     }
@@ -2524,10 +2611,14 @@ impl AgentRunner {
             _ => return finish(ToolOutput::error("evidence must be a string")),
         };
         let bot_id = identity.agent_id.to_string();
-        let bot = match self.store.get_bot(&bot_id).await {
+        let repository = self
+            .bot_repository
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.store.clone()));
+        let bot = match repository.get_bot(&bot_id).await {
             Ok(Some(bot)) => bot,
             Ok(None) => {
-                return finish(ToolOutput::error("identified bot profile no longer exists"))
+                return finish(ToolOutput::error("identified bot profile no longer exists"));
             }
             Err(error) => return finish(ToolOutput::error(error.public_message())),
         };
@@ -2821,11 +2912,7 @@ impl AgentRunner {
         {
             return finish(ToolOutput::error("list_subagents accepts no arguments"));
         }
-        match self
-            .runs()
-            .list_child_run_activity(parent_run_id, 32)
-            .await
-        {
+        match self.runs().list_child_run_activity(parent_run_id, 32).await {
             Ok(children) => {
                 let data = children.into_iter().map(|activity| {
                     let run = activity.run;
@@ -2889,7 +2976,7 @@ impl AgentRunner {
                 None => {
                     return finish(ToolOutput::error(
                         "wait_ms must be an integer from 0 to 30000",
-                    ))
+                    ));
                 }
             },
         };
@@ -2904,7 +2991,7 @@ impl AgentRunner {
                 Ok(Some(_)) | Ok(None) => {
                     return finish(ToolOutput::error(
                         "run is not a direct child of this parent run",
-                    ))
+                    ));
                 }
                 Err(error) => return finish(ToolOutput::error(error.public_message())),
             };
@@ -2917,7 +3004,7 @@ impl AgentRunner {
                         run.state,
                         run.error
                             .unwrap_or_else(|| "no failure detail was recorded".into())
-                    )))
+                    )));
                 }
                 _ => {}
             }
@@ -3740,7 +3827,11 @@ impl AgentRunner {
             let text = extract_message_text(&answer.parts).unwrap_or_default();
             self.maybe_review_completed_turn(thread_id, content.clone(), Some(text.clone()));
             last = Some(answer);
-            let Some(goal) = self.store.active_goal_loop(&thread_id.to_string()).await? else {
+            let Some(goal) = self
+                .goals()
+                .active_goal_loop(&thread_id.to_string())
+                .await?
+            else {
                 break;
             };
             let judgement = self.judge_goal(&goal, &text).await;
@@ -3749,7 +3840,7 @@ impl AgentRunner {
             let (acceptance_met, _unmet) =
                 phoenix_storage::goals::check_acceptance(&goal.acceptance, &[]);
             let state = self
-                .store
+                .goals()
                 .record_goal_turn(
                     &goal.id,
                     goal.turns_used.saturating_add(1),
@@ -4504,7 +4595,10 @@ impl AgentRunner {
             Err(error) => {
                 if approval.state == "approved" {
                     self.approval_repository()
-                        .revoke_tool_approval(&approval_id.to_string(), "resource-budget checkpoint is invalid")
+                        .revoke_tool_approval(
+                            &approval_id.to_string(),
+                            "resource-budget checkpoint is invalid",
+                        )
                         .await?;
                 } else {
                     self.store
@@ -4551,7 +4645,10 @@ impl AgentRunner {
                 Ok(args) => args,
                 Err(error) => {
                     self.approval_repository()
-                        .revoke_tool_approval(&approval_id.to_string(), "approved arguments are malformed")
+                        .revoke_tool_approval(
+                            &approval_id.to_string(),
+                            "approved arguments are malformed",
+                        )
                         .await?;
                     return Err(error.into());
                 }
@@ -4560,7 +4657,7 @@ impl AgentRunner {
             _ => {
                 return Err(PhoenixError::PermissionDenied(
                     "approval has no resumable arguments".into(),
-                ))
+                ));
             }
         };
         let digest = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&args)?));
@@ -5724,7 +5821,9 @@ impl AgentRunner {
                     String::new()
                 }
                 Err(_) => {
-                    tracing::warn!("memory retrieval exceeded the 1500 ms turn budget; continuing without retrieved context");
+                    tracing::warn!(
+                        "memory retrieval exceeded the 1500 ms turn budget; continuing without retrieved context"
+                    );
                     String::new()
                 }
             }
@@ -5801,7 +5900,11 @@ impl AgentRunner {
         if self.config.orchestrator.enable_subagents
             && self.delegation_depth < self.config.orchestrator.max_delegation_depth
         {
-            let bots = self.store.list_bots(Some("active"), None, 32).await?;
+            let repository = self
+                .bot_repository
+                .clone()
+                .unwrap_or_else(|| Arc::new(self.store.clone()));
+            let bots = repository.list_bots(Some("active"), None, 32).await?;
             let mut agent_names: Vec<String> = Vec::new();
             for bot in bots.iter() {
                 if self
@@ -6924,8 +7027,8 @@ fn parse_delegation_tasks(
                         > MAX_OUTPUT_SCHEMA_BYTES
                     {
                         return Err(format!(
-                        "delegation `output_schema` must be at most {MAX_OUTPUT_SCHEMA_BYTES} bytes"
-                    ));
+                            "delegation `output_schema` must be at most {MAX_OUTPUT_SCHEMA_BYTES} bytes"
+                        ));
                     }
                     Ok(Some(value.clone()))
                 }
@@ -7107,7 +7210,7 @@ fn validate_against_schema(answer: &str, schema: &serde_json::Value) -> (bool, V
             return (
                 false,
                 vec![format!("the answer is not a JSON value: {error}")],
-            )
+            );
         }
     };
     match phoenix_tools::validate_json_schema(schema, &parsed) {
@@ -9582,9 +9685,10 @@ mod tests {
             0
         );
         let transcript = store.list_messages(thread, 50).await.unwrap();
-        assert!(transcript.iter().any(|row| row
-            .parts
-            .contains("auto-review denied the call: touches secrets")));
+        assert!(transcript.iter().any(|row| {
+            row.parts
+                .contains("auto-review denied the call: touches secrets")
+        }));
     }
 
     #[tokio::test]

@@ -1,13 +1,13 @@
 //! End-to-end coverage for the typed memory API backed by SurrealDB.
 
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_models::{ModelRegistry, ModelRouter};
 use phoenix_storage::{MemoryRecordFilter, MemoryRepository, Store};
 use phoenix_storage_surrealdb::{SurrealEngine, SurrealMemoryStore};
 use phoenix_tools::ToolRegistry;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tempfile::tempdir;
 use tower::ServiceExt;
 
@@ -103,13 +103,11 @@ async fn typed_memory_api_uses_surreal_for_records_recall_and_graph_relations() 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{recall}");
-    assert!(
-        recall["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|record| { record["id"] == first_id || record["id"] == second_id })
-    );
+    assert!(recall["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|record| { record["id"] == first_id || record["id"] == second_id }));
 
     let (status, linked) = send(
         app.clone(),

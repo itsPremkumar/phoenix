@@ -98,6 +98,43 @@ test("listThreadRuns keeps every token field the Gateway reports", async () => {
   });
 });
 
+test("listThreadRuns maps the Rust API state and token field names", async () => {
+  setHttpHandler(() => [{
+    id: "run-rust",
+    thread_id: "t-1",
+    state: "completed",
+    tokens_in: 12,
+    tokens_out: 8,
+    created_at: "2026-10-24T00:00:00Z",
+  }]);
+  const [run] = await runs.listThreadRuns("t-1");
+  assert.equal(run.run_id, "run-rust");
+  assert.equal(run.status, "completed");
+  assert.equal(run.total_input_tokens, 12);
+  assert.equal(run.total_output_tokens, 8);
+});
+
+test("run inspection uses the Rust API run routes", async () => {
+  const calls = [];
+  setHttpHandler((path, method) => {
+    calls.push([path, method]);
+    if (method === "GET" && path === "/runs/r-2") {
+      return { id: "r-2", thread_id: "t-1", state: "completed", tokens_in: 1, tokens_out: 2 };
+    }
+    if (method === "GET" && path === "/runs/r-2/messages") return { data: [{ id: "m-1" }] };
+    return {};
+  });
+  const run = await runs.fetchRun("t-1", "r-2");
+  assert.equal(run.status, "completed");
+  assert.deepEqual(await runs.fetchRunMessages("t-1", "r-2"), [{ id: "m-1" }]);
+  await runs.cancelRun("t-1", "r-2");
+  assert.deepEqual(calls, [
+    ["/runs/r-2", "GET"],
+    ["/runs/r-2/messages", "GET"],
+    ["/runs/r-2/cancel", "POST"],
+  ]);
+});
+
 test("an older Gateway that omits token totals maps them to unknown, not zero", async () => {
   setHttpHandler(() => [{ run_id: "r-legacy", thread_id: "t-1", status: "success", created_at: "x" }]);
 
@@ -190,6 +227,17 @@ test("run event retrieval maps the Rust event fields and accepts the relay alias
     },
   ]);
   assert.equal(page.complete, true);
+});
+
+test("an explicit null event content stays null while an omitted field can use the message alias", async () => {
+  setHttpHandler(() => ({ data: [
+    { seq: 1, event_type: "run.start", category: "trace", content: null, metadata: {}, created_at: null },
+    { seq: 2, kind: "agent.progress", severity: "info", message: "legacy payload", payload: {} },
+  ] }));
+
+  const page = await runs.fetchRunEventsPage("thread-1", "run-1");
+  assert.equal(page.events[0].content, null);
+  assert.equal(page.events[1].content, "legacy payload");
 });
 
 test("run event cursor advances across pages emptied by server-side filters", async () => {

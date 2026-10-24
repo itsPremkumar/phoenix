@@ -83,8 +83,22 @@ export interface SemanticNodeItem {
 }
 
 export interface SemanticGraph {
-  /** The runtime's semantic rows. It does not report graph edges or metrics. */
+  /** Semantic rows returned for the requested owner and scope. */
   nodes: SemanticNodeItem[];
+  /** Subject-predicate-object assertions derived from the scoped semantic rows. */
+  edges: SemanticEdgeItem[];
+}
+
+export interface SemanticEdgeItem {
+  id: string;
+  from_id: string;
+  to_id: string;
+  relation: string;
+  weight: number | null;
+  metadata: unknown;
+  valid_from: string | null;
+  valid_to: string | null;
+  created_at: string | null;
 }
 
 export interface ProceduralSkillItem {
@@ -367,7 +381,25 @@ export async function recordEpisodicTrace(content: string, outcome?: string): Pr
 
 export async function fetchSemanticGraph(): Promise<SemanticGraph> {
   const body = await get<Record<string, unknown>>("/memory/cognitive/semantic");
-  return { nodes: asList(body, ["data"]).map(toSemanticNode) };
+  return {
+    nodes: asList(body, ["data"]).map(toSemanticNode),
+    // Older runtimes returned only semantic rows; retain that read compatibility.
+    edges: asList(body, ["edges"]).map(toSemanticEdge),
+  };
+}
+
+function toSemanticEdge(row: Record<string, unknown>): SemanticEdgeItem {
+  return {
+    id: text(row.id),
+    from_id: text(row.from_id),
+    to_id: text(row.to_id),
+    relation: text(row.relation, "not reported"),
+    weight: asFiniteNumber(row.weight),
+    metadata: row.metadata ?? null,
+    valid_from: asTrimmedText(row.valid_from),
+    valid_to: asTrimmedText(row.valid_to),
+    created_at: asTrimmedText(row.created_at),
+  };
 }
 
 // Default is the neutral unverified baseline (0.5): a belief the caller does not

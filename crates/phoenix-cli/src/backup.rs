@@ -155,8 +155,9 @@ pub fn describe(path: String) -> Result<()> {
         let raw = std::fs::read_to_string(&surreal_manifest)
             .with_context(|| format!("cannot read `{}`", surreal_manifest.display()))?;
         let manifest: phoenix_storage_surrealdb::backup::BackupManifest =
-            serde_json::from_str(&raw)
-                .with_context(|| format!("`{}` is not a backup manifest", surreal_manifest.display()))?;
+            serde_json::from_str(&raw).with_context(|| {
+                format!("`{}` is not a backup manifest", surreal_manifest.display())
+            })?;
         println!("{}", serde_json::to_string_pretty(&manifest)?);
         return Ok(());
     }

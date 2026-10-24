@@ -234,13 +234,37 @@ test("semantic beliefs read object/state and post the full belief payload", asyn
     updated_at: null,
   };
   const { memory, calls, sends } = loadMemory(
-    () => ({ data: [row] }),
+    () => ({
+      data: [row],
+      edges: [{
+        id: "msem_1",
+        from_id: "User",
+        to_id: "TypeScript",
+        relation: "prefers",
+        weight: 0.5,
+        metadata: { scope: "workspace", state: "asserted" },
+        valid_from: null,
+        valid_to: null,
+        created_at: "2026-10-23T10:00:00Z",
+      }],
+    }),
     () => row,
   );
 
   const graph = await memory.fetchSemanticGraph();
   assert.equal(graph.nodes[0].object, "TypeScript");
   assert.equal(graph.nodes[0].state, "asserted");
+  assert.deepEqual(graph.edges[0], {
+    id: "msem_1",
+    from_id: "User",
+    to_id: "TypeScript",
+    relation: "prefers",
+    weight: 0.5,
+    metadata: { scope: "workspace", state: "asserted" },
+    valid_from: null,
+    valid_to: null,
+    created_at: "2026-10-23T10:00:00Z",
+  });
 
   await memory.addSemanticBelief("User", "prefers", "TypeScript");
   assert.deepEqual(sends[0], {
@@ -260,6 +284,12 @@ test("semantic beliefs read object/state and post the full belief payload", asyn
   assert.equal(sends[1].path, "/memory/cognitive/semantic/a%2Fb");
   assert.equal(sends[1].method, "DELETE");
   assert.deepEqual(calls, [{ path: "/memory/cognitive/semantic", method: "GET", timeoutMs: undefined }]);
+});
+
+test("semantic graph accepts older runtime envelopes without an edges field", async () => {
+  const { memory } = loadMemory(() => ({ data: [] }));
+
+  assert.deepEqual(await memory.fetchSemanticGraph(), { nodes: [], edges: [] });
 });
 
 test("procedural skills use skill_id/title/steps and preserve outcome counts", async () => {

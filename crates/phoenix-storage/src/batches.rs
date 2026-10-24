@@ -59,8 +59,7 @@ pub struct SubagentBatchTask {
     pub ended_at: Option<String>,
 }
 
-const BATCH_COLUMNS: &str =
-    "id, goal_id, worker_id, state, task_count, completed, failed, budget_json, created_at, started_at, ended_at";
+const BATCH_COLUMNS: &str = "id, goal_id, worker_id, state, task_count, completed, failed, budget_json, created_at, started_at, ended_at";
 const TASK_COLUMNS: &str =
     "id, batch_id, prompt, state, result, error, created_at, started_at, ended_at";
 

@@ -18,7 +18,7 @@ use phoenix_automations::{
 };
 use phoenix_identity::Principal;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::AppState;
 

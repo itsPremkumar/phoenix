@@ -1,11 +1,15 @@
 //! Phoenix provider-usage contract backed by SurrealDB.
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use phoenix_core::{PhoenixError, Result};
-use phoenix_storage::{UsageRecord, UsageRepository, UsageTotals};
+use phoenix_storage::usage::{DailyUsageRow, ModelUsageRow, SessionUsageRow};
+use phoenix_storage::{UsageDashboardData, UsageRecord, UsageRepository, UsageTotals};
 use std::sync::Arc;
+use surrealdb::types::{Datetime, SurrealValue};
 
-use crate::{SurrealCoreStore, UsageRecordRow};
+use crate::engine::value;
+use crate::{MessageRecord, SurrealCoreStore, ThreadRecord, UsageRecordRow};
 
 #[derive(Clone)]
 pub struct SurrealUsageRepository {
@@ -41,6 +45,40 @@ impl SurrealUsageRepository {
             ok: row.ok,
             error_kind: row.error_kind,
         }
+    }
+
+    async fn dashboard_threads(
+        &self,
+        since: Option<DateTime<Utc>>,
+        limit: usize,
+    ) -> Result<Vec<ThreadRecord>> {
+        let limit = limit.clamp(1, 2000) as i64;
+        let rows = if let Some(since) = since {
+            self.core
+                .engine()
+                .query_with::<ThreadRecord>(
+                    "SELECT * FROM thread WHERE owner_id = $owner AND updated_at >= $since ORDER BY updated_at DESC LIMIT $limit;",
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("since", value(Datetime::from(since))),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+        } else {
+            self.core
+                .engine()
+                .query_with::<ThreadRecord>(
+                    "SELECT * FROM thread WHERE owner_id = $owner ORDER BY updated_at DESC LIMIT $limit;",
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+        }
+        .map_err(Self::storage_error)?;
+        Ok(rows)
     }
 }
 
@@ -85,4 +123,157 @@ impl UsageRepository for SurrealUsageRepository {
             cost_micros: totals.cost_micros.unwrap_or(0),
         })
     }
+
+    async fn dashboard(
+        &self,
+        since: Option<DateTime<Utc>>,
+        session_limit: usize,
+    ) -> Result<UsageDashboardData> {
+        let mut model_bindings = vec![("owner", value(self.owner_id.clone()))];
+        let mut day_bindings = vec![("owner", value(self.owner_id.clone()))];
+        let (model_period, day_period) = if let Some(since) = since {
+            let since = value(Datetime::from(since));
+            model_bindings.push(("since", since.clone()));
+            day_bindings.push(("since", since));
+            (" AND created_at >= $since", " AND created_at >= $since")
+        } else {
+            ("", "")
+        };
+        let model_sql = format!(
+            "SELECT provider, model, count() AS requests, \
+             math::sum(tokens_in) AS input_tokens, math::sum(tokens_out) AS output_tokens, \
+             math::sum(cached ?? 0) AS cached_input_tokens, \
+             math::sum(cost_micros) AS cost_micros, math::sum(latency_ms) AS total_latency_ms \
+             FROM usage_record WHERE owner_id = $owner{model_period} \
+             GROUP BY provider, model ORDER BY cost_micros DESC;"
+        );
+        let model_rows = self
+            .core
+            .engine()
+            .query_with::<ModelDashboardRecord>(&model_sql, model_bindings)
+            .await
+            .map_err(Self::storage_error)?;
+        let by_model = model_rows.into_iter().map(ModelUsageRow::from).collect();
+
+        let day_sql = format!(
+            "SELECT time::format(created_at, '%Y-%m-%d') AS day, count() AS requests, \
+             math::sum(tokens_in) AS input_tokens, math::sum(tokens_out) AS output_tokens, \
+             math::sum(cost_micros) AS cost_micros FROM usage_record \
+             WHERE owner_id = $owner{day_period} \
+             GROUP BY time::format(created_at, '%Y-%m-%d') ORDER BY day ASC;"
+        );
+        let by_day = self
+            .core
+            .engine()
+            .query_with::<DailyDashboardRecord>(&day_sql, day_bindings)
+            .await
+            .map_err(Self::storage_error)?
+            .into_iter()
+            .map(DailyUsageRow::from)
+            .collect();
+
+        let threads = self.dashboard_threads(since, session_limit).await?;
+        let mut sessions = Vec::with_capacity(threads.len());
+        for thread in threads {
+            let thread_id = thread.record_id;
+            let bindings = vec![
+                ("owner", value(self.owner_id.clone())),
+                ("thread", value(thread_id.clone())),
+            ];
+            let usage_sql = "SELECT math::sum(tokens_in) AS input_tokens, \
+                 math::sum(tokens_out) AS output_tokens, math::sum(cost_micros) AS cost_micros \
+                 FROM usage_record WHERE owner_id = $owner AND run_id IN \
+                 (SELECT VALUE record_id FROM run WHERE owner_id = $owner \
+                 AND thread_id = type::record('thread', $thread)) GROUP ALL;";
+            let totals = self
+                .core
+                .engine()
+                .query_with::<SessionUsageTotals>(&usage_sql, bindings)
+                .await
+                .map_err(Self::storage_error)?
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let messages: Vec<MessageRecord> = self
+                .core
+                .list_messages_for_owner(&thread_id, &self.owner_id, 100_000)
+                .await
+                .map_err(Self::storage_error)?;
+            let text = messages
+                .into_iter()
+                .filter(|message| message.role == "user")
+                .map(|message| message.parts)
+                .collect::<Vec<_>>()
+                .join(" ");
+            sessions.push(SessionUsageRow {
+                thread_id,
+                title: thread.title,
+                text,
+                input_tokens: totals.input_tokens.unwrap_or(0),
+                output_tokens: totals.output_tokens.unwrap_or(0),
+                cost_micros: totals.cost_micros.unwrap_or(0),
+            });
+        }
+
+        Ok(UsageDashboardData {
+            by_model,
+            by_day,
+            sessions,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct ModelDashboardRecord {
+    provider: String,
+    model: String,
+    requests: i64,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cached_input_tokens: Option<i64>,
+    cost_micros: Option<i64>,
+    total_latency_ms: Option<i64>,
+}
+
+impl From<ModelDashboardRecord> for ModelUsageRow {
+    fn from(row: ModelDashboardRecord) -> Self {
+        Self {
+            provider: row.provider,
+            model: row.model,
+            requests: row.requests,
+            input_tokens: row.input_tokens.unwrap_or(0),
+            output_tokens: row.output_tokens.unwrap_or(0),
+            cached_input_tokens: row.cached_input_tokens.unwrap_or(0),
+            cost_micros: row.cost_micros.unwrap_or(0),
+            total_latency_ms: row.total_latency_ms.unwrap_or(0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct DailyDashboardRecord {
+    day: String,
+    requests: i64,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cost_micros: Option<i64>,
+}
+
+impl From<DailyDashboardRecord> for DailyUsageRow {
+    fn from(row: DailyDashboardRecord) -> Self {
+        Self {
+            day: row.day,
+            requests: row.requests,
+            input_tokens: row.input_tokens.unwrap_or(0),
+            output_tokens: row.output_tokens.unwrap_or(0),
+            cost_micros: row.cost_micros.unwrap_or(0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, surrealdb::types::SurrealValue)]
+struct SessionUsageTotals {
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    cost_micros: Option<i64>,
 }

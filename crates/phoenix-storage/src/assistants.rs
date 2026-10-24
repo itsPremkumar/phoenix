@@ -386,7 +386,7 @@ impl crate::store::Store {
             other => {
                 return Err(PhoenixError::Invalid(format!(
                     "a compat message is user, assistant or system, not `{other}`"
-                )))
+                )));
             }
         };
         let id = format!("{}_{}", MESSAGE_PREFIX, uuid::Uuid::new_v4().simple());

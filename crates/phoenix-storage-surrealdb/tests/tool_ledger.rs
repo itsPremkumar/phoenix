@@ -1,5 +1,7 @@
 use phoenix_core::{RunId, RunState, ThreadId};
-use phoenix_storage::{ConversationRepository, RunRepository, ToolInvocationStatus, ToolLedgerRepository};
+use phoenix_storage::{
+    ConversationRepository, RunRepository, ToolInvocationStatus, ToolLedgerRepository,
+};
 use phoenix_storage_surrealdb::{
     SurrealConversationRepository, SurrealCoreStore, SurrealEngine, SurrealRunRepository,
     SurrealToolLedgerRepository,
@@ -45,10 +47,7 @@ async fn tool_ledger_is_idempotent_recoverable_and_owner_scoped() {
         .await
         .unwrap();
     assert_eq!(first, again);
-    assert_eq!(
-        ledger.list_tool_invocations(run_id).await.unwrap().len(),
-        1
-    );
+    assert_eq!(ledger.list_tool_invocations(run_id).await.unwrap().len(), 1);
 
     ledger
         .finish_tool_invocation(run_id, "call-1", ToolInvocationStatus::Completed)
@@ -83,10 +82,7 @@ async fn tool_ledger_is_idempotent_recoverable_and_owner_scoped() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        interrupted.status,
-        ToolInvocationStatus::Indeterminate
-    );
+    assert_eq!(interrupted.status, ToolInvocationStatus::Indeterminate);
 
     // Retry-safe calls are never reported as a blocked replay.
     ledger
@@ -115,7 +111,11 @@ async fn tool_ledger_is_idempotent_recoverable_and_owner_scoped() {
 
     // A foreign owner cannot journal against, or read, another owner's run.
     let other = ledger.scoped_to("other-ledger-owner");
-    assert!(other.list_tool_invocations(run_id).await.unwrap().is_empty());
+    assert!(other
+        .list_tool_invocations(run_id)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(other
         .begin_tool_invocation(run_id, "call-4", "shell", "digest-4", false)
         .await

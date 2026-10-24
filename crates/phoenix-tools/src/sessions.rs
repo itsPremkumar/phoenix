@@ -30,23 +30,26 @@ pub async fn list_agents(
     _arguments: &Value,
     invocation: InvocationContext,
 ) -> ToolOutput {
-    let Some(store) = registry.store() else {
+    let (Some(cross_session), Some(conversations)) = (
+        registry.cross_session_repository(),
+        registry.conversation_repository(),
+    ) else {
         return ToolOutput::error(
             "cross-session messaging is unavailable because no durable store is configured",
         );
     };
     let own_name = match invocation.thread_id {
-        Some(thread_id) => store
-            .thread_session_name(&thread_id.to_string())
+        Some(thread_id) => conversations
+            .thread_session_name(thread_id)
             .await
             .ok()
             .flatten(),
         None => None,
     };
-    let peers = match store.list_session_peers(true).await {
+    let peers = match cross_session.list_session_peers(true).await {
         Ok(peers) => peers,
         Err(error) => {
-            return ToolOutput::error(format!("the peer registry is unreadable: {error}"))
+            return ToolOutput::error(format!("the peer registry is unreadable: {error}"));
         }
     };
     let mut entries: Vec<Value> = Vec::new();
@@ -100,7 +103,10 @@ pub async fn send_message(
     arguments: &Value,
     invocation: InvocationContext,
 ) -> ToolOutput {
-    let Some(store) = registry.store() else {
+    let (Some(cross_session), Some(conversations)) = (
+        registry.cross_session_repository(),
+        registry.conversation_repository(),
+    ) else {
         return ToolOutput::error(
             "cross-session messaging is unavailable because no durable store is configured",
         );
@@ -120,17 +126,18 @@ pub async fn send_message(
             "`message` exceeds the {MAX_MESSAGE_BYTES}-byte limit for a session message"
         ));
     }
-    let Some(from_session_id) = invocation.thread_id.map(|id| id.to_string()) else {
+    let Some(from_thread_id) = invocation.thread_id else {
         return ToolOutput::error("this session has no identity, so it cannot send messages");
     };
-    let from_name = store
-        .thread_session_name(&from_session_id)
+    let from_session_id = from_thread_id.to_string();
+    let from_name = conversations
+        .thread_session_name(from_thread_id)
         .await
         .ok()
         .flatten()
         .unwrap_or_else(|| from_session_id.clone());
 
-    let peer = match store.resolve_session_peer(to).await {
+    let peer = match cross_session.resolve_session_peer(to).await {
         Ok(PeerResolution::Found(peer)) => peer,
         Ok(PeerResolution::NotFound) => {
             return ToolOutput::error(format!(
@@ -145,7 +152,7 @@ pub async fn send_message(
             ));
         }
         Err(error) => {
-            return ToolOutput::error(format!("the peer registry is unreadable: {error}"))
+            return ToolOutput::error(format!("the peer registry is unreadable: {error}"));
         }
     };
     if peer.session_id == from_session_id {
@@ -200,7 +207,7 @@ pub async fn send_message(
         expires_at,
         read_at: None,
     };
-    if let Err(error) = store.insert_session_message(&message).await {
+    if let Err(error) = cross_session.insert_session_message(&message).await {
         return ToolOutput::error(format!("the message could not be recorded: {error}"));
     }
     match disposition {

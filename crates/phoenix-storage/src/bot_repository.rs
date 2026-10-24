@@ -511,7 +511,7 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
                 return Err(PhoenixError::NotFound {
                     entity: "goal",
                     id: goal_id.to_string(),
-                })
+                });
             }
         }
         for (bot_id, _) in members {
@@ -608,7 +608,7 @@ impl SwarmRepository for ScopedSqliteSwarmRepository {
                 return Err(PhoenixError::NotFound {
                     entity: "goal",
                     id: goal_id.to_string(),
-                })
+                });
             }
         }
         self.store.settle_swarms_for_goal(goal_id).await

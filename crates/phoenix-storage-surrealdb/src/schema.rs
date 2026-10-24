@@ -78,6 +78,10 @@ pub const MEMORY_CONFLICT_TABLE: &str = "memory_conflict";
 pub const MEMORY_CONSOLIDATION_TABLE: &str = "memory_consolidation";
 /// The table holding engine and schema metadata.
 pub const META_TABLE: &str = "phoenix_meta";
+/// The cross-session presence registry.
+pub const SESSION_PEER_TABLE: &str = "session_peer";
+/// Durable messages exchanged between Phoenix sessions.
+pub const SESSION_MESSAGE_TABLE: &str = "session_message";
 
 /// The analyzer used by the memory and session full-text indexes.
 ///
@@ -102,6 +106,37 @@ pub const SCHEMA: &[&str] = &[
     DEFINE TABLE IF NOT EXISTS phoenix_meta SCHEMAFULL;
     DEFINE FIELD IF NOT EXISTS key ON TABLE phoenix_meta TYPE string;
     DEFINE FIELD IF NOT EXISTS value ON TABLE phoenix_meta TYPE option<string>;
+    "#,
+    // ---------------------------------------------- cross-session messaging
+    r#"
+    DEFINE TABLE IF NOT EXISTS session_peer SCHEMAFULL;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS session_id ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS name ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS working_directory ON TABLE session_peer TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS machine_id ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS mode ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS inbox_bound ON TABLE session_peer TYPE bool;
+    DEFINE FIELD IF NOT EXISTS last_seen_at ON TABLE session_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE session_peer TYPE string;
+    DEFINE INDEX IF NOT EXISTS session_peer_name ON TABLE session_peer COLUMNS name UNIQUE;
+    DEFINE INDEX IF NOT EXISTS session_peer_session ON TABLE session_peer COLUMNS session_id;
+    DEFINE TABLE IF NOT EXISTS session_message SCHEMAFULL CHANGEFEED 30d;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_session_id ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_session_id ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS from_name ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_name ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS body ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS reason ON TABLE session_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS sender_machine ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE session_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS expires_at ON TABLE session_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE session_message TYPE option<string>;
+    DEFINE INDEX IF NOT EXISTS session_message_inbox ON TABLE session_message COLUMNS to_session_id, created_at;
+    DEFINE INDEX IF NOT EXISTS session_message_status ON TABLE session_message COLUMNS to_session_id, status;
     "#,
     // ---------------------------------------------------------- memory records
     r#"
@@ -508,10 +543,14 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread TYPE string DEFAULT '__legacy__';
     DEFINE FIELD IF NOT EXISTS title ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS workspace ON TABLE thread TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS mode ON TABLE thread TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS session_name ON TABLE thread TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE thread TYPE datetime;
     DEFINE FIELD IF NOT EXISTS history_seq ON TABLE thread TYPE int DEFAULT 0;
     UPDATE thread SET history_seq = 0 WHERE history_seq IS NONE;
+    UPDATE thread SET mode = 'default' WHERE mode IS NONE;
+    DEFINE INDEX IF NOT EXISTS thread_session_name ON TABLE thread FIELDS session_name UNIQUE;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS thread_state SCHEMAFULL CHANGEFEED 7d PERMISSIONS NONE;
@@ -545,6 +584,81 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS state ON TABLE thread_branch TYPE string DEFAULT '{}';
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_branch TYPE datetime;
     DEFINE INDEX IF NOT EXISTS thread_branch_owner_thread ON TABLE thread_branch FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_artifact SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_artifact TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_artifact TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_artifact TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE thread_artifact TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE thread_artifact TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_artifact TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS bytes ON TABLE thread_artifact TYPE int;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_artifact TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_artifact_owner_thread ON TABLE thread_artifact FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_feedback SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_feedback TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS run_id ON TABLE thread_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS category ON TABLE thread_feedback TYPE string;
+    DEFINE FIELD IF NOT EXISTS rating ON TABLE thread_feedback TYPE int;
+    DEFINE FIELD IF NOT EXISTS comment ON TABLE thread_feedback TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_feedback TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_feedback_owner_thread ON TABLE thread_feedback FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_upload SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_upload TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS filename ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS path ON TABLE thread_upload TYPE string;
+    DEFINE FIELD IF NOT EXISTS bytes ON TABLE thread_upload TYPE int;
+    DEFINE FIELD IF NOT EXISTS content_type ON TABLE thread_upload TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_upload TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_upload_owner_thread ON TABLE thread_upload FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_agent_message SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_agent_message TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS from_agent ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS to_agent ON TABLE thread_agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE thread_agent_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS read_at ON TABLE thread_agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS acked_at ON TABLE thread_agent_message TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_agent_message TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_agent_message_owner_thread ON TABLE thread_agent_message FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_suggestion SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_suggestion TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS text ON TABLE thread_suggestion TYPE string;
+    DEFINE FIELD IF NOT EXISTS used ON TABLE thread_suggestion TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_suggestion TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_suggestion_owner_thread ON TABLE thread_suggestion FIELDS owner_id, thread_id, created_at;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS thread_scheduled_task SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE thread_scheduled_task TYPE record<thread> REFERENCE ON DELETE CASCADE;
+    DEFINE FIELD IF NOT EXISTS kind ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS spec ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE thread_scheduled_task TYPE string;
+    DEFINE FIELD IF NOT EXISTS due_at ON TABLE thread_scheduled_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS last_run_at ON TABLE thread_scheduled_task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE thread_scheduled_task TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS thread_scheduled_task_owner_thread ON TABLE thread_scheduled_task FIELDS owner_id, thread_id, created_at;
     "#,
     r#"
     DEFINE TABLE IF NOT EXISTS automation SCHEMAFULL
@@ -1190,6 +1304,8 @@ pub const CORE_SCHEMA: &[&str] = &[
         FIELDS owner_id, record_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS usage_record_owner_run ON TABLE usage_record
         FIELDS owner_id, run_id;
+    DEFINE INDEX IF NOT EXISTS usage_record_owner_created ON TABLE usage_record
+        FIELDS owner_id, created_at;
     "#,
     // Routing decisions for operator review.
     r#"

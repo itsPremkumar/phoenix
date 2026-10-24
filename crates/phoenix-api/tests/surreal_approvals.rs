@@ -1,4 +1,4 @@
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use http::{Request, StatusCode};
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, RunId, RunState, ThreadId};
@@ -84,26 +84,24 @@ async fn approval_api_lists_and_decides_in_surreal_without_sqlite_rows() {
         .await
         .unwrap();
     assert_eq!(pending.status(), StatusCode::OK);
-    let pending: Value = serde_json::from_slice(
-        &to_bytes(pending.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let pending: Value =
+        serde_json::from_slice(&to_bytes(pending.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(pending["data"][0]["id"], approval_id.to_string());
 
     let decided = app
         .oneshot(
             Request::post(format!("/api/approvals/{approval_id}/decision"))
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"allow":true,"scope":"session","note":"reviewed"}"#))
+                .body(Body::from(
+                    r#"{"allow":true,"scope":"session","note":"reviewed"}"#,
+                ))
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(decided.status(), StatusCode::OK);
-    let decided: Value = serde_json::from_slice(
-        &to_bytes(decided.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let decided: Value =
+        serde_json::from_slice(&to_bytes(decided.into_body(), 1024 * 1024).await.unwrap()).unwrap();
     assert_eq!(decided["state"], "approved");
     assert_eq!(decided["decision_scope"], "session");
     assert_eq!(decided["actor"], "local-operator");
