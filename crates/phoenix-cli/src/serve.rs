@@ -10,16 +10,34 @@ use crate::setup;
 use crate::usage;
 
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    if config.database.engine == DatabaseEngine::Surreal {
-        return Err(
-            "database.engine = 'surreal' is not yet supported by the complete Phoenix runtime; \
-             this build still opens SQLite for threads, runs, identity, tasks, automations, and \
-             API memory routes. Set database.engine = 'sqlite' to run the complete current alpha. \
-             The standalone SurrealDB engine and memory repository are being integrated behind \
-             explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected."
-                .into(),
-        );
-    }
+    // `database.engine = "surreal"` selects the SurrealDB primary runtime: the agent
+    // loop's durable state — threads, transcripts, runs, tasks, goals, memory,
+    // approvals, identity, usage, audit, automations and scheduled jobs — is stored
+    // through the SurrealDB repositories injected into the API's backend-neutral
+    // seams. The SQLite compatibility store stays open underneath for the surfaces
+    // whose repositories have not been ported yet (workforce, sessions, routing
+    // decisions, projects), so those routes keep working unchanged.
+    //
+    // Owner-aware SurrealDB adapters are bound to the single-operator owner here;
+    // request paths re-scope them per principal through `scoped_to`.
+    let surreal = match config.database.engine {
+        DatabaseEngine::Surreal => {
+            let settings = phoenix_storage_surrealdb::SurrealConfig::from_phoenix_database(
+                &config.database,
+            )?;
+            let repositories =
+                phoenix_storage_surrealdb::SurrealRepositories::open(&settings, "local-user")
+                    .await?;
+            tracing::info!(
+                endpoint = %settings.endpoint.as_url(),
+                namespace = %settings.namespace,
+                database = %settings.database,
+                "the SurrealDB primary engine is on"
+            );
+            Some(repositories)
+        }
+        DatabaseEngine::Sqlite => None,
+    };
     let address = format!("{}:{}", config.server.bind, config.server.port);
     let resolved = address.to_socket_addrs()?.collect::<Vec<_>>();
     if resolved.is_empty() || resolved.iter().any(|socket| !socket.ip().is_loopback()) {
@@ -41,19 +59,46 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         std::fs::create_dir_all(parent)?;
     }
     let store = phoenix_storage::Store::new(&database)?;
-    let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = Arc::new(store.clone());
-    // The scheduler and the task HTTP surface use the backend-neutral contract even
-    // on the SQLite compatibility path. A SurrealDB runtime can inject its own
-    // repository without changing the callers.
-    let task_repository: Arc<dyn phoenix_storage::TaskRepository> = Arc::new(store.clone());
-    let run_repository: Arc<dyn phoenix_storage::RunRepository> = Arc::new(store.clone());
+    // Every repository below is a backend-neutral seam: the SurrealDB runtime
+    // supplies its adapters, and the SQLite compatibility path supplies the store.
+    // A repository whose SurrealDB adapter does not exist yet stays on SQLite.
+    let memory_repository: Arc<dyn phoenix_storage::MemoryRepository> = match surreal.as_ref() {
+        Some(repositories) => repositories.memory.clone(),
+        None => Arc::new(store.clone()),
+    };
+    // The scheduler and the task HTTP surface use the backend-neutral contract; the
+    // goal endpoints ride the same seam because `TaskRepository` carries goals.
+    let task_repository: Arc<dyn phoenix_storage::TaskRepository> = match surreal.as_ref() {
+        Some(repositories) => repositories.tasks.clone(),
+        None => Arc::new(store.clone()),
+    };
+    let run_repository: Arc<dyn phoenix_storage::RunRepository> = match surreal.as_ref() {
+        Some(repositories) => repositories.runs.clone(),
+        None => Arc::new(store.clone()),
+    };
     let tool_ledger_repository: Arc<dyn phoenix_storage::ToolLedgerRepository> =
-        Arc::new(store.clone());
-    // The SQLite compatibility path still supplies the backend-neutral repository
-    // seams, so a SurrealDB runtime can replace them without changing the API.
-    let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = Arc::new(store.clone());
-    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> =
-        Arc::new(store.clone());
+        match surreal.as_ref() {
+            Some(repositories) => repositories.tool_ledger.clone(),
+            None => Arc::new(store.clone()),
+        };
+    let usage_repository: Arc<dyn phoenix_storage::UsageRepository> = match surreal.as_ref() {
+        Some(repositories) => repositories.usage.clone(),
+        None => Arc::new(store.clone()),
+    };
+    let audit_repository: Arc<dyn phoenix_storage::AuditReadRepository> = match surreal.as_ref() {
+        Some(repositories) => repositories.audit.clone(),
+        None => Arc::new(store.clone()),
+    };
+    let approval_repository: Arc<dyn phoenix_storage::ApprovalRepository> = match surreal.as_ref()
+    {
+        Some(repositories) => repositories.approvals.clone(),
+        None => Arc::new(store.clone()),
+    };
+    let scheduled_job_repository: Arc<dyn phoenix_storage::ScheduledJobRepository> =
+        match surreal.as_ref() {
+            Some(repositories) => repositories.scheduled_jobs.clone(),
+            None => Arc::new(store.clone()),
+        };
     let expired_memories = memory_repository.prune_expired_memories().await?;
     if expired_memories > 0 {
         tracing::info!(count = expired_memories, "removed expired local memories");
@@ -70,14 +115,28 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             "tool invocations interrupted by an earlier process stop are indeterminate"
         );
     }
-    let recovery = store.recover_in_flight_runs().await?;
-    if recovery.total() > 0 {
-        tracing::warn!(
-            failed = recovery.failed,
-            cancelled = recovery.cancelled,
-            resumable = recovery.resumable,
-            "reconciled runs interrupted by an earlier process stop"
-        );
+    if let Some(repositories) = surreal.as_ref() {
+        // The SurrealDB runtime reconciles conservatively through the repository
+        // contract: a run nothing is executing is terminal. The SQLite path can
+        // additionally recognize resumable root chats, which the Surreal runtime
+        // does not attempt yet.
+        let reconciled = reconcile_interrupted_runs(&repositories.runs).await?;
+        if reconciled > 0 {
+            tracing::warn!(
+                count = reconciled,
+                "runs interrupted by an earlier process stop were reconciled"
+            );
+        }
+    } else {
+        let recovery = store.recover_in_flight_runs().await?;
+        if recovery.total() > 0 {
+            tracing::warn!(
+                failed = recovery.failed,
+                cancelled = recovery.cancelled,
+                resumable = recovery.resumable,
+                "reconciled runs interrupted by an earlier process stop"
+            );
+        }
     }
     let listener = tokio::net::TcpListener::bind(&address).await?;
     // The model router reports one usage observation per provider request; the sink folds each
@@ -120,10 +179,15 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     spawn_memory_sentinel(&config, &memory_repository, cancellation.clone());
     // The scheduler and the HTTP API share one automation service, so a job the API runs is
     // recorded exactly like a job the scheduler runs.
+    let automation_repository: Arc<dyn phoenix_storage::AutomationRepository> =
+        match surreal.as_ref() {
+            Some(repositories) => repositories.automations.clone(),
+            None => Arc::new(store.clone()),
+        };
     let automations = build_automation_service_with_repositories(
         &config,
         store.clone(),
-        Arc::new(store.clone()),
+        automation_repository,
         memory_repository.clone(),
         models.clone(),
         tools.clone(),
@@ -170,13 +234,20 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             scheduler = scheduler.with_guardian(reviewer);
             tracing::info!("guardian review is enabled for scheduled tasks");
         }
-        let agent = phoenix_agent::AgentRunner::new(
+        let mut agent = phoenix_agent::AgentRunner::new(
             store.clone(),
             config.clone(),
             models.clone(),
             tools.clone(),
         )
         .with_memory_repository(memory_repository.clone());
+        if let Some(repositories) = surreal.as_ref() {
+            agent = agent
+                .with_conversation_repository(repositories.conversations.clone())
+                .with_run_repository(repositories.runs.clone())
+                .with_task_repository(repositories.tasks.clone())
+                .with_tool_ledger_repository(repositories.tool_ledger.clone());
+        }
         let agent = match letta.clone() {
             Some(service) => agent.with_letta(service),
             None => agent,
@@ -225,19 +296,42 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 capture: capture_sink,
                 letta,
                 memory_repository: Some(memory_repository.clone()),
-                conversation_repository: None,
-                session_search_repository: None,
-                context_window_repository: None,
+                conversation_repository: match surreal.as_ref() {
+                    Some(repositories) => Some(repositories.conversations.clone()),
+                    None => None,
+                },
+                session_search_repository: match surreal.as_ref() {
+                    Some(repositories) => Some(repositories.session_search.clone()),
+                    None => None,
+                },
+                context_window_repository: match surreal.as_ref() {
+                    Some(repositories) => Some(repositories.context_windows.clone()),
+                    None => None,
+                },
                 run_repository: Some(run_repository),
                 task_repository: Some(task_repository),
-                goal_contract_repository: None,
+                goal_contract_repository: match surreal.as_ref() {
+                    Some(repositories) => Some(repositories.goal_contracts.clone()),
+                    None => None,
+                },
                 tool_ledger_repository: Some(tool_ledger_repository),
-                approval_repository: Some(Arc::new(store.clone())),
-                identity_repository: None,
-                ownership_repository: None,
+                approval_repository: Some(approval_repository),
+                identity_repository: match surreal.as_ref() {
+                    Some(repositories) => Some(repositories.identity.clone()),
+                    None => None,
+                },
+                ownership_repository: match surreal.as_ref() {
+                    Some(repositories) => Some(repositories.ownership.clone()),
+                    None => None,
+                },
                 usage_repository: Some(usage_repository),
                 audit_repository: Some(audit_repository),
-                scheduled_job_repository: Some(Arc::new(store.clone())),
+                scheduled_job_repository: Some(scheduled_job_repository),
+                health_probe: surreal.as_ref().map(|repositories| {
+                    Arc::new(SurrealHealthProbe {
+                        engine: repositories.engine.clone(),
+                    })
+                }),
             },
         ),
     )
@@ -269,6 +363,54 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     server_result??;
     plugin_shutdown?;
     Ok(())
+}
+
+/// Mark the runs a previous process left open, through the backend-neutral contract.
+///
+/// Nothing is executing them: the process that owned them is gone, and the
+/// reconciling process has no way to resume SurrealDB runs yet (the SQLite path
+/// can recognize resumable root chats). A run that asked for cancellation is
+/// cancelled; every other open run is failed with an `interrupted` classification
+/// so it surfaces as stopped rather than lingering as a phantom active run.
+async fn reconcile_interrupted_runs(
+    repository: &Arc<dyn phoenix_storage::RunRepository>,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    use std::str::FromStr;
+
+    let mut reconciled = 0usize;
+    for run in repository.list_active_runs().await? {
+        let id = phoenix_core::RunId::from_str(&run.id)?;
+        let next = if run.cancel_requested {
+            phoenix_core::RunState::Cancelled
+        } else {
+            phoenix_core::RunState::Failed
+        };
+        repository
+            .transition_state(id, next, Some("interrupted by an earlier process stop"))
+            .await?;
+        if !run.cancel_requested {
+            let _ = repository.classify_run_failure(id, "interrupted").await;
+        }
+        reconciled += 1;
+    }
+    Ok(reconciled)
+}
+
+/// Exposes the SurrealDB engine's health check to the API's probe endpoints.
+struct SurrealHealthProbe {
+    engine: phoenix_storage_surrealdb::SurrealEngine,
+}
+
+impl phoenix_api::HealthProbe for SurrealHealthProbe {
+    fn check(&self) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
+        let engine = self.engine.clone();
+        Box::pin(async move {
+            engine
+                .health_check()
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
 }
 
 /// Build an automation service while injecting both durable schedules and agent memory.

@@ -37,6 +37,7 @@ mod letta;
 mod login;
 mod mcp;
 mod memory;
+mod migrate_surreal;
 mod models;
 mod onboard;
 mod plugins;
@@ -787,6 +788,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        },
+        Some(cli::Command::MigrateSurreal(_)) => match migrate_surreal::run().await {
             Ok(()) => Ok(()),
             Err(error) => {
                 eprintln!("error: {error}");

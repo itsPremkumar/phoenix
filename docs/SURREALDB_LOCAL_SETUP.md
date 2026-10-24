@@ -1,6 +1,6 @@
 # SurrealDB local setup: what runs today
 
-**Status checked:** 2026-10-23 against `phoenix.toml.example`,
+**Status checked:** 2026-10-24 against `phoenix.toml.example`,
 `crates/phoenix-cli/src/serve.rs`, `crates/phoenix-cli/src/exec.rs`,
 `crates/phoenix-cli/src/memory.rs`, `crates/phoenix-storage-surrealdb/src/config.rs`
 and `apps/frontend/next.config.mjs`.
@@ -8,21 +8,32 @@ and `apps/frontend/next.config.mjs`.
 This page separates two things that are easy to confuse:
 
 1. the **complete local Phoenix runtime** (the API, the operator UI, threads, runs,
-   tasks, auth and automations), which is SQLite-backed today; and
-2. the **standalone SurrealDB memory slice**, which is usable from the CLI but is
-   not wired into `phoenix serve` or the browser UI.
+   tasks, auth and automations), which runs either fully on SQLite
+   (`engine = "sqlite"`) or on the **SurrealDB primary runtime**
+   (`engine = "surreal"`); and
+2. the **standalone SurrealDB memory CLI**, which opens `[database.surreal]`
+   directly regardless of the engine setting.
 
-Do not describe the second as full SurrealDB support. `phoenix serve` refuses it
-on purpose rather than silently writing SQLite.
+With `engine = "surreal"` the agent loop's durable state — threads, transcripts,
+runs, tasks, goals, memory, approvals, identity, usage, audit, automations and
+scheduled jobs — is stored in SurrealDB through the backend-neutral repository
+seams. The surfaces whose repositories have not been ported yet (workforce
+bots/swarms, the session peer registry, routing decisions, projects) keep the
+SQLite compatibility store, which stays open underneath; the same is true of the
+SQLite-only CLI commands. Nothing writes SQLite *silently*: the split is stated
+here, in the example configuration, and in the server log line that names the
+engine when it starts.
 
 ## What works today
 
 | Surface | Backend | Status |
 | --- | --- | --- |
-| `phoenix serve`, `/api/*`, the operator UI | SQLite | Supported local alpha |
+| `phoenix serve`, `/api/*`, the operator UI, `engine = "sqlite"` | SQLite | Supported local alpha |
+| `phoenix serve`, `/api/*`, `engine = "surreal"` | SurrealDB (agent-loop state) + SQLite (un-ported surfaces) | Hybrid primary runtime; cutover with `phoenix migrate-surreal` |
 | `phoenix exec` and the SQLite-backed CLI commands | SQLite | Refuse to run when `database.engine = "surreal"` |
 | `phoenix memory surreal status\|list\|write\|recall\|forget\|graph` | SurrealDB local store or server | Standalone memory slice |
-| `apps/frontend` memory view | The Phoenix API (SQLite today) | Reads the routes the runtime actually serves |
+| `phoenix migrate-surreal` | SQLite → SurrealDB | Copies the compatibility database into the engine |
+| `apps/frontend` memory view | The Phoenix API | Reads the routes the runtime actually serves |
 | Browser connecting to SurrealDB directly | None | There is no frontend database driver |
 
 ## 1. Run the supported local stack
@@ -76,33 +87,58 @@ pnpm dev
 On Windows, `./scripts/dev-web.ps1` starts both processes and stops them
 together.
 
-## 2. Why `database.engine = "surreal"` does not start the server
+## 2. Run the server on the SurrealDB primary runtime
 
-`phoenix serve` checks the engine before opening anything:
+Set the engine under `[database]` and configure the engine under
+`[database.surreal]` (path for an embedded SurrealKV directory, or endpoint for a
+SurrealDB server over WebSocket):
 
-```text
-database.engine = 'surreal' is not yet supported by the complete Phoenix runtime;
-this build still opens SQLite for threads, runs, identity, tasks, automations, and
-API memory routes. Set database.engine = 'sqlite' to run the complete current alpha.
-The standalone SurrealDB engine and memory repository are being integrated behind
-explicit parity gates; Phoenix will not silently write SQLite when SurrealDB is selected.
+```toml
+[database]
+engine = "surreal"
+url = "phoenix.db"          # still the migration source + un-ported surfaces
+
+[database.surreal]
+namespace = "phoenix"
+database = "phoenix"
+path = "phoenix.surrealdb"  # or: endpoint = "ws://127.0.0.1:8000"
 ```
 
-The same fail-closed rule applies to SQLite-backed CLI commands:
+Then start the runtime the same way:
+
+```powershell
+cargo run -p phoenix-cli -- serve
+```
+
+The log names the engine when it opens (`the SurrealDB primary engine is on`),
+and `/api/health` and `/api/ready` probe it: a failing SurrealDB engine turns
+both answers 503.
+
+To carry an existing SQLite installation across:
+
+```powershell
+cargo run -p phoenix-cli -- migrate-surreal
+```
+
+The command reads `phoenix.db` read-only, copies the mapped tables into the
+engine, archives unmapped tables as `legacy_row` recovery data, and reports the
+per-table counts. Stop `phoenix serve` first when the engine is a local
+directory it owns.
+
+What the SurrealDB runtime does **not** cover yet (these keep the SQLite
+compatibility store): workforce bots and swarms, the session peer registry,
+routing-decision telemetry, projects and boards, resumable-root-chat detection
+(interrupted SurrealDB runs are reconciled to failed/cancelled at startup), and
+the SQLite-only CLI commands, which still refuse to run under
+`engine = "surreal"`:
 
 ```text
 this Phoenix command still requires the SQLite-backed runtime; SurrealDB command
 coverage is partial and no silent SQLite fallback is allowed
 ```
 
-That is deliberate. Selecting SurrealDB must not leave half the application
-writing SQLite while the operator believes it is on SurrealDB.
-
-The runtime is blocked on real work, not a flag: `AppState`, `AgentRunner`, the
-task scheduler, automation execution, recovery, usage accounting and many route
-handlers still hold a concrete SQLite `Store`. See
-[`SURREALDB_RUNTIME_GAP_INVENTORY.md`](SURREALDB_RUNTIME_GAP_INVENTORY.md) for the
-surface-by-surface inventory, and
+See [`SURREALDB_RUNTIME_GAP_INVENTORY.md`](SURREALDB_RUNTIME_GAP_INVENTORY.md)
+for the surface-by-surface inventory, and
 [`PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md`](PHOENIX_AGENT_MEMORY_SURREALDB_IMPLEMENTATION_PLAN.md)
 for the cutover plan.
 

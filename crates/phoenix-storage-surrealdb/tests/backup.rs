@@ -30,6 +30,7 @@ async fn a_surreal_kv_backup_restores_records_into_a_new_store() {
             workspace: Some("default".to_string()),
             created_at: Datetime::now(),
             updated_at: Datetime::now(),
+            history_seq: 0,
         })
         .await
         .expect("write a source record");

@@ -37,6 +37,15 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::AuthService;
 
+/// A health probe for a storage engine beyond the built-in SQLite compatibility store.
+///
+/// `GET /api/health` and `GET /api/ready` call every registered probe; a failing
+/// probe turns the answer 503 so a supervisor drains or restarts the instance
+/// instead of routing work to a process whose primary engine is down.
+pub trait HealthProbe: Send + Sync {
+    fn check(&self) -> futures_util::future::BoxFuture<'static, Result<(), String>>;
+}
+
 /// Shared services available to every route.
 #[derive(Clone)]
 pub struct AppState {
@@ -96,6 +105,8 @@ pub struct AppState {
     /// repository. An installation that did not turn it on does not get one, and
     /// the routes that need it answer "unavailable" rather than pretending.
     pub(crate) letta: Option<phoenix_letta::LettaService>,
+    /// Optional probe for the primary storage engine, when one was injected.
+    pub(crate) health_probe: Option<std::sync::Arc<dyn HealthProbe>>,
 }
 
 impl AppState {
@@ -313,6 +324,7 @@ pub fn router_with_automations(
             usage_repository: None,
             audit_repository: None,
             scheduled_job_repository: None,
+            health_probe: None,
         },
     )
 }
@@ -359,6 +371,8 @@ pub struct Extras {
     /// Optional backend for unattended scheduled jobs.
     pub scheduled_job_repository:
         Option<std::sync::Arc<dyn phoenix_storage::ScheduledJobRepository>>,
+    /// Optional probe for a primary storage engine beyond the SQLite store.
+    pub health_probe: Option<std::sync::Arc<dyn HealthProbe>>,
 }
 
 /// Construct the local HTTP transport with every optional service.
@@ -410,6 +424,7 @@ pub fn router_with_extras(
     let state_ownership_repository = ownership_repository.clone();
     let app = Router::new()
         .route("/", get(index))
+        .route("/react.html", get(react_entry))
         .route("/assets/{*path}", get(web_asset))
         .route("/api/health", get(health))
         .route("/api/live", get(live))
@@ -438,6 +453,10 @@ pub fn router_with_extras(
         .route("/api/runs/{run_id}", get(get_run))
         .route("/api/runs/{run_id}/children", get(list_child_runs))
         .route("/api/runs/{run_id}/cancel", axum::routing::post(cancel_run))
+        .route(
+            "/api/threads/{thread_id}/runs/{run_id}/cancel",
+            axum::routing::post(cancel_thread_run),
+        )
         .route(
             "/api/runs/{run_id}/resume",
             axum::routing::post(resume_interrupted_run),
@@ -657,6 +676,7 @@ pub fn router_with_extras(
             }),
             capture: extras.capture,
             letta: extras.letta,
+            health_probe: extras.health_probe,
         });
     app
 }
@@ -843,6 +863,18 @@ async fn index() -> Response {
     Html(body).into_response()
 }
 
+/// Serve the secondary React application entry from the built browser application.
+///
+/// The workspace document at `/` is the served surface; the React application is
+/// built alongside it and stays reachable for the surfaces it covers.
+async fn react_entry() -> Response {
+    let path = web_root().join("react.html");
+    match tokio::fs::read_to_string(&path).await {
+        Ok(body) => Html(body).into_response(),
+        Err(_) => api_error(StatusCode::NOT_FOUND, "the React entry is not built"),
+    }
+}
+
 /// Serve one file from the built browser application.
 ///
 /// The path is resolved inside the application's `assets` directory, so a request cannot
@@ -883,6 +915,11 @@ async fn web_asset(Path(relative): Path<String>) -> Response {
 }
 
 async fn health(State(state): State<AppState>) -> Response {
+    if let Some(probe) = state.health_probe.as_ref() {
+        if let Err(error) = probe.check().await {
+            return api_error(StatusCode::SERVICE_UNAVAILABLE, error);
+        }
+    }
     match state.store.health_check().await {
         Ok(()) => Json(json!({"status":"ok", "version": phoenix_core::VERSION})).into_response(),
         Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
@@ -904,6 +941,11 @@ async fn live() -> Response {
 /// cannot. The supervisor reads the difference: a server that is alive but not ready is
 /// a server that is starting up or is broken, and both are worth knowing about.
 async fn ready(State(state): State<AppState>) -> Response {
+    if let Some(probe) = state.health_probe.as_ref() {
+        if let Err(error) = probe.check().await {
+            return api_error(StatusCode::SERVICE_UNAVAILABLE, error);
+        }
+    }
     match state.store.health_check().await {
         Ok(()) => {
             Json(json!({"status": "ready", "version": phoenix_core::VERSION})).into_response()
@@ -1719,6 +1761,46 @@ async fn cancel_run(State(state): State<AppState>, Path(raw_id): Path<String>) -
         Ok(()) => (
             StatusCode::ACCEPTED,
             Json(json!({"run_id":id,"cancel_requested":true})),
+        )
+            .into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+/// The thread-scoped cancellation surface.
+///
+/// The operator UI addresses a run through the conversation it belongs to. The
+/// scoped route answers 404 when the run is not part of the named thread, so a
+/// stale client cannot cancel a run it can no longer see.
+async fn cancel_thread_run(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((raw_thread_id, raw_run_id)): Path<(String, String)>,
+) -> Response {
+    let thread_id = match ThreadId::from_str(&raw_thread_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid thread id"),
+    };
+    let run_id = match RunId::from_str(&raw_run_id) {
+        Ok(id) => id,
+        Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
+    };
+    let repository = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(&memory_owner_for_principal(&principal)),
+        None => Arc::new(state.store.clone()) as Arc<dyn phoenix_storage::RunRepository>,
+    };
+    match repository.get_run(run_id).await {
+        Ok(Some(run)) if run.thread_id == thread_id.to_string() => {}
+        Ok(Some(_)) => {
+            return api_error(StatusCode::NOT_FOUND, "run not found for this thread")
+        }
+        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
+        Err(error) => return phoenix_error(error),
+    }
+    match state.agent.request_run_cancellation(run_id).await {
+        Ok(()) => (
+            StatusCode::ACCEPTED,
+            Json(json!({"run_id":run_id,"cancel_requested":true})),
         )
             .into_response(),
         Err(error) => phoenix_error(error),

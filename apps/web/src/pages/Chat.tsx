@@ -11,14 +11,19 @@ interface Line {
   text: string;
 }
 
-/** One streamed event from the run endpoint. */
+/** One streamed event from the run endpoint.
+ *
+ * The runtime serializes `AgentStreamEvent` with a snake_case `type` tag:
+ * `{"type":"text_delta","run_id":"…","text":"…"}`.
+ */
 interface StreamEvent {
   type?: string;
-  TextDelta?: { text: string };
-  ToolCallStarted?: { tool: string };
-  ToolCallCompleted?: { tool: string; is_error: boolean; output: string };
-  Error?: { message: string; cancelled: boolean };
-  Started?: { run_id: string };
+  text_delta?: { text: string };
+  tool_call_started?: { tool: string };
+  tool_call_completed?: { tool: string; is_error: boolean; output: string };
+  error?: { message: string; cancelled?: boolean };
+  started?: { run_id: string };
+  completed?: { message_id: string; run_id: string };
 }
 
 /**
@@ -249,14 +254,14 @@ async function streamTurn(
       } catch {
         continue;
       }
-      if (event.TextDelta?.text) {
-        handlers.onDelta(event.TextDelta.text);
-      } else if (event.ToolCallStarted?.tool) {
-        handlers.onTool(event.ToolCallStarted.tool);
-      } else if (event.Error?.message) {
-        handlers.onError(event.Error.message);
-      } else if (event.Started?.run_id) {
-        handlers.onRun(event.Started.run_id);
+      if (event.text_delta?.text) {
+        handlers.onDelta(event.text_delta.text);
+      } else if (event.tool_call_started?.tool) {
+        handlers.onTool(event.tool_call_started.tool);
+      } else if (event.error?.message) {
+        handlers.onError(event.error.message);
+      } else if (event.started?.run_id) {
+        handlers.onRun(event.started.run_id);
       }
     }
   }

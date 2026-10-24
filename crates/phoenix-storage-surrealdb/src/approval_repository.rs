@@ -218,6 +218,7 @@ fn approval_row_to_record(approval: &ApprovalRow, owner_id: &str) -> Result<Appr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::value;
     use crate::runtime::SurrealRepositories;
 
     #[tokio::test]
@@ -280,6 +281,19 @@ mod tests {
             .await
             .expect("list pending");
         assert!(!pending.is_empty());
+
+        // Consumption is only valid after an operator has decided the approval.
+        approval_repo
+            .engine()
+            .execute_with(
+                "UPDATE $id SET state = 'approved' WHERE owner_id = $owner;",
+                vec![
+                    ("id", value(SurrealCoreStore::id("approval", "test-approval-1"))),
+                    ("owner", value("test-owner")),
+                ],
+            )
+            .await
+            .expect("decide approval for consume fixture");
 
         // Test consume
         let consumed = approval_repo

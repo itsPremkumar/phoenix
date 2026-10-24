@@ -463,6 +463,8 @@ pub struct BotRecord {
     pub heartbeat_details: Option<String>,
     /// The profile version.
     pub version: i64,
+    /// The owner-scoped workforce event sequence, bumped by every mutation.
+    pub event_seq: i64,
     /// Free-form structured profile metadata.
     pub metadata: Option<surrealdb::types::Value>,
     /// When it was created.
